@@ -90,6 +90,8 @@ net transactions on the same day and do not establish intraday liquidity.
 | --- | --- | --- |
 | [xero_pl.csv](data/xero_pl.csv) | September 2026 fabricated GST-exclusive P&L | Revenue, materials, overhead and prior payroll costs |
 | [xero_bs.csv](data/xero_bs.csv) | Fabricated balances at 30 September 2026 | Opening cash, gross receivables, payables, tax and loan balances |
+| [aged-receivables.csv](data/aged-receivables.csv) | Fabricated aged receivables at 30 September 2026 | Receipts by due week for `openfpa cash13-from-export` |
+| [aged-payables.csv](data/aged-payables.csv) | Fabricated aged payables at 30 September 2026 | Payments by due week for `openfpa cash13-from-export` |
 | [opening-payable-items.csv](data/opening-payable-items.csv) | Separately specified gross bills, credits and prior settlements | Independently reconstruct the opening payable for the close handoff |
 | [payroll.csv](data/payroll.csv) | Three NSW employee roles | Reconcile gross wages, super and leave expense through the existing payroll kernel |
 | [invoices.csv](data/invoices.csv) | September opening debtors and forecast October to December invoices | Revenue by service month and dated GST-inclusive receipts |

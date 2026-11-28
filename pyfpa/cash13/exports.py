@@ -1,0 +1,224 @@
+# Copyright 2026 Ryan Duguid
+# SPDX-License-Identifier: Apache-2.0
+
+"""A 13-week cash forecast config derived from accounting exports.
+
+Opening cash is the sum of named bank accounts in a balance sheet export, which
+``read_xero_report`` reads in either of its layouts. Each line of an aged
+receivables or aged payables export becomes one receipt or payment in the week
+of its due date. The balance of named BAS accounts (GST, PAYG withholding, PAYG
+instalments) is paid on the quarterly BAS due date in ``pyfpa.au.gst``.
+
+Nothing is guessed: a heading the reader cannot find, a cell it cannot read or
+an account the balance sheet does not hold is an error that names it. Every
+choice the derivation makes is returned as a sentence in ``assumptions`` and
+written at the head of the YAML file.
+"""
+
+from __future__ import annotations
+
+import csv
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from pyfpa.au.gst import quarterly_bas_due_date
+from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
+from pyfpa.io.pl_csv import _parse_amount
+from pyfpa.io.xero_au import XeroReport, read_xero_report
+
+# Accepted headings for each field an aged export must carry, compared without
+# case, underscores or repeated spaces. Other columns (ageing buckets, the
+# invoice date, a reference) are left unread.
+AGED_HEADINGS = {
+    "contact": ("contact", "customer", "supplier"),
+    "number": ("invoice number", "invoice", "bill number", "bill"),
+    "due date": ("due date",),
+    "amount due": ("amount due", "balance due", "due", "outstanding"),
+}
+_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
+
+
+def _heading(text: str) -> str:
+    return " ".join(text.replace("_", " ").split()).casefold()
+
+
+def _due_date(text: str, where: str) -> date:
+    for layout in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text.strip(), layout).date()
+        except ValueError:
+            continue
+    raise ValueError(f"{where}: due date {text!r} is not YYYY-MM-DD or DD/MM/YYYY")
+
+
+def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
+    """One {contact, number, due, amount} per line of an aged receivables or payables CSV."""
+    path = Path(path)
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.reader(handle)
+        headings = [_heading(cell) for cell in next(reader, [])]
+        columns: dict[str, int] = {}
+        for field, accepted in AGED_HEADINGS.items():
+            found = [i for i, heading in enumerate(headings) if heading in accepted]
+            if not found:
+                raise ValueError(
+                    f"{path.name} has no {field!r} column; accepted headings: {', '.join(accepted)}")
+            if len(found) > 1:
+                raise ValueError(
+                    f"{path.name} has {len(found)} {field!r} columns: "
+                    f"{', '.join(headings[i] for i in found)}; keep one")
+            columns[field] = found[0]
+        lines: list[dict[str, Any]] = []
+        for row in reader:
+            if not any(cell.strip() for cell in row):
+                continue
+            where = f"{path.name} line {reader.line_num}"
+            if len(row) != len(headings):
+                raise ValueError(f"{where}: {len(row)} fields under {len(headings)} headings")
+            cells = {field: row[i].strip() for field, i in columns.items()}
+            blank = [field for field, cell in cells.items() if not cell]
+            if blank:
+                raise ValueError(f"{where}: no {', '.join(blank)}; remove title and total rows")
+            try:
+                amount = _parse_amount(cells["amount due"])
+            except ValueError:
+                raise ValueError(f"{where}: amount due {cells['amount due']!r} is not a number") from None
+            if amount <= 0:
+                raise ValueError(
+                    f"{where}: amount due {cells['amount due']!r} is not above 0; "
+                    "apply credit notes to their invoices before exporting")
+            if any(line["number"] == cells["number"] for line in lines):
+                raise ValueError(f"{where}: {cells['number']!r} appears twice")
+            lines.append({"contact": cells["contact"], "number": cells["number"],
+                          "due": _due_date(cells["due date"], where), "amount": amount})
+    return lines
+
+
+def _balance(report: XeroReport, keys: list[str], label: str) -> float:
+    """The sum of the balance sheet rows each key names by account code or name."""
+    total = 0.0
+    taken: set[tuple[str, str]] = set()
+    for key in keys:
+        rows = [row for row in report.rows if key in (row.code, row.account)]
+        identities = {(row.code, row.account) for row in rows}
+        if not identities:
+            raise ValueError(f"{label} {key!r} is not an account code or name in the balance sheet export")
+        if len(identities) > 1:
+            raise ValueError(f"{label} {key!r} names {len(identities)} accounts: {sorted(identities)}")
+        if identities & taken:
+            raise ValueError(f"{label} {key!r} names an account already listed")
+        taken |= identities
+        total += sum(row.amount for row in rows)
+    return total
+
+
+def _flows(lines: list[dict[str, Any]], start: date, weeks: int, kind: str,
+           verb: str) -> tuple[list[WeeklyFlow], str]:
+    """Flows in the week of each due date, overdue lines in week 1, and the sentence saying so."""
+    flows: list[WeeklyFlow] = []
+    overdue = later = 0.0
+    overdue_count = later_count = 0
+    for line in lines:
+        week = max((line["due"] - start).days, 0) // 7 + 1
+        if week > weeks:
+            later += line["amount"]
+            later_count += 1
+            continue
+        if line["due"] < start:
+            overdue += line["amount"]
+            overdue_count += 1
+        flows.append(WeeklyFlow(name=f"{line['number']} {line['contact']} (due {line['due'].isoformat()})",
+                                amount=line["amount"], start_week=week))
+    sentence = (f"Each of the {len(lines)} {kind} is {verb} in full in the week of its due date; "
+                f"{overdue_count} overdue ({overdue:.2f}) are {verb} in week 1 and "
+                f"{later_count} due after week {weeks} ({later:.2f}) are left out.")
+    return flows, sentence
+
+
+def cash13_config_from_exports(
+    *,
+    balance_sheet: str | Path,
+    bank_accounts: list[str],
+    window_start: date,
+    receivables: str | Path | None = None,
+    payables: str | Path | None = None,
+    bas_accounts: list[str] | None = None,
+    weeks: int = 13,
+) -> tuple[Cash13Config, dict[str, Any]]:
+    """The forecast config and a JSON-ready summary whose ``assumptions`` state each choice made.
+
+    The balance sheet is taken as at the day before ``window_start``.
+    """
+    if not bank_accounts:
+        raise ValueError("name at least one bank account in the balance sheet export")
+    report = read_xero_report(balance_sheet)
+    balance_date = window_start - timedelta(days=1)
+    opening_cash = _balance(report, bank_accounts, "bank account")
+    assumptions = [
+        f"Opening cash is the balance sheet total of {', '.join(bank_accounts)}, read as at "
+        f"{balance_date.isoformat()}, the day before window_start.",
+        "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).",
+    ]
+    receipts: list[WeeklyFlow] = []
+    disbursements: list[WeeklyFlow] = []
+    for path, kind, verb, flows in ((receivables, "receivables", "received", receipts),
+                                    (payables, "payables", "paid", disbursements)):
+        if path is None:
+            assumptions.append(f"No aged {kind} export was given, so the config holds none.")
+            continue
+        derived, sentence = _flows(read_aged_export(path), window_start, weeks, kind, verb)
+        flows.extend(derived)
+        assumptions.append(sentence)
+    bas: dict[str, Any] | None = None
+    if bas_accounts:
+        quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
+        if balance_date != quarter_end.end_time.date():
+            raise ValueError(
+                f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
+                "so its BAS balance would mix 2 quarters")
+        payable = -_balance(report, bas_accounts, "BAS account")
+        due = quarterly_bas_due_date(quarter_end)
+        week = (due - window_start).days // 7 + 1
+        bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),
+               "amount": payable, "week": week if week <= weeks else None}
+        if payable and week <= weeks:
+            flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}",
+                              amount=abs(payable), start_week=week)
+            (disbursements if payable > 0 else receipts).append(flow)
+        assumptions.append(
+            f"The balance of {', '.join(bas_accounts)} is the quarterly BAS for the quarter ending "
+            f"{balance_date.isoformat()}, settled on its original due date {due.isoformat()}, the earliest "
+            "the rule allows; a refund is banked that day"
+            + ("." if week <= weeks else f", after week {weeks}, so it is left out."))
+    else:
+        assumptions.append("No BAS accounts were named, so the config holds no GST or PAYG payment.")
+    assumptions.append(
+        "Payroll, super guarantee and other recurring costs are not derived: these exports do not "
+        "date them, so add them to the config before relying on the forecast.")
+    config = Cash13Config(opening_cash=opening_cash, weeks=weeks, window_start=window_start,
+                          receipts=receipts, disbursements=disbursements)
+    summary = {
+        "opening_cash": opening_cash,
+        "window_start": window_start.isoformat(),
+        "weeks": weeks,
+        "receipts": {"count": len(receipts), "total": sum(flow.amount for flow in receipts)},
+        "disbursements": {"count": len(disbursements), "total": sum(flow.amount for flow in disbursements)},
+        "bas": bas,
+        "assumptions": assumptions,
+    }
+    return config, summary
+
+
+def write_cash13_config(path: str | Path, config: Cash13Config, assumptions: list[str]) -> None:
+    """Write ``config`` as YAML under a comment header of ``assumptions``, refusing an existing file."""
+    path = Path(path)
+    if path.suffix.lower() not in (".yaml", ".yml"):
+        raise ValueError("the config must be written to a .yaml or .yml file")
+    header = "# Derived from accounting exports. Assumptions:\n" + "".join(f"# - {' '.join(text.splitlines())}\n" for text in assumptions)
+    body = yaml.safe_dump(config.model_dump(mode="json", exclude_defaults=True), sort_keys=False)
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(header + body)

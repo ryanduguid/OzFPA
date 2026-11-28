@@ -1,0 +1,271 @@
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from openpyxl import load_workbook
+
+from pyfpa.cash13.exports import (
+    cash13_config_from_exports,
+    read_aged_export,
+    write_cash13_config,
+)
+from pyfpa.cash13.schemas import Cash13Config
+from pyfpa.io.loaders import load_cash13_config
+from pyfpa.mcp_server import handle
+
+DATA = Path(__file__).resolve().parents[1] / "examples/lumbridge-services/data"
+START = date(2026, 10, 1)
+
+
+def _lumbridge(**overrides):
+    arguments: dict[str, Any] = {
+        "balance_sheet": DATA / "xero_bs.csv", "bank_accounts": ["090"], "window_start": START,
+        "receivables": DATA / "aged-receivables.csv", "payables": DATA / "aged-payables.csv",
+        "bas_accounts": ["GST", "826"],
+    } | overrides
+    return cash13_config_from_exports(**arguments)
+
+
+def _flows(flows):
+    return [(flow.name, flow.amount, flow.start_week, flow.recurrence) for flow in flows]
+
+
+def _csv(tmp_path, text, name="aged.csv"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_lumbridge_exports_derive_every_flow():
+    config, summary = _lumbridge()
+    assert config.opening_cash == 30000
+    assert config.window_start == START
+    assert config.weeks == 13
+    # 14 and 21 October are 13 and 20 days after 1 October: weeks 2 and 3.
+    assert _flows(config.receipts) == [
+        ("OPEN-V Varrock (due 2026-10-14)", 44000.0, 2, "once"),
+        ("OPEN-F Falador (due 2026-10-21)", 22000.0, 3, "once"),
+    ]
+    # GST 12,600 and PAYG withholding 5,000 owed at 30 September, due 28 October (week 4).
+    assert _flows(config.disbursements) == [
+        ("LB-M01 Fabricated Materials A (due 2026-10-07)", 5500.0, 1, "once"),
+        ("LB-M02 Fabricated Materials B (due 2026-10-07)", 7700.0, 1, "once"),
+        ("BAS quarter ending 2026-09-30", 17600.0, 4, "once"),
+    ]
+    assert summary["receipts"] == {"count": 2, "total": 66000.0}
+    assert summary["disbursements"] == {"count": 3, "total": 30800.0}
+    assert summary["bas"] == {"quarter_end": "2026-09-30", "due_date": "2026-10-28", "amount": 17600.0, "week": 4}
+    assumptions = summary["assumptions"]
+    assert assumptions[0].startswith("Opening cash is the balance sheet total of 090, read as at 2026-09-30")
+    assert "Each of the 2 receivables is received in full" in assumptions[2]
+    assert "0 overdue (0.00) are received in week 1 and 0 due after week 13 (0.00) are left out" in assumptions[2]
+    assert "Each of the 2 payables is paid in full" in assumptions[3]
+    assert "settled on its original due date 2026-10-28" in assumptions[4]
+    assert assumptions[-1].startswith("Payroll, super guarantee and other recurring costs are not derived")
+    json.dumps(summary, allow_nan=False)
+
+
+def test_without_aged_exports_or_bas_accounts_only_opening_cash_is_derived():
+    config, summary = _lumbridge(receivables=None, payables=None, bas_accounts=None)
+    assert config.opening_cash == 30000
+    assert config.receipts == [] and config.disbursements == []
+    assert summary["bas"] is None
+    assert "No aged receivables export was given, so the config holds none." in summary["assumptions"]
+    assert "No aged payables export was given, so the config holds none." in summary["assumptions"]
+    assert "No BAS accounts were named, so the config holds no GST or PAYG payment." in summary["assumptions"]
+
+
+def test_overdue_lines_land_in_week_1_and_lines_after_the_window_are_left_out(tmp_path):
+    aged = _csv(tmp_path, "Customer,Invoice,Due Date,Due\n"
+                          "A,1,2026-09-15,100\nB,2,2026-12-31,250\nC,3,2026-12-30,$1,000.50\n".replace("$1,000.50", '"$1,000.50"'))
+    config, summary = _lumbridge(receivables=aged, payables=None, bas_accounts=None)
+    # 30 December is 90 days on, the last day of week 13; 31 December is week 14.
+    assert _flows(config.receipts) == [
+        ("1 A (due 2026-09-15)", 100.0, 1, "once"),
+        ("3 C (due 2026-12-30)", 1000.5, 13, "once"),
+    ]
+    assert ("Each of the 3 receivables is received in full in the week of its due date; 1 overdue (100.00) "
+            "are received in week 1 and 1 due after week 13 (250.00) are left out.") in summary["assumptions"]
+
+
+def test_a_bas_refund_is_a_receipt_and_a_nil_balance_adds_nothing(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,2500\n826,PAYGW,0\n", "bs.csv")
+    config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None, bas_accounts=["820"])
+    assert _flows(config.receipts) == [("BAS quarter ending 2026-09-30", 2500.0, 4, "once")]
+    assert summary["bas"]["amount"] == -2500.0
+    config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None, bas_accounts=["826"])
+    assert config.receipts == [] and config.disbursements == []
+    assert summary["bas"]["amount"] == 0
+
+
+def test_a_bas_due_after_the_window_is_left_out():
+    config, summary = _lumbridge(receivables=None, payables=None, weeks=3)
+    assert config.disbursements == []
+    assert summary["bas"]["week"] is None
+    assert summary["assumptions"][4].endswith("a refund is banked that day, after week 3, so it is left out.")
+
+
+def test_bas_accounts_need_a_quarter_end_balance_sheet():
+    with pytest.raises(ValueError, match="2026-10-31 is not one, so its BAS balance would mix 2 quarters"):
+        _lumbridge(window_start=date(2026, 11, 1))
+
+
+@pytest.mark.parametrize(
+    ("accounts", "message"),
+    [
+        ([], "name at least one bank account"),
+        (["999"], "bank account '999' is not an account code or name"),
+        (["090", "Business Bank Account"], "names an account already listed"),
+    ],
+)
+def test_bank_accounts_must_name_balance_sheet_rows_once(accounts, message):
+    with pytest.raises(ValueError, match=message):
+        _lumbridge(bank_accounts=accounts)
+
+
+def test_a_name_on_2_accounts_is_refused(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n091,Bank,20\n", "bs.csv")
+    with pytest.raises(ValueError, match="bank account 'Bank' names 2 accounts"):
+        _lumbridge(balance_sheet=sheet, bank_accounts=["Bank"], bas_accounts=None)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("Contact,Invoice,Amount Due\nA,1,5\n", "aged.csv has no 'due date' column; accepted headings: due date"),
+        ("Contact,Invoice Number,Bill,Due Date,Due\nA,1,1,2026-10-02,5\n", "aged.csv has 2 'number' columns: invoice number, bill"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,5,extra\n", "aged.csv line 2: 5 fields under 4 headings"),
+        ("Contact,Invoice,Due Date,Due\nTotal,,,5\n", "line 2: no number, due date; remove title and total rows"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,(5)\n", "amount due '\\(5\\)' is not above 0"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,0\n", "amount due '0' is not above 0"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,5\n\nB,1,2026-10-09,6\n", "line 4: '1' appears twice"),
+        ("Contact,Invoice,Due Date,Due\nA,1,02 Oct 2026,5\n", "due date '02 Oct 2026' is not YYYY-MM-DD or DD/MM/YYYY"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,five\n", "line 2: amount due 'five' is not a number"),
+    ],
+)
+def test_aged_exports_refuse_what_they_cannot_map(tmp_path, text, message):
+    with pytest.raises(ValueError, match=message):
+        read_aged_export(_csv(tmp_path, text))
+
+
+def test_an_empty_aged_export_has_no_headings(tmp_path):
+    with pytest.raises(ValueError, match="no 'contact' column"):
+        read_aged_export(_csv(tmp_path, ""))
+
+
+def test_the_written_config_loads_back_under_its_assumptions(tmp_path):
+    config, summary = _lumbridge()
+    out = tmp_path / "cash13.yaml"
+    write_cash13_config(out, config, [*summary["assumptions"], "a name\nsplit: 2"])
+    text = out.read_text(encoding="utf-8")
+    header = text.splitlines()[: len(summary["assumptions"]) + 2]
+    assert header[0] == "# Derived from accounting exports. Assumptions:"
+    assert all(line.startswith("# - ") for line in header[1:])
+    assert header[-1] == "# - a name split: 2"
+    assert load_cash13_config(out) == config
+    assert yaml.safe_load(text)["opening_cash"] == 30000
+    with pytest.raises(FileExistsError):
+        write_cash13_config(out, config, [])
+    with pytest.raises(ValueError, match=r"\.yaml or \.yml"):
+        write_cash13_config(tmp_path / "cash13.json", config, [])
+
+
+def test_cli_writes_the_config_and_reports_its_assumptions(tmp_path, run_cli):
+    out = tmp_path / "cash13.yaml"
+    result = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
+        "--bank-account", "090", "--window-start", "2026-10-01",
+        "--receivables", str(DATA / "aged-receivables.csv"), "--payables", str(DATA / "aged-payables.csv"),
+        "--bas-account", "820", "--bas-account", "826", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)["data"]
+    assert data["config_path"] == str(out.resolve())
+    assert data["opening_cash"] == 30000
+    assert data["bas"]["amount"] == 17600
+    assert load_cash13_config(out) == _lumbridge(bas_accounts=["820", "826"])[0]
+    again = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
+                    "--bank-account", "090", "--window-start", "2026-10-01", "--out", str(out))
+    assert again.returncode == 1
+    assert json.loads(again.stdout)["error"]["type"] == "invalid_export"
+
+
+def test_cli_refuses_a_date_that_is_not_iso(tmp_path, run_cli):
+    result = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", "bs.csv", "--bank-account", "090",
+                     "--window-start", "1/10/2026", "--out", "c.yaml")
+    assert result.returncode == 2
+
+
+@pytest.fixture
+def folder(tmp_path):
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(DATA / name, tmp_path / name)
+    return tmp_path
+
+
+EXPORT = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+          "receivables": "aged-receivables.csv", "payables": "aged-payables.csv", "bas_accounts": ["820", "826"]}
+
+
+def _call(folder, arguments):
+    reply = handle(Path(folder).resolve(), {
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "cash13_workbook", "arguments": arguments},
+    })
+    assert reply is not None
+    return reply["result"]
+
+
+def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
+    result = _call(folder, {"config": "derived/cash13.yaml", "out": "cash13.xlsx", "export": EXPORT})
+    assert "isError" not in result
+    data = result["structuredContent"]
+    assert data["derived"]["opening_cash"] == 30000
+    assert data["derived"]["receipts"] == {"count": 2, "total": 66000.0}
+    # 30,000 + 66,000 - 13,200 - 17,600.
+    assert data["closing_cash"] == 65200
+    assert isinstance(load_cash13_config(folder / "derived/cash13.yaml"), Cash13Config)
+    assert load_workbook(folder / "cash13.xlsx")["Forecast"].max_row == 14
+
+
+def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):
+    export = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "weeks": 4}
+    data = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
+    assert data["weeks"] == 4
+    assert data["closing_cash"] == 30000
+
+
+@pytest.mark.parametrize(
+    ("export", "message"),
+    [
+        ([], "export must be an object"),
+        ({**EXPORT, "bank_account": ["090"]}, "export has unknown keys: ['bank_account']"),
+        ({**EXPORT, "window_start": "1/10/2026"}, "export.window_start must be a YYYY-MM-DD date"),
+        ({**EXPORT, "window_start": 20261001}, "export.window_start must be a YYYY-MM-DD date"),
+        ({**EXPORT, "weeks": True}, "export.weeks must be a whole number"),
+        ({**EXPORT, "bank_accounts": []}, "export.bank_accounts must be a list"),
+        ({**EXPORT, "bank_accounts": "090"}, "export.bank_accounts must be a list"),
+        ({**EXPORT, "bas_accounts": [""]}, "export.bas_accounts must be a list"),
+        ({**EXPORT, "balance_sheet": "../xero_bs.csv"}, "export.balance_sheet '../xero_bs.csv' leaves the server folder"),
+        ({**EXPORT, "receivables": "/etc/passwd"}, "export.receivables must be relative"),
+        ({**EXPORT, "payables": ""}, "export.payables must be a non-empty path"),
+        ({**EXPORT, "bank_accounts": ["999"]}, "bank account '999' is not an account code or name"),
+    ],
+)
+def test_mcp_export_refuses_bad_arguments_and_paths(folder, export, message):
+    result = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": export})
+    assert result["isError"] is True
+    assert message in result["content"][0]["text"]
+    assert not (folder / "c.yaml").exists()
+    assert not (folder / "c.xlsx").exists()
+
+
+def test_mcp_export_never_replaces_an_existing_config(folder):
+    (folder / "c.yaml").write_text("opening_cash: 1\n", encoding="utf-8")
+    result = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": EXPORT})
+    assert result["isError"] is True
+    assert (folder / "c.yaml").read_text(encoding="utf-8") == "opening_cash: 1\n"
+    assert not (folder / "c.xlsx").exists()

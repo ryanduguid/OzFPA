@@ -70,6 +70,21 @@ def command_model_export(args: argparse.Namespace) -> int:
     )
 
 
+def command_cash13_from_export(args: argparse.Namespace) -> int:
+    from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
+
+    root = _root(args.path)
+    try:
+        config, summary = cash13_config_from_exports(
+            balance_sheet=args.balance_sheet, bank_accounts=args.bank_account,
+            window_start=args.window_start, receivables=args.receivables, payables=args.payables,
+            bas_accounts=args.bas_account, weeks=args.weeks)
+        write_cash13_config(args.out, config, summary["assumptions"])
+    except (OSError, ValueError) as exc:
+        return _failure("cash13-from-export", root, "invalid_export", str(exc))
+    return _success("cash13-from-export", root, {"config_path": str(_root(args.out)), **summary})
+
+
 def command_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the MCP tools over stdin and stdout until stdin closes."""
     from pyfpa.mcp_server import serve

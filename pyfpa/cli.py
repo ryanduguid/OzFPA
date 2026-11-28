@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any, get_args
 
@@ -26,6 +27,7 @@ from pyfpa.cli_commands.lineage import (
     command_source_register,
 )
 from pyfpa.cli_commands.reporting import (
+    command_cash13_from_export,
     command_mcp_serve,
     command_model_assumptions,
     command_model_export,
@@ -524,6 +526,21 @@ def build_parser() -> JsonArgumentParser:
     model_export_parser.add_argument("--config", required=True)
     model_export_parser.add_argument("--out", required=True)
     model_export_parser.set_defaults(handler=command_model_export)
+
+    cash13_export_parser = subparsers.add_parser(
+        "cash13-from-export",
+        parents=[common],
+        help="Derive a 13-week cash flow config YAML from balance sheet and aged receivables and payables exports",
+    )
+    cash13_export_parser.add_argument("--balance-sheet", required=True)
+    cash13_export_parser.add_argument("--bank-account", action="append", required=True)
+    cash13_export_parser.add_argument("--window-start", type=date.fromisoformat, required=True)
+    cash13_export_parser.add_argument("--receivables")
+    cash13_export_parser.add_argument("--payables")
+    cash13_export_parser.add_argument("--bas-account", action="append")
+    cash13_export_parser.add_argument("--weeks", type=int, default=13)
+    cash13_export_parser.add_argument("--out", required=True)
+    cash13_export_parser.set_defaults(handler=command_cash13_from_export)
 
     mcp_parser = subparsers.add_parser(
         "mcp-serve",
