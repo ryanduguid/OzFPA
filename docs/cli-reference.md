@@ -180,7 +180,8 @@ are not read:
 Nothing is guessed. A missing or repeated field, a blank cell (such as a title
 or total row), an amount due that is not above 0 (apply credit notes first), a
 repeated number, an unreadable date or an account the balance sheet does not
-hold is refused with the file, line and value. Payroll, super guarantee and
+hold is refused: an export error names the file, line and value, and a balance
+sheet error names the account. Payroll, super guarantee and
 other recurring costs are not derived. The YAML opens with a comment listing
 each assumption made, and the JSON summary returns the same sentences in
 `assumptions`. An existing output file is never replaced.

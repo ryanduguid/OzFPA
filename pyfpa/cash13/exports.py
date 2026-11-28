@@ -59,8 +59,13 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
     """One {contact, number, due, amount} per line of an aged receivables or payables CSV."""
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.reader(handle)
-        headings = [_heading(cell) for cell in next(reader, [])]
+        # Strict, so a stray quote is an error rather than a field that swallows the rows after it.
+        reader = csv.reader(handle, strict=True)
+        try:
+            records = [(reader.line_num, row) for row in reader]
+        except csv.Error as exc:
+            raise ValueError(f"{path.name} line {reader.line_num}: {exc}") from None
+        headings = [_heading(cell) for cell in (records[0][1] if records else [])]
         columns: dict[str, int] = {}
         for field, accepted in AGED_HEADINGS.items():
             found = [i for i, heading in enumerate(headings) if heading in accepted]
@@ -74,10 +79,10 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
             columns[field] = found[0]
         lines: list[dict[str, Any]] = []
         numbers: set[str] = set()
-        for row in reader:
+        for line_num, row in records[1:]:
             if not any(cell.strip() for cell in row):
                 continue
-            where = f"{path.name} line {reader.line_num}"
+            where = f"{path.name} line {line_num}"
             if len(row) != len(headings):
                 raise ValueError(f"{where}: {len(row)} fields under {len(headings)} headings")
             cells = {field: row[i].strip() for field, i in columns.items()}
@@ -135,10 +140,36 @@ def _flows(lines: list[dict[str, Any]], start: date, weeks: int, kind: str,
             overdue_count += 1
         flows.append(WeeklyFlow(name=f"{line['number']} {line['contact']} (due {line['due'].isoformat()})",
                                 amount=line["amount"], start_week=week))
-    sentence = (f"Each of the {len(lines)} {kind} is {verb} in full in the week of its due date; "
-                f"{overdue_count} overdue ({overdue:.2f}) are {verb} in week 1 and "
+    sentence = (f"{len(flows)} of the {len(lines)} {kind} are {verb} in full in the week of their due date, "
+                f"{overdue_count} of them overdue ({overdue:.2f}) and so {verb} in week 1; "
                 f"{later_count} due after week {weeks} ({later:.2f}) are left out.")
     return flows, sentence
+
+
+def _bas(report: XeroReport, accounts: list[str], window_start: date,
+         weeks: int) -> tuple[dict[str, Any], WeeklyFlow | None, str]:
+    """The BAS owed on the balance sheet date, its flow when the window holds one, and the sentence saying so."""
+    balance_date = window_start - timedelta(days=1)
+    quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
+    if balance_date != quarter_end.end_time.date():
+        raise ValueError(
+            f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
+            "so its BAS balance would mix 2 quarters")
+    # 0.0 less, not negation, so a nil balance is 0.0 rather than -0.0.
+    payable = 0.0 - _balance(report, accounts, "BAS account")
+    due = quarterly_bas_due_date(quarter_end)
+    week = (due - window_start).days // 7 + 1
+    inside = week <= weeks
+    bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),
+           "amount": payable, "week": week if inside else None}
+    flow = None
+    if payable and inside:
+        flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(payable), start_week=week)
+    sentence = (f"The balance of {', '.join(accounts)} is the quarterly BAS for the quarter ending "
+                f"{balance_date.isoformat()}, settled on its original due date {due.isoformat()}, the earliest "
+                "the rule allows; a refund is banked that day"
+                + ("." if inside else f", after week {weeks}, so it is left out."))
+    return bas, flow, sentence
 
 
 def cash13_config_from_exports(
@@ -163,6 +194,8 @@ def cash13_config_from_exports(
     assumptions = [
         f"Opening cash is the balance sheet total of {', '.join(bank_accounts)}, read as at "
         f"{balance_date.isoformat()}, the day before window_start.",
+        f"The forecast runs {weeks} weeks from {window_start.isoformat()}, with no facility limit and no "
+        "headroom buffer; set facility_limit and headroom_buffer in the config if the business has them.",
         "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).",
     ]
     receipts: list[WeeklyFlow] = []
@@ -177,26 +210,10 @@ def cash13_config_from_exports(
         assumptions.append(sentence)
     bas: dict[str, Any] | None = None
     if bas_accounts:
-        quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
-        if balance_date != quarter_end.end_time.date():
-            raise ValueError(
-                f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
-                "so its BAS balance would mix 2 quarters")
-        # 0.0 less, not negation, so a nil balance is 0.0 rather than -0.0.
-        payable = 0.0 - _balance(report, bas_accounts, "BAS account")
-        due = quarterly_bas_due_date(quarter_end)
-        week = (due - window_start).days // 7 + 1
-        bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),
-               "amount": payable, "week": week if week <= weeks else None}
-        if payable and week <= weeks:
-            flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}",
-                              amount=abs(payable), start_week=week)
-            (disbursements if payable > 0 else receipts).append(flow)
-        assumptions.append(
-            f"The balance of {', '.join(bas_accounts)} is the quarterly BAS for the quarter ending "
-            f"{balance_date.isoformat()}, settled on its original due date {due.isoformat()}, the earliest "
-            "the rule allows; a refund is banked that day"
-            + ("." if week <= weeks else f", after week {weeks}, so it is left out."))
+        bas, flow, sentence = _bas(report, bas_accounts, window_start, weeks)
+        if flow is not None:
+            (disbursements if bas["amount"] > 0 else receipts).append(flow)
+        assumptions.append(sentence)
     else:
         assumptions.append("No BAS accounts were named, so the config holds no GST or PAYG payment.")
     assumptions.append(

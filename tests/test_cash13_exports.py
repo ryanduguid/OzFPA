@@ -61,10 +61,14 @@ def test_lumbridge_exports_derive_every_flow():
     assert summary["bas"] == {"quarter_end": "2026-09-30", "due_date": "2026-10-28", "amount": 17600.0, "week": 4}
     assumptions = summary["assumptions"]
     assert assumptions[0].startswith("Opening cash is the balance sheet total of 090, read as at 2026-09-30")
-    assert "Each of the 2 receivables is received in full" in assumptions[2]
-    assert "0 overdue (0.00) are received in week 1 and 0 due after week 13 (0.00) are left out" in assumptions[2]
-    assert "Each of the 2 payables is paid in full" in assumptions[3]
-    assert "settled on its original due date 2026-10-28" in assumptions[4]
+    assert assumptions[1] == (
+        "The forecast runs 13 weeks from 2026-10-01, with no facility limit and no headroom buffer; "
+        "set facility_limit and headroom_buffer in the config if the business has them.")
+    assert assumptions[3] == ("2 of the 2 receivables are received in full in the week of their due date, "
+                              "0 of them overdue (0.00) and so received in week 1; "
+                              "0 due after week 13 (0.00) are left out.")
+    assert assumptions[4].startswith("2 of the 2 payables are paid in full")
+    assert "settled on its original due date 2026-10-28" in assumptions[5]
     assert assumptions[-1].startswith("Payroll, super guarantee and other recurring costs are not derived")
     json.dumps(summary, allow_nan=False)
 
@@ -88,8 +92,8 @@ def test_overdue_lines_land_in_week_1_and_lines_after_the_window_are_left_out(tm
         ("1 A (due 2026-09-15)", 100.0, 1, "once"),
         ("3 C (due 2026-12-30)", 1000.5, 13, "once"),
     ]
-    assert ("Each of the 3 receivables is received in full in the week of its due date; 1 overdue (100.00) "
-            "are received in week 1 and 1 due after week 13 (250.00) are left out.") in summary["assumptions"]
+    assert ("2 of the 3 receivables are received in full in the week of their due date, 1 of them overdue "
+            "(100.00) and so received in week 1; 1 due after week 13 (250.00) are left out.") in summary["assumptions"]
 
 
 def test_a_bas_refund_is_a_receipt_and_a_nil_balance_adds_nothing(tmp_path):
@@ -106,7 +110,7 @@ def test_a_bas_due_after_the_window_is_left_out():
     config, summary = _lumbridge(receivables=None, payables=None, weeks=3)
     assert config.disbursements == []
     assert summary["bas"]["week"] is None
-    assert summary["assumptions"][4].endswith("a refund is banked that day, after week 3, so it is left out.")
+    assert summary["assumptions"][5].endswith("a refund is banked that day, after week 3, so it is left out.")
 
 
 def test_bas_accounts_need_a_quarter_end_balance_sheet():
@@ -150,6 +154,36 @@ def test_a_name_on_2_accounts_is_refused(tmp_path):
 def test_aged_exports_refuse_what_they_cannot_map(tmp_path, text, message):
     with pytest.raises(ValueError, match=message):
         read_aged_export(_csv(tmp_path, text))
+
+
+def test_a_stray_quote_is_refused_rather_than_swallowing_later_rows(tmp_path):
+    text = 'Contact,Invoice,Due Date,Due,Notes\nA,1,2026-10-02,5,"open\nB,2,2026-10-09,6,x\n'
+    with pytest.raises(ValueError, match="aged.csv line 3: unexpected end of data"):
+        read_aged_export(_csv(tmp_path, text))
+
+
+def test_every_accepted_heading_and_date_form_maps(tmp_path):
+    for contact, number, amount in (("Supplier", "Bill", "Balance Due"), ("customer", "bill_number", "Outstanding"),
+                                    ("CONTACT", "Invoice  Number", "amount due")):
+        aged = _csv(tmp_path, f"{contact},{number},Due Date,{amount}\nA,1,02/10/2026,5\n")
+        assert read_aged_export(aged) == [{"contact": "A", "number": "1", "due": date(2026, 10, 2), "amount": 5.0}]
+
+
+def test_opening_cash_sums_every_named_bank_account(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Operating,1000\n091,Savings,250.5\n092,Card,-40\n", "bs.csv")
+    config, _ = _lumbridge(balance_sheet=sheet, bank_accounts=["090", "Savings", "092"], receivables=None,
+                           payables=None, bas_accounts=None)
+    assert config.opening_cash == 1210.5
+
+
+def test_a_bas_due_on_a_weekend_rolls_to_the_next_business_day(tmp_path):
+    # The December 2026 quarter is due 28 February 2027, a Sunday, and Monday 1 March is Labour Day (WA),
+    # so it rolls to Tuesday 2 March: 60 days on, week 9.
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,-300\n", "bs.csv")
+    config, summary = _lumbridge(balance_sheet=sheet, window_start=date(2027, 1, 1), receivables=None,
+                                 payables=None, bas_accounts=["820"])
+    assert summary["bas"] == {"quarter_end": "2026-12-31", "due_date": "2027-03-02", "amount": 300.0, "week": 9}
+    assert _flows(config.disbursements) == [("BAS quarter ending 2026-12-31", 300.0, 9, "once")]
 
 
 def test_an_empty_aged_export_has_no_headings(tmp_path):
@@ -261,6 +295,17 @@ def test_mcp_export_refuses_bad_arguments_and_paths(folder, export, message):
     assert message in result["content"][0]["text"]
     assert not (folder / "c.yaml").exists()
     assert not (folder / "c.xlsx").exists()
+
+
+@pytest.mark.parametrize("source", ["balance_sheet", "receivables", "payables"])
+def test_mcp_out_never_overwrites_an_export_file(folder, source):
+    shutil.copy(folder / EXPORT[source], folder / "source.xlsx")
+    original = (folder / "source.xlsx").read_bytes()
+    result = _call(folder, {"config": "c.yaml", "out": "sub/../source.xlsx", "export": {**EXPORT, source: "source.xlsx"}})
+    assert result["isError"] is True
+    assert "out must not overwrite an export file" in result["content"][0]["text"]
+    assert (folder / "source.xlsx").read_bytes() == original
+    assert not (folder / "c.yaml").exists()
 
 
 def test_mcp_export_never_replaces_an_existing_config(folder):

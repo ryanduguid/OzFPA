@@ -73,7 +73,7 @@ def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> li
     return names
 
 
-def _derive_config(root: Path, config: Path, export: object) -> dict[str, Any]:
+def _derive_config(root: Path, config: Path, out: Path, export: object) -> dict[str, Any]:
     """Write the config derived from the export files to ``config``, which must not exist yet."""
     if not isinstance(export, dict):
         raise ToolError("export must be an object")
@@ -89,8 +89,11 @@ def _derive_config(root: Path, config: Path, export: object) -> dict[str, Any]:
         raise ToolError("export.weeks must be a whole number")
     aged = {key: confined_path(root, export[key], label=f"export.{key}")
             for key in ("receivables", "payables") if key in export}
+    balance_sheet = confined_path(root, export.get("balance_sheet"), label="export.balance_sheet")
+    if out in (balance_sheet, *aged.values()):
+        raise ToolError("out must not overwrite an export file")
     cfg, summary = cash13_config_from_exports(
-        balance_sheet=confined_path(root, export.get("balance_sheet"), label="export.balance_sheet"),
+        balance_sheet=balance_sheet,
         bank_accounts=_account_names(export, "bank_accounts", required=True),
         bas_accounts=_account_names(export, "bas_accounts", required=False),
         window_start=window_start, weeks=weeks, **aged)
@@ -106,7 +109,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         raise ToolError("out must name an .xlsx file")
     if out == config:
         raise ToolError("out must not overwrite the configuration")
-    derived = _derive_config(root, config, arguments["export"]) if "export" in arguments else None
+    derived = _derive_config(root, config, out, arguments["export"]) if "export" in arguments else None
     cfg = load_cash13_config(config)
     weekly = cash13_forecast(cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
