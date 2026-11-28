@@ -1,8 +1,8 @@
 {
-  "schema": "lodgeit-calculation-evidence/1",
-  "calculation_sha256": "6f2a320c57b60ee265d1ac6c7301294598f2cf4a1774459e90a1c49fed9e78d8",
+  "schema": "calculation-evidence/1",
+  "calculation_sha256": "e71306a04cde7a159f2145be46beb5a29bc9e9aace08f2963930eb0e343b2e6e",
   "calculation": {
-    "schema": "lodgeit-calculation-evidence/1",
+    "schema": "calculation-evidence/1",
     "label": "lumbridge-plant-fy2027-q2",
     "synthetic_input": true,
     "provider": {

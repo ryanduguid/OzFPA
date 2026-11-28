@@ -42,7 +42,9 @@ from pathlib import Path
 
 import pandas as pd
 
-SUPPORTED_EVIDENCE_SCHEMAS = ("lodgeit-calculation-evidence/1",)
+#: The current evidence schema id first, then the id files carried before the
+#: neutral rename, which existing evidence still uses.
+SUPPORTED_EVIDENCE_SCHEMAS = ("calculation-evidence/1", "lodgeit-calculation-evidence/1")
 TOLERANCE = Decimal("0.01")
 
 
@@ -222,7 +224,7 @@ def load_evidence(path: str | Path) -> DepreciationEvidence:
     if not isinstance(record, dict) or record.get("schema") not in SUPPORTED_EVIDENCE_SCHEMAS:
         raise DepreciationEvidenceError(
             f"{source}: evidence schema {record.get('schema') if isinstance(record, dict) else None!r} "
-            f"is not one this pack reads ({', '.join(SUPPORTED_EVIDENCE_SCHEMAS)})."
+            f"is not one this pack reads ({SUPPORTED_EVIDENCE_SCHEMAS[0]})."
         )
     calculation = record.get("calculation")
     if not isinstance(calculation, dict):
