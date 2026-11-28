@@ -40,6 +40,8 @@ AGED_HEADINGS = {
     "amount due": ("amount due", "balance due", "due", "outstanding"),
 }
 _DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
+_NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not derived: these exports do not "
+                "date them, so add them to the config before relying on the forecast.")
 
 
 def _heading(text: str) -> str:
@@ -123,9 +125,12 @@ def _balance(report: XeroReport, keys: list[str], label: str) -> float:
     return total
 
 
-def _flows(lines: list[dict[str, Any]], start: date, weeks: int, kind: str,
+def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
            verb: str) -> tuple[list[WeeklyFlow], str]:
     """Flows in the week of each due date, overdue lines in week 1, and the sentence saying so."""
+    if path is None:
+        return [], f"No aged {kind} export was given, so the config holds none."
+    lines = read_aged_export(path)
     flows: list[WeeklyFlow] = []
     overdue = later = 0.0
     overdue_count = later_count = 0
@@ -182,10 +187,7 @@ def cash13_config_from_exports(
     bas_accounts: list[str] | None = None,
     weeks: int = 13,
 ) -> tuple[Cash13Config, dict[str, Any]]:
-    """The forecast config and a JSON-ready summary whose ``assumptions`` state each choice made.
-
-    The balance sheet is taken as at the day before ``window_start``.
-    """
+    """The config and a JSON-ready summary whose ``assumptions`` state each choice, balances as at window_start - 1."""
     if not bank_accounts:
         raise ValueError("name at least one bank account in the balance sheet export")
     report = read_xero_report(balance_sheet)
@@ -202,10 +204,7 @@ def cash13_config_from_exports(
     disbursements: list[WeeklyFlow] = []
     for path, kind, verb, flows in ((receivables, "receivables", "received", receipts),
                                     (payables, "payables", "paid", disbursements)):
-        if path is None:
-            assumptions.append(f"No aged {kind} export was given, so the config holds none.")
-            continue
-        derived, sentence = _flows(read_aged_export(path), window_start, weeks, kind, verb)
+        derived, sentence = _flows(path, window_start, weeks, kind, verb)
         flows.extend(derived)
         assumptions.append(sentence)
     bas: dict[str, Any] | None = None
@@ -216,15 +215,11 @@ def cash13_config_from_exports(
         assumptions.append(sentence)
     else:
         assumptions.append("No BAS accounts were named, so the config holds no GST or PAYG payment.")
-    assumptions.append(
-        "Payroll, super guarantee and other recurring costs are not derived: these exports do not "
-        "date them, so add them to the config before relying on the forecast.")
+    assumptions.append(_NOT_DERIVED)
     config = Cash13Config(opening_cash=opening_cash, weeks=weeks, window_start=window_start,
                           receipts=receipts, disbursements=disbursements)
     summary = {
-        "opening_cash": opening_cash,
-        "window_start": window_start.isoformat(),
-        "weeks": weeks,
+        "opening_cash": opening_cash, "window_start": window_start.isoformat(), "weeks": weeks,
         "receipts": {"count": len(receipts), "total": sum(flow.amount for flow in receipts)},
         "disbursements": {"count": len(disbursements), "total": sum(flow.amount for flow in disbursements)},
         "bas": bas,
