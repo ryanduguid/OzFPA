@@ -73,6 +73,7 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
                     f"{', '.join(headings[i] for i in found)}; keep one")
             columns[field] = found[0]
         lines: list[dict[str, Any]] = []
+        numbers: set[str] = set()
         for row in reader:
             if not any(cell.strip() for cell in row):
                 continue
@@ -91,8 +92,9 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(
                     f"{where}: amount due {cells['amount due']!r} is not above 0; "
                     "apply credit notes to their invoices before exporting")
-            if any(line["number"] == cells["number"] for line in lines):
+            if cells["number"] in numbers:
                 raise ValueError(f"{where}: {cells['number']!r} appears twice")
+            numbers.add(cells["number"])
             lines.append({"contact": cells["contact"], "number": cells["number"],
                           "due": _due_date(cells["due date"], where), "amount": amount})
     return lines
@@ -180,7 +182,8 @@ def cash13_config_from_exports(
             raise ValueError(
                 f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
                 "so its BAS balance would mix 2 quarters")
-        payable = -_balance(report, bas_accounts, "BAS account")
+        # 0.0 less, not negation, so a nil balance is 0.0 rather than -0.0.
+        payable = 0.0 - _balance(report, bas_accounts, "BAS account")
         due = quarterly_bas_due_date(quarter_end)
         week = (due - window_start).days // 7 + 1
         bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),

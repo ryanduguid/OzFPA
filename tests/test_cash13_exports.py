@@ -99,7 +99,7 @@ def test_a_bas_refund_is_a_receipt_and_a_nil_balance_adds_nothing(tmp_path):
     assert summary["bas"]["amount"] == -2500.0
     config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None, bas_accounts=["826"])
     assert config.receipts == [] and config.disbursements == []
-    assert summary["bas"]["amount"] == 0
+    assert json.dumps(summary["bas"]["amount"]) == "0.0"
 
 
 def test_a_bas_due_after_the_window_is_left_out():
