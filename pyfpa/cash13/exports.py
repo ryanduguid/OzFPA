@@ -145,9 +145,9 @@ def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
             overdue_count += 1
         flows.append(WeeklyFlow(name=f"{line['number']} {line['contact']} (due {line['due'].isoformat()})",
                                 amount=line["amount"], start_week=week))
-    sentence = (f"{len(flows)} of the {len(lines)} {kind} are {verb} in full in the week of their due date, "
-                f"{overdue_count} of them overdue ({overdue:.2f}) and so {verb} in week 1; "
-                f"{later_count} due after week {weeks} ({later:.2f}) are left out.")
+    sentence = (f"Of the {len(lines)} {kind}: {len(flows) - overdue_count} {verb} in full in the week due, "
+                f"{overdue_count} overdue ({overdue:.2f}) {verb} in week 1 and "
+                f"{later_count} due after week {weeks} ({later:.2f}) left out.")
     return flows, sentence
 
 

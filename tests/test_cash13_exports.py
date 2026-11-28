@@ -64,10 +64,9 @@ def test_lumbridge_exports_derive_every_flow():
     assert assumptions[1] == (
         "The forecast runs 13 weeks from 2026-10-01, with no facility limit and no headroom buffer; "
         "set facility_limit and headroom_buffer in the config if the business has them.")
-    assert assumptions[3] == ("2 of the 2 receivables are received in full in the week of their due date, "
-                              "0 of them overdue (0.00) and so received in week 1; "
-                              "0 due after week 13 (0.00) are left out.")
-    assert assumptions[4].startswith("2 of the 2 payables are paid in full")
+    assert assumptions[3] == ("Of the 2 receivables: 2 received in full in the week due, 0 overdue (0.00) "
+                              "received in week 1 and 0 due after week 13 (0.00) left out.")
+    assert assumptions[4].startswith("Of the 2 payables: 2 paid in full")
     assert "settled on its original due date 2026-10-28" in assumptions[5]
     assert assumptions[-1].startswith("Payroll, super guarantee and other recurring costs are not derived")
     json.dumps(summary, allow_nan=False)
@@ -92,8 +91,12 @@ def test_overdue_lines_land_in_week_1_and_lines_after_the_window_are_left_out(tm
         ("1 A (due 2026-09-15)", 100.0, 1, "once"),
         ("3 C (due 2026-12-30)", 1000.5, 13, "once"),
     ]
-    assert ("2 of the 3 receivables are received in full in the week of their due date, 1 of them overdue "
-            "(100.00) and so received in week 1; 1 due after week 13 (250.00) are left out.") in summary["assumptions"]
+    sentence = ("Of the 3 receivables: 1 received in full in the week due, 1 overdue (100.00) received in "
+                "week 1 and 1 due after week 13 (250.00) left out.")
+    assert sentence in summary["assumptions"]
+    out = tmp_path / "cash13.yaml"
+    write_cash13_config(out, config, summary["assumptions"])
+    assert f"# - {sentence}" in out.read_text(encoding="utf-8").splitlines()
 
 
 def test_a_bas_refund_is_a_receipt_and_a_nil_balance_adds_nothing(tmp_path):
