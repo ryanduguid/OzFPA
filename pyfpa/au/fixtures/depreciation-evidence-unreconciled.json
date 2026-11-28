@@ -1,8 +1,8 @@
 {
-  "schema": "lodgeit-calculation-evidence/1",
-  "calculation_sha256": "fbb3d59a94f0645ac9a797ca031252ce90a3305336f5daf840c562a31a538c39",
+  "schema": "calculation-evidence/1",
+  "calculation_sha256": "426d0258050207823e26cebb2b5ea91a8eaea997d253e29b6dcc5553cc1d611e",
   "calculation": {
-    "schema": "lodgeit-calculation-evidence/1",
+    "schema": "calculation-evidence/1",
     "label": "lumbridge-plant-unreconciled",
     "synthetic_input": true,
     "provider": {
