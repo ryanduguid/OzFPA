@@ -99,6 +99,14 @@ def test_an_unknown_schema_is_refused(tmp_path):
         dep.load_evidence(path)
 
 
+def test_evidence_with_the_previous_schema_id_is_still_read(tmp_path):
+    def previous(record):
+        record["schema"] = record["calculation"]["schema"] = "lodgeit-calculation-evidence/1"
+
+    evidence = dep.load_evidence(_resealed(tmp_path, "previous.json", previous))
+    assert evidence.charge == QUARTER
+
+
 def test_the_movement_closes():
     evidence = dep.load_evidence(GOOD)
     assert evidence.opening is not None
@@ -460,8 +468,8 @@ def test_a_nan_in_the_calculation_block_is_this_modules_error(tmp_path):
     # DepreciationEvidenceError never saw.
     path = tmp_path / "nan.json"
     path.write_text(
-        '{"schema": "lodgeit-calculation-evidence/1", "calculation_sha256": "0",'
-        ' "calculation": {"schema": "lodgeit-calculation-evidence/1", "x": NaN}}',
+        '{"schema": "calculation-evidence/1", "calculation_sha256": "0",'
+        ' "calculation": {"schema": "calculation-evidence/1", "x": NaN}}',
         encoding="utf-8",
     )
     with pytest.raises(dep.DepreciationEvidenceError, match="cannot be canonicalised"):
@@ -470,7 +478,7 @@ def test_a_nan_in_the_calculation_block_is_this_modules_error(tmp_path):
 
 def test_a_file_that_is_not_utf8_is_this_modules_error(tmp_path):
     path = tmp_path / "latin1.json"
-    path.write_bytes(b'{"schema": "lodgeit-calculation-evidence/1", "note": "\xff"}')
+    path.write_bytes(b'{"schema": "calculation-evidence/1", "note": "\xff"}')
     with pytest.raises(dep.DepreciationEvidenceError, match="could not be read"):
         dep.load_evidence(path)
 
@@ -551,7 +559,7 @@ def test_a_file_that_is_not_json_is_this_modules_error(tmp_path):
 
 def test_a_record_without_a_calculation_block_is_refused(tmp_path):
     path = tmp_path / "nocalc.json"
-    path.write_text(json.dumps({"schema": "lodgeit-calculation-evidence/1"}), encoding="utf-8")
+    path.write_text(json.dumps({"schema": "calculation-evidence/1"}), encoding="utf-8")
     with pytest.raises(dep.DepreciationEvidenceError, match="no calculation block"):
         dep.load_evidence(path)
 
