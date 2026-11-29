@@ -185,12 +185,41 @@ are not read:
 
 Nothing is guessed. A missing or repeated field, a blank cell (such as a title
 or total row), an amount due that is not above 0 (apply credit notes first), a
-repeated number, an unreadable date or an account the balance sheet does not
+number repeated for one contact, an unreadable date or an account the balance sheet does not
 hold is refused: an export error names the file, line and value, and a balance
 sheet error names the account. Payroll, super guarantee and
 other recurring costs are not derived. The YAML opens with a comment listing
 each assumption made, and the JSON summary returns the same sentences in
 `assumptions`. An existing output file is never replaced.
+
+### What the export step infers and cannot know
+
+It reads what the files say and nothing else. It infers:
+
+- Timing from the due date alone. Every receivable and payable is taken as
+  settled in full in the week it falls due, and an overdue line in week 1. It
+  cannot know when a customer really pays, part payments, early payment
+  discounts or a supplier's late payment. Edit the `start_week` of a flow in the YAML to
+  test slower payers.
+- The tax in each amount as exported. GST is not split per invoice. It enters
+  only through the balance of the `--bas-account` accounts, paid once on the
+  original quarterly due date. Monthly reporters, a payment plan or a lodgement
+  extension are not modelled, and only one BAS (the quarter ending on the
+  balance sheet date) is derived: a window that spans a later quarter end gets
+  no BAS for it. A BAS date past the verified holiday and due date schedule is
+  refused.
+- Opening cash as the ledger balance of the named bank accounts the day before
+  `--window-start`: unpresented cheques and unreconciled items are not
+  adjusted.
+
+It does not derive, and the YAML must be edited to hold: payroll and super
+guarantee, loan and lease repayments (a loan on the balance sheet is not read),
+income tax and PAYG instalments not held in a named BAS account, owner
+drawings, capital purchases, and sales or purchases not yet invoiced. The
+config accepts recurring flows for these (`recurrence`, `end_week`), and
+`facility_limit` and `headroom_buffer` are left unset. Amounts are read as plain
+numbers with no currency: a foreign currency account or invoice is summed
+unconverted, so convert it to Australian dollars before exporting.
 
 From the Lumbridge Services example, as at 30 September 2026:
 

@@ -112,8 +112,8 @@ which writes a 13-week cash forecast workbook under the working folder, and
 
 In a source checkout until the next release, `openfpa cash13-from-export` derives the 13-week cash config from a balance
 sheet export and aged receivables and payables exports: opening cash from the
-named bank accounts, each receivable and payable in the week it falls due, and
-the BAS on its quarterly due date. Every assumption is written at the top of
+named bank accounts, each receivable and payable in the week it falls due and,
+when you name BAS accounts, the BAS on its quarterly due date. Every assumption is written at the top of
 the YAML file and returned in the JSON summary, and a required field heading it
 cannot map is refused by name. Through MCP, pass the same inputs as `export` to
 `cash13_workbook` to go from the exports to the workbook in one call:
@@ -210,6 +210,27 @@ The OzFPA guides are grouped as how-to and reference pages.
 
 **Which PyPI package should I install?**
 Install `au-fpa-pack` on Python 3.14 or newer (`python -m pip install au-fpa-pack`). Its import name is `pyfpa` and its CLI command is `openfpa`. Never install the PyPI package named `pyfpa`, which is an unrelated project.
+
+**How do I build a 13-week cash forecast from my accounting export?**
+Export a balance sheet and, if you want invoices and bills in the forecast, aged receivables and aged payables as CSV files, then run 2 steps from a source checkout (`git clone https://github.com/ryanduguid/OzFPA`, then `cd OzFPA`). Step 1 writes the config; here it uses the Lumbridge Services example files and the bank account code `090`:
+
+```bash
+uv run openfpa cash13-from-export .   --balance-sheet examples/lumbridge-services/data/xero_bs.csv   --bank-account 090 --window-start 2026-10-01   --receivables examples/lumbridge-services/data/aged-receivables.csv   --payables examples/lumbridge-services/data/aged-payables.csv   --bas-account GST --bas-account 826   --out cash13.yaml
+```
+
+Step 2 builds the workbook: start `uv run openfpa mcp-serve .` from your client (see [Connect a local MCP client](#connect-a-local-mcp-client)) and call `cash13_workbook` with `{"config": "cash13.yaml", "out": "cash13.xlsx"}`. The example closes at 65,200. Review the assumptions at the top of `cash13.yaml` first.
+
+**Which accounting exports can it read?**
+CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a flat `Code,Account,Amount` file, or the report layout exported from your accounting system's Reports), and aged receivables and payables CSVs with a contact, an invoice or bill number, a due date (`YYYY-MM-DD` or `DD/MM/YYYY`) and an amount due. Headings are matched without case; the [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted ones. An export it cannot read is refused with the file, line and value.
+
+**What does it do with GST and BAS?**
+It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
+
+**Does my data leave my computer?**
+No. The export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
+
+**What does it not do?**
+It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The [limits of the export step](docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.
 
 **Does OzFPA connect to live bank feeds or Xero accounts?**
 No. All calculations, forecasts and MCP tools run locally on files you supply, with no credentials or network calls. For Xero budgets, `pyfpa.io.xero_budget` reads saved JSON responses from `GET /Budgets/{BudgetID}` and `GET /Accounts`.

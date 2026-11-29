@@ -63,7 +63,6 @@ def confined_path(root: Path, relative: object, *, label: str) -> Path:
     return resolved
 
 
-
 def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> list[str]:
     names = export.get(key, [])
     if (not isinstance(names, list) or not all(isinstance(name, str) and name for name in names)
