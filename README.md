@@ -104,7 +104,10 @@ on standard input.
 
 Version 0.8.1 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
-`2025-11-25`. After initialisation, `tools/list` exposes `cash13_workbook`,
+`2025-11-25`. Releases after 0.8.1 also answer revision `2026-07-28`, which
+has no handshake: `server/discover` lists the supported revisions, each request
+names its revision in `_meta`, and a revision the server lacks gets error
+`-32022` with that list. `tools/list` exposes `cash13_workbook`,
 which writes a 13-week cash forecast workbook under the working folder, and
 `variance_summary`, which summarises supplied budget and actual figures.
 
