@@ -1,6 +1,7 @@
 import json
 import shutil
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -159,7 +160,7 @@ def test_a_name_on_2_accounts_is_refused(tmp_path):
         ("Contact,Invoice,Due Date,Due\nTotal,,,5\n", "line 2: no number, due date; remove title and total rows"),
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,(5)\n", "amount due '\\(5\\)' is not above 0"),
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,0\n", "amount due '0' is not above 0"),
-        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,5\n\nB,1,2026-10-09,6\n", "line 4: '1' appears twice"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,5\n\nA,1,2026-10-09,6\n", "line 4: '1' from 'A' appears twice"),
         ("Contact,Invoice,Due Date,Due\nA,1,02 Oct 2026,5\n", "due date '02 Oct 2026' is not YYYY-MM-DD or DD/MM/YYYY"),
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,five\n", "line 2: amount due 'five' is not a number"),
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,NaN\n", "aged.csv line 2: amount due 'NaN' is not a number"),
@@ -192,6 +193,87 @@ def test_opening_cash_sums_every_named_bank_account(tmp_path):
     config, _ = _lumbridge(balance_sheet=sheet, bank_accounts=["090", "Savings", "092"], receivables=None,
                            payables=None, bas_accounts=None)
     assert config.opening_cash == 1210.5
+
+
+def test_bank_accounts_sum_to_the_cent(tmp_path):
+    # In binary float 39284.02 + 15588.13 is 54872.149999999994.
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Operating,39284.02\n091,Savings,15588.13\n", "bs.csv")
+    config, summary = _lumbridge(balance_sheet=sheet, bank_accounts=["090", "091"], receivables=None,
+                                 payables=None, bas_accounts=None)
+    assert config.opening_cash == 54872.15
+    assert json.dumps(summary["opening_cash"]) == "54872.15"
+    out = tmp_path / "cash13.yaml"
+    write_cash13_config(out, config, summary["assumptions"])
+    assert "opening_cash: 54872.15" in out.read_text(encoding="utf-8").splitlines()
+
+
+def test_bas_accounts_that_net_to_nil_are_nil(tmp_path):
+    # In binary float -39284.02 - 15588.13 + 54872.15 is -7.28e-12, which read as a refund.
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,-39284.02\n825,PAYGI,-15588.13\n"
+                           "826,PAYGW,54872.15\n", "bs.csv")
+    config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None,
+                                 bas_accounts=["820", "825", "826"])
+    assert config.receipts == [] and config.disbursements == []
+    assert json.dumps(summary["bas"]["amount"]) == "0.0"
+    assert summary["assumptions"][5] == ("The balance of 820, 825, 826 is nil, so no BAS is paid or refunded for "
+                                         "the quarter ending 2026-09-30.")
+
+
+def test_every_total_is_the_exact_sum_of_its_cent_amounts(tmp_path):
+    # Deterministic spread of cent amounts up to 1,000,000.00, signed for the balance sheet.
+    def cents(seed):
+        return [(seed * 7_919 + k * 104_729) * 2_654_435_761 % 100_000_000 + 1 for k in range(3)]
+
+    for trial in range(60):
+        bank, owed, bills, bas = cents(4 * trial), cents(4 * trial + 1), cents(4 * trial + 2), cents(4 * trial + 3)
+        bas[0] = -bas[0]
+        sheet = "Code,Account,Amount\n" + "".join(f"09{k},Bank {k},{c / 100}\n" for k, c in enumerate(bank)) + "".join(
+            f"82{k},Tax {k},{-c / 100}\n" for k, c in enumerate(bas))
+        aged = "Contact,Invoice,Due Date,Due\n"
+        receivables = aged + "".join(f"A,{k},2026-10-0{k + 2},{c / 100}\n" for k, c in enumerate(owed))
+        payables = aged + "".join(f"B,{k},2026-10-0{k + 2},{c / 100}\n" for k, c in enumerate(bills))
+        config, summary = _lumbridge(
+            balance_sheet=_csv(tmp_path, sheet, "bs.csv"), bank_accounts=["090", "091", "092"],
+            receivables=_csv(tmp_path, receivables, "r.csv"), payables=_csv(tmp_path, payables, "p.csv"),
+            bas_accounts=["820", "821", "822"])
+        payable = sum(bas)
+        expected = {
+            "opening_cash": sum(bank),
+            "receipts": sum(owed) + max(-payable, 0),
+            "disbursements": sum(bills) + max(payable, 0),
+            "bas": payable,
+        }
+        actual = {"opening_cash": summary["opening_cash"], "receipts": summary["receipts"]["total"],
+                  "disbursements": summary["disbursements"]["total"], "bas": summary["bas"]["amount"]}
+        for name, total in actual.items():
+            assert Decimal(repr(total)) * 100 == expected[name], (trial, name, total)
+        assert config.opening_cash == summary["opening_cash"]
+
+
+def test_2_suppliers_may_share_a_bill_number(tmp_path):
+    aged = _csv(tmp_path, "Supplier,Bill,Due Date,Due\nA,INV-0012,2026-10-02,5\nB,INV-0012,2026-10-09,6\n")
+    assert [(line["contact"], line["number"]) for line in read_aged_export(aged)] == [
+        ("A", "INV-0012"), ("B", "INV-0012")]
+
+
+def test_a_line_due_on_window_start_is_week_1_and_not_overdue(tmp_path):
+    aged = _csv(tmp_path, "Customer,Invoice,Due Date,Due\nA,1,2026-10-01,100\n")
+    config, summary = _lumbridge(receivables=aged, payables=None, bas_accounts=None)
+    assert _flows(config.receipts) == [("1 A (due 2026-10-01)", 100.0, 1, "once")]
+    assert summary["assumptions"][3] == ("Of the 1 receivables: 1 received in full in the week due, 0 overdue "
+                                         "(0.00) received in week 1 and 0 due after week 13 (0.00) left out.")
+
+
+def test_a_control_character_in_a_name_leaves_the_yaml_readable(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank\x07,10\n", "bs.csv")
+    aged = _csv(tmp_path, "Customer,Invoice,Due Date,Due\nA\x07,1,2026-10-02,5\n")
+    config, summary = _lumbridge(balance_sheet=sheet, bank_accounts=["Bank\x07"], receivables=aged,
+                                 payables=None, bas_accounts=None)
+    out = tmp_path / "cash13.yaml"
+    write_cash13_config(out, config, summary["assumptions"])
+    assert load_cash13_config(out) == config
+    assert out.read_text(encoding="utf-8").splitlines()[1].startswith("# - Opening cash is the balance sheet total "
+                                                                      "of Bank , read as at")
 
 
 def test_a_bas_due_on_a_weekend_rolls_to_the_next_business_day(tmp_path):
@@ -249,6 +331,13 @@ def test_cli_refuses_a_date_that_is_not_iso(tmp_path, run_cli):
     result = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", "bs.csv", "--bank-account", "090",
                      "--window-start", "1/10/2026", "--out", "c.yaml")
     assert result.returncode == 2
+
+
+def test_cli_refuses_a_window_start_with_no_day_before(tmp_path, run_cli):
+    result = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
+                     "--bank-account", "090", "--window-start", "0001-01-01", "--out", str(tmp_path / "c.yaml"))
+    assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["error"]["type"] == "invalid_export"
 
 
 @pytest.fixture
