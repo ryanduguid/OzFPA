@@ -1,4 +1,13 @@
 version: 2
+# Dependabot gives its hash lookup one index URL per job credential, and the
+# github.com credential every job carries has none: the blank URL fails as
+# "unknown url type: '/pypi/<name>/json'" when requirements-fuzz.txt needs new
+# hashes. Replacing the base index with PyPI itself leaves only this URL.
+registries:
+  pypi:
+    type: python-index
+    url: https://pypi.org/simple
+    replaces-base: true
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -36,6 +45,8 @@ updates:
     open-pull-requests-limit: 1
   - package-ecosystem: uv
     directory: /
+    registries:
+      - pypi
     schedule:
       interval: weekly
     cooldown:

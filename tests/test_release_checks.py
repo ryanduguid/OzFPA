@@ -104,6 +104,14 @@ class ReleaseChecksTests(unittest.TestCase):
                     self.assertTrue((ROOT / path).is_file(), path)
                     self.assertFalse(name.endswith(" / gates"), name)
 
+    def test_uv_updates_hash_against_pypi(self) -> None:
+        # Without a registry that replaces the base index, Dependabot looks up
+        # hashes for requirements-fuzz.txt at a blank URL and the update fails.
+        config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        (uv,) = [entry for entry in config["updates"] if entry["package-ecosystem"] == "uv"]
+        self.assertEqual([config["registries"][name] for name in uv["registries"]],
+                         [{"type": "python-index", "url": "https://pypi.org/simple", "replaces-base": True}])
+
     def test_dev_extra_pins_the_build_backend(self) -> None:
         # release-python builds without isolation, so the backend must come from
         # the locked dev extra, pinned exactly as [build-system] requires.
