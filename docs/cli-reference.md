@@ -166,6 +166,12 @@ hand-written config:
   quarter ending on the balance sheet date, or banked that day as a refund. A
   balance sheet date that is not a quarter end is refused.
 
+The forecast runs `--weeks` weeks (default 13, 1 to 52), and `--out` must end
+in `.yaml` or `.yml`. A balance sheet in the `Code,Account,Amount` layout must
+carry liabilities as negatives (the report layout's liability sections are
+negated as they are read): a negative BAS balance is paid and a positive one is
+banked as a refund.
+
 An aged export is a CSV whose first row is its headings. It needs one column of
 each of these, matched without case, underscores or extra spaces; other columns
 are not read:
@@ -189,7 +195,13 @@ each assumption made, and the JSON summary returns the same sentences in
 From the Lumbridge Services example, as at 30 September 2026:
 
 ```bash
-openfpa cash13-from-export .   --balance-sheet examples/lumbridge-services/data/xero_bs.csv   --bank-account 090 --window-start 2026-10-01   --receivables examples/lumbridge-services/data/aged-receivables.csv   --payables examples/lumbridge-services/data/aged-payables.csv   --bas-account GST --bas-account 826   --out cash13.yaml
+openfpa cash13-from-export . \
+  --balance-sheet examples/lumbridge-services/data/xero_bs.csv \
+  --bank-account 090 --window-start 2026-10-01 \
+  --receivables examples/lumbridge-services/data/aged-receivables.csv \
+  --payables examples/lumbridge-services/data/aged-payables.csv \
+  --bas-account GST --bas-account 826 \
+  --out cash13.yaml
 ```
 
 Opening cash is 30,000. The 2 receivables (66,000) land in weeks 2 and 3, the

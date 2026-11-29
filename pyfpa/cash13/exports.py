@@ -18,7 +18,9 @@ written at the head of the YAML file.
 from __future__ import annotations
 
 import csv
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,11 @@ AGED_HEADINGS = {
 _DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
 _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not derived: these exports do not "
                 "date them, so add them to the config before relying on the forecast.")
+
+
+def _exact_sum(amounts: Iterable[float]) -> Decimal:
+    """The sum of amounts as written (``Decimal(str(x))``), so cent amounts stay on the cent."""
+    return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
 
 
 def _heading(text: str) -> str:
@@ -80,7 +87,8 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
                     f"{', '.join(headings[i] for i in found)}; keep one")
             columns[field] = found[0]
         lines: list[dict[str, Any]] = []
-        numbers: set[str] = set()
+        # A bill number is unique only within its contact: 2 suppliers may both send INV-0012.
+        numbers: set[tuple[str, str]] = set()
         for line_num, row in records[1:]:
             if not any(cell.strip() for cell in row):
                 continue
@@ -99,17 +107,18 @@ def read_aged_export(path: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(
                     f"{where}: amount due {cells['amount due']!r} is not above 0; "
                     "apply credit notes to their invoices before exporting")
-            if cells["number"] in numbers:
-                raise ValueError(f"{where}: {cells['number']!r} appears twice")
-            numbers.add(cells["number"])
+            key = (cells["contact"], cells["number"])
+            if key in numbers:
+                raise ValueError(f"{where}: {cells['number']!r} from {cells['contact']!r} appears twice")
+            numbers.add(key)
             lines.append({"contact": cells["contact"], "number": cells["number"],
                           "due": _due_date(cells["due date"], where), "amount": amount})
     return lines
 
 
-def _balance(report: XeroReport, keys: list[str], label: str) -> float:
+def _balance(report: XeroReport, keys: list[str], label: str) -> Decimal:
     """The sum of the balance sheet rows each key names by account code or name."""
-    total = 0.0
+    total = Decimal(0)
     taken: set[tuple[str, str]] = set()
     for key in keys:
         rows = [row for row in report.rows if key in (row.code, row.account)]
@@ -121,7 +130,7 @@ def _balance(report: XeroReport, keys: list[str], label: str) -> float:
         if identities & taken:
             raise ValueError(f"{label} {key!r} names an account already listed")
         taken |= identities
-        total += sum(row.amount for row in rows)
+        total += _exact_sum(row.amount for row in rows)
     return total
 
 
@@ -132,22 +141,20 @@ def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
         return [], f"No aged {kind} export was given, so the config holds none."
     lines = read_aged_export(path)
     flows: list[WeeklyFlow] = []
-    overdue = later = 0.0
-    overdue_count = later_count = 0
+    overdue: list[float] = []
+    later: list[float] = []
     for line in lines:
         week = max((line["due"] - start).days, 0) // 7 + 1
         if week > weeks:
-            later += line["amount"]
-            later_count += 1
+            later.append(line["amount"])
             continue
         if line["due"] < start:
-            overdue += line["amount"]
-            overdue_count += 1
+            overdue.append(line["amount"])
         flows.append(WeeklyFlow(name=f"{line['number']} {line['contact']} (due {line['due'].isoformat()})",
                                 amount=line["amount"], start_week=week))
-    sentence = (f"Of the {len(lines)} {kind}: {len(flows) - overdue_count} {verb} in full in the week due, "
-                f"{overdue_count} overdue ({overdue:.2f}) {verb} in week 1 and "
-                f"{later_count} due after week {weeks} ({later:.2f}) left out.")
+    sentence = (f"Of the {len(lines)} {kind}: {len(flows) - len(overdue)} {verb} in full in the week due, "
+                f"{len(overdue)} overdue ({_exact_sum(overdue):.2f}) {verb} in week 1 and "
+                f"{len(later)} due after week {weeks} ({_exact_sum(later):.2f}) left out.")
     return flows, sentence
 
 
@@ -160,16 +167,16 @@ def _bas(report: XeroReport, accounts: list[str], window_start: date,
         raise ValueError(
             f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
             "so its BAS balance would mix 2 quarters")
-    # 0.0 less, not negation, so a nil balance is 0.0 rather than -0.0.
-    payable = 0.0 - _balance(report, accounts, "BAS account")
+    # Exact, so accounts that net to nil give nil; Decimal 0 less, so nil is 0.0 rather than -0.0.
+    payable = Decimal(0) - _balance(report, accounts, "BAS account")
     due = quarterly_bas_due_date(quarter_end)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
     bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),
-           "amount": payable, "week": week if inside else None}
+           "amount": float(payable), "week": week if inside else None}
     flow = None
     if payable and inside:
-        flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(payable), start_week=week)
+        flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=float(abs(payable)), start_week=week)
     if not payable:
         return bas, flow, (f"The balance of {', '.join(accounts)} is nil, so no BAS is paid or refunded for "
                            f"the quarter ending {balance_date.isoformat()}.")
@@ -195,7 +202,7 @@ def cash13_config_from_exports(
         raise ValueError("name at least one bank account in the balance sheet export")
     report = read_xero_report(balance_sheet)
     balance_date = window_start - timedelta(days=1)
-    opening_cash = _balance(report, bank_accounts, "bank account")
+    opening_cash = float(_balance(report, bank_accounts, "bank account"))
     assumptions = [
         f"Opening cash is the balance sheet total of {', '.join(bank_accounts)}, read as at "
         f"{balance_date.isoformat()}, the day before window_start.",
@@ -223,8 +230,8 @@ def cash13_config_from_exports(
                           receipts=receipts, disbursements=disbursements)
     summary = {
         "opening_cash": opening_cash, "window_start": window_start.isoformat(), "weeks": weeks,
-        "receipts": {"count": len(receipts), "total": sum(flow.amount for flow in receipts)},
-        "disbursements": {"count": len(disbursements), "total": sum(flow.amount for flow in disbursements)},
+        "receipts": {"count": len(receipts), "total": float(_exact_sum(flow.amount for flow in receipts))},
+        "disbursements": {"count": len(disbursements), "total": float(_exact_sum(flow.amount for flow in disbursements))},
         "bas": bas,
         "assumptions": assumptions,
     }
@@ -236,7 +243,9 @@ def write_cash13_config(path: str | Path, config: Cash13Config, assumptions: lis
     path = Path(path)
     if path.suffix.lower() not in (".yaml", ".yml"):
         raise ValueError("the config must be written to a .yaml or .yml file")
-    header = "# Derived from accounting exports. Assumptions:\n" + "".join(f"# - {' '.join(text.splitlines())}\n" for text in assumptions)
+    # A line break or other control character in a named account would end the comment or make the YAML unreadable.
+    header = "# Derived from accounting exports. Assumptions:\n" + "".join(
+        "# - " + "".join(ch if ch.isprintable() else " " for ch in text) + "\n" for text in assumptions)
     body = yaml.safe_dump(config.model_dump(mode="json", exclude_defaults=True), sort_keys=False)
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(header + body)

@@ -63,12 +63,11 @@ def confined_path(root: Path, relative: object, *, label: str) -> Path:
     return resolved
 
 
-_EXPORT_KEYS = {"balance_sheet", "bank_accounts", "window_start", "receivables", "payables", "bas_accounts", "weeks"}
-
 
 def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> list[str]:
     names = export.get(key, [])
-    if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names)             or (required and not names):
+    if (not isinstance(names, list) or not all(isinstance(name, str) and name for name in names)
+            or (required and not names)):
         raise ToolError(f"export.{key} must be a list of account codes or names")
     return names
 
@@ -77,7 +76,7 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> dict[
     """Write the config derived from the export files to ``config``, which must not exist yet."""
     if not isinstance(export, dict):
         raise ToolError("export must be an object")
-    unknown = sorted(set(export) - _EXPORT_KEYS)
+    unknown = sorted(set(export) - _EXPORT_PROPERTIES.keys())
     if unknown:
         raise ToolError(f"export has unknown keys: {unknown}")
     try:
@@ -168,19 +167,20 @@ def _variance_summary(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any
 _PATH = {"type": "string", "description": "Path relative to the server folder."}
 _AMOUNTS = {"type": "object", "additionalProperties": {"type": "number"}}
 _NAMES = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_EXPORT_PROPERTIES = {
+    "balance_sheet": _PATH,
+    "bank_accounts": {**_NAMES, "minItems": 1, "description": "Bank account codes or names to sum."},
+    "window_start": {"type": "string", "format": "date",
+                     "description": "First day of week 1; the balance sheet is as at the day before."},
+    "receivables": _PATH,
+    "payables": _PATH,
+    "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},
+    "weeks": {"type": "integer", "minimum": 1, "maximum": 52, "default": 13},
+}
 _EXPORT = {
     "type": "object",
     "description": "Derive the config from accounting exports before building the workbook.",
-    "properties": {
-        "balance_sheet": _PATH,
-        "bank_accounts": {**_NAMES, "minItems": 1, "description": "Bank account codes or names to sum."},
-        "window_start": {"type": "string", "format": "date",
-                         "description": "First day of week 1; the balance sheet is as at the day before."},
-        "receivables": _PATH,
-        "payables": _PATH,
-        "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},
-        "weeks": {"type": "integer", "minimum": 1, "maximum": 52, "default": 13},
-    },
+    "properties": _EXPORT_PROPERTIES,
     "required": ["balance_sheet", "bank_accounts", "window_start"],
     "additionalProperties": False,
 }
