@@ -62,3 +62,9 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+  - package-ecosystem: rust-toolchain
+    directory: /tools/fixture-screen
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
