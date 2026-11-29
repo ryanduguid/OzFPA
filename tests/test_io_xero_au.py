@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -91,11 +92,23 @@ def test_gst_detector_does_not_infer_basis_from_round_amounts(tmp_path, control)
     assert detect_gst_inclusive(report, control_total=1100.0) is False
 
 
-@pytest.mark.parametrize("row", ["Sales", "Sales,NaN", "Sales,inf", "Sales,-inf", "Sales,1e309"])
-def test_xero_flat_report_rejects_missing_or_nonfinite_amounts(tmp_path, row):
+@pytest.mark.parametrize(
+    ("row", "value"),
+    [("Sales", "None"), ("Sales,NaN", "'NaN'"), ("Sales,inf", "'inf'"), ("Sales,-inf", "'-inf'"),
+     ("Sales,1e309", "'1e309'"), ("Sales,five", "'five'")],
+)
+def test_xero_flat_report_rejects_missing_or_nonfinite_amounts(tmp_path, row, value):
     path = tmp_path / "invalid.csv"
-    path.write_text(f"Account,Amount\n{row}\n")
-    with pytest.raises(ValueError, match="amount"):
+    path.write_text(f"Account,Amount\nRent,1\n{row}\n")
+    with pytest.raises(ValueError, match=re.escape(f"invalid.csv line 3: amount {value} is not a finite number")):
+        read_xero_report(path)
+
+
+@pytest.mark.parametrize("value", ["NaN", "inf", "-inf", "1e309", "five"])
+def test_xero_report_layout_rejects_nonfinite_amounts_by_line(tmp_path, value):
+    path = tmp_path / "report.csv"
+    path.write_text(f"Account,Jul 2026\nIncome,\n\nSales,{value}\n")
+    with pytest.raises(ValueError, match=re.escape(f"report.csv line 4: amount '{value}' is not a finite number")):
         read_xero_report(path)
 
 

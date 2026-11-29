@@ -170,10 +170,13 @@ def _bas(report: XeroReport, accounts: list[str], window_start: date,
     flow = None
     if payable and inside:
         flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(payable), start_week=week)
+    if not payable:
+        return bas, flow, (f"The balance of {', '.join(accounts)} is nil, so no BAS is paid or refunded for "
+                           f"the quarter ending {balance_date.isoformat()}.")
+    settled = "paid" if payable > 0 else "refunded and banked"
     sentence = (f"The balance of {', '.join(accounts)} is the quarterly BAS for the quarter ending "
-                f"{balance_date.isoformat()}, settled on its original due date {due.isoformat()}, the earliest "
-                "the rule allows; a refund is banked that day"
-                + ("." if inside else f", after week {weeks}, so it is left out."))
+                f"{balance_date.isoformat()}, {settled} on its original due date {due.isoformat()}, the earliest "
+                "the rule allows" + ("." if inside else f", after week {weeks}, so it is left out."))
     return bas, flow, sentence
 
 

@@ -114,8 +114,8 @@ In a source checkout until the next release, `openfpa cash13-from-export` derive
 sheet export and aged receivables and payables exports: opening cash from the
 named bank accounts, each receivable and payable in the week it falls due, and
 the BAS on its quarterly due date. Every assumption is written at the top of
-the YAML file and returned in the JSON summary, and a column it cannot map is
-refused by name. Through MCP, pass the same inputs as `export` to
+the YAML file and returned in the JSON summary, and a required field heading it
+cannot map is refused by name. Through MCP, pass the same inputs as `export` to
 `cash13_workbook` to go from the exports to the workbook in one call:
 
 ```json

@@ -67,7 +67,8 @@ def test_lumbridge_exports_derive_every_flow():
     assert assumptions[3] == ("Of the 2 receivables: 2 received in full in the week due, 0 overdue (0.00) "
                               "received in week 1 and 0 due after week 13 (0.00) left out.")
     assert assumptions[4].startswith("Of the 2 payables: 2 paid in full")
-    assert "settled on its original due date 2026-10-28" in assumptions[5]
+    assert assumptions[5] == ("The balance of GST, 826 is the quarterly BAS for the quarter ending 2026-09-30, "
+                              "paid on its original due date 2026-10-28, the earliest the rule allows.")
     assert assumptions[-1].startswith("Payroll, super guarantee and other recurring costs are not derived")
     json.dumps(summary, allow_nan=False)
 
@@ -104,16 +105,25 @@ def test_a_bas_refund_is_a_receipt_and_a_nil_balance_adds_nothing(tmp_path):
     config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None, bas_accounts=["820"])
     assert _flows(config.receipts) == [("BAS quarter ending 2026-09-30", 2500.0, 4, "once")]
     assert summary["bas"]["amount"] == -2500.0
+    assert summary["assumptions"][5] == (
+        "The balance of 820 is the quarterly BAS for the quarter ending 2026-09-30, refunded and banked on its "
+        "original due date 2026-10-28, the earliest the rule allows.")
+    out = tmp_path / "refund.yaml"
+    write_cash13_config(out, config, summary["assumptions"])
+    assert f"# - {summary['assumptions'][5]}" in out.read_text(encoding="utf-8").splitlines()
     config, summary = _lumbridge(balance_sheet=sheet, receivables=None, payables=None, bas_accounts=["826"])
     assert config.receipts == [] and config.disbursements == []
     assert json.dumps(summary["bas"]["amount"]) == "0.0"
+    assert summary["assumptions"][5] == (
+        "The balance of 826 is nil, so no BAS is paid or refunded for the quarter ending 2026-09-30.")
 
 
 def test_a_bas_due_after_the_window_is_left_out():
     config, summary = _lumbridge(receivables=None, payables=None, weeks=3)
     assert config.disbursements == []
     assert summary["bas"]["week"] is None
-    assert summary["assumptions"][5].endswith("a refund is banked that day, after week 3, so it is left out.")
+    assert summary["assumptions"][5].endswith("paid on its original due date 2026-10-28, the earliest the rule "
+                                              "allows, after week 3, so it is left out.")
 
 
 def test_bas_accounts_need_a_quarter_end_balance_sheet():
@@ -152,6 +162,11 @@ def test_a_name_on_2_accounts_is_refused(tmp_path):
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,5\n\nB,1,2026-10-09,6\n", "line 4: '1' appears twice"),
         ("Contact,Invoice,Due Date,Due\nA,1,02 Oct 2026,5\n", "due date '02 Oct 2026' is not YYYY-MM-DD or DD/MM/YYYY"),
         ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,five\n", "line 2: amount due 'five' is not a number"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,NaN\n", "aged.csv line 2: amount due 'NaN' is not a number"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,inf\n", "aged.csv line 2: amount due 'inf' is not a number"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,1e309\n", "aged.csv line 2: amount due '1e309' is not a number"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02,-\n", "aged.csv line 2: amount due '-' is not above 0"),
+        ("Contact,Invoice,Due Date,Due\nA,1,2026-10-02, \n", "aged.csv line 2: no amount due; remove title"),
     ],
 )
 def test_aged_exports_refuse_what_they_cannot_map(tmp_path, text, message):
