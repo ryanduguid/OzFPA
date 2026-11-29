@@ -108,6 +108,29 @@ Version 0.8.1 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 which writes a 13-week cash forecast workbook under the working folder, and
 `variance_summary`, which summarises supplied budget and actual figures.
 
+### From an accounting export to the 13-week workbook
+
+In a source checkout until the next release, `openfpa cash13-from-export` derives the 13-week cash config from a balance
+sheet export and aged receivables and payables exports: opening cash from the
+named bank accounts, each receivable and payable in the week it falls due, and
+the BAS on its quarterly due date. Every assumption is written at the top of
+the YAML file and returned in the JSON summary, and a required field heading it
+cannot map is refused by name. Through MCP, pass the same inputs as `export` to
+`cash13_workbook` to go from the exports to the workbook in one call:
+
+```json
+{"config": "cash13.yaml", "out": "cash13.xlsx",
+ "export": {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"],
+            "window_start": "2026-10-01", "receivables": "aged-receivables.csv",
+            "payables": "aged-payables.csv", "bas_accounts": ["GST", "826"]}}
+```
+
+With the Lumbridge Services files in the server folder, this writes
+`cash13.yaml` and a workbook closing at 65,200: 30,000 opening cash, 66,000 of
+receipts, 13,200 of supplier bills and a 17,600 BAS on 28 October 2026. The
+[CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
+gives the accepted headings and refusals.
+
 ## Skills
 
 The OzFPA [`skills/`](skills/) folder holds 17 skills. Sixteen are the pack's own, grouped by what

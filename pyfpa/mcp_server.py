@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Mapping
+from datetime import date
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
@@ -17,6 +18,7 @@ from typing import Any, NoReturn, TextIO
 import yaml
 
 from pyfpa.analysis.reconcile import reconcile
+from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
 from pyfpa.io.loaders import load_cash13_config
@@ -61,6 +63,44 @@ def confined_path(root: Path, relative: object, *, label: str) -> Path:
     return resolved
 
 
+
+def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> list[str]:
+    names = export.get(key, [])
+    if (not isinstance(names, list) or not all(isinstance(name, str) and name for name in names)
+            or (required and not names)):
+        raise ToolError(f"export.{key} must be a list of account codes or names")
+    return names
+
+
+def _derive_config(root: Path, config: Path, out: Path, export: object) -> dict[str, Any]:
+    """Write the config derived from the export files to ``config``, which must not exist yet."""
+    if not isinstance(export, dict):
+        raise ToolError("export must be an object")
+    unknown = sorted(set(export) - _EXPORT_PROPERTIES.keys())
+    if unknown:
+        raise ToolError(f"export has unknown keys: {unknown}")
+    try:
+        window_start = date.fromisoformat(export.get("window_start"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise ToolError("export.window_start must be a YYYY-MM-DD date") from None
+    weeks = export.get("weeks", 13)
+    if isinstance(weeks, bool) or not isinstance(weeks, int):
+        raise ToolError("export.weeks must be a whole number")
+    aged = {key: confined_path(root, export[key], label=f"export.{key}")
+            for key in ("receivables", "payables") if key in export}
+    balance_sheet = confined_path(root, export.get("balance_sheet"), label="export.balance_sheet")
+    if out in (balance_sheet, *aged.values()):
+        raise ToolError("out must not overwrite an export file")
+    cfg, summary = cash13_config_from_exports(
+        balance_sheet=balance_sheet,
+        bank_accounts=_account_names(export, "bank_accounts", required=True),
+        bas_accounts=_account_names(export, "bas_accounts", required=False),
+        window_start=window_start, weeks=weeks, **aged)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    write_cash13_config(config, cfg, summary["assumptions"])
+    return summary
+
+
 def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]:
     config = confined_path(root, arguments.get("config"), label="config")
     out = confined_path(root, arguments.get("out"), label="out")
@@ -68,16 +108,20 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         raise ToolError("out must name an .xlsx file")
     if out == config:
         raise ToolError("out must not overwrite the configuration")
+    derived = _derive_config(root, config, out, arguments["export"]) if "export" in arguments else None
     cfg = load_cash13_config(config)
     weekly = cash13_forecast(cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
     forecast_to_excel(weekly, out)
-    return {
+    result = {
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
         "closing_cash": float(weekly["ending_cash"].iloc[-1]),
         "runway": runway_summary(weekly, cfg.headroom_buffer),
     }
+    if derived is not None:
+        result["derived"] = derived
+    return result
 
 
 def _amounts(arguments: Mapping[str, Any], key: str) -> dict[str, float]:
@@ -122,6 +166,24 @@ def _variance_summary(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any
 
 _PATH = {"type": "string", "description": "Path relative to the server folder."}
 _AMOUNTS = {"type": "object", "additionalProperties": {"type": "number"}}
+_NAMES = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_EXPORT_PROPERTIES = {
+    "balance_sheet": _PATH,
+    "bank_accounts": {**_NAMES, "minItems": 1, "description": "Bank account codes or names to sum."},
+    "window_start": {"type": "string", "format": "date",
+                     "description": "First day of week 1; the balance sheet is as at the day before."},
+    "receivables": _PATH,
+    "payables": _PATH,
+    "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},
+    "weeks": {"type": "integer", "minimum": 1, "maximum": 52, "default": 13},
+}
+_EXPORT = {
+    "type": "object",
+    "description": "Derive the config from accounting exports before building the workbook.",
+    "properties": _EXPORT_PROPERTIES,
+    "required": ["balance_sheet", "bank_accounts", "window_start"],
+    "additionalProperties": False,
+}
 TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[str, Any]]]] = {
     "cash13_workbook": (
         {
@@ -130,11 +192,13 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
             "description": (
                 "Build the 13-week direct-method cash flow from a Cash13Config YAML file "
                 "and write it to an .xlsx workbook; returns the cash trough, closing cash "
-                "and the weeks below zero."
+                "and the weeks below zero. With export, first derive that file (which must "
+                "not exist yet) from a balance sheet export and optional aged receivables "
+                "and payables exports, and return the derivation's assumptions."
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": {"config": _PATH, "out": _PATH},
+                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT},
                 "required": ["config", "out"],
                 "additionalProperties": False,
             },

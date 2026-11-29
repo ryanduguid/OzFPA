@@ -31,6 +31,7 @@ openfpa experiment-list
 openfpa context-pack
 openfpa onboarding-render
 openfpa model-export
+openfpa cash13-from-export
 openfpa mcp-serve
 openfpa model-assumptions
 ```
@@ -148,6 +149,66 @@ implements host-authenticated access. After the live path has its own
 fixture-backed tests and safe failure behaviour, register the recurring command
 with `entrypoint-register --kind connector`.
 
+### 13-week cash config from accounting exports
+
+`openfpa cash13-from-export` writes a Cash13Config YAML file from accounting
+exports, so the 13-week forecast starts from the books rather than a
+hand-written config:
+
+- opening cash: the sum of the `--bank-account` codes or names in the
+  `--balance-sheet` export (either layout `read_xero_report` reads), taken as
+  at the day before `--window-start`;
+- receipts and payments: one flow per line of the optional `--receivables` and
+  `--payables` aged exports, in the week of its due date. An overdue line lands
+  in week 1 and a line due after the window is left out;
+- BAS: the balance of the `--bas-account` codes or names (GST, PAYG withholding
+  and PAYG instalment liabilities) is paid on the quarterly BAS due date for the
+  quarter ending on the balance sheet date, or banked that day as a refund. A
+  balance sheet date that is not a quarter end is refused.
+
+The forecast runs `--weeks` weeks (default 13, 1 to 52), and `--out` must end
+in `.yaml` or `.yml`. A balance sheet in the `Code,Account,Amount` layout must
+carry liabilities as negatives (the report layout's liability sections are
+negated as they are read): a negative BAS balance is paid and a positive one is
+banked as a refund.
+
+An aged export is a CSV whose first row is its headings. It needs one column of
+each of these, matched without case, underscores or extra spaces; other columns
+are not read:
+
+| Field | Accepted headings |
+| --- | --- |
+| contact | Contact, Customer, Supplier |
+| number | Invoice Number, Invoice, Bill Number, Bill |
+| due date | Due Date (YYYY-MM-DD or DD/MM/YYYY) |
+| amount due | Amount Due, Balance Due, Due, Outstanding |
+
+Nothing is guessed. A missing or repeated field, a blank cell (such as a title
+or total row), an amount due that is not above 0 (apply credit notes first), a
+repeated number, an unreadable date or an account the balance sheet does not
+hold is refused: an export error names the file, line and value, and a balance
+sheet error names the account. Payroll, super guarantee and
+other recurring costs are not derived. The YAML opens with a comment listing
+each assumption made, and the JSON summary returns the same sentences in
+`assumptions`. An existing output file is never replaced.
+
+From the Lumbridge Services example, as at 30 September 2026:
+
+```bash
+openfpa cash13-from-export . \
+  --balance-sheet examples/lumbridge-services/data/xero_bs.csv \
+  --bank-account 090 --window-start 2026-10-01 \
+  --receivables examples/lumbridge-services/data/aged-receivables.csv \
+  --payables examples/lumbridge-services/data/aged-payables.csv \
+  --bas-account GST --bas-account 826 \
+  --out cash13.yaml
+```
+
+Opening cash is 30,000. The 2 receivables (66,000) land in weeks 2 and 3, the
+2 supplier bills (13,200) in week 1, and GST of 12,600 with PAYG withholding of
+5,000 (17,600) on 28 October 2026, week 4. `tests/test_cash13_exports.py`
+asserts these flows.
+
 ### Local MCP server
 
 `openfpa mcp-serve <folder>` speaks the Model Context Protocol over stdin and
@@ -159,7 +220,12 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
 - `cash13_workbook` takes `config` (a Cash13Config YAML file) and `out` (an
   `.xlsx` path), writes the 13-week direct-method forecast with
   `forecast_to_excel` and returns the cash trough, its week, closing cash and
-  every week below zero (`runway_summary`).
+  every week below zero (`runway_summary`). With an optional `export` object
+  (`balance_sheet`, `bank_accounts`, `window_start`, and optionally
+  `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
+  `config` from those exports as `cash13-from-export` does, and returns the
+  derivation under `derived`. Each export path is confined like `config`, and
+  an existing `config` is never replaced.
 - `variance_summary` takes `model` and `actual` objects of line name to amount
   and an optional `tolerance` (default 0.01) and returns `reconcile`'s lines,
   the lines outside tolerance, the line with the largest absolute variance and

@@ -131,7 +131,16 @@ def _split_code(label: str) -> tuple[str, str]:
     return "", label
 
 
-def _read_flat_layout(rows: list[list[str]], fields: list[str], lines: list[int]) -> list[XeroRow]:
+def _amount(raw: str | None, path: Path, line: int) -> float:
+    try:
+        return _parse_amount(raw)
+    except ValueError:
+        raise ValueError(f"{path.name} line {line}: amount {raw!r} is not a finite number") from None
+
+
+def _read_flat_layout(
+    rows: list[list[str]], fields: list[str], lines: list[int], path: Path
+) -> list[XeroRow]:
     """Columns Code, Account, Amount and optional Tracking Option, header first.
 
     The refusals read_pl_csv makes: an unnamed or repeated column, a row with
@@ -157,7 +166,7 @@ def _read_flat_layout(rows: list[list[str]], fields: list[str], lines: list[int]
             XeroRow(
                 code=(record.get("Code") or "").strip(),
                 account=account,
-                amount=_parse_amount(record.get("Amount")),
+                amount=_amount(record.get("Amount"), path, line),
                 tracking_option=(record.get("Tracking Option") or "").strip(),
             )
         )
@@ -165,7 +174,7 @@ def _read_flat_layout(rows: list[list[str]], fields: list[str], lines: list[int]
 
 
 def _read_report_layout(
-    rows: list[list[str]], path: Path, *, tracking_comparison: bool = False
+    rows: list[list[str]], lines: list[int], path: Path, *, tracking_comparison: bool = False
 ) -> list[XeroRow]:
     """The layout Xero exports from Reports, saved as CSV.
 
@@ -224,7 +233,7 @@ def _read_report_layout(
     # heading. A posting account that happens to start with "Total " (such as
     # "Total Tools Hire") was dropped with its amount; it is now refused.
     headings: set[str] = set()
-    for raw in rows[header_idx + 1 :]:
+    for line, raw in zip(lines[header_idx + 1 :], rows[header_idx + 1 :]):
         cells = [c.strip() for c in raw] + [""] * (len(header) - len(raw))
         label = cells[name_idx] or (cells[0] if name_idx else "")
         if not label:
@@ -259,7 +268,7 @@ def _read_report_layout(
                 XeroRow(
                     code=code,
                     account=account,
-                    amount=sign * _parse_amount(cells[index]),
+                    amount=sign * _amount(cells[index], path, line),
                     tracking_option="" if option.casefold() == "unassigned" else option,
                 )
             )
@@ -289,15 +298,16 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
         reader = csv.reader(f)
         numbered = [(reader.line_num, row) for row in reader if any(c.strip() for c in row)]
     rows = [row for _, row in numbered]
+    lines = [line for line, _ in numbered]
     if not rows:
         raise ValueError(f"no rows parsed from {p}")
     fields = [c.strip() for c in rows[0]]
     if "Account" in fields and "Amount" in fields:
         if tracking_comparison:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
-        parsed = _read_flat_layout(rows, fields, [line for line, _ in numbered])
+        parsed = _read_flat_layout(rows, fields, lines, p)
     else:
-        parsed = _read_report_layout(rows, p, tracking_comparison=tracking_comparison)
+        parsed = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
     if not parsed:
         raise ValueError(f"no rows parsed from {p}")
     return XeroReport(rows=parsed)
