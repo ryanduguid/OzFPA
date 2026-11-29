@@ -27,12 +27,17 @@ from pyfpa.io.reporting import forecast_to_excel
 # Revisions that open with the initialize handshake; the first is offered when a
 # client asks for one this server does not know.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+# Revisions without a handshake: each request names its version in _meta.
+MODERN_VERSIONS = ("2026-07-28",)
+SUPPORTED_VERSIONS = MODERN_VERSIONS + PROTOCOL_VERSIONS
+_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 
 _PARSE_ERROR = -32700
 _INVALID_REQUEST = -32600
 _METHOD_NOT_FOUND = -32601
 _INVALID_PARAMS = -32602
 _INTERNAL_ERROR = -32603
+_UNSUPPORTED_PROTOCOL_VERSION = -32022
 
 
 class ToolError(ValueError):
@@ -271,6 +276,28 @@ def handle(root: Path, message: object) -> dict[str, Any] | None:
     params = message.get("params", {})
     if not isinstance(params, dict):
         return _error(message_id, _INVALID_PARAMS, "params must be an object")
+    meta = params.get("_meta")
+    asked = meta.get(_VERSION_KEY) if isinstance(meta, dict) else None
+    if asked is not None and asked not in SUPPORTED_VERSIONS:
+        reply = _error(message_id, _UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version")
+        reply["error"]["data"] = {"supported": list(SUPPORTED_VERSIONS), "requested": str(asked)}
+        return reply
+    reply = _answer(root, message_id, method, params)
+    if "result" in reply and (asked in MODERN_VERSIONS or method == "server/discover"):
+        reply["result"]["resultType"] = "complete"
+        if method in ("server/discover", "tools/list"):
+            # Nothing here depends on the caller, and an upgrade may change it.
+            reply["result"].update(ttlMs=0, cacheScope="public")
+    return reply
+
+
+def _answer(root: Path, message_id: object, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    if method == "server/discover":
+        return {"jsonrpc": "2.0", "id": message_id, "result": {
+            "supportedVersions": list(SUPPORTED_VERSIONS),
+            "capabilities": {"tools": {}},
+            "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "openfpa", "version": _server_version()}},
+        }}
     if method == "initialize":
         asked = params.get("protocolVersion")
         return {"jsonrpc": "2.0", "id": message_id, "result": {

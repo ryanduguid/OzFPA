@@ -66,6 +66,38 @@ def test_an_unknown_protocol_version_gets_the_latest(folder):
     assert reply["result"]["protocolVersion"] == PROTOCOL_VERSIONS[0]
 
 
+MODERN = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}}}
+
+
+def test_a_modern_client_discovers_and_calls_without_a_handshake(folder):
+    replies = _session(
+        folder,
+        {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": MODERN},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": MODERN},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {**MODERN, "name": "variance_summary", "arguments": {"model": {}, "actual": {}}}},
+    )
+    discover, listed, called = (reply["result"] for reply in replies)
+    assert discover["supportedVersions"] == ["2026-07-28", *PROTOCOL_VERSIONS]
+    assert discover["capabilities"] == {"tools": {}}
+    assert discover["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "openfpa"
+    for cacheable in (discover, listed):
+        assert (cacheable["resultType"], cacheable["ttlMs"], cacheable["cacheScope"]) == ("complete", 0, "public")
+    assert [t["name"] for t in listed["tools"]] == ["cash13_workbook", "variance_summary"]
+    assert called["resultType"] == "complete"
+    assert "ttlMs" not in called
+    assert called["structuredContent"]["lines"] == []
+
+
+def test_a_request_version_the_server_lacks_is_refused_with_the_supported_list(folder):
+    reply = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                            "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}}})
+    assert reply == {"jsonrpc": "2.0", "id": 1, "error": {
+        "code": -32022, "message": "Unsupported protocol version",
+        "data": {"supported": ["2026-07-28", *PROTOCOL_VERSIONS], "requested": "1900-01-01"}}}
+
+
 def test_server_version_falls_back_outside_an_installed_package(monkeypatch):
     from importlib.metadata import PackageNotFoundError
 

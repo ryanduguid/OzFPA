@@ -242,7 +242,8 @@ asserts these flows.
 
 `openfpa mcp-serve <folder>` speaks the Model Context Protocol over stdin and
 stdout (newline-delimited JSON-RPC 2.0, the initialize handshake of revisions
-2024-11-05 to 2025-11-25) until stdin closes. It opens no network port. Every
+2024-11-05 to 2025-11-25, and revision 2026-07-28 through `server/discover` and
+the version in each request's `_meta`) until stdin closes. It opens no network port. Every
 path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
 `..` that climbs out or a symbolic link that leads out is refused.
 
