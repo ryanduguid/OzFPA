@@ -7,7 +7,7 @@ import yaml
 from pydantic import ValidationError
 from yaml.constructor import ConstructorError, SafeConstructor
 
-from pyfpa.config.loader import load_config
+from pyfpa.config.loader import _UniqueKeySafeLoader, config_from_bytes, load_config
 from pyfpa.config.schemas import (
     Channel,
     DebtInstrument,
@@ -279,6 +279,8 @@ def test_duplicate_yaml_keys_fail_before_model_validation(tmp_path, original, re
     ("growth_rate: 0.10\n    <<: {growth_rate: 0.0}", 0.10),
     ("<<: [{growth_rate: 0.10}, {growth_rate: 0.0}]", 0.10),
     ("<<: [{growth_rate: 0.0}, {growth_rate: 0.10}]", 0.0),
+    ("<<: [{growth_rate: 0.0}, {growth_rate: 0.2}]\n    growth_rate: 0.10", 0.10),
+    ("<<: [&initial {growth_rate: 0.10}, {growth_rate: 0.0}, *initial]", 0.10),
     ("<<: {<<: {growth_rate: 0.0}, growth_rate: 0.10}", 0.10),
     ("<<: {growth_rate: -2.0}\n    growth_rate: 0.10", 0.10),
 ])
@@ -289,11 +291,47 @@ def test_yaml_merge_precedence_matches_expanded_config(tmp_path, growth_fields, 
     path = tmp_path / "merged.yaml"
     path.write_text(source, encoding="utf-8")
     config = load_config(path)
-    expanded = EntityConfig.model_validate(yaml.safe_load(source))
+    expanded_source = _MISSPELLABLE_YAML.format(growth_key="growth_rate").replace(
+        "growth_rate: 0.10", f"growth_rate: {growth}"
+    )
+    expanded = EntityConfig.model_validate(yaml.safe_load(expanded_source))
     assert config == expanded
     assert config.channels[0].growth_rate == growth
     assert revenue_from_config(config).equals(revenue_from_config(expanded))
     assert float(revenue_from_config(config)["total"].iloc[12:].sum()) == pytest.approx(1200 * (1 + growth))
+
+
+@pytest.mark.parametrize("merge", ["7", "[{growth_rate: 0.1}, 7]"])
+def test_yaml_merge_refuses_non_mapping_operands(merge):
+    source = _MISSPELLABLE_YAML.format(growth_key="growth_rate").replace(
+        "growth_rate: 0.10", f"<<: {merge}"
+    )
+    with pytest.raises(ConstructorError, match="expected a mapping for merging"):
+        config_from_bytes(source.encode())
+
+
+def test_yaml_repeated_merge_preserves_key_order_and_value():
+    source = "<<: [&wexler {x: first}, {y: second, x: later}, *wexler]"
+    loader = _UniqueKeySafeLoader(source)
+    try:
+        assert list(loader.get_single_data().items()) == [("x", "first"), ("y", "second")]
+    finally:
+        loader.dispose()
+
+
+def test_yaml_layered_merges_keep_a_bounded_number_of_pairs():
+    lines = ["m0: &m0 {growth_rate: 0.1}"]
+    lines.extend(f"m{n}: &m{n} {{<<: [*m{n - 1}, *m{n - 1}]}}" for n in range(1, 12))
+    loader = _UniqueKeySafeLoader("\n".join(lines))
+    try:
+        node = loader.get_single_node()
+        assert isinstance(node, yaml.MappingNode)
+        assert loader.construct_document(node)["m11"] == {"growth_rate": 0.1}
+        target = node.value[-1][1]
+        assert isinstance(target, yaml.MappingNode)
+        assert len(target.value) == 2
+    finally:
+        loader.dispose()
 
 
 def test_reused_merged_mappings_and_value_aliases_keep_record_scopes(tmp_path):

@@ -13,8 +13,43 @@ from pyfpa.config.schemas import EntityConfig
 
 
 class _UniqueKeySafeLoader(yaml.SafeLoader):
+    def flatten_mapping(self, node: MappingNode) -> None:
+        if node in self._flattened:
+            return
+        self._flattened.add(node)
+
+        explicit: list[tuple[Node, Node]] = []
+        sources: list[MappingNode] = []
+        for pair in node.value:
+            key, value = pair
+            if key.tag != "tag:yaml.org,2002:merge":
+                explicit.append(pair)
+                continue
+            operands = reversed(value.value) if isinstance(value, SequenceNode) else iter((value,))
+            for operand in operands:
+                if not isinstance(operand, MappingNode):
+                    raise ConstructorError("while constructing a mapping", node.start_mark,
+                                           "expected a mapping for merging", operand.start_mark)
+                sources.append(operand)
+
+        node.value = explicit
+        super().flatten_mapping(node)
+        # Later pairs win in PyYAML's constructor, so apply earlier merge operands last.
+        # Keep each pair's first position for key order and its last for value precedence.
+        positions: dict[tuple[Node, Node], tuple[int, int]] = {}
+        position = 0
+        for source in sources:
+            self.flatten_mapping(source)
+            for pair in source.value:
+                first, _ = positions.get(pair, (position, position))
+                positions[pair] = first, position
+                position += 1
+        inherited = {index: pair for pair, bounds in positions.items() for index in bounds}
+        node.value[:0] = (inherited[index] for index in sorted(inherited))
+
     def construct_document(self, node: Node) -> Any:
         """Preserve explicit scopes and compare inherited key objects after construction."""
+        self._flattened: set[MappingNode] = set()
         pending = [node]
         visited: set[Node] = set()
         merge_key = object()
@@ -91,4 +126,8 @@ def config_from_bytes(raw: bytes) -> EntityConfig:
     Decoded as ``load_config`` reads a file: UTF-8 with universal newlines.
     """
     text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    return EntityConfig.model_validate(yaml.load(text, Loader=_UniqueKeySafeLoader))  # nosec B506: subclasses yaml.SafeLoader
+    loader = _UniqueKeySafeLoader(text)
+    try:
+        return EntityConfig.model_validate(loader.get_single_data())
+    finally:
+        loader.dispose()
