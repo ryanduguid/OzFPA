@@ -1,3 +1,31 @@
+# v0.9.0
+
+Includes PRs #378-#394 and #396.
+
+Added:
+
+- `openfpa cash13-from-export` writes a Cash13Config YAML file from accounting exports: opening cash from named bank
+  accounts in a balance sheet export, one receipt or payment per line of optional aged receivables and payables
+  exports in the week of its due date (overdue lines in week 1, lines due after the window left out), and the BAS
+  balance paid or refunded on its quarterly due date. The MCP `cash13_workbook` tool takes the same inputs as an
+  optional `export` object and returns the derivation under `derived` (#387); the README FAQ and the CLI reference
+  give its limits (#388, #389).
+- `openfpa mcp-serve` answers MCP revision `2026-07-28` (`server/discover`, the revision named in each request's
+  `_meta`, error `-32022` for an unsupported revision) alongside the `initialize` handshake of earlier revisions
+  (#391).
+- A first behavioural eval case for the plugin: steps 2 and 4 of the Lumbridge trial, graded by regular expressions
+  (#381).
+
+Changed:
+
+- The accounting-depreciation pack reads calculation evidence under the schema id `calculation-evidence/1` and still
+  accepts the previous id, so earlier evidence files keep loading (#386).
+- The README gains a frequently asked questions section (#385) and documents the released local MCP server (#378).
+- CI: `codecov/patch` fails below 100% (#379); tests start beside lint and pytest runs on 4 workers (#380);
+  Dependabot hashes uv updates against PyPI as a declared index (#390) and tracks the `rust-toolchain` file (#394).
+- Dependency bumps: `pydantic` 2.14.4 (#392), the Python development group (#384), GitHub Actions (#382, #383) and the
+  fixture-screen Rust toolchain 1.100 (#396).
+
 # v0.8.1
 
 Version 0.8.0 was tagged and has a GitHub release, but its PyPI publish failed, so it was never on PyPI. This is the

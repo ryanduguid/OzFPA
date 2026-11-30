@@ -89,22 +89,22 @@ Read the [assumptions and limits](examples/lumbridge-services/README.md) before 
 
 ## Package
 
-**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.8.1 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
+**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.9.0 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
 
 On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install the PyPI distribution named `pyfpa`: it is an unrelated project that also installs a top-level `pyfpa` package.
 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.8.1`. Configure the client's command
+`python -m pip install au-fpa-pack==0.9.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.8.1 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.9.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
-`2025-11-25`. Releases after 0.8.1 also answer revision `2026-07-28`, which
+`2025-11-25`. Version 0.9.0 also answers revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
 names its revision in `_meta`, and a revision the server lacks gets error
 `-32022` with that list. `tools/list` exposes `cash13_workbook`,
