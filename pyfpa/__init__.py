@@ -36,6 +36,7 @@ from pyfpa.cash13.scenarios import (
     Scenario,
     apply_scenario,
     compare_scenarios,
+    comparison_records,
 )
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 from pyfpa.config.loader import load_config
@@ -238,6 +239,7 @@ __all__ = [
     "cogs_from_config",
     "collection_profile_from_history",
     "compare_scenarios",
+    "comparison_records",
     "connector_bundle_path",
     "debtor_lateness",
     "connector_generated_root",

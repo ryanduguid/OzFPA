@@ -136,3 +136,29 @@ def test_staged_verification_refuses_incomplete_archive(tmp_path, monkeypatch):
         export_model(destination)
     assert destination.read_bytes() == b"previous report"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_comparison_save_preserves_destination_and_removes_staging(tmp_path, monkeypatch, existing):
+    destination = tmp_path / "report.xlsx"
+    if existing:
+        destination.write_bytes(b"previous report")
+    original = set(tmp_path.iterdir())
+    comparison = pd.DataFrame({
+        "min_cash": [100.0],
+        "min_week": [1],
+        "first_negative_week": pd.Series([pd.NA], dtype="Int64"),
+        "negative_weeks": [[]],
+        "ending_cash": [100.0],
+    }, index=pd.Index(["base"], name="scenario"))
+
+    def fail_save(self, stream):
+        stream.write(b"incomplete archive")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Workbook, "save", fail_save)
+    with pytest.raises(OSError, match="disk full"):
+        forecast_to_excel(pd.DataFrame({"revenue": [12.5]}), destination, comparison)
+    assert set(tmp_path.iterdir()) == original
+    if existing:
+        assert destination.read_bytes() == b"previous report"

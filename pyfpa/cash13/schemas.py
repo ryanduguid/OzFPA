@@ -3,13 +3,35 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 # The weekly cash contract follows the entity config: an unrecognised key is a
 # mistake, and every number must be finite. Accepting extras let a misspelt
 # field fall back to its default with no word to the person who wrote it, and a
 # NaN opening balance turned every ending_cash row into NaN.
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+def non_empty_name(value: str, label: str) -> str:
+    """Return `value` trimmed, refusing an empty or whitespace-only name."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{label} name must not be empty")
+    return cleaned
+
+
+def reject_bool(value: object, label: str) -> object:
+    """Refuse a boolean where a numeric field expects an int or float."""
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a number, not a boolean")
+    return value
 
 
 class WeeklyFlow(BaseModel):
@@ -31,6 +53,16 @@ class WeeklyFlow(BaseModel):
     recurrence: Literal["once", "weekly", "biweekly", "monthly", "quarterly"] = "once"
     end_week: int | None = Field(default=None, ge=1)
     anchor_date: date | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_empty(cls, value: str) -> str:
+        return non_empty_name(value, "flow")
+
+    @field_validator("amount", "start_week", "end_week", mode="before")
+    @classmethod
+    def _no_bool(cls, value: object, info: ValidationInfo) -> object:
+        return reject_bool(value, str(info.field_name))
 
     @model_validator(mode="after")
     def _end_after_start(self) -> WeeklyFlow:

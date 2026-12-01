@@ -13,25 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
-from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
+from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow, non_empty_name, reject_bool
 
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 # The base plus this many named scenarios fits one side-by-side table.
 MAX_SCENARIOS = 3
-
-
-def _non_empty_name(value: str, label: str) -> str:
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError(f"{label} name must not be empty")
-    return cleaned
-
-
-def _reject_bool(value: object, label: str) -> object:
-    if isinstance(value, bool):
-        raise ValueError(f"{label} must be a number, not a boolean")
-    return value
 
 
 class FlowChange(BaseModel):
@@ -51,12 +38,12 @@ class FlowChange(BaseModel):
     @field_validator("name")
     @classmethod
     def _name_not_empty(cls, value: str) -> str:
-        return _non_empty_name(value, "flow")
+        return non_empty_name(value, "flow")
 
     @field_validator("amount_factor", "delay_weeks", mode="before")
     @classmethod
     def _no_bool(cls, value: object, info: ValidationInfo) -> object:
-        return _reject_bool(value, str(info.field_name))
+        return reject_bool(value, str(info.field_name))
 
 
 _Week = Annotated[int, Field(ge=1)]
@@ -80,19 +67,12 @@ class Scenario(BaseModel):
     @field_validator("name")
     @classmethod
     def _name_not_empty(cls, value: str) -> str:
-        return _non_empty_name(value, "scenario")
+        return non_empty_name(value, "scenario")
 
     @field_validator("opening_cash", mode="before")
     @classmethod
     def _opening_cash_number(cls, value: object) -> object:
-        return _reject_bool(value, "opening_cash")
-
-    @field_validator("add_receipts", "add_disbursements")
-    @classmethod
-    def _added_flow_names(cls, flows: list[WeeklyFlow]) -> list[WeeklyFlow]:
-        for flow in flows:
-            _non_empty_name(flow.name, "flow")
-        return flows
+        return reject_bool(value, "opening_cash")
 
     @field_validator("extra_receipts", "extra_payments", mode="before")
     @classmethod
@@ -100,9 +80,9 @@ class Scenario(BaseModel):
         if not isinstance(value, Mapping):
             return value
         for week, amount in value.items():
-            if isinstance(week, (bool, float)):
+            if isinstance(week, bool) or not isinstance(week, int):
                 raise ValueError(f"{info.field_name} week must be a whole number")
-            _reject_bool(amount, f"{info.field_name} amount")
+            reject_bool(amount, f"{info.field_name} amount")
         return value
 
 

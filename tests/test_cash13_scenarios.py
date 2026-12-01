@@ -218,9 +218,13 @@ def test_more_than_max_scenarios_and_case_collisions_are_refused(tmp_path: Path)
         {"name": "x", "receipts": [{"name": "Sales", "amount_factor": True}]},
         {"name": "x", "receipts": [{"name": "Sales", "delay_weeks": False}]},
         {"name": "x", "add_receipts": [{"name": "  ", "amount": 10, "start_week": 1}]},
+        {"name": "x", "add_receipts": [{"name": "Grant", "amount": True, "start_week": 1}]},
+        {"name": "x", "add_receipts": [{"name": "Grant", "amount": 10, "start_week": False}]},
         {"name": "x", "add_disbursements": [{"name": "", "amount": 10, "start_week": 1}]},
+        {"name": "x", "add_disbursements": [{"name": "Hire", "amount": 10, "start_week": 1, "end_week": True}]},
         {"name": "x", "extra_receipts": [100]},
         {"name": "x", "extra_receipts": {0: 100}},
+        {"name": "x", "extra_receipts": {"1": 100}},
         {"name": "x", "extra_receipts": {1: -10}},
         {"name": "x", "extra_receipts": {1: float("nan")}},
         {"name": "x", "extra_receipts": {True: 100}},
@@ -234,6 +238,15 @@ def test_scenario_validation_rejects_empty_names_booleans_and_bad_numbers(payloa
         Scenario.model_validate(payload)
 
 
+def test_added_weekly_flow_name_is_trimmed() -> None:
+    scenario = Scenario.model_validate({
+        "name": "  Upside  ",
+        "add_receipts": [{"name": "  Grant  ", "amount": 100, "start_week": 1}],
+    })
+    assert scenario.name == "Upside"
+    assert scenario.add_receipts[0].name == "Grant"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -243,6 +256,8 @@ def test_scenario_validation_rejects_empty_names_booleans_and_bad_numbers(payloa
         "scenarios: []\nextra: 1\n",
         "scenarios:\n  - name: a\n    opening_cash: 1\n    opening_cash: 2\n",
         "scenarios:\n  - name: a\n    extra_receipts:\n      1: 10\n      1: 20\n",
+        'scenarios:\n  - name: a\n    extra_receipts:\n      1: 50000\n      "1": 100\n',
+        'scenarios:\n  - name: a\n    extra_payments:\n      "1": 50000\n      "01": 100\n',
     ],
 )
 def test_load_cash13_scenarios_rejects_malformed_and_duplicate_yaml(tmp_path: Path, text: str) -> None:
@@ -257,7 +272,8 @@ def test_comparison_records_handles_facility_and_plain_scalars() -> None:
     table = pyfpa.compare_scenarios(cfg, [
         Scenario(name="dip", extra_payments={2: 300.0}),
     ])
-    records = comparison_records(table)
+    records = pyfpa.comparison_records(table)
+    assert records == comparison_records(table)
     assert [row["scenario"] for row in records] == ["base", "dip"]
     assert records[0]["first_negative_week"] is None
     assert records[0]["negative_weeks"] == []
@@ -369,3 +385,41 @@ def test_cli_cash13_refuses_bad_inputs_without_touching_existing_workbook(tmp_pa
         assert res.returncode == 1
         assert json.loads(res.stdout)["error"]["type"] == "invalid_cash13"
         assert existing.read_bytes() == b"keep"
+
+
+def test_cli_cash13_includes_facility_headroom_columns_with_scenarios(tmp_path: Path, run_cli) -> None:
+    config_path = tmp_path / "cash13_facility.yaml"
+    config_path.write_text(
+        (RIDGELINE / "cash13.yaml").read_text(encoding="utf-8")
+        + "facility_limit: 250000\nheadroom_buffer: 30000\n",
+        encoding="utf-8",
+    )
+    scenarios_path = tmp_path / "scenarios.yaml"
+    scenarios_path.write_text(
+        "scenarios:\n"
+        "  - name: Shock\n"
+        "    extra_payments:\n"
+        "      7: 170000\n",
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "facility.xlsx"
+    res = run_cli(
+        "cash13", str(tmp_path),
+        "--config", str(config_path), "--scenarios", str(scenarios_path), "--out", str(out_path),
+    )
+    assert res.returncode == 0, res.stderr
+    rows = json.loads(res.stdout)["data"]["scenarios"]
+    assert rows[0]["first_headroom_breach_week"] is None
+    assert rows[0]["headroom_breach_weeks"] == []
+    assert rows[1]["min_headroom"] == -66000.0
+    assert rows[1]["first_headroom_breach_week"] == 7
+    assert rows[1]["headroom_breach_weeks"] == [7, 8]
+    ws = load_workbook(out_path)["Scenarios"]
+    headers = [ws.cell(row=1, column=i).value for i in range(1, ws.max_column + 1)]
+    assert headers == [
+        "scenario", "min_cash", "min_week", "first_negative_week", "negative_weeks",
+        "min_headroom", "first_headroom_breach_week", "headroom_breach_weeks", "ending_cash",
+    ]
+    assert ws.cell(row=2, column=7).value is None
+    assert ws.cell(row=3, column=7).value == 7
+    assert ws.cell(row=3, column=8).value == "7, 8"

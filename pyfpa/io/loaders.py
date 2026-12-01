@@ -63,8 +63,7 @@ def load_cash13_config(path: str | Path) -> Cash13Config:
 
 def load_cash13_scenarios(path: str | Path) -> list[Scenario]:
     """Load and validate a list of Scenario from a YAML file with a top-level `scenarios:` list."""
-    text = Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    loader = _UniqueKeySafeLoader(text)
+    loader = _UniqueKeySafeLoader(Path(path).read_text(encoding="utf-8"))
     try:
         data = loader.get_single_data()
     finally:

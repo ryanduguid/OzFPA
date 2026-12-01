@@ -106,7 +106,7 @@ def command_cash13(args: argparse.Namespace) -> int:
         table = None if args.scenarios is None else compare_scenarios(cfg, load_cash13_scenarios(args.scenarios))
         out.parent.mkdir(parents=True, exist_ok=True)
         forecast_to_excel(weekly, out, table)
-    except (OSError, ValueError, OverflowError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as exc:
         return _failure("cash13", root, "invalid_cash13", str(exc))
     data = {"workbook_path": str(out), "weeks": cfg.weeks, "closing_cash": float(weekly["ending_cash"].iloc[-1]),
             "runway": runway_summary(weekly, cfg.headroom_buffer)}

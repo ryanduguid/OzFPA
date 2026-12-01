@@ -131,16 +131,19 @@ def test_minimum_signed_integer_runway_cash_keeps_its_sign():
     assert "- **Trough:** -$9,223,372,036,854,775,808 (week 1)" in text
 
 
-@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf")])
-def test_forecast_export_refuses_nonfinite_comparison_values(tmp_path, invalid):
+@pytest.mark.parametrize("column", ["min_cash", "min_week", "ending_cash"])
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf"), pd.NA, None])
+def test_forecast_export_refuses_invalid_comparison_values(tmp_path, column, invalid):
     frame = _frame()
     comparison = pd.DataFrame({
-        "min_cash": [100.0, invalid],
+        "min_cash": [100.0, 50.0],
         "min_week": [1, 2],
         "first_negative_week": pd.Series([pd.NA, 2], dtype="Int64"),
         "negative_weeks": [[], [2]],
         "ending_cash": [200.0, 50.0],
     }, index=pd.Index(["base", "shock"], name="scenario"))
+    comparison[column] = comparison[column].astype(object)
+    comparison.loc["shock", column] = invalid
     destination = tmp_path / "report.xlsx"
     destination.write_bytes(b"previous")
     with pytest.raises(ValueError, match="finite"):

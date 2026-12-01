@@ -460,9 +460,45 @@ def test_cash13_tool_refuses_bad_scenarios_paths_and_payloads(folder, scenarios_
 
 def test_cash13_tool_refuses_to_overwrite_scenarios_file(folder):
     (folder / "scenarios.xlsx").write_text("scenarios: []\n", encoding="utf-8")
-    result = _call(folder, "cash13_workbook", {
-        "config": "cash13.yaml", "out": "scenarios.xlsx", "scenarios": "scenarios.xlsx",
+    for out_arg in ("scenarios.xlsx", "sub/../scenarios.xlsx"):
+        result = _call(folder, "cash13_workbook", {
+            "config": "cash13.yaml", "out": out_arg, "scenarios": "scenarios.xlsx",
+        })
+        assert result["isError"] is True
+        assert "overwrite" in result["content"][0]["text"]
+        assert (folder / "scenarios.xlsx").read_text(encoding="utf-8") == "scenarios: []\n"
+
+
+def test_cash13_tool_invalid_scenarios_with_export_writes_no_derived_config(folder):
+    data_dir = ROOT / "examples/lumbridge-services/data"
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(data_dir / name, folder / name)
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Bad\n    extra_receipts:\n      14: 100\n",
+        encoding="utf-8",
+    )
+    export = {
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
+        "bas_accounts": ["820", "826"],
+    }
+    failed = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx",
+        "scenarios": "scenarios.yaml", "export": export,
     })
-    assert result["isError"] is True
-    assert "overwrite" in result["content"][0]["text"]
-    assert (folder / "scenarios.xlsx").read_text(encoding="utf-8") == "scenarios: []\n"
+    assert failed["isError"] is True
+    assert "at most 13" in failed["content"][0]["text"]
+    assert not (folder / "derived").exists()
+    assert not (folder / "lumbridge.xlsx").exists()
+
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Opening lift\n    opening_cash: 40000\n",
+        encoding="utf-8",
+    )
+    retried = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx",
+        "scenarios": "scenarios.yaml", "export": export,
+    })
+    assert "isError" not in retried
+    assert (folder / "derived/cash13.yaml").exists()
+    assert retried["structuredContent"]["scenarios"][1]["ending_cash"] == 75200.0

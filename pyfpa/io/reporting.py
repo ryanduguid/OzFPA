@@ -104,6 +104,18 @@ def to_briefing_md(
     return "\n".join(lines) + "\n"
 
 
+_NULLABLE_COMPARISON_COLUMNS = frozenset({"first_negative_week", "first_headroom_breach_week"})
+
+
+def _validate_excel_frame(frame: pd.DataFrame, *, nullable_columns: frozenset[str] = frozenset()) -> None:
+    for column, series in frame.items():
+        if str(column) not in nullable_columns and series.isna().any():
+            raise ValueError("forecast values must be finite; missing cells are not reportable")
+        for value in series:
+            if isinstance(value, Number):
+                _require_finite(value)
+
+
 def forecast_to_excel(
     forecast_df: pd.DataFrame, path: str | Path, comparison: pd.DataFrame | None = None
 ) -> None:
@@ -114,17 +126,9 @@ def forecast_to_excel(
     # The stream carries no suffix, so pandas always writes xlsx bytes.
     if Path(path).suffix.lower() != ".xlsx":
         raise ValueError(f"forecast_to_excel writes .xlsx only, not {Path(path).name}")
-    for _, series in forecast_df.items():
-        if series.isna().any():
-            raise ValueError("forecast values must be finite; missing cells are not reportable")
-        for value in series:
-            if isinstance(value, Number):
-                _require_finite(value)
+    _validate_excel_frame(forecast_df)
     if comparison is not None:
-        for _, series in comparison.items():
-            for value in series:
-                if isinstance(value, Number):
-                    _require_finite(value)
+        _validate_excel_frame(comparison, nullable_columns=_NULLABLE_COMPARISON_COLUMNS)
     with staged_output(path) as staged:
         with staged.open("wb") as stream:
             if comparison is None:
