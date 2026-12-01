@@ -21,6 +21,6 @@ The output contains canonical trial balances, supplier and customer workpapers, 
 
 Supplier invoice P3 remains unpaid at December. Its 8 November issue date and 30 November due date survive: it is 53 days old and 31 days overdue. The supplied revised plan pays it on 15 January. Customer invoices fully settled by December contribute no later cash. Credits reduce the appropriate invoice and never become bank receipts or payments.
 
-Use the repository-owned `utility_workflows.py --workflow quarter` recipe in Monthly Close Controls to review all 3 closes, verify each pack and compare successive packs. Changed subledger digests remain a coverage limitation in the comparison; disappearance never means approval. See that component's `docs/utility-workflows.md`.
+Run the Rust `utility_workflows` example with `--workflow quarter` to review all 3 closes, verify each pack and compare successive packs. A changed subledger digest limits the comparison. Record any approval separately from the comparison. See the [Monthly Close Controls instructions](https://github.com/ryanduguid/accounting-review-pipeline/blob/f009f410d3392b25715a9afb4b4d1cbb6a37bfde/packages/monthly-close-control-plane/docs/utility-workflows.md).
 
 This demonstration uses a balance-sheet-only closing presentation with cumulative profit in equity. It does not post journals, supply a full ledger, calculate tax or forecast unissued sales and purchases. All amounts are AUD. Cash arithmetic is Decimal; the existing snapshot scorer receives its documented numeric interface.

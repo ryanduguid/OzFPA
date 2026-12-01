@@ -12,14 +12,20 @@ results="$RUNNER_TEMP/public-fixtures"
 
 case "${1:-}" in
   run)
+    pipeline="$GITHUB_WORKSPACE/sources/accounting-review-pipeline"
+    fixture_target="$RUNNER_TEMP/joined-fixtures-runner"
+    (
+      cd "$pipeline/packages/monthly-close-control-plane" &&
+        cargo build --locked --example utility_workflows --target-dir "$fixture_target"
+    ) || exit 1
     fixture_status=0
     for workflow in "${workflows[@]}"; do
       # Only the grant route reads the grant workpapers, which the pipeline checkout holds.
       grants=()
       if [ "$workflow" = grant-cash ]; then
-        grants=(--grants "$GITHUB_WORKSPACE/sources/accounting-review-pipeline/apps/grant-acquittal-workpapers")
+        grants=(--grants "$pipeline/apps/grant-acquittal-workpapers")
       fi
-      python sources/accounting-review-pipeline/packages/monthly-close-control-plane/examples/utility_workflows.py \
+      "$fixture_target/debug/examples/utility_workflows" \
         --workflow "$workflow" \
         --fpa "$GITHUB_WORKSPACE/sources/au-fpa-pack" \
         --accounting "$GITHUB_WORKSPACE/sources/australian-accounting" \
