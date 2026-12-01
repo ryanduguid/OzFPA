@@ -69,14 +69,21 @@ class WorkflowGateTests(unittest.TestCase):
                 self.assertEqual(env["RESULTS"], "${{ toJSON(needs) }}")
 
                 script = gate_step["run"]
-                self.assertIn(ARCHIVE_URL, script)
-                self.assertIn("sha256sum --check", script)
-                self.assertIn("tar -xzf", script)
+                lines = [line.strip() for line in script.splitlines() if line.strip()]
+                self.assertIn("set -euo pipefail", lines)
+                idx_url = script.index(ARCHIVE_URL)
+                idx_sha = script.index("sha256sum --check")
+                idx_tar = script.index("tar -xzf")
                 exempt_flags = "".join(f" --exempt {name}" for name in exempt)
                 expected_invocation = (
                     f"check-gates .github/workflows/{filename} {gate_name}{exempt_flags}"
                 )
-                self.assertIn(expected_invocation, script)
+                binary_invocation = f'"$RUNNER_TEMP/release-policy" {expected_invocation}'
+                idx_check = script.index(binary_invocation)
+                self.assertLess(idx_url, idx_sha)
+                self.assertLess(idx_sha, idx_tar)
+                self.assertLess(idx_tar, idx_check)
+                self.assertEqual(lines[-1], binary_invocation)
                 self.assertEqual(re.findall(r"--exempt\s+\S+", script), [f"--exempt {n}" for n in exempt])
 
 
