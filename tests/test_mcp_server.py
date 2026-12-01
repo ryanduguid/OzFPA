@@ -502,3 +502,41 @@ def test_cash13_tool_invalid_scenarios_with_export_writes_no_derived_config(fold
     assert "isError" not in retried
     assert (folder / "derived/cash13.yaml").exists()
     assert retried["structuredContent"]["scenarios"][1]["ending_cash"] == 75200.0
+
+
+def test_cash13_tool_workbook_export_failure_rolls_back_derived_config(folder, monkeypatch):
+    data_dir = ROOT / "examples/lumbridge-services/data"
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(data_dir / name, folder / name)
+    export = {
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
+        "bas_accounts": ["820", "826"],
+    }
+    def fail_export(*_args, **_kwargs):
+        raise OSError("workbook locked")
+
+    with monkeypatch.context() as mp:
+        mp.setattr("pyfpa.mcp_server.forecast_to_excel", fail_export)
+        failed = _call(folder, "cash13_workbook", {
+            "config": "derived/cash13.yaml", "out": "lumbridge.xlsx", "export": export,
+        })
+    assert failed["isError"] is True
+    assert "workbook locked" in failed["content"][0]["text"]
+    assert not (folder / "derived/cash13.yaml").exists()
+    assert not (folder / "lumbridge.xlsx").exists()
+
+    retried = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx", "export": export,
+    })
+    assert "isError" not in retried
+    assert (folder / "derived/cash13.yaml").exists()
+    assert (folder / "lumbridge.xlsx").exists()
+
+    with monkeypatch.context() as mp:
+        mp.setattr("pyfpa.mcp_server.forecast_to_excel", fail_export)
+        existing_failed = _call(folder, "cash13_workbook", {
+            "config": "derived/cash13.yaml", "out": "lumbridge2.xlsx",
+        })
+    assert existing_failed["isError"] is True
+    assert (folder / "derived/cash13.yaml").exists()

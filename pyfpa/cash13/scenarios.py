@@ -13,7 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
-from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow, non_empty_name, reject_bool
+from pyfpa.cash13.schemas import (
+    Cash13Config,
+    WeeklyFlow,
+    non_empty_name,
+    require_int,
+    require_number,
+)
 
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -40,10 +46,15 @@ class FlowChange(BaseModel):
     def _name_not_empty(cls, value: str) -> str:
         return non_empty_name(value, "flow")
 
-    @field_validator("amount_factor", "delay_weeks", mode="before")
+    @field_validator("amount_factor", mode="before")
     @classmethod
-    def _no_bool(cls, value: object, info: ValidationInfo) -> object:
-        return reject_bool(value, str(info.field_name))
+    def _factor_number(cls, value: object) -> object:
+        return require_number(value, "amount_factor")
+
+    @field_validator("delay_weeks", mode="before")
+    @classmethod
+    def _delay_int(cls, value: object) -> object:
+        return require_int(value, "delay_weeks")
 
 
 _Week = Annotated[int, Field(ge=1)]
@@ -72,7 +83,7 @@ class Scenario(BaseModel):
     @field_validator("opening_cash", mode="before")
     @classmethod
     def _opening_cash_number(cls, value: object) -> object:
-        return reject_bool(value, "opening_cash")
+        return require_number(value, "opening_cash", allow_none=True)
 
     @field_validator("extra_receipts", "extra_payments", mode="before")
     @classmethod
@@ -80,9 +91,8 @@ class Scenario(BaseModel):
         if not isinstance(value, Mapping):
             return value
         for week, amount in value.items():
-            if isinstance(week, bool) or not isinstance(week, int):
-                raise ValueError(f"{info.field_name} week must be a whole number")
-            reject_bool(amount, f"{info.field_name} amount")
+            require_int(week, f"{info.field_name} week")
+            require_number(amount, f"{info.field_name} amount")
         return value
 
 

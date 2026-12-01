@@ -70,7 +70,7 @@ def load_cash13_scenarios(path: str | Path) -> list[Scenario]:
         loader.dispose()
     if not isinstance(data, dict) or not isinstance(data.get("scenarios"), list):
         raise ValueError("a scenarios file needs a top-level `scenarios:` list")
-    unknown = sorted(set(data) - {"scenarios"})
+    unknown = sorted(set(data) - {"scenarios"}, key=repr)
     if unknown:
         raise ValueError(f"unexpected keys in scenarios file: {unknown}")
     return check_scenarios([Scenario.model_validate(item) for item in data["scenarios"]])

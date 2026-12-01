@@ -130,8 +130,13 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     if derived is not None:
         config.parent.mkdir(parents=True, exist_ok=True)
         write_cash13_config(config, cfg, derived["assumptions"])
-    out.parent.mkdir(parents=True, exist_ok=True)
-    forecast_to_excel(weekly, out, table)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        forecast_to_excel(weekly, out, table)
+    except Exception:
+        if derived is not None:
+            config.unlink(missing_ok=True)
+        raise
     result = {
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
@@ -217,7 +222,7 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
                 "scenarios, each overriding flows, extra weekly receipts or payments and "
                 "opening cash), also add a Scenarios sheet and return each scenario beside "
                 "the base with its closing cash and lowest week. With export, first derive "
-                "that file (which must "
+                "the config file (which must "
                 "not exist yet) from a balance sheet export and optional aged receivables "
                 "and payables exports, and return the derivation's assumptions."
             ),

@@ -7,7 +7,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -27,10 +26,21 @@ def non_empty_name(value: str, label: str) -> str:
     return cleaned
 
 
-def reject_bool(value: object, label: str) -> object:
-    """Refuse a boolean where a numeric field expects an int or float."""
-    if isinstance(value, bool):
-        raise ValueError(f"{label} must be a number, not a boolean")
+def require_number(value: object, label: str, *, allow_none: bool = False) -> object:
+    """Require an uncoerced int or float (never a bool or string)."""
+    if allow_none and value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a number")
+    return value
+
+
+def require_int(value: object, label: str, *, allow_none: bool = False) -> object:
+    """Require an uncoerced whole integer (never a bool, float or string)."""
+    if allow_none and value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label} must be a whole number")
     return value
 
 
@@ -59,10 +69,20 @@ class WeeklyFlow(BaseModel):
     def _name_not_empty(cls, value: str) -> str:
         return non_empty_name(value, "flow")
 
-    @field_validator("amount", "start_week", "end_week", mode="before")
+    @field_validator("amount", mode="before")
     @classmethod
-    def _no_bool(cls, value: object, info: ValidationInfo) -> object:
-        return reject_bool(value, str(info.field_name))
+    def _amount_number(cls, value: object) -> object:
+        return require_number(value, "amount")
+
+    @field_validator("start_week", mode="before")
+    @classmethod
+    def _start_week_int(cls, value: object) -> object:
+        return require_int(value, "start_week")
+
+    @field_validator("end_week", mode="before")
+    @classmethod
+    def _end_week_int(cls, value: object) -> object:
+        return require_int(value, "end_week", allow_none=True)
 
     @model_validator(mode="after")
     def _end_after_start(self) -> WeeklyFlow:

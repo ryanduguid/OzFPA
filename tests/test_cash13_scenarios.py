@@ -423,3 +423,29 @@ def test_cli_cash13_includes_facility_headroom_columns_with_scenarios(tmp_path: 
     assert ws.cell(row=2, column=7).value is None
     assert ws.cell(row=3, column=7).value == 7
     assert ws.cell(row=3, column=8).value == "7, 8"
+
+
+def test_scenario_models_reject_string_numeric_coercion(tmp_path: Path) -> None:
+    assert WeeklyFlow(name="Sales", amount=100, start_week=1, end_week=None).end_week is None
+    assert Scenario(name="ExplicitNone", opening_cash=None).opening_cash is None
+    with pytest.raises(ValidationError, match="amount must be a number"):
+        WeeklyFlow(name="Sales", amount="100", start_week=1)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="start_week must be a whole number"):
+        WeeklyFlow(name="Sales", amount=100, start_week="1")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="end_week must be a whole number"):
+        WeeklyFlow(name="Sales", amount=100, start_week=1, end_week="4")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="amount_factor must be a number"):
+        FlowChange(name="Sales", amount_factor="0.9")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="delay_weeks must be a whole number"):
+        FlowChange(name="Sales", delay_weeks="2")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="opening_cash must be a number"):
+        Scenario(name="Tight", opening_cash="100")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="extra_receipts amount must be a number"):
+        Scenario(name="Tight", extra_receipts={1: "100"})  # type: ignore[dict-item]
+    with pytest.raises(ValidationError, match="extra_payments amount must be a number"):
+        Scenario(name="Tight", extra_payments={1: "50"})  # type: ignore[dict-item]
+
+    mixed = tmp_path / "mixed.yaml"
+    mixed.write_text("scenarios: []\n1: bad\nextra: 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected keys in scenarios file"):
+        pyfpa.load_cash13_scenarios(mixed)
