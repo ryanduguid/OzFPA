@@ -27,6 +27,7 @@ from pyfpa.cli_commands.lineage import (
     command_source_register,
 )
 from pyfpa.cli_commands.reporting import (
+    command_cash13,
     command_cash13_from_export,
     command_mcp_serve,
     command_model_assumptions,
@@ -541,6 +542,17 @@ def build_parser() -> JsonArgumentParser:
     cash13_export_parser.add_argument("--weeks", type=int, default=13)
     cash13_export_parser.add_argument("--out", required=True)
     cash13_export_parser.set_defaults(handler=command_cash13_from_export)
+
+    cash13_parser = subparsers.add_parser(
+        "cash13",
+        parents=[common],
+        help="Write the 13-week cash flow workbook from a Cash13Config YAML, with an optional scenario compare",
+    )
+    cash13_parser.add_argument("--config", required=True)
+    cash13_parser.add_argument("--out", required=True)
+    cash13_parser.add_argument(
+        "--scenarios", help="YAML with up to 3 named scenarios; adds a side-by-side Scenarios sheet")
+    cash13_parser.set_defaults(handler=command_cash13)
 
     mcp_parser = subparsers.add_parser(
         "mcp-serve",

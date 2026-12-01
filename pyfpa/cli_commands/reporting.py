@@ -85,6 +85,36 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
     return _success("cash13-from-export", root, {"config_path": str(_root(args.out)), **summary})
 
 
+def command_cash13(args: argparse.Namespace) -> int:
+    from pyfpa.cash13.forecast import cash13_forecast
+    from pyfpa.cash13.runway import runway_summary
+    from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
+    from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
+    from pyfpa.io.reporting import forecast_to_excel
+
+    root = _root(args.path)
+    try:
+        out = _root(args.out)
+        if out.suffix.lower() != ".xlsx":
+            raise ValueError("the workbook must be an .xlsx path")
+        if out.exists() and out.samefile(args.config):
+            raise ValueError("the workbook must not overwrite the configuration")
+        if args.scenarios is not None and out.exists() and out.samefile(args.scenarios):
+            raise ValueError("the workbook must not overwrite the scenarios file")
+        cfg = load_cash13_config(args.config)
+        weekly = cash13_forecast(cfg)
+        table = None if args.scenarios is None else compare_scenarios(cfg, load_cash13_scenarios(args.scenarios))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        forecast_to_excel(weekly, out, table)
+    except (OSError, ValueError, OverflowError, yaml.YAMLError) as exc:
+        return _failure("cash13", root, "invalid_cash13", str(exc))
+    data = {"workbook_path": str(out), "weeks": cfg.weeks, "closing_cash": float(weekly["ending_cash"].iloc[-1]),
+            "runway": runway_summary(weekly, cfg.headroom_buffer)}
+    if table is not None:
+        data["scenarios"] = comparison_records(table)
+    return _success("cash13", root, data)
+
+
 def command_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the MCP tools over stdin and stdout until stdin closes."""
     from pyfpa.mcp_server import serve

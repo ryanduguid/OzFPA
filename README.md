@@ -134,6 +134,14 @@ receipts, 13,200 of supplier bills and a 17,600 BAS on 28 October 2026. The
 [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
 gives the accepted headings and refusals.
 
+To write the workbook from the CLI or compare scenarios side by side, run
+`openfpa cash13 . --config cash13.yaml --scenarios scenarios.yaml --out cash13.xlsx`
+or pass `"scenarios": "scenarios.yaml"` to `cash13_workbook`. A scenarios YAML
+file holds up to 3 named scenarios overriding existing flows, `extra_receipts`,
+`extra_payments` or `opening_cash`; OzFPA adds a `Scenarios` sheet beside
+`Forecast` and returns the base and each scenario with closing cash (`ending_cash`)
+and the lowest week (`min_week` and `min_cash`).
+
 ## Skills
 
 The OzFPA [`skills/`](skills/) folder holds 17 skills. Sixteen are the pack's own, grouped by what
@@ -255,6 +263,9 @@ An overdue line lands in week 1 and a line due after the forecast window is left
 
 **What does the export step not derive?**
 Payroll, super guarantee and other recurring costs; add them to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
+
+**Can I compare 13-week cash scenarios side by side in the workbook?**
+Yes, from a source checkout until the next release. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 3 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
 
 **Is OzFPA financial or tax advice?**
 No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).

@@ -31,6 +31,7 @@ openfpa experiment-list
 openfpa context-pack
 openfpa onboarding-render
 openfpa model-export
+openfpa cash13
 openfpa cash13-from-export
 openfpa mcp-serve
 openfpa model-assumptions
@@ -238,6 +239,17 @@ Opening cash is 30,000. The 2 receivables (66,000) land in weeks 2 and 3, the
 5,000 (17,600) on 28 October 2026, week 4. `tests/test_cash13_exports.py`
 asserts these flows.
 
+### 13-week cash workbook and scenario compare
+
+`openfpa cash13 <folder> --config cash13.yaml --out cash13.xlsx [--scenarios scenarios.yaml]`
+builds the 13-week forecast workbook (`Forecast` sheet) and emits JSON with
+`closing_cash` and `runway`. Pass `--scenarios` with a YAML file holding a
+top-level `scenarios:` list of up to 3 named overrides (`receipts`,
+`disbursements`, `add_receipts`, `add_disbursements`, `extra_receipts`,
+`extra_payments` or `opening_cash`) to add a `Scenarios` sheet and return
+`scenarios` comparing the base and each scenario side by side with
+`ending_cash` and `min_week`.
+
 ### Local MCP server
 
 `openfpa mcp-serve <folder>` speaks the Model Context Protocol over stdin and
@@ -254,8 +266,12 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   (`balance_sheet`, `bank_accounts`, `window_start`, and optionally
   `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
   `config` from those exports as `cash13-from-export` does, and returns the
-  derivation under `derived`. Each export path is confined like `config`, and
-  an existing `config` is never replaced.
+  derivation under `derived`. With an optional `scenarios` path (a YAML file
+  of up to 3 named scenarios overriding flows, `extra_receipts`,
+  `extra_payments` or `opening_cash`), it adds a `Scenarios` sheet and returns
+  `scenarios` side by side with closing cash (`ending_cash`) and the lowest
+  week (`min_week` and `min_cash`). Each export and scenario path is confined
+  like `config`, and an existing `config` is never replaced.
 - `variance_summary` takes `model` and `actual` objects of line name to amount
   and an optional `tolerance` (default 0.01) and returns `reconcile`'s lines,
   the lines outside tolerance, the line with the largest absolute variance and

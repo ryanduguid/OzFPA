@@ -21,7 +21,8 @@ from pyfpa.analysis.reconcile import reconcile
 from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
-from pyfpa.io.loaders import load_cash13_config
+from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
+from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
 from pyfpa.io.reporting import forecast_to_excel
 
 # Revisions that open with the initialize handshake; the first is offered when a
@@ -112,11 +113,19 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         raise ToolError("out must name an .xlsx file")
     if out == config:
         raise ToolError("out must not overwrite the configuration")
+    scenarios_path = (
+        confined_path(root, arguments["scenarios"], label="scenarios")
+        if "scenarios" in arguments
+        else None
+    )
+    if out == scenarios_path:
+        raise ToolError("out must not overwrite the scenarios file")
     derived = _derive_config(root, config, out, arguments["export"]) if "export" in arguments else None
     cfg = load_cash13_config(config)
     weekly = cash13_forecast(cfg)
+    table = None if scenarios_path is None else compare_scenarios(cfg, load_cash13_scenarios(scenarios_path))
     out.parent.mkdir(parents=True, exist_ok=True)
-    forecast_to_excel(weekly, out)
+    forecast_to_excel(weekly, out, table)
     result = {
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
@@ -125,6 +134,8 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     }
     if derived is not None:
         result["derived"] = derived
+    if table is not None:
+        result["scenarios"] = comparison_records(table)
     return result
 
 
@@ -196,13 +207,17 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
             "description": (
                 "Build the 13-week direct-method cash flow from a Cash13Config YAML file "
                 "and write it to an .xlsx workbook; returns the cash trough, closing cash "
-                "and the weeks below zero. With export, first derive that file (which must "
+                "and the weeks below zero. With scenarios (a YAML file of up to 3 named "
+                "scenarios, each overriding flows, extra weekly receipts or payments and "
+                "opening cash), also add a Scenarios sheet and return each scenario beside "
+                "the base with its closing cash and lowest week. With export, first derive "
+                "that file (which must "
                 "not exist yet) from a balance sheet export and optional aged receivables "
                 "and payables exports, and return the derivation's assumptions."
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT},
+                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT, "scenarios": _PATH},
                 "required": ["config", "out"],
                 "additionalProperties": False,
             },

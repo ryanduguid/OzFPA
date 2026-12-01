@@ -25,22 +25,27 @@ print(pyfpa.to_briefing_md(monthly, title="My Company", runway=runway))
 Named scenarios change the declared 13-week flows instead of editing them. A
 `FlowChange` scales every base flow of one name (`amount_factor`), pushes it
 later (`delay_weeks`), or both; `add_receipts` and `add_disbursements` add new
-flows. A name that matches no base flow is refused, so a misspelling cannot
-leave a scenario identical to the base. A flow pushed past the horizon leaves
-the forecast. A delay moves a `monthly` or `quarterly` flow's `anchor_date` by
-the same number of weeks, so the flow recurs on the later date's day of month.
+flows, `extra_receipts` and `extra_payments` add one-off amounts by week number
+(from 1 to `weeks`) and `opening_cash` overrides the opening cash balance. A
+name that matches no base flow is refused, so a misspelling cannot leave a
+scenario identical to the base. A flow pushed past the horizon leaves the
+forecast. A delay moves a `monthly` or `quarterly` flow's `anchor_date` by the
+same number of weeks, so the flow recurs on the later date's day of month.
 
 ```python
 scenarios = pyfpa.load_cash13_scenarios("examples/ridgeline/scenarios.yaml")
 print(pyfpa.compare_scenarios(cash_config, scenarios))
 ```
 
-`compare_scenarios` returns one row per scenario, base first, with the cash
-trough (`min_cash`), its week, the first negative week, every week below zero
-(`negative_weeks`, a list) and closing cash. With a facility it adds
-`min_headroom`, `first_headroom_breach_week` and `headroom_breach_weeks`, the
-list of weeks headroom is below the buffer. It compares declared assumptions; it
-does not say which scenario is likely.
+`load_cash13_scenarios` and `compare_scenarios` accept up to 3 unique scenario
+names besides `'base'`, and `compare_scenarios` returns one row per scenario,
+base first, with the cash trough (`min_cash`), its week (`min_week`), the first
+negative week, every week below zero (`negative_weeks`, a list) and closing cash
+(`ending_cash`). With a facility it adds `min_headroom`,
+`first_headroom_breach_week` and `headroom_breach_weeks`, the list of weeks
+headroom is below the buffer. Pass that table to `forecast_to_excel` to write a
+`Scenarios` sheet, or to `comparison_records` for JSON-ready rows. It compares
+declared assumptions; it does not say which scenario is likely.
 
 ### Cash-floor bands
 

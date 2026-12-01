@@ -104,8 +104,13 @@ def to_briefing_md(
     return "\n".join(lines) + "\n"
 
 
-def forecast_to_excel(forecast_df: pd.DataFrame, path: str | Path) -> None:
-    """Write a forecast DataFrame to an .xlsx workbook (sheet 'Forecast')."""
+def forecast_to_excel(
+    forecast_df: pd.DataFrame, path: str | Path, comparison: pd.DataFrame | None = None
+) -> None:
+    """Write a forecast DataFrame to an .xlsx workbook (sheet 'Forecast').
+
+    A scenario `comparison` from `compare_scenarios` adds a 'Scenarios' sheet with one
+    row a scenario, each list of weeks written as comma-separated numbers."""
     # The stream carries no suffix, so pandas always writes xlsx bytes.
     if Path(path).suffix.lower() != ".xlsx":
         raise ValueError(f"forecast_to_excel writes .xlsx only, not {Path(path).name}")
@@ -115,6 +120,18 @@ def forecast_to_excel(forecast_df: pd.DataFrame, path: str | Path) -> None:
         for value in series:
             if isinstance(value, Number):
                 _require_finite(value)
+    if comparison is not None:
+        for _, series in comparison.items():
+            for value in series:
+                if isinstance(value, Number):
+                    _require_finite(value)
     with staged_output(path) as staged:
         with staged.open("wb") as stream:
-            forecast_df.to_excel(stream, sheet_name="Forecast")
+            if comparison is None:
+                forecast_df.to_excel(stream, sheet_name="Forecast")
+            else:
+                with pd.ExcelWriter(stream, engine="openpyxl") as writer:
+                    forecast_df.to_excel(writer, sheet_name="Forecast")
+                    comparison.map(
+                        lambda cell: ", ".join(map(str, cell)) if isinstance(cell, list) else cell
+                    ).to_excel(writer, sheet_name="Scenarios")
