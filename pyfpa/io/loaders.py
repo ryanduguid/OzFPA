@@ -7,8 +7,9 @@ from typing import Any
 import yaml
 
 from pyfpa.analysis.sku import Sku
-from pyfpa.cash13.scenarios import Scenario
+from pyfpa.cash13.scenarios import Scenario, check_scenarios
 from pyfpa.cash13.schemas import Cash13Config
+from pyfpa.config.loader import _UniqueKeySafeLoader
 
 
 def read_yaml(path: str | Path) -> Any:
@@ -62,7 +63,17 @@ def load_cash13_config(path: str | Path) -> Cash13Config:
 
 def load_cash13_scenarios(path: str | Path) -> list[Scenario]:
     """Load and validate a list of Scenario from a YAML file with a top-level `scenarios:` list."""
-    return [Scenario.model_validate(item) for item in read_yaml(path)["scenarios"]]
+    loader = _UniqueKeySafeLoader(Path(path).read_text(encoding="utf-8"))
+    try:
+        data = loader.get_single_data()
+    finally:
+        loader.dispose()
+    if not isinstance(data, dict) or not isinstance(data.get("scenarios"), list):
+        raise ValueError("a scenarios file needs a top-level `scenarios:` list")
+    unknown = sorted(set(data) - {"scenarios"}, key=repr)
+    if unknown:
+        raise ValueError(f"unexpected keys in scenarios file: {unknown}")
+    return check_scenarios([Scenario.model_validate(item) for item in data["scenarios"]])
 
 
 def load_skus(path: str | Path) -> list[Sku]:

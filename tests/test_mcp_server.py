@@ -372,3 +372,171 @@ def test_stdio_session_in_a_real_process(folder):
     assert replies[2]["result"]["structuredContent"]["workbook"] == "cash13.xlsx"
     assert replies[3]["result"]["structuredContent"]["outside_tolerance"] == ["cash"]
     assert (folder / "cash13.xlsx").exists()
+
+
+def test_cash13_tool_compares_scenarios_and_writes_scenarios_sheet(folder):
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n"
+        "  - name: Upside\n"
+        "    opening_cash: 250000\n"
+        "    extra_receipts:\n"
+        "      3: 80000\n"
+        "  - name: Cost shock\n"
+        "    extra_payments:\n"
+        "      2: 50000\n",
+        encoding="utf-8",
+    )
+    result = _call(folder, "cash13_workbook", {
+        "config": "cash13.yaml", "out": "out/cash13.xlsx", "scenarios": "scenarios.yaml",
+    })
+    assert "isError" not in result
+    data = result["structuredContent"]
+    assert json.loads(result["content"][0]["text"]) == data
+    assert [row["scenario"] for row in data["scenarios"]] == ["base", "Upside", "Cost shock"]
+    assert data["scenarios"][0]["ending_cash"] == 16000.0
+    assert data["scenarios"][0]["min_week"] == 7
+    assert data["scenarios"][1]["ending_cash"] == 196000.0
+    assert data["scenarios"][1]["first_negative_week"] is None
+    assert data["scenarios"][2]["ending_cash"] == -34000.0
+    wb = load_workbook(folder / "out/cash13.xlsx")
+    assert wb.sheetnames == ["Forecast", "Scenarios"]
+    ws = wb["Scenarios"]
+    assert [ws.cell(row=r, column=1).value for r in range(2, 5)] == ["base", "Upside", "Cost shock"]
+    assert ws.cell(row=2, column=6).value == 16000.0
+    assert ws.cell(row=3, column=4).value is None
+
+
+def test_cash13_tool_combines_export_and_scenarios(folder):
+    data_dir = ROOT / "examples/lumbridge-services/data"
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(data_dir / name, folder / name)
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n"
+        "  - name: Opening lift\n"
+        "    opening_cash: 40000\n",
+        encoding="utf-8",
+    )
+    result = _call(folder, "cash13_workbook", {
+        "config": "derived.yaml",
+        "out": "lumbridge.xlsx",
+        "scenarios": "scenarios.yaml",
+        "export": {
+            "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+            "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
+            "bas_accounts": ["820", "826"],
+        },
+    })
+    assert "isError" not in result
+    content = result["structuredContent"]
+    assert content["derived"]["opening_cash"] == 30000
+    assert [r["scenario"] for r in content["scenarios"]] == ["base", "Opening lift"]
+    assert content["scenarios"][1]["ending_cash"] == 75200.0
+
+
+@pytest.mark.parametrize(
+    ("scenarios_value", "body", "message"),
+    [
+        ("../scenarios.yaml", None, "leaves the server folder"),
+        ("/etc/passwd", None, "must be relative"),
+        ("", None, "non-empty path"),
+        (None, None, "non-empty path"),
+        ("missing.yaml", None, "missing.yaml"),
+        ("scenarios.yaml", "scenarios:\n  - name: a\n  - name: b\n  - name: c\n  - name: d\n", "at most 3"),
+        ("scenarios.yaml", "scenarios:\n  - name: ''\n", "empty"),
+        ("scenarios.yaml", "scenarios:\n  - name: a\n    opening_cash: .nan\n", "opening_cash"),
+        ("scenarios.yaml", "scenarios:\n  - name: a\n    extra_receipts:\n      14: 100\n", "at most 13"),
+    ],
+)
+def test_cash13_tool_refuses_bad_scenarios_paths_and_payloads(folder, scenarios_value, body, message):
+    if body is not None:
+        (folder / "scenarios.yaml").write_text(body, encoding="utf-8")
+    result = _call(folder, "cash13_workbook", {
+        "config": "cash13.yaml", "out": "out.xlsx", "scenarios": scenarios_value,
+    })
+    assert result["isError"] is True
+    assert message in result["content"][0]["text"]
+    assert not (folder / "out.xlsx").exists()
+
+
+def test_cash13_tool_refuses_to_overwrite_scenarios_file(folder):
+    (folder / "scenarios.xlsx").write_text("scenarios: []\n", encoding="utf-8")
+    for out_arg in ("scenarios.xlsx", "sub/../scenarios.xlsx"):
+        result = _call(folder, "cash13_workbook", {
+            "config": "cash13.yaml", "out": out_arg, "scenarios": "scenarios.xlsx",
+        })
+        assert result["isError"] is True
+        assert "overwrite" in result["content"][0]["text"]
+        assert (folder / "scenarios.xlsx").read_text(encoding="utf-8") == "scenarios: []\n"
+
+
+def test_cash13_tool_invalid_scenarios_with_export_writes_no_derived_config(folder):
+    data_dir = ROOT / "examples/lumbridge-services/data"
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(data_dir / name, folder / name)
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Bad\n    extra_receipts:\n      14: 100\n",
+        encoding="utf-8",
+    )
+    export = {
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
+        "bas_accounts": ["820", "826"],
+    }
+    failed = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx",
+        "scenarios": "scenarios.yaml", "export": export,
+    })
+    assert failed["isError"] is True
+    assert "at most 13" in failed["content"][0]["text"]
+    assert not (folder / "derived").exists()
+    assert not (folder / "lumbridge.xlsx").exists()
+
+    (folder / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Opening lift\n    opening_cash: 40000\n",
+        encoding="utf-8",
+    )
+    retried = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx",
+        "scenarios": "scenarios.yaml", "export": export,
+    })
+    assert "isError" not in retried
+    assert (folder / "derived/cash13.yaml").exists()
+    assert retried["structuredContent"]["scenarios"][1]["ending_cash"] == 75200.0
+
+
+def test_cash13_tool_workbook_export_failure_rolls_back_derived_config(folder, monkeypatch):
+    data_dir = ROOT / "examples/lumbridge-services/data"
+    for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
+        shutil.copy(data_dir / name, folder / name)
+    export = {
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
+        "bas_accounts": ["820", "826"],
+    }
+    def fail_export(*_args, **_kwargs):
+        raise OSError("workbook locked")
+
+    with monkeypatch.context() as mp:
+        mp.setattr("pyfpa.mcp_server.forecast_to_excel", fail_export)
+        failed = _call(folder, "cash13_workbook", {
+            "config": "derived/cash13.yaml", "out": "lumbridge.xlsx", "export": export,
+        })
+    assert failed["isError"] is True
+    assert "workbook locked" in failed["content"][0]["text"]
+    assert not (folder / "derived/cash13.yaml").exists()
+    assert not (folder / "lumbridge.xlsx").exists()
+
+    retried = _call(folder, "cash13_workbook", {
+        "config": "derived/cash13.yaml", "out": "lumbridge.xlsx", "export": export,
+    })
+    assert "isError" not in retried
+    assert (folder / "derived/cash13.yaml").exists()
+    assert (folder / "lumbridge.xlsx").exists()
+
+    with monkeypatch.context() as mp:
+        mp.setattr("pyfpa.mcp_server.forecast_to_excel", fail_export)
+        existing_failed = _call(folder, "cash13_workbook", {
+            "config": "derived/cash13.yaml", "out": "lumbridge2.xlsx",
+        })
+    assert existing_failed["isError"] is True
+    assert (folder / "derived/cash13.yaml").exists()

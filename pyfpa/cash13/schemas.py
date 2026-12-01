@@ -3,13 +3,45 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # The weekly cash contract follows the entity config: an unrecognised key is a
 # mistake, and every number must be finite. Accepting extras let a misspelt
 # field fall back to its default with no word to the person who wrote it, and a
 # NaN opening balance turned every ending_cash row into NaN.
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+def non_empty_name(value: str, label: str) -> str:
+    """Return `value` trimmed, refusing an empty or whitespace-only name."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{label} name must not be empty")
+    return cleaned
+
+
+def require_number(value: object, label: str, *, allow_none: bool = False) -> object:
+    """Require an uncoerced int or float (never a bool or string)."""
+    if allow_none and value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a number")
+    return value
+
+
+def require_int(value: object, label: str, *, allow_none: bool = False) -> object:
+    """Require an uncoerced whole integer (never a bool, float or string)."""
+    if allow_none and value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label} must be a whole number")
+    return value
 
 
 class WeeklyFlow(BaseModel):
@@ -31,6 +63,26 @@ class WeeklyFlow(BaseModel):
     recurrence: Literal["once", "weekly", "biweekly", "monthly", "quarterly"] = "once"
     end_week: int | None = Field(default=None, ge=1)
     anchor_date: date | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_empty(cls, value: str) -> str:
+        return non_empty_name(value, "flow")
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def _amount_number(cls, value: object) -> object:
+        return require_number(value, "amount")
+
+    @field_validator("start_week", mode="before")
+    @classmethod
+    def _start_week_int(cls, value: object) -> object:
+        return require_int(value, "start_week")
+
+    @field_validator("end_week", mode="before")
+    @classmethod
+    def _end_week_int(cls, value: object) -> object:
+        return require_int(value, "end_week", allow_none=True)
 
     @model_validator(mode="after")
     def _end_after_start(self) -> WeeklyFlow:

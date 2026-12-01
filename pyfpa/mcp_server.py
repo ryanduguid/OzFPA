@@ -21,7 +21,9 @@ from pyfpa.analysis.reconcile import reconcile
 from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
-from pyfpa.io.loaders import load_cash13_config
+from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
+from pyfpa.cash13.schemas import Cash13Config
+from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
 from pyfpa.io.reporting import forecast_to_excel
 
 # Revisions that open with the initialize handshake; the first is offered when a
@@ -76,13 +78,15 @@ def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> li
     return names
 
 
-def _derive_config(root: Path, config: Path, out: Path, export: object) -> dict[str, Any]:
-    """Write the config derived from the export files to ``config``, which must not exist yet."""
+def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple[Cash13Config, dict[str, Any]]:
+    """Derive the config from the export files without writing ``config`` yet."""
     if not isinstance(export, dict):
         raise ToolError("export must be an object")
     unknown = sorted(set(export) - _EXPORT_PROPERTIES.keys())
     if unknown:
         raise ToolError(f"export has unknown keys: {unknown}")
+    if config.exists():
+        raise FileExistsError(f"config already exists: {config.name}")
     try:
         window_start = date.fromisoformat(export.get("window_start"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -95,14 +99,11 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> dict[
     balance_sheet = confined_path(root, export.get("balance_sheet"), label="export.balance_sheet")
     if out in (balance_sheet, *aged.values()):
         raise ToolError("out must not overwrite an export file")
-    cfg, summary = cash13_config_from_exports(
+    return cash13_config_from_exports(
         balance_sheet=balance_sheet,
         bank_accounts=_account_names(export, "bank_accounts", required=True),
         bas_accounts=_account_names(export, "bas_accounts", required=False),
         window_start=window_start, weeks=weeks, **aged)
-    config.parent.mkdir(parents=True, exist_ok=True)
-    write_cash13_config(config, cfg, summary["assumptions"])
-    return summary
 
 
 def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -112,11 +113,30 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         raise ToolError("out must name an .xlsx file")
     if out == config:
         raise ToolError("out must not overwrite the configuration")
-    derived = _derive_config(root, config, out, arguments["export"]) if "export" in arguments else None
-    cfg = load_cash13_config(config)
+    scenarios_path = (
+        confined_path(root, arguments["scenarios"], label="scenarios")
+        if "scenarios" in arguments
+        else None
+    )
+    if out == scenarios_path:
+        raise ToolError("out must not overwrite the scenarios file")
+    if "export" in arguments:
+        cfg, derived = _derive_config(root, config, out, arguments["export"])
+    else:
+        derived = None
+        cfg = load_cash13_config(config)
     weekly = cash13_forecast(cfg)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    forecast_to_excel(weekly, out)
+    table = None if scenarios_path is None else compare_scenarios(cfg, load_cash13_scenarios(scenarios_path))
+    if derived is not None:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        write_cash13_config(config, cfg, derived["assumptions"])
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        forecast_to_excel(weekly, out, table)
+    except Exception:
+        if derived is not None:
+            config.unlink(missing_ok=True)
+        raise
     result = {
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
@@ -125,6 +145,8 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     }
     if derived is not None:
         result["derived"] = derived
+    if table is not None:
+        result["scenarios"] = comparison_records(table)
     return result
 
 
@@ -196,13 +218,17 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
             "description": (
                 "Build the 13-week direct-method cash flow from a Cash13Config YAML file "
                 "and write it to an .xlsx workbook; returns the cash trough, closing cash "
-                "and the weeks below zero. With export, first derive that file (which must "
+                "and the weeks below zero. With scenarios (a YAML file of up to 3 named "
+                "scenarios, each overriding flows, extra weekly receipts or payments and "
+                "opening cash), also add a Scenarios sheet and return each scenario beside "
+                "the base with its closing cash and lowest week. With export, first derive "
+                "the config file (which must "
                 "not exist yet) from a balance sheet export and optional aged receivables "
                 "and payables exports, and return the derivation's assumptions."
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT},
+                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT, "scenarios": _PATH},
                 "required": ["config", "out"],
                 "additionalProperties": False,
             },
@@ -249,7 +275,7 @@ def _call_tool(root: Path, message_id: object, params: Mapping[str, Any]) -> dic
         result = TOOLS[name][1](root, arguments)
         # A result JSON cannot carry (a total that overflowed to infinity) is a tool failure too.
         text = json.dumps(result, allow_nan=False)
-    except (ValueError, OverflowError, OSError, yaml.YAMLError) as exc:
+    except (ValueError, OverflowError, OSError, RecursionError, yaml.YAMLError) as exc:
         # Tool failures go back as results the model can read and act on.
         return {"jsonrpc": "2.0", "id": message_id, "result": {
             "content": [{"type": "text", "text": str(exc)}], "isError": True}}
