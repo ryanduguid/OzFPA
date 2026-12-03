@@ -3,6 +3,7 @@ use std::process::Command;
 
 mod dated_tests;
 mod invoice_tests;
+mod monthly_tests;
 mod score_tests;
 
 const BASE: &str = include_str!("example.yaml");

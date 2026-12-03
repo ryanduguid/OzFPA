@@ -95,7 +95,27 @@ def as_yaml(value):
     return yaml.safe_dump(value)
 
 
+def month_reference(config):
+    from pyfpa.backtest.holdout import scored_lines
+    from pyfpa.backtest.score import (
+        DEFAULT_SCORE_LINES,
+        aggregate_periods,
+        extract_lines,
+        score_forecast,
+    )
+
+    weights, lines = scored_lines(config.get("score_lines", DEFAULT_SCORE_LINES), config.get("weights"))
+    months = sorted(config["actuals_by_month"])
+    forecast = pd.DataFrame([config["forecast_by_month"][month] for month in months])
+    actual = [config["actuals_by_month"][month] for month in months]
+    result = score_forecast(extract_lines(forecast, lines), aggregate_periods(actual, lines), weights=weights)
+    return result.model_dump(mode="json")
+
+
 def compare(command, config, changes):
+    if command == "monthly-actuals-score":
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": month_reference(yaml.safe_load(source))}
     if command == "weekly-actuals-score":
         from pyfpa.backtest.weekly import weekly_actuals_score
 

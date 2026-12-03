@@ -13,7 +13,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack risk-week-actions CONFIG.yaml
        au-fpa-pack predicted-receipts CONFIG.yaml
        au-fpa-pack reforecast CONFIG.yaml
-       au-fpa-pack weekly-actuals-score CONFIG.yaml";
+       au-fpa-pack weekly-actuals-score CONFIG.yaml
+       au-fpa-pack monthly-actuals-score CONFIG.yaml";
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -53,6 +54,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
                 Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,
                 Some("weekly-actuals-score") => calculate(file, au_fpa_pack::weekly_actuals_score)?,
+                Some("monthly-actuals-score") => {
+                    calculate(file, au_fpa_pack::monthly_actuals_score)?
+                }
                 Some("reforecast") => calculate(file, au_fpa_pack::reforecast_from_actuals)?,
                 Some("cash-floor-bands") => calculate(file, au_fpa_pack::cash_floor_bands)?,
                 _ => return Err(USAGE.into()),

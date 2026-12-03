@@ -1,6 +1,6 @@
-//! Score the original weekly path against reconciled actual cash movements.
+//! Common forecast scoring and the weekly cash comparison.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,7 @@ pub struct WeeklyScore {
 }
 
 // Preserve Python's compensated additions for actual totals, weights and fitness.
-fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+pub(crate) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let (mut total, mut correction) = (0.0_f64, 0.0);
     for value in values {
         let next = total + value;
@@ -69,9 +69,13 @@ fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     }
 }
 
-// The forecast table sums a contiguous column in groups of 8. The weekly
-// horizon is at most 52, so it never needs a second level of reduction.
-fn forecast_sum(values: &[f64]) -> f64 {
+// Match the reference table's pairwise sum of a contiguous float column.
+// Longer columns split on a multiple of 8 before the leaf reduction.
+pub(crate) fn forecast_sum(values: &[f64]) -> f64 {
+    if values.len() > 128 {
+        let (left, right) = values.split_at(values.len() / 16 * 8);
+        return forecast_sum(left) + forecast_sum(right);
+    }
     let (groups, remainder) = values.as_chunks::<8>();
     let Some((&first, rest)) = groups.split_first() else {
         return values.iter().sum();
@@ -128,54 +132,67 @@ fn weight_total(selected: &[(&str, Amount)]) -> Amount {
     total
 }
 
-impl Input {
-    fn active(&self) -> Result<Vec<(&str, f64)>, String> {
-        let mut selected = Vec::new();
-        if let Some(weights) = &self.weights {
-            for (key, value) in weights {
-                let line = key.as_str().ok_or("score line names must be text")?;
-                let yaml_serde::Value::Number(n) = value else {
-                    return Err("score weights must be numbers".into());
-                };
-                let weight = Amount::from(n.clone());
-                magnitude(weight.value(), "weight")?;
-                if weight.value() > 0.0 {
-                    if !self.score_lines.iter().any(|s| s == line) {
-                        return Err(format!("weighted line {line} missing from score_lines"));
-                    }
-                    selected.push((line, weight));
-                }
-            }
-        } else {
-            for line in &self.score_lines {
-                if !selected.iter().any(|(key, _)| *key == line) {
-                    selected.push((
-                        line.as_str(),
-                        Amount::Float(if line == "ending_cash" { 0.4 } else { 1.0 }),
-                    ));
-                }
-            }
-        }
-        let total = weight_total(&selected);
-        if !total.value().is_finite() || total.value() <= 0.0 {
-            return Err("score weights must have a finite positive total".into());
-        }
-        let mut active = Vec::with_capacity(selected.len());
-        for (line, weight) in selected {
-            let share = match (weight, total) {
-                (Amount::Integer(n), Amount::Integer(d)) => integer_share(n, d),
-                _ => weight.value() / total.value(),
+pub(crate) fn active<'a>(
+    lines: &'a [String],
+    weights: Option<&'a yaml_serde::Mapping>,
+) -> Result<Vec<(&'a str, f64)>, String> {
+    let mut names: BTreeSet<_> = lines.iter().map(String::as_str).collect();
+    let mut selected = Vec::new();
+    if let Some(weights) = weights {
+        for (key, value) in weights {
+            let line = key.as_str().ok_or("score line names must be text")?;
+            let yaml_serde::Value::Number(n) = value else {
+                return Err("score weights must be numbers".into());
             };
-            if share == 0.0 {
-                return Err("a positive weight rounded to zero".into());
+            let weight = Amount::from(n.clone());
+            magnitude(weight.value(), "weight")?;
+            if weight.value() > 0.0 {
+                if !names.contains(line) {
+                    return Err(format!("weighted line {line} missing from score_lines"));
+                }
+                selected.push((line, weight));
             }
-            active.push((line, share));
         }
-        Ok(active)
+    } else {
+        for line in lines {
+            if names.remove(line.as_str()) {
+                let weight = match line.as_str() {
+                    "ending_cash" => 0.4,
+                    "ebitda" => 0.3,
+                    "revenue" => 0.2,
+                    "gross_margin" => 0.1,
+                    _ => 1.0,
+                };
+                selected.push((line.as_str(), Amount::Float(weight)));
+            }
+        }
     }
+    normalise(&selected)
 }
 
-fn pair(line: &str, w: &Week, a: &Actual) -> Result<(f64, f64), String> {
+fn normalise<'a>(selected: &[(&'a str, Amount)]) -> Result<Vec<(&'a str, f64)>, String> {
+    let total = weight_total(selected);
+    if !total.value().is_finite() || total.value() <= 0.0 {
+        return Err("score weights must have a finite positive total".into());
+    }
+    let mut active = Vec::with_capacity(selected.len());
+    for &(line, weight) in selected {
+        let share = match (weight, total) {
+            (Amount::Integer(n), Amount::Integer(d)) => integer_share(n, d),
+            _ => weight.value() / total.value(),
+        };
+        if share == 0.0 {
+            return Err("a positive weight rounded to zero".into());
+        }
+        active.push((line, share));
+    }
+    Ok(active)
+}
+
+// Forecast first, then the observation on the same basis.
+type LineValues = Result<(f64, f64), String>;
+
+fn pair(line: &str, w: &Week, a: &Actual) -> LineValues {
     match line {
         "ending_cash" => Ok((w.ending_cash, a.cash.ending_cash.value())),
         "receipts" => Ok((w.receipts, a.cash.receipts.value())),
@@ -189,7 +206,7 @@ fn pair(line: &str, w: &Week, a: &Actual) -> Result<(f64, f64), String> {
     }
 }
 
-fn totals(line: &str, path: &[Week], actual: &[&Actual]) -> Result<(f64, f64), String> {
+fn totals(line: &str, path: &[Week], actual: &[&Actual]) -> LineValues {
     let last = path.len() - 1;
     if last == 0 || line == "ending_cash" {
         return pair(line, &path[last], actual[last]);
@@ -204,15 +221,23 @@ fn totals(line: &str, path: &[Week], actual: &[&Actual]) -> Result<(f64, f64), S
     Ok((forecast_sum(&forecast), sum(observed)))
 }
 
-fn score(path: &[Week], actual: &[&Actual], weights: &[(&str, f64)]) -> Result<Score, String> {
+pub(crate) fn check_actual(line: &str, observed: f64) -> Result<(), String> {
+    if observed == 0.0 || !observed.is_finite() {
+        return Err(format!("{line} needs a finite, nonzero actual"));
+    }
+    Ok(())
+}
+
+pub(crate) fn score(
+    weights: &[(&str, f64)],
+    values: &dyn Fn(&str) -> LineValues,
+) -> Result<Score, String> {
     let mut per_line = BTreeMap::new();
     let mut actual_signs = BTreeMap::new();
     let mut terms = Vec::with_capacity(weights.len());
     for &(line, weight) in weights {
-        let (predicted, observed) = totals(line, path, actual)?;
-        if observed == 0.0 || !observed.is_finite() {
-            return Err(format!("{line} needs a finite, nonzero actual"));
-        }
+        let (predicted, observed) = values(line)?;
+        check_actual(line, observed)?;
         let error = (predicted - observed) / observed.abs();
         if !error.is_finite() {
             return Err(format!("non-finite scoring error for {line}"));
@@ -243,17 +268,19 @@ pub fn weekly_actuals_score(config: &str) -> Result<WeeklyScore, String> {
         .iter()
         .map(|(label, row)| (label, &row.cash));
     let (as_at, _) = reconcile(&input.forecast, cash)?;
-    let weights = input.active()?;
+    let weights = active(&input.score_lines, input.weights.as_ref())?;
     let path = input.forecast.project(&Scenario::default())?;
     let actual: Vec<_> = input.actuals_by_week.values().collect();
     let mut per_week = BTreeMap::new();
     for i in 0..actual.len() {
-        let row = score(&path[i..=i], &actual[i..=i], &weights)
+        let row = score(&weights, &|line| totals(line, &path[i..=i], &actual[i..=i]))
             .map_err(|e| format!("week {}: {e}", i + 1))?;
         per_week.insert(i + 1, row);
     }
-    let overall = score(&path[..actual.len()], &actual, &weights)
-        .map_err(|e| format!("combined period: {e}"))?;
+    let overall = score(&weights, &|line| {
+        totals(line, &path[..actual.len()], &actual)
+    })
+    .map_err(|e| format!("combined period: {e}"))?;
     Ok(WeeklyScore {
         as_at,
         per_week,

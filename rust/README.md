@@ -1,4 +1,4 @@
-# OzFPA weekly cash forecasts
+# OzFPA cash forecasts and forecast scoring
 
 Use `au-fpa-pack` to find the lowest cash balance, the first week below
 zero and every week below a facility buffer. Compare up to 3 alternatives
@@ -99,6 +99,41 @@ and the scores use floating point. When all active weights are integers, the
 score divides them by their exact total before rounding. Use a consistent
 numeric type for weights. Mixing large integers with decimals can change
 the last bit between Windows and Linux, as it does in Python 3.14.
+
+## Score monthly forecasts
+
+Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout
+or pass the YAML text to `monthly_actuals_score`. Supply `forecast_by_month`
+and `actuals_by_month` for the same consecutive months. Use `YYYY-MM` keys.
+Order does not matter. For example, to score revenue alone, save this input
+and pass its path to the command.
+
+```yaml
+score_lines: [revenue]
+forecast_by_month:
+  2026-06: {revenue: 90}
+actuals_by_month:
+  2026-06: {revenue: 100}
+```
+
+Here the signed error is −0.1 and the fitness is 0.1. Lower fitness is
+better. The default lines and weights are ending cash (0.4), EBITDA (0.3),
+revenue (0.2) and gross margin (0.1). In YAML use `ending_cash`, `ebitda`,
+`revenue` and `gross_margin`. Other selected lines default to weight 1.
+An explicit `weights` mapping replaces the defaults. Only positive weights
+require evidence.
+
+Supply the final closing cash balance and every month's flows. For gross
+margin supply `gross_profit` and `revenue` each month. The score divides
+their totals. Zero total revenue gives zero margin. A zero actual for any
+active line makes relative error undefined and the command refuses the score.
+
+For a backtest, call `holdout_backtest` with the actuals, the number of final
+months to reserve and a fitting function. The function receives the earlier
+months in order. It supplies forecast rows for exactly the reserved months.
+Keep any other information from those months out of the function. Earlier
+history may have gaps. The reserved months must be consecutive. The library
+example shows a forecast that carries forward the last observed revenue.
 
 ## Roll a forecast forward
 

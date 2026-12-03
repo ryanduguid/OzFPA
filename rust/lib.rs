@@ -1,24 +1,26 @@
-//! OzFPA weekly cash forecasts, payment estimates, shortfall actions and reforecasts.
+//! OzFPA weekly cash forecasts, payment estimates, actions and monthly forecast scoring.
 #![forbid(unsafe_code)]
 
 mod actions;
 mod actuals;
-mod score;
-pub use score::{Score, WeeklyScore, weekly_actuals_score};
 mod bands;
 mod collections;
 mod dated;
 mod inputs;
+mod monthly;
 mod random;
 mod receivables;
 mod reforecast;
+mod score;
 
 pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use inputs::{Config, Flow, Recurrence};
+pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use receivables::{Id, Invoice, Prediction, Predictions, predicted_receipts};
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
+pub use score::{Score, WeeklyScore, weekly_actuals_score};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};

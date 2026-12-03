@@ -370,6 +370,52 @@ fn scores(rows: &mut Vec<Value>) {
     }
 }
 
+fn monthly(rows: &mut Vec<Value>) {
+    let large = 5_000_000_000_000_000_000_i64;
+    rows.push(json!(["monthly-actuals-score", {
+        "score_lines": ["units", "adjustment"],
+        "forecast_by_month": {
+            "2026-11": {"units": large, "adjustment": 9223372036854775809_u64},
+            "2026-12": {"units": large, "adjustment": i64::MIN}
+        },
+        "actuals_by_month": {
+            "2026-11": {"units": large, "adjustment": 1},
+            "2026-12": {"units": large, "adjustment": 0}
+        }
+    }, null]));
+    rows.push(json!([
+        "monthly-actuals-score",
+        include_str!("../../rust/monthly.yaml"),
+        null
+    ]));
+    for count in [1, 2, 7, 8, 9, 12, 31, 52, 127, 128, 129, 257] {
+        let mut forecast = json!({});
+        let mut actual = json!({});
+        for i in 0..count {
+            let key = format!("{}-{:02}", 2000 + i / 12, i % 12 + 1);
+            let x = f64::from(i + 1);
+            let drift = [1e16, 0.1, -1e16, 0.7, -0.9][i as usize % 5];
+            forecast[&key] = json!({
+                "revenue": 101.0 + x / 3.0, "gross_profit": 19.0 + x / 9.0,
+                "ebitda": drift, "units": 9007199254740993_i64 - i64::from(i)
+            });
+            actual[&key] = json!({
+                "revenue": 95 + i, "gross_profit": 21.0 + x / 11.0,
+                "ebitda": -x / 7.0, "units": 9007199254740991_i64 + i64::from(i)
+            });
+            if i + 1 == count {
+                forecast[&key]["ending_cash"] = json!(-42);
+                actual[&key]["ending_cash"] = json!(17);
+            }
+        }
+        let mut config = json!({"forecast_by_month":forecast,"actuals_by_month":actual});
+        rows.push(json!(["monthly-actuals-score", config, null]));
+        config["score_lines"] = json!(["gross_margin", "gross_profit", "units", "absent"]);
+        config["weights"] = json!({"gross_margin":3,"gross_profit":2,"units":1,"absent":0});
+        rows.push(json!(["monthly-actuals-score", config, null]));
+    }
+}
+
 pub fn inputs(shared: bool) -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
@@ -388,6 +434,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     collections(&mut rows);
     actions(&mut rows);
     scores(&mut rows);
+    monthly(&mut rows);
     receipts(&mut rows);
     rows
 }

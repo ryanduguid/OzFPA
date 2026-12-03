@@ -17,6 +17,19 @@ command name so the 2 installations can share a directory.
 | `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
+| `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
+
+For monthly scoring the Rust interface requires unambiguous `YYYY-MM`
+keys. It sorts both tables by month. The fitting callback supplies forecast
+rows directly. Python builds those rows from an entity configuration.
+Comparing saved rows alone cannot prove that a model used only earlier data.
+Keep the Python model builder for configurations that need it.
+
+An integer forecast column retains its exact total before conversion to
+binary64. Floating columns follow the
+[NumPy pairwise reduction](https://github.com/numpy/numpy/blob/main/numpy/_core/src/umath/loops_utils.h.src)
+for a contiguous column. Actuals convert each observation before summing.
+Both weekly and monthly scores use the same signed error and weight rules.
 
 To place an invoice, Rust sorts settlement times once for each customer and
 once for the pool. Two binary searches suffice to find the eligible samples.

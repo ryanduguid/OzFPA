@@ -98,6 +98,7 @@ fn reject_invalid_weights_observations_and_combined_zero() {
     for extra in [
         "score_lines: []",
         "score_lines: [unknown]",
+        "score_lines: [revenue, ebitda, gross_margin]",
         "weights: {1: 1}",
         "weights: {receipts: false}",
         "weights: {receipts: -1}",
