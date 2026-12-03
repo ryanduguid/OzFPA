@@ -23,6 +23,10 @@ command name so the 2 installations can share a directory.
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
 | `au/payroll_settlement.py` | Monthly obligations and balances and weekly cash flows from dated events |
 | `au/gst.py` | Monthly GST, BAS payments and refunds with holiday adjustments, and weekly cash flows using caller-supplied refund dates |
+| `au/payg_instalments.py` | Quarterly instalments by rate or notice and signed payments grouped by due month |
+| `au/fbt.py` | Annual settlements and weekly cash flows using caller-supplied refund receipt dates |
+| `au/company_tax.py` and `au/individual_trust_tax.py` | Recorded payment dates and the caller's tax amount, with the individual and trust notice and staggered-date rules |
+| `au/tax_report.py` | Dated schedules with grouped payroll taxes and super |
 
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates

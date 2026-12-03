@@ -49,6 +49,12 @@ def test_the_rate_method_takes_the_rate_of_each_quarters_income(deferred, dates)
     assert schedule["amount"].tolist() == [150.0, 150.0]
 
 
+def test_quarterly_income_keeps_small_amounts_before_applying_the_rate():
+    income = pd.Series([1e16, 1.0, 1.0], index=INCOME.index[:3])
+    schedule = payg_instalment_schedule(income, deferred_bas_payer=True, rate=0.5)
+    assert schedule["amount"].tolist() == [5000000000000001.0]
+
+
 def test_the_amount_method_pays_each_quarters_own_notified_amount():
     schedule = payg_instalment_schedule(INCOME, deferred_bas_payer=True,
                                         notified_amounts={"2026-09": _notice(400.0), "2026-12": _notice(420.0)})
@@ -102,6 +108,12 @@ def test_a_quarter_the_series_has_not_finished_is_left_out():
 def test_payments_by_month_is_ready_for_the_income_year_tax_schedule():
     schedule = payg_instalment_schedule(INCOME, deferred_bas_payer=True, rate=0.05)
     assert payments_by_month(schedule) == {"2026-10": 150.0, "2027-03": 150.0}
+
+
+def test_payments_by_month_keeps_cents_when_large_amounts_cancel():
+    schedule = pd.DataFrame({"due_date": [date(2027, 3, 2)] * 3, "amount": [1e16, 9.99, -1e16]})
+    assert payments_by_month(schedule) == {"2027-03": 9.99}
+    assert payments_by_month(schedule.iloc[::-1]) == {"2027-03": 9.99}
 
 
 @pytest.mark.parametrize(

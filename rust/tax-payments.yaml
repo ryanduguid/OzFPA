@@ -1,0 +1,4 @@
+schedule:
+  - {quarter: 2027Q2, due_date: 2027-03-02, amount: 150}
+  - {period_label: 2025-26, nominal_due_date: 2027-02-28, due_date: 2027-03-02, amount: 1000}
+  - {due_date: 2027-04-07, amount: -75}

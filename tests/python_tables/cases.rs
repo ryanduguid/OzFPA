@@ -4,6 +4,7 @@
 mod models;
 #[path = "../../rust/random.rs"]
 mod random;
+mod tax;
 
 use chrono::{Days, NaiveDate};
 use rand_mt::Mt;
@@ -438,6 +439,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     scores(&mut rows);
     monthly(&mut rows);
     models::models(&mut rows);
+    tax::schedules(&mut rows);
     receipts(&mut rows);
     rows
 }

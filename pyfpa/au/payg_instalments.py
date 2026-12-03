@@ -117,7 +117,7 @@ def payg_instalment_schedule(
         due = quarterly_bas_due_date(quarter_end, channel) if deferred_bas_payer else (
             monthly_activity_statement_due_date(quarter_end, december_agent_date=december_agent_date))
         if rate is not None:
-            amount = rate * float(income.sum())
+            amount = rate * math.fsum(income)
         else:
             if str(quarter_end) not in notices:
                 raise ValueError(f"notified_amounts has no amount for the quarter ending {quarter_end}")
@@ -141,7 +141,7 @@ def payg_instalment_schedule(
 
 def payments_by_month(schedule: pd.DataFrame) -> dict[str, float]:
     """Total instalments by the month they fall due, keyed "YYYY-MM", as income_tax.payments takes them."""
-    totals: dict[str, float] = defaultdict(float)
+    totals: dict[str, list[float]] = defaultdict(list)
     for due, amount in zip(schedule["due_date"], schedule["amount"], strict=True):
-        totals[str(pd.Period(due, freq="M"))] += float(amount)
-    return dict(totals)
+        totals[str(pd.Period(due, freq="M"))].append(float(amount))
+    return {month: math.fsum(amounts) for month, amounts in totals.items()}

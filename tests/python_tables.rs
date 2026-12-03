@@ -157,7 +157,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 437 } else { 491 });
+    assert_eq!(inputs.len(), if shared { 482 } else { 536 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
@@ -192,6 +192,36 @@ fn check(shared: bool, label: &str) {
         let name = &mut padded.expected["config"]["receipts"][0]["name"];
         assert_eq!(name, " Sale ");
         *name = Value::String("Sale".into());
+        // Assert each legacy amount before comparing the corrected result. The
+        // remaining fields still match the wheel without adjustment.
+        let mut corrected = 0;
+        for case in &mut cases {
+            match case.command.as_str() {
+                "payg-instalment-schedule" => {
+                    let config: Value = yaml_serde::from_str(&case.config).unwrap();
+                    let (index, legacy, revised) = match config["rate"].as_f64() {
+                        Some(0.085) => (1, 969.1785, 969.1785000000001),
+                        Some(0.5) => (0, 5000000000000000.0, 5000000000000001.0),
+                        _ => continue,
+                    };
+                    let amount = &mut case.expected[index]["amount"];
+                    assert_eq!(amount.as_f64(), Some(legacy));
+                    *amount = Value::from(revised);
+                    corrected += 1;
+                }
+                "payments-by-month" => {
+                    let config: Value = yaml_serde::from_str(&case.config).unwrap();
+                    if config["schedule"][0]["amount"].as_f64() == Some(1e16) {
+                        let amount = &mut case.expected["2027-03"];
+                        assert_eq!(amount.as_f64(), Some(10.0));
+                        *amount = Value::from(9.99);
+                        corrected += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(corrected, 6);
     }
     let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

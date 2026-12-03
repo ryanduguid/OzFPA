@@ -1,0 +1,21 @@
+bas:
+  - {period_label: 2027Q2, nominal_due_date: 2027-02-28, due_date: 2027-03-02, amount: -10}
+payg_instalments:
+  - {quarter: 2027Q2, due_date: 2027-03-02, amount: 150}
+company_tax:
+  - {period_label: 2025-26, nominal_due_date: 2027-02-28, due_date: 2027-03-02, amount: 1000}
+fbt:
+  - {period_label: "2027", nominal_due_date: 2027-05-21, due_date: 2027-05-21, amount: 500}
+payroll:
+  - component: payg_withholding
+    source_period: 2027-02
+    obligation_date: 2027-02-26
+    due_date: 2027-03-02
+    cash_date: 2027-03-01
+    amount: 50
+  - component: payg_withholding
+    source_period: 2027-01
+    obligation_date: 2027-01-29
+    due_date: 2027-03-02
+    cash_date: 2027-03-01
+    amount: 25

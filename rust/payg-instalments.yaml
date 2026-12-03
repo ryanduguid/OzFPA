@@ -1,0 +1,7 @@
+instalment_income:
+  2026-10: 1000
+  2026-11: 2000
+  2026-12: 3000
+  2027-01: 10
+deferred_bas_payer: true
+rate: 0.025

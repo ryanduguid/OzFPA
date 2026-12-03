@@ -122,6 +122,35 @@ def monthly_series(values):
     return series
 
 
+def payment_frame(rows, label=None):
+    columns = ["due_date", "amount"]
+    if label is not None:
+        columns.append(label)
+    if any("nominal_due_date" in row for row in rows):
+        columns.append("nominal_due_date")
+    items = []
+    for row in rows:
+        item = dict(row)
+        for key in ("due_date", "nominal_due_date"):
+            if item.get(key) is not None:
+                item[key] = date.fromisoformat(str(item[key]))
+        items.append(item)
+    return pd.DataFrame(items, columns=columns)
+
+
+def payroll_events(rows):
+    from pyfpa.au.payroll_settlement import SettlementEvent
+
+    events = []
+    for row in rows:
+        item = dict(row)
+        item["source_period"] = pd.Period(item["source_period"], freq="M")
+        for key in ("obligation_date", "due_date", "cash_date"):
+            item[key] = date.fromisoformat(str(item[key]))
+        events.append(SettlementEvent(**item))
+    return events
+
+
 def schedules_reference(config):
     from pyfpa.config.schemas import EntityConfig
     from pyfpa.models.cogs import cogs_from_config
@@ -144,11 +173,7 @@ def schedules_reference(config):
 
 def statement_reference(command, config):
     from pyfpa.au.gst import GstAssumptions, bas_schedule, gst_weekly_flows, monthly_gst
-    from pyfpa.au.payroll_settlement import (
-        SettlementEvent,
-        monthly_settlement,
-        settlement_weekly_flows,
-    )
+    from pyfpa.au.payroll_settlement import monthly_settlement, settlement_weekly_flows
     from pyfpa.config.schemas import EntityConfig
     from pyfpa.models.three_way import three_way_from_config
 
@@ -156,29 +181,15 @@ def statement_reference(command, config):
     if command == "monthly-gst":
         return by_month(monthly_gst(monthly_series(config["revenue"]), monthly_series(config["purchases"]), gst))
     if command == "bas-schedule":
-        return [
-            {k: v.isoformat() if isinstance(v, date) else v for k, v in row.items()}
-            for row in bas_schedule(monthly_series(config["net_gst"]), gst).to_dict("records")
-        ]
+        return records(bas_schedule(monthly_series(config["net_gst"]), gst))
     if command == "gst-weekly-flows":
-        amounts = []
-        for raw in config["schedule"]:
-            item = dict(raw)
-            item["due_date"] = date.fromisoformat(str(item["due_date"]))
-            amounts.append(item)
-        schedule = pd.DataFrame(amounts, columns=["period_label", "due_date", "amount"])
+        schedule = payment_frame(config["schedule"], "period_label")
         expected = {k: date.fromisoformat(str(v)) for k, v in config.get("expected_receipt_on", {}).items()}
         receipts, disbursements = gst_weekly_flows(schedule, config["window_start"], config.get("weeks", 13),
                                                 expected_receipt_on=expected)
         return {"receipts": [flow.model_dump(mode="json") for flow in receipts],
                 "disbursements": [flow.model_dump(mode="json") for flow in disbursements]}
-    events = []
-    for raw in config.get("payroll", []):
-        item = dict(raw)
-        item["source_period"] = pd.Period(item["source_period"], freq="M")
-        for key in ("obligation_date", "due_date", "cash_date"):
-            item[key] = date.fromisoformat(str(item[key]))
-        events.append(SettlementEvent(**item))
+    events = payroll_events(config.get("payroll", []))
     if command == "monthly-settlement":
         months = pd.period_range(config["start_month"], periods=config["horizon_months"], freq="M")
         return by_month(monthly_settlement(events, months))
@@ -187,6 +198,57 @@ def statement_reference(command, config):
         return [flow.model_dump(mode="json") for flow in settlement_weekly_flows(events, start, config.get("weeks", 13))]
     result = three_way_from_config(EntityConfig.model_validate(config["entity"]), gst=gst, payroll=events)
     return {key: by_month(getattr(result, key)) for key in ("profit_and_loss", "balance_sheet", "cash_flow")}
+
+
+TAX_SCHEDULES = ("payg-instalment-schedule", "fbt-schedule", "fbt-weekly-flows",
+                 "company-tax-schedule", "individual-trust-tax-schedule", "income-tax-payment",
+                 "payments-by-month", "tax-report")
+
+
+def tax_reference(command, config):
+    from pyfpa.au.company_tax import company_tax_schedule, income_tax_payment
+    from pyfpa.au.fbt import fbt_schedule, fbt_weekly_flows
+    from pyfpa.au.individual_trust_tax import individual_trust_tax_schedule
+    from pyfpa.au.payg_instalments import (
+        NotifiedAmount,
+        payg_instalment_schedule,
+        payments_by_month,
+    )
+    from pyfpa.au.tax_report import tax_report
+
+    if command == "payg-instalment-schedule":
+        config = dict(config)
+        config["instalment_income"] = monthly_series(config["instalment_income"])
+        if config.get("notified_amounts") is not None:
+            config["notified_amounts"] = {
+                month: NotifiedAmount(row["amount"], date.fromisoformat(str(row["notified_on"])))
+                for month, row in config["notified_amounts"].items()
+            }
+        return records(payg_instalment_schedule(**config))
+    if command == "fbt-weekly-flows":
+        expected = config.get("expected_receipt_on")
+        receipts, payments = fbt_weekly_flows(
+            payment_frame(config["schedule"], "period_label"), config["window_start"], config.get("weeks", 13),
+            expected_receipt_on=None if expected is None else date.fromisoformat(str(expected)),
+        )
+        return {"receipts": [row.model_dump(mode="json") for row in receipts],
+                "disbursements": [row.model_dump(mode="json") for row in payments]}
+    if command == "payments-by-month":
+        return payments_by_month(payment_frame(config["schedule"]))
+    if command == "tax-report":
+        schedules = {
+            key: payment_frame(config[key], "quarter" if key == "payg_instalments" else "period_label")
+            for key in ("bas", "payg_instalments", "fbt", "company_tax") if key in config
+        }
+        return records(tax_report(payroll=payroll_events(config.get("payroll", [])), **schedules))
+    config = dict(config)
+    for key in ("lodged_on", "notice_given_on", "nominal_due_date"):
+        if config.get(key) is not None:
+            config[key] = date.fromisoformat(str(config[key]))
+    return records({
+        "fbt-schedule": fbt_schedule, "company-tax-schedule": company_tax_schedule,
+        "individual-trust-tax-schedule": individual_trust_tax_schedule, "income-tax-payment": income_tax_payment,
+    }[command](**config))
 
 
 def compare(command, config, changes):
@@ -202,6 +264,9 @@ def compare(command, config, changes):
         source = as_yaml(config)
         expected = statement_reference(command, yaml.safe_load(source))
         return {"command": command, "config": source, "expected": expected}
+    if command in TAX_SCHEDULES:
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": tax_reference(command, yaml.safe_load(source))}
     if command == "schedules":
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": schedules_reference(yaml.safe_load(source))}

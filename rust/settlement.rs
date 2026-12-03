@@ -24,19 +24,19 @@ type Amounts = [f64; COMPONENTS.len()];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Event {
-    component: String,
-    source_period: String,
+    pub component: String,
+    pub source_period: String,
     #[serde(deserialize_with = "date")]
     obligation_date: NaiveDate,
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    pub due_date: NaiveDate,
     #[serde(deserialize_with = "date")]
     cash_date: NaiveDate,
-    amount: f64,
+    pub amount: f64,
 }
 
 impl Event {
-    fn validate(&self) -> Result<usize, String> {
+    pub fn validate(&self) -> Result<usize, String> {
         let component = COMPONENTS
             .iter()
             .position(|&c| c == self.component)

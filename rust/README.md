@@ -250,6 +250,44 @@ period label to move a refund to the date you expect the cash. With no
 override the forecast uses the statement's effective due date. Payments
 always use their effective due date. The default window is 13 weeks.
 
+## Schedule tax payments
+
+Use `au-fpa-pack payg-instalment-schedule rust/payg-instalments.yaml` for
+quarterly PAYG instalments. Supply GST-exclusive `instalment_income` by
+month, starting at a quarter boundary, and state whether
+`deferred_bas_payer` applies. Give a `rate` or `notified_amounts` by
+quarter-end month, each with an `amount` and `notified_on` date. The
+`channel` and `december_agent_date` options use the same dates as the
+activity statement the instalment sits on. A late notice uses its own
+date rule. An incomplete last quarter is omitted.
+
+Use `au-fpa-pack fbt-schedule rust/fbt.yaml` for the annual fringe benefits
+tax settlement. Supply `fbt_year`, the signed `amount` and the applicable
+`channel`. `fbt-weekly-flows rust/fbt-weekly.yaml` places payments in the
+weekly cash forecast. Specify `expected_receipt_on` to include refunds.
+
+Use `au-fpa-pack company-tax-schedule rust/company-tax.yaml` or
+`au-fpa-pack individual-trust-tax-schedule rust/individual-trust-tax.yaml`
+with the `income_year` ending 30 June, the caller's `amount` and applicable
+`category`. Supply `lodged_on` for an individual or trust and
+`notice_given_on` where it determines the payment date. Both programs use
+the recorded categories and years in the bundled tables. Use
+`income-tax-payment rust/income-tax-payment.yaml` with a known
+`nominal_due_date`. Dates are rolled using the same holiday calendar as
+BAS.
+
+Put the income tax and instalment rows in `schedule` and run
+`au-fpa-pack payments-by-month rust/tax-payments.yaml`. The output fits
+`income_tax.payments` in a monthly forecast. For a refund, put the expected
+date and signed amount in the input. Both the Rust and Python grouping
+preserve small amounts when larger payments and credits offset each other.
+
+Use `au-fpa-pack tax-report rust/tax-report.yaml` to list supplied BAS,
+PAYG instalment, FBT and company tax schedules, together with dated payroll
+events. It groups PAYG withholding, super and payroll tax by component and
+due date. Each schedule's nominal date, when supplied, is kept. The result
+is sorted by due date, obligation and period.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

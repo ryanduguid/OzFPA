@@ -8,10 +8,13 @@ mod capital;
 mod collections;
 mod dated;
 mod entity;
+mod fbt;
 mod gst;
+mod income_tax;
 mod inputs;
 mod model;
 mod monthly;
+mod payg_instalments;
 mod random;
 mod receivables;
 mod reforecast;
@@ -19,14 +22,19 @@ mod schedules;
 mod score;
 mod settlement;
 mod statements;
+mod tax_dates;
+mod tax_report;
 
 pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
+pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
+pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
 pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
+pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
 pub use receivables::{
     Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
 };
@@ -35,6 +43,8 @@ pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};
 pub use settlement::{monthly_settlement, settlement_weekly_flows};
 pub use statements::{ThreeWayForecast, three_way_from_config};
+pub use tax_dates::{TaxFlows, TaxPayment};
+pub use tax_report::{TaxRow, payments_by_month, tax_report};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};
