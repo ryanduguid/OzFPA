@@ -13,9 +13,9 @@ command name so the 2 installations can share a directory.
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 
 The delay simulation uses the same integer seed and draw order as Python.
-It keeps one minimum per run and replays the stream to recover the selected
-paths. Storage grows with the sum of the run count, event count and number
-of days. The simulation works in whole cents.
+Each run visits the first day and dates on which money could move. It keeps
+one minimum per run and replays the stream to recover the selected paths.
+Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.

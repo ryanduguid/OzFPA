@@ -290,6 +290,25 @@ buffer: 0.0049",
 }
 
 #[test]
+fn empty_weeks_carry_the_last_close_and_a_first_day_receipt_counts() {
+    let config = "opening_cash: -10
+window_start: 2026-01-01
+window_end: 2026-01-23
+events:
+  - {id: early, date: 2026-01-01, receipts: 20, payments: 0}
+  - {id: late, date: 2026-01-17, receipts: 90, payments: 0}
+  - {id: outside, date: 2026-01-24, receipts: 0, payments: 500}
+delays: [{ids: [outside], low_days: 0, high_days: 366, basis: Example}]
+seed: 7
+runs: 100000";
+    let result = cash_floor_bands(config).unwrap();
+    assert_eq!(result.summary.runs_below_zero, 0);
+    assert_eq!(result.summary.representative_runs.p90, 0);
+    let lows: Vec<_> = result.paths.iter().map(|p| p.lows.p10).collect();
+    assert_eq!(lows, [10.0, 10.0, 10.0, 100.0]);
+}
+
+#[test]
 fn only_in_window_events_affect_the_daily_low() {
     let config = DELAYS
         .replace("2026-10-10", "2026-10-04")

@@ -145,6 +145,8 @@ struct Moving {
 
 struct Schedule {
     opening: i128,
+    days: usize,
+    dates: Vec<usize>,
     fixed: Vec<i128>,
     moving: Vec<Moving>,
 }
@@ -168,42 +170,64 @@ fn rules(delays: &[DelayRange]) -> Result<BTreeMap<&str, &DelayRange>, String> {
     Ok(by_id)
 }
 
+impl Event {
+    fn dated_amount(&self, start: NaiveDate) -> Result<(usize, i128), String> {
+        let day = usize::try_from((self.date - start).num_days())
+            .map_err(|_| format!("{} precedes window_start", self.id))?;
+        magnitude(self.receipts, "receipts")?;
+        magnitude(self.payments, "payments")?;
+        Ok((day, cents(self.receipts)? - cents(self.payments)?))
+    }
+}
+
 impl Schedule {
     fn new(input: &Input) -> Result<Self, String> {
         let span = (input.window_end - input.window_start).num_days();
         if span < 0 {
             return Err("window_end precedes window_start".into());
         }
-        let mut schedule = Self {
-            opening: cents(input.opening_cash)?,
-            fixed: vec![0; span as usize + 1],
-            moving: Vec::new(),
-        };
+        let days = span as usize + 1;
+        // Cash can change only on an event date. Always count the first close.
+        let mut net = BTreeMap::from([(0, 0)]);
+        let mut moving = Vec::new();
         let mut rules = rules(&input.delays)?;
         let mut seen = BTreeSet::new();
         for event in &input.events {
             if event.id.is_empty() || !seen.insert(&event.id) {
                 return Err("event ids must be unique and non-empty".into());
             }
-            let day = usize::try_from((event.date - input.window_start).num_days())
-                .map_err(|_| format!("{} precedes window_start", event.id))?;
-            magnitude(event.receipts, "receipts")?;
-            magnitude(event.payments, "payments")?;
-            let amount = cents(event.receipts)? - cents(event.payments)?;
+            let (day, amount) = event.dated_amount(input.window_start)?;
             if let Some(rule) = rules.remove(event.id.as_str()) {
-                schedule.moving.push(Moving {
-                    first: day + rule.low_days,
-                    width: rule.high_days - rule.low_days + 1,
+                let first = day + rule.low_days;
+                let width = rule.high_days - rule.low_days + 1;
+                for date in first..days.min(first + width) {
+                    net.entry(date).or_default();
+                }
+                moving.push(Moving {
+                    first,
+                    width,
                     amount,
                 });
-            } else if let Some(net) = schedule.fixed.get_mut(day) {
-                *net += amount;
+            } else if day < days {
+                *net.entry(day).or_default() += amount;
             }
         }
         if let Some(id) = rules.keys().next() {
             return Err(format!("unknown delayed event {id}"));
         }
-        Ok(schedule)
+        let (dates, fixed): (Vec<_>, _) = net.into_iter().unzip();
+        // Each range occupies consecutive slots. A draw beyond the last slot
+        // still consumes a random number, but adds nothing to this window.
+        for event in &mut moving {
+            event.first = dates.partition_point(|&date| date < event.first);
+        }
+        Ok(Self {
+            opening: cents(input.opening_cash)?,
+            days,
+            dates,
+            fixed,
+            moving,
+        })
     }
 
     fn balances(&self, rng: &mut Mt, daily: &mut [i128]) {
@@ -224,7 +248,11 @@ impl Schedule {
     fn floors(&self, seed: u64, runs: usize) -> Vec<i128> {
         let mut rng = generator(seed);
         let mut daily = vec![0; self.fixed.len()];
-        let count = if self.moving.is_empty() { 1 } else { runs };
+        let varies = self
+            .moving
+            .iter()
+            .any(|e| e.width > 1 && e.first < daily.len() && e.amount != 0);
+        let count = if varies { runs } else { 1 };
         let mut floors = Vec::with_capacity(runs);
         for _ in 0..count {
             self.balances(&mut rng, &mut daily);
@@ -234,7 +262,24 @@ impl Schedule {
         floors
     }
 
-    // Replay just the selected paths. Memory grows with days plus runs.
+    fn weekly_lows(&self, balances: &[i128]) -> Vec<i128> {
+        let mut changes = self.dates.iter().copied().zip(balances).peekable();
+        let mut close = self.opening;
+        let mut lows = Vec::with_capacity(self.days.div_ceil(7));
+        for day in 0..self.days {
+            if let Some((_, balance)) = changes.next_if(|&(date, _)| date == day) {
+                close = *balance;
+            }
+            if day % 7 == 0 {
+                lows.push(close);
+            } else {
+                lows[day / 7] = lows[day / 7].min(close);
+            }
+        }
+        lows
+    }
+
+    // Expand the calendar only for the selected paths.
     fn replay(&self, seed: u64, selected: [usize; 3]) -> BTreeMap<usize, Vec<i128>> {
         let mut rng = generator(seed);
         let mut daily = vec![0; self.fixed.len()];
@@ -242,13 +287,7 @@ impl Schedule {
         for run in 0..=*selected.iter().max().unwrap() {
             if selected.contains(&run) {
                 self.balances(&mut rng, &mut daily);
-                paths.insert(
-                    run,
-                    daily
-                        .chunks(7)
-                        .map(|week| *week.iter().min().unwrap())
-                        .collect(),
-                );
+                paths.insert(run, self.weekly_lows(&daily));
             } else {
                 for _ in &self.moving {
                     draw(&mut rng);
@@ -282,7 +321,7 @@ pub fn cash_floor_bands(config: &str) -> Result<CashFloorBands, String> {
     let selected = representative_runs(&floors);
     let lows = schedule.replay(input.seed, selected);
     let mut paths = Vec::new();
-    for offset in (0..schedule.fixed.len()).step_by(7) {
+    for offset in (0..schedule.days).step_by(7) {
         let day = input.window_start + Days::new(offset as u64);
         let i = paths.len();
         paths.push(WeekLow {
