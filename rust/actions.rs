@@ -11,7 +11,7 @@ use crate::inputs::{Config, Flow, date, name, non_null, parse};
 #[serde(deny_unknown_fields)]
 struct Input {
     forecast: Config,
-    #[serde(deserialize_with = "non_null")]
+    #[serde(deserialize_with = "invoices")]
     receivables: Vec<Invoice>,
     #[serde(deserialize_with = "non_null")]
     payables: Vec<Bill>,
@@ -29,6 +29,39 @@ struct Invoice {
     week: Option<usize>,
 }
 
+fn invoices<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Invoice>, D::Error> {
+    use serde::de::Error;
+    // Keep the short form strict, including when its optional week is omitted.
+    // A complete predicted row can also carry the original invoice columns.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Row {
+        Simple(Invoice),
+        Predicted(crate::Prediction),
+    }
+    non_null::<Vec<Row>, _>(input)?
+        .into_iter()
+        .map(|row| match row {
+            Row::Simple(invoice) => Ok(invoice),
+            Row::Predicted(row) => {
+                let invoice = row.invoice;
+                let due = invoice
+                    .extra
+                    .get("due_on")
+                    .and_then(yaml_serde::Value::as_str)
+                    .ok_or_else(|| D::Error::custom("every predicted invoice needs due_on"))?;
+                Ok(Invoice {
+                    invoice: invoice.invoice.to_string(),
+                    customer: invoice.customer,
+                    amount: invoice.amount,
+                    due_on: crate::inputs::parse_date(due).map_err(D::Error::custom)?,
+                    week: row.week,
+                })
+            }
+        })
+        .collect()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bill {
@@ -42,14 +75,7 @@ struct Bill {
 }
 
 fn identifier<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    use yaml_serde::Value;
-    match Value::deserialize(input)? {
-        Value::String(id) => Ok(id),
-        Value::Number(id) if id.is_i64() || id.is_u64() => Ok(id.to_string()),
-        _ => Err(serde::de::Error::custom(
-            "expected a text or integer identifier",
-        )),
-    }
+    crate::Id::deserialize(input).map(|id| id.to_string())
 }
 
 /// One possible improvement to the close of this week. A source can recur in
@@ -78,8 +104,7 @@ struct Candidate {
 // Keep this separate from the ordinary additions used by the forecast.
 #[derive(Clone, Default)]
 struct Required {
-    total: f64,
-    correction: f64,
+    sum: crate::inputs::Sum,
     counts: BTreeMap<String, usize>,
 }
 
@@ -87,10 +112,7 @@ impl Required {
     fn add(&mut self, amount: f64) {
         // Match Python round(float, 2) on the actual binary value, ties to even.
         *self.counts.entry(format!("{amount:.2}")).or_default() += 1;
-        let next = amount - self.correction;
-        let total = self.total + next;
-        self.correction = (total - self.total) - next;
-        self.total = total;
+        self.sum.add(amount);
     }
 }
 
@@ -141,11 +163,11 @@ fn match_flows(
             }
         })?;
     }
-    for (i, sum) in needed.iter().enumerate() {
-        if !sum.total.is_finite() || sum.total > totals[i] + 0.005 {
+    for (i, required) in needed.iter().enumerate() {
+        if !required.sum.total.is_finite() || required.sum.total > totals[i] + 0.005 {
             return Err(format!("{side} exceed the forecast in week {}", i + 1));
         }
-        if let Some((amount, _)) = sum.counts.iter().find(|(_, count)| **count > 0) {
+        if let Some((amount, _)) = required.counts.iter().find(|(_, count)| **count > 0) {
             return Err(format!(
                 "no remaining {side} flow of {amount} in week {}",
                 i + 1
@@ -158,25 +180,19 @@ fn match_flows(
 impl Input {
     fn candidates(self, start: NaiveDate) -> Vec<Candidate> {
         let mut rows = Vec::new();
-        for Invoice {
-            invoice,
-            customer,
-            amount,
-            due_on,
-            week,
-        } in self.receivables
-        {
-            if let Some(week) = week
+        for row in self.receivables {
+            if let Some(week) = row.week
                 && week > 1
-                && due_on < start
+                && row.due_on < start
             {
+                let invoice = row.invoice;
                 rows.push(Candidate {
                     first: 1,
                     until: week,
                     action: "chase",
-                    amount,
+                    amount: row.amount,
                     source: format!("receivables invoice {invoice}"),
-                    detail: format!("Chase {customer} for invoice {invoice}, due {due_on} and forecast to arrive in week {week}"),
+                    detail: format!("Chase {} for invoice {invoice}, due {} and forecast to arrive in week {week}", row.customer, row.due_on),
                 });
             }
         }

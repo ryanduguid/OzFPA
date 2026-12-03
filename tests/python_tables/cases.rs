@@ -221,6 +221,81 @@ fn actions(rows: &mut Vec<Value>) {
     }
 }
 
+fn history(rng: &mut Mt, n: usize, start: NaiveDate) -> Value {
+    let mut invoices = Vec::new();
+    let mut receipts = Vec::new();
+    let mut open = Vec::new();
+    for i in 0..n {
+        let customer = pick(rng, &["East", "East", "West"]);
+        let id = format!("paid-{i}");
+        let issue = start - Days::new(120);
+        let paid = issue + Days::new(index(rng, 90) as u64);
+        invoices.push(
+            json!({"invoice":id,"customer":customer,"issued_on":issue.to_string(),"amount":20}),
+        );
+        for (day, amount) in [(paid, 12), (issue, 8)] {
+            receipts.push(json!({"invoice":id,"received_on":day.to_string(),"amount":amount}));
+        }
+    }
+    for i in 0..12 {
+        let customer = pick(rng, &["East", "New", "West"]);
+        let issue = start - Days::new(index(rng, 85) as u64);
+        open.push(json!({"invoice":format!("open-{i}"),"customer":customer,
+            "issued_on":issue.to_string(),"amount": i as f64 + 10.25}));
+    }
+    json!({"window_start":start.to_string(),"weeks":8,
+        "invoices":invoices,"receipts":receipts,"open_invoices":open})
+}
+
+fn closed_weeks(case: &Value, start: NaiveDate, count: usize) -> Value {
+    let mut closed = case.clone();
+    let map = closed.as_object_mut().unwrap();
+    map.remove("window_start");
+    map.remove("weeks");
+    closed["forecast"] = json!({
+        "opening_cash":50, "window_start":start.to_string(), "weeks":8,
+        "facility_limit":250, "headroom_buffer":50,
+        "receipts":[{"name":"Sale", "amount":30, "start_week":4}],
+        "disbursements":[
+            {"name":"Wages","amount":20,"start_week":1,"recurrence":"biweekly","end_week":7},
+            {"name":"Rent","amount":11,"start_week":1,"recurrence":"monthly","anchor_date":"2024-01-31"},
+            {"name":"Fee","amount":2,"start_week":2,"recurrence":"quarterly","anchor_date":"2024-02-29"}
+        ]
+    });
+    for i in 0..count {
+        let day = start + Days::new(7 * i as u64);
+        closed["actuals_by_week"][day.to_string()] = json!({
+            "receipts":10.25,"disbursements":12.25,"ending_cash":48.0-2.0*i as f64
+        });
+    }
+    let paid = closed["open_invoices"].as_array_mut().unwrap().remove(0);
+    closed["invoices"].as_array_mut().unwrap().push(paid);
+    closed["receipts"].as_array_mut().unwrap().push(json!({
+        "invoice":"open-0","received_on":start.to_string(),"amount":10.25
+    }));
+    closed["open_invoices"][0]["amount"] = json!(3.25);
+    closed["open_invoices"].as_array_mut().unwrap().push(json!({
+        "invoice":"new","customer":"East","issued_on":start.to_string(),"amount":20
+    }));
+    closed
+}
+
+fn receipts(rows: &mut Vec<Value>) {
+    let mut rng = random::generator(93);
+    let start = NaiveDate::from_ymd_opt(2024, 2, 26).unwrap();
+    for n in 1..=24 {
+        let case = history(&mut rng, n * 2, start);
+        let mut closed = closed_weeks(&case, start, 1 + n % 8);
+        rows.push(json!(["predicted-receipts", case, null]));
+        rows.push(json!(["reforecast", case, closed]));
+        if n == 24 {
+            // This last case exercises a deliberate difference from 0.9.0.
+            closed["forecast"]["receipts"][0]["name"] = json!(" Sale ");
+            rows.push(json!(["reforecast", case, closed]));
+        }
+    }
+}
+
 pub fn inputs(shared: bool) -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
@@ -238,5 +313,6 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     delays(&mut rows);
     collections(&mut rows);
     actions(&mut rows);
+    receipts(&mut rows);
     rows
 }

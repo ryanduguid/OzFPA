@@ -111,7 +111,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 154 } else { 208 });
+    assert_eq!(inputs.len(), if shared { 203 } else { 257 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
@@ -138,6 +138,15 @@ fn python_cases(shared: bool) -> Vec<Case> {
 
 fn check(shared: bool, label: &str) {
     let mut cases = python_cases(shared);
+    if shared {
+        // Assert the old wheel spelling separately. Rust follows the current
+        // checkout, which trims this label. Compare every other field as usual.
+        let padded = cases.last_mut().unwrap();
+        assert_eq!(padded.command, "reforecast");
+        let name = &mut padded.expected.as_mut().unwrap()["config"]["receipts"][0]["name"];
+        assert_eq!(name, " Sale ");
+        *name = Value::String("Sale".into());
+    }
     for changes in [
         "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
         "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",

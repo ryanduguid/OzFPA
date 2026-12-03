@@ -1,6 +1,8 @@
 use au_fpa_pack::{cash_floor_bands, cash13, collections, risk_week_actions};
 use std::process::Command;
 
+mod invoice_tests;
+
 const BASE: &str = include_str!("example.yaml");
 const CASES: &str = include_str!("scenarios.yaml");
 const ACTIONS: &str = include_str!("actions.yaml");
@@ -22,6 +24,8 @@ fn each_action_expires_at_the_original_receipt_or_payment_due_week() {
     assert!(risk_week_actions(&on_time).unwrap().is_empty());
     let unplaced = ACTIONS.replace("02-27, week: 3", "02-27, week: null");
     assert_eq!(risk_week_actions(&unplaced).unwrap().len(), 1);
+    let omitted = ACTIONS.replace("02-27, week: 3", "02-27");
+    assert_eq!(risk_week_actions(&omitted).unwrap().len(), 1);
     let buffered = ACTIONS.replace(
         "weeks: 3",
         "weeks: 3\n  facility_limit: 100\n  headroom_buffer: 50",

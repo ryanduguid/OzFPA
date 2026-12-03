@@ -1,8 +1,8 @@
 # Rust coverage
 
-The `au-fpa-pack` crate runs weekly projections, comparisons, delay simulations,
-collections and shortfall checks
-without Python. The existing `pyfpa` imports and `openfpa` commands remain
+The `au-fpa-pack` crate projects weekly cash, estimates receipt dates, rolls
+forecasts forward and ranks actions for shortfalls. It runs without Python.
+The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
 
@@ -14,6 +14,21 @@ command name so the 2 installations can share a directory.
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
+| `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
+| `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
+
+To place an invoice, Rust sorts settlement times once for each customer and
+once for the pool. Two binary searches suffice to find the eligible samples.
+It keeps the earlier middle observation for even samples. The reforecast
+matches previous receipts by name, amount and week. Only one matching
+one-off flow leaves the schedule for each placed invoice.
+
+The Rust input uses ISO dates, named fields and finite numbers. Invoice IDs
+may be text or integers. Give each printed ID one meaning. As in Python,
+an integer and its decimal spelling refer to the same invoice across
+forecasts. Use the same type on each historical payment and its invoice.
+Rust also refuses incomplete previous placements and dates outside the
+calendar before returning a replacement forecast.
 
 The actions calculation expands each recurring flow once. It uses each posting
 at most once to match an invoice or bill. Only this match rounds the binary
@@ -32,8 +47,9 @@ Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
-The published Python 0.9.0 predates these rules. Compare the shared inputs
-against that wheel as well.
+The published Python 0.9.0 predates these rules. It also keeps spaces around
+a scheduled flow name. The comparison checks that older spelling separately.
+Rust trims it as the current Python code does.
 
 Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
 Rust generates the cases and sends them to Python in one batch for the

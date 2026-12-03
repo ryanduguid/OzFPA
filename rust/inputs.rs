@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize, Deserializer, Serialize,
     de::{DeserializeOwned, Error},
 };
 use yaml_serde::Value;
@@ -41,7 +41,7 @@ pub fn date<'de, D: Deserializer<'de>>(input: D) -> Result<NaiveDate, D::Error> 
     parse_date(&text).map_err(D::Error::custom)
 }
 
-fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
+pub fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
     Option::<String>::deserialize(input)?
         .as_deref()
         .map(parse_date)
@@ -49,7 +49,7 @@ fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D:
         .map_err(D::Error::custom)
 }
 
-fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
+pub fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
     let invalid = "expected YYYY-MM-DD in years 1 to 9999";
     let day: NaiveDate = text.parse().map_err(|_| invalid)?;
     if day.year() < 1 || day.year() > 9999 || day.to_string() != text {
@@ -58,7 +58,7 @@ fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
     Ok(day)
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub opening_cash: f64,
@@ -75,7 +75,7 @@ pub struct Config {
     pub window_start: Option<NaiveDate>,
 }
 
-fn horizon() -> usize {
+pub fn horizon() -> usize {
     13
 }
 
@@ -119,22 +119,22 @@ fn one() -> f64 {
     1.0
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Flow {
-    name: String,
-    amount: f64,
-    start_week: u64,
-    end_week: Option<u64>,
+    pub name: String,
+    pub amount: f64,
+    pub start_week: u64,
+    pub end_week: Option<u64>,
     #[serde(default)]
-    recurrence: Recurrence,
+    pub recurrence: Recurrence,
     #[serde(default, deserialize_with = "iso_date")]
-    anchor_date: Option<NaiveDate>,
+    pub anchor_date: Option<NaiveDate>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-enum Recurrence {
+pub enum Recurrence {
     #[default]
     Once,
     Weekly,
@@ -152,8 +152,12 @@ pub fn magnitude(value: f64, label: &str) -> Result<(), String> {
 }
 
 // Python str.strip also treats the four ASCII separators as whitespace.
+pub fn space(ch: char) -> bool {
+    ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
+}
+
 fn trim_name(raw: &str) -> &str {
-    raw.trim_matches(|ch: char| ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch))
+    raw.trim_matches(space)
 }
 
 pub fn name(raw: &str) -> Result<&str, String> {
@@ -290,4 +294,20 @@ pub fn totals(
         amounts[week - 1] += amount;
     }
     Ok(amounts)
+}
+
+// Match the compensated additions that pandas uses within each invoice or week.
+#[derive(Clone, Default)]
+pub(crate) struct Sum {
+    pub total: f64,
+    correction: f64,
+}
+
+impl Sum {
+    pub fn add(&mut self, amount: f64) {
+        let next = amount - self.correction;
+        let total = self.total + next;
+        self.correction = (total - self.total) - next;
+        self.total = total;
+    }
 }

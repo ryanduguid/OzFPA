@@ -51,6 +51,56 @@ The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
 
+## Estimate when customers will pay
+
+Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged
+`rust/receipts.yaml` example. The library function is `predicted_receipts`.
+Supply the window start, its length in weeks, paid invoices, their receipts
+and open invoices. Each invoice needs an ID, customer, issue date and amount.
+Use the amount still owed for open invoices. Each historical receipt needs
+its invoice ID, payment date and amount.
+
+Only fully paid invoices belong in the history. The last instalment sets
+the payment date. For each open invoice the model considers payments that
+took at least as long as its current age. It needs 6 observations. It uses
+the customer's history first, then the history across all customers.
+With fewer than 6 it leaves the expected date and week empty.
+
+The example places A in week 2 and B in week 3. C stays open without an
+estimate. Keep all `receivables` for the next forecast. Append the returned
+`receipts` to any scheduled receipts exactly once. The estimate describes
+past behaviour. It cannot guarantee payment.
+
+## Roll a forecast forward
+
+Run `au-fpa-pack reforecast roll.yaml` with the packaged `rust/roll.yaml`
+example or call `reforecast_from_actuals`.
+Build the input from the previous run and the updated ledger.
+
+| Field | What to supply |
+| --- | --- |
+| `forecast` | The previous weekly configuration, including its predicted flows |
+| `predicted` | The complete previous `receivables` list, including unplaced invoices |
+| `actuals_by_week` | Consecutive closed weeks from the start, keyed by ISO start date. Give receipts, disbursements and ending_cash for each. |
+| `invoices`, `receipts`, `open_invoices` | The updated paid history, payments and outstanding balances |
+
+For example, a week starting 2 March with opening cash of 50, receipts of
+200 and payments of 100 has the following entry.
+
+```yaml
+actuals_by_week:
+  2026-03-02: {receipts: 200, disbursements: 100, ending_cash: 150}
+```
+
+The next window starts on 9 March with 150. The fortnightly rent is next
+due in week 2. Invoice B stays open because the example has just one paid
+invoice. Use the returned `config`
+directly for `cash13`. It already includes the new receipts. The
+`changes` rows identify paid, new, changed and unchanged invoices. A change
+means the amount or expected date moved. Keep a consistent spelling for
+each invoice ID. The number 17 and the text '17' identify the same invoice
+across forecasts. Quote leading zeroes when they matter.
+
 ## Find actions for a week with a shortfall
 
 Run `au-fpa-pack risk-week-actions actions.yaml` or pass the same text to
@@ -84,6 +134,8 @@ omit its week or set it to null. Each placed row must match a separate
 forecast posting to the cent in its week. Check the party yourself because
 the forecast matches amounts. Use the applicable due date for each bill,
 including tax. The command makes no payments and leaves the forecast intact.
+You can use the predicted `receivables` directly when the original open
+invoices included `due_on`.
 
 ## Simulate late payments
 

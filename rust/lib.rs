@@ -1,4 +1,4 @@
-//! OzFPA weekly cash forecasts and scenario comparisons.
+//! OzFPA weekly cash forecasts, payment estimates, shortfall actions and reforecasts.
 #![forbid(unsafe_code)]
 
 mod actions;
@@ -7,13 +7,18 @@ mod collections;
 mod dated;
 mod inputs;
 mod random;
+mod receivables;
+mod reforecast;
 
 pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
+pub use inputs::{Config, Flow, Recurrence};
+pub use receivables::{Id, Invoice, Prediction, Predictions, predicted_receipts};
+pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
 
 use caseless::default_case_fold_str;
-use inputs::{Alternatives, Config, Scenario, magnitude, name, parse, totals};
+use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};
 use serde::Serialize;
 
 /// The base weekly path and one summary for each case, base first.

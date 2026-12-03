@@ -56,6 +56,39 @@ def action_reference(case):
     return risk_week_actions(config, invoices, bills).to_dict("records")
 
 
+def records(frame):
+    rows = frame.astype(object).where(frame.notna(), None).to_dict("records")
+    return [{key: value.isoformat() if isinstance(value, date) else value for key, value in row.items()} for row in rows]
+
+
+def ledger(case):
+    return tuple(pd.DataFrame(case[key]) for key in ("invoices", "receipts", "open_invoices"))
+
+
+def receipt_reference(case, closed):
+    from pyfpa.cash13.receivables import predicted_receipt_flows, predicted_receipts
+    from pyfpa.cash13.reforecast import reforecast_from_actuals
+
+    start = date.fromisoformat(case["window_start"])
+    prior = predicted_receipts(*ledger(case), start, case["weeks"])
+    flows = [flow.model_dump(mode="json") for flow in predicted_receipt_flows(prior)]
+    if closed is None:
+        return case, {"receivables": records(prior), "receipts": flows}
+
+    # Use the Python placements as the starting forecast for both engines.
+    config = closed["forecast"]
+    config["receipts"].extend(flows)
+    result = reforecast_from_actuals(
+        Cash13Config.model_validate(config), closed["actuals_by_week"], prior, *ledger(closed)
+    )
+    closed["predicted"] = records(prior)
+    return closed, {
+        "config": result.config.model_dump(mode="json"),
+        "receivables": records(result.receivables),
+        "changes": records(result.changes),
+    }
+
+
 def as_yaml(value):
     if value is None or isinstance(value, str):
         return value
@@ -63,6 +96,9 @@ def as_yaml(value):
 
 
 def compare(command, config, changes):
+    if command in {"predicted-receipts", "reforecast"}:
+        source, expected = receipt_reference(config, changes)
+        return {"command": command, "config": as_yaml(source), "expected": expected}
     if command == "risk-week-actions":
         return {"command": command, "config": as_yaml(config), "expected": action_reference(config)}
     if command == "cash13":

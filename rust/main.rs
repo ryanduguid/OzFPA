@@ -7,7 +7,12 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]\n       au-fpa-pack cash-floor-bands CONFIG.yaml\n       au-fpa-pack collections CONFIG.yaml\n       au-fpa-pack risk-week-actions CONFIG.yaml";
+const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
+       au-fpa-pack cash-floor-bands CONFIG.yaml
+       au-fpa-pack collections CONFIG.yaml
+       au-fpa-pack risk-week-actions CONFIG.yaml
+       au-fpa-pack predicted-receipts CONFIG.yaml
+       au-fpa-pack reforecast CONFIG.yaml";
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -26,22 +31,12 @@ fn forecast(
     Ok(serde_json::to_string(&result)?)
 }
 
-fn single_file(
-    command: &std::ffi::OsStr,
+fn calculate<T: serde::Serialize>(
     config: &Path,
+    model: fn(&str) -> Result<T, String>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    if command == "collections" {
-        let result = au_fpa_pack::collections(&read(config)?)?;
-        Ok(serde_json::to_string(&result)?)
-    } else if command == "risk-week-actions" {
-        let result = au_fpa_pack::risk_week_actions(&read(config)?)?;
-        Ok(serde_json::to_string(&result)?)
-    } else if command == "cash-floor-bands" {
-        let result = au_fpa_pack::cash_floor_bands(&read(config)?)?;
-        Ok(serde_json::to_string(&result)?)
-    } else {
-        Err(USAGE.into())
-    }
+    let result = model(&read(config)?)?;
+    Ok(serde_json::to_string(&result)?)
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,7 +45,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
-        [command, config] => single_file(command, config.as_ref())?,
+        [command, config] => {
+            let file = Path::new(config);
+            match command.to_str() {
+                Some("collections") => calculate(file, au_fpa_pack::collections)?,
+                Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
+                Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,
+                Some("reforecast") => calculate(file, au_fpa_pack::reforecast_from_actuals)?,
+                Some("cash-floor-bands") => calculate(file, au_fpa_pack::cash_floor_bands)?,
+                _ => return Err(USAGE.into()),
+            }
+        }
         _ => return Err(USAGE.into()),
     };
     writeln!(io::stdout().lock(), "{output}")?;

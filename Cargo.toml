@@ -3,7 +3,7 @@ name = "au-fpa-pack"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Weekly cash forecasts, facility headroom, scenario comparisons, payment delays and collections from OzFPA"
+description = "Weekly cash forecasts, facility headroom, payment timing, collections and shortfall actions from OzFPA"
 license = "Apache-2.0 AND MIT"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
@@ -23,7 +23,7 @@ path = "rust/tests.rs"
 
 [dependencies]
 caseless = "0.2.2"
-chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
 rand_mt = { version = "6.1", default-features = false }
 rust_decimal = { version = "1.43", default-features = false }
 serde = { version = "1", features = ["derive"] }
