@@ -281,6 +281,10 @@ fn reject_partial_or_inconsistent_rolls() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn reject_duplicate_previous_invoices() {
     let mut duplicate = closing();
     let prior = duplicate["predicted"][0].clone();
     duplicate["predicted"].as_array_mut().unwrap().push(prior);
@@ -289,6 +293,10 @@ fn reject_partial_or_inconsistent_rolls() {
             .unwrap_err()
             .contains("duplicate")
     );
+}
+
+#[test]
+fn reject_a_roll_beyond_the_calendar() {
     let mut last = closing();
     last["forecast"]["window_start"] = json!("9999-12-31");
     last["actuals_by_week"] =
@@ -298,6 +306,10 @@ fn reject_partial_or_inconsistent_rolls() {
             .unwrap_err()
             .contains("calendar")
     );
+}
+
+#[test]
+fn reforecast_rejects_a_receipts_file_without_partial_output() {
     let bad = run(&["reforecast", "rust/receipts.yaml"]);
     assert_eq!(bad.status.code(), Some(2));
     assert!(bad.stdout.is_empty());
