@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dated::{Event, cents, dollars};
 use crate::inputs::{date, magnitude, non_null, parse};
+use crate::random::{draw, generator};
 
 const LABEL: &str = "Scenario range under the stated delay ranges, not a forecast and not a probability that cash will fall this low.";
 
@@ -88,19 +89,6 @@ pub struct BandSummary {
 pub struct CashFloorBands {
     pub summary: BandSummary,
     pub paths: Vec<WeekLow>,
-}
-
-// CPython seeds MT19937 with little-endian 32-bit words. random() consumes
-// 27 high bits from one word and 26 from the next, even for a fixed delay.
-fn generator(seed: u64) -> Mt {
-    let words = [seed as u32, (seed >> 32) as u32];
-    Mt::new_with_key(words.into_iter().take(if words[1] == 0 { 1 } else { 2 }))
-}
-
-fn draw(rng: &mut Mt) -> f64 {
-    let high = u64::from(rng.next_u32() >> 5);
-    let low = u64::from(rng.next_u32() >> 6);
-    ((high << 26) | low) as f64 / (1_u64 << 53) as f64
 }
 
 struct Moving {

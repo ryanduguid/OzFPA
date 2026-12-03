@@ -1,0 +1,195 @@
+//! Reproduce the original fixture sequence so changes stay comparable.
+
+#[path = "../../rust/random.rs"]
+mod random;
+
+use chrono::{Days, NaiveDate};
+use rand_mt::Mt;
+use serde_json::{Value, json};
+
+// Python's choice and shuffle draw the bit length of the bound and retry on overflow.
+fn index(rng: &mut Mt, bound: usize) -> usize {
+    let bits = bound.ilog2() + 1;
+    loop {
+        let value = (rng.next_u32() >> (32 - bits)) as usize;
+        if value < bound {
+            return value;
+        }
+    }
+}
+
+fn pick<T: Copy>(rng: &mut Mt, values: &[T]) -> T {
+    values[index(rng, values.len())]
+}
+
+fn flows(rng: &mut Mt, weeks: usize) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for (i, rule) in ["once", "weekly", "biweekly", "monthly", "quarterly"]
+        .into_iter()
+        .enumerate()
+    {
+        let fraction = random::draw(rng);
+        let amounts = [
+            json!(0),
+            json!(0.1),
+            json!(0.2),
+            json!(0.3),
+            json!(fraction * 500.),
+        ];
+        let amount = &amounts[index(rng, amounts.len())];
+        let mut flow = json!({
+            "name": format!("flow {}", i % 3), "start_week": 1 + index(rng, 3),
+            "amount": amount, "recurrence": rule
+        });
+        if i % 2 == 1 {
+            flow["end_week"] = json!(3.max(weeks - 1));
+        }
+        if matches!(rule, "monthly" | "quarterly") {
+            flow["anchor_date"] = json!(pick(rng, &["0001-01-31", "2024-02-29", "2025-05-10"]));
+        }
+        rows.push(flow);
+    }
+    rows
+}
+
+fn weekly(rows: &mut Vec<Value>) {
+    let mut rng = random::generator(731);
+    for weeks in 1..=52 {
+        let opening = [json!(-90.1), json!(0), json!(1.0e15), json!(0.3)];
+        let mut config = json!({
+            "opening_cash": opening[index(&mut rng, opening.len())],
+            "weeks": weeks,
+            "window_start": "2024-02-27"
+        });
+        if weeks % 2 == 1 {
+            config["facility_limit"] = json!(100.0);
+            config["headroom_buffer"] = json!(0.1);
+        }
+        let mut changes = json!({"name": "Later"});
+        for side in ["receipts", "disbursements"] {
+            config[side] = json!(flows(&mut rng, weeks));
+            changes[side] =
+                json!([{"name": "flow 0", "amount_factor": 1.1, "delay_weeks": weeks % 5}]);
+        }
+        rows.push(json!(["cash13", config, {"scenarios": [changes]}]));
+    }
+}
+
+fn current(rows: &mut Vec<Value>) {
+    rows.push(json!(["cash13",
+        "opening_cash: 0\nweeks: 1\nreceipts: [{name: \"\\u001cA\", start_week: 1, amount: 100}]\ndisbursements: [{name: Rent, start_week: 1, amount: 100}]",
+        "scenarios: [{name: Stress, receipts: [{name: A, amount_factor: 0}]}]"]));
+
+    // At this magnitude regrouping the two units changes the result.
+    // The second scenario makes both individual additions visible.
+    rows.push(json!([
+        "cash13",
+        include_str!("order.yaml"),
+        include_str!("changes.yaml")
+    ]));
+    for weeks in 1..=52 {
+        let config = json!({
+            "opening_cash": 150, "weeks": weeks, "facility_limit": 200, "headroom_buffer": 50,
+            "disbursements": [{"name": "Rent", "amount": 300, "start_week": 1, "recurrence": "weekly"}]
+        });
+        let week = weeks.to_string();
+        let scenarios = json!([
+            {"name": "Equal buffer", "extra_receipts": {(week.clone()): 300}},
+            {"name": "Early payment", "opening_cash": 0, "extra_payments": {(week): 30.1}},
+            {"name": "No rent", "disbursements": [{"name": "Rent", "amount_factor": 0}]}
+        ]);
+        rows.push(json!(["cash13", config, {"scenarios": scenarios}]));
+    }
+}
+
+fn delays(rows: &mut Vec<Value>) {
+    let mut rng = random::generator(501);
+    let start = NaiveDate::from_ymd_opt(2026, 1, 29).unwrap();
+    let amounts = [0., 0.001, 0.005, 1.005, 2.015, 12.375, 1000., 1e-9];
+    // Detect double rounding if integer cents become a float before division.
+    rows.push(json!(["cash-floor-bands", {
+        "opening_cash": 100000000000000.0, "window_start": start.to_string(),
+        "events": [{"id": "cent", "receipts": 0.01, "payments": 0}],
+        "delays": [], "seed": 0, "runs": 1
+    }, null]));
+    for days in 1..=42 {
+        let mut events = Vec::new();
+        for i in 0..days % 15 {
+            let date = start + Days::new(index(&mut rng, days + 2) as u64);
+            let receipts = pick(&mut rng, &amounts);
+            events.push(json!({
+                "id": format!("event-{i}"), "date": date.to_string(),
+                "receipts": receipts, "payments": pick(&mut rng, &amounts)
+            }));
+        }
+        // Reverse the rule and ID order to distinguish them from event order.
+        let mut rules = Vec::new();
+        for (i, high) in [366, 0, 12].into_iter().enumerate().rev() {
+            let ids: Vec<_> = events
+                .iter()
+                .skip(i)
+                .step_by(4)
+                .rev()
+                .map(|e| &e["id"])
+                .collect();
+            if !ids.is_empty() {
+                rules.push(json!({"ids": ids, "low_days": high / 3, "high_days": high, "basis": "Example"}));
+            }
+        }
+        let opening = -pick(&mut rng, &amounts);
+        let seed = [0, 7, 1_u64 << 32, i64::MAX as u64][days % 4];
+        let runs = [1, 9, 20, 103][days % 4];
+        rows.push(json!(["cash-floor-bands", {
+            "opening_cash": opening, "window_start": start.to_string(),
+            "window_end": (start + Days::new(days as u64 - 1)).to_string(),
+            "events": events, "delays": rules, "seed": seed,
+            "runs": runs, "buffer": pick(&mut rng, &amounts)
+        }, null]));
+    }
+}
+
+fn collections(rows: &mut Vec<Value>) {
+    let mut rng = random::generator(97);
+    let start = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+    for count in 0..24 {
+        let mut events = vec![json!({"id": "rent", "receipts": 0, "payments": 30})];
+        let mut invoices = Vec::new();
+        for i in 0..count {
+            let id = format!("sale-{i}");
+            let date = start + Days::new(index(&mut rng, 18) as u64);
+            events.push(json!({
+                "id": id, "date": date.to_string(),
+                "receipts": pick(&mut rng, &[0.001, 1.005, 12.375, 45.25, 1000.0]), "payments": 0
+            }));
+            let debtor = pick(&mut rng, &["West", "East", " east ", "É"]);
+            let due = start - Days::new(6) + Days::new(index(&mut rng, 24) as u64);
+            invoices.push(json!({"id": id, "debtor": debtor, "due_date": due.to_string()}));
+        }
+        for i in (1..invoices.len()).rev() {
+            invoices.swap(i, index(&mut rng, i + 1));
+        }
+        rows.push(json!(["collections", {
+            "opening_cash": -1.005, "window_start": start.to_string(), "window_end": "2026-03-10",
+            "events": events, "receivables": invoices, "days_sooner": [7, 1, 366]
+        }, null]));
+    }
+}
+
+pub fn inputs(shared: bool) -> Vec<Value> {
+    let mut rows = vec![
+        json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
+        json!([
+            "cash13",
+            include_str!("../../examples/ridgeline/cash13.yaml"),
+            include_str!("../../examples/ridgeline/scenarios.yaml")
+        ]),
+        json!(["cash13", "opening_cash: 0", null]),
+    ];
+    weekly(&mut rows);
+    if !shared {
+        current(&mut rows);
+    }
+    delays(&mut rows);
+    collections(&mut rows);
+    rows
+}

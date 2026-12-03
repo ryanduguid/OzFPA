@@ -2,12 +2,15 @@
 
 use std::{
     env, fs,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+#[path = "python_tables/cases.rs"]
+mod cases;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -96,15 +99,51 @@ fn compare(dir: &Path, case: Case, index: usize) {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
 }
 
-fn check(args: &[&str], label: &str) {
-    let reference = Command::new("python").args(args).output().unwrap();
+fn check(shared: bool, label: &str) {
+    let venv = env::var_os("VIRTUAL_ENV").expect("activate the Python environment first");
+    let python = Path::new(&venv).join(if cfg!(windows) {
+        "Scripts/python.exe"
+    } else {
+        "bin/python"
+    });
+    let mut cmd = Command::new(python);
+    if shared {
+        cmd.arg("-I");
+    }
+    let inputs = cases::inputs(shared);
+    assert_eq!(inputs.len(), if shared { 122 } else { 176 });
+    let mut child = cmd
+        .arg("scripts/check_cash13.py")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&inputs).unwrap())
+        .unwrap();
+    let reference = child.wait_with_output().unwrap();
     assert!(
         reference.status.success(),
         "{}",
         String::from_utf8_lossy(&reference.stderr)
     );
-    let cases: Vec<Case> = serde_json::from_slice(&reference.stdout).unwrap();
-    assert!(!cases.is_empty());
+    let mut cases: Vec<Case> = serde_json::from_slice(&reference.stdout).unwrap();
+    assert_eq!(cases.len(), inputs.len());
+    for changes in [
+        "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
+        "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
+    ] {
+        cases.push(Case {
+            command: "cash13".into(),
+            config: "opening_cash: 100\\nweeks: 1".into(),
+            scenarios: Some(changes.into()),
+            expected: None,
+        });
+    }
     let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     for (index, case) in cases.into_iter().enumerate() {
@@ -116,11 +155,11 @@ fn check(args: &[&str], label: &str) {
 #[test]
 #[ignore = "requires the checkout's Python environment"]
 fn checkout() {
-    check(&["scripts/check_cash13.py"], "checkout");
+    check(false, "checkout");
 }
 
 #[test]
 #[ignore = "requires a separate Python environment with au-fpa-pack 0.9.0"]
 fn wheel() {
-    check(&["-I", "scripts/check_cash13.py", "--shared-only"], "wheel");
+    check(true, "wheel");
 }

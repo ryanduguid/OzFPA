@@ -5,6 +5,7 @@ mod bands;
 mod collections;
 mod dated;
 mod inputs;
+mod random;
 
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};

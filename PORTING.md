@@ -29,11 +29,12 @@ The published Python 0.9.0 predates these rules. Compare the shared inputs
 against that wheel as well.
 
 Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
-Python supplies the inputs and reference tables once. The Rust test runs the
-command in an empty directory for each case and checks the output and files.
+Rust generates the cases and sends them to Python in one batch for the
+reference tables. The Rust test runs the command in an empty directory for
+each case and checks the output and files.
 
-For the wheel comparison, put a separate Python 3.14 environment containing
-`au-fpa-pack==0.9.0` first on `PATH`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
+For the wheel comparison, activate a separate Python 3.14 environment containing
+`au-fpa-pack==0.9.0`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
 points into that environment. Run
 `cargo test --locked --release --test python_tables wheel -- --ignored`.
 Both comparisons need Python, so ordinary Cargo tests leave them out. CI
