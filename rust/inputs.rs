@@ -1,0 +1,235 @@
+use std::{collections::BTreeMap, ops::RangeInclusive};
+
+use chrono::{Datelike, Days, Months, NaiveDate};
+use serde::{Deserialize, de::DeserializeOwned};
+
+pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    // Resolve scalar types and reject duplicate mapping keys before deserialising.
+    let value: yaml_serde::Value = yaml_serde::from_str(text).map_err(|e| e.to_string())?;
+    if !value.is_mapping() {
+        return Err("expected a YAML mapping".into());
+    }
+    yaml_serde::from_value(value).map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub opening_cash: f64,
+    #[serde(default = "horizon")]
+    pub weeks: usize,
+    #[serde(default)]
+    pub receipts: Vec<Flow>,
+    #[serde(default)]
+    pub disbursements: Vec<Flow>,
+    pub facility_limit: Option<f64>,
+    #[serde(default)]
+    pub headroom_buffer: f64,
+    pub window_start: Option<NaiveDate>,
+}
+
+fn horizon() -> usize {
+    13
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alternatives {
+    pub scenarios: Vec<Scenario>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub name: String,
+    pub opening_cash: Option<f64>,
+    #[serde(default)]
+    pub receipts: Vec<Change>,
+    #[serde(default)]
+    pub disbursements: Vec<Change>,
+    #[serde(default)]
+    pub add_receipts: Vec<Flow>,
+    #[serde(default)]
+    pub add_disbursements: Vec<Flow>,
+    #[serde(default)]
+    pub extra_receipts: BTreeMap<usize, f64>,
+    #[serde(default)]
+    pub extra_payments: BTreeMap<usize, f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    name: String,
+    #[serde(default = "one")]
+    amount_factor: f64,
+    #[serde(default)]
+    delay_weeks: u64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    name: String,
+    amount: f64,
+    start_week: u64,
+    end_week: Option<u64>,
+    #[serde(default)]
+    recurrence: Recurrence,
+    anchor_date: Option<NaiveDate>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Recurrence {
+    #[default]
+    Once,
+    Weekly,
+    Biweekly,
+    Monthly,
+    Quarterly,
+}
+
+pub fn magnitude(value: f64, label: &str) -> Result<(), String> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        Err(format!("{label} must be finite and non-negative"))
+    }
+}
+
+pub fn name(raw: &str) -> Result<&str, String> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return Err("a name cannot be blank".into());
+    }
+    Ok(clean)
+}
+
+pub fn date(day: NaiveDate) -> Result<NaiveDate, String> {
+    if (1..=9999).contains(&day.year()) {
+        Ok(day)
+    } else {
+        Err("date outside years 1 to 9999".into())
+    }
+}
+
+impl Flow {
+    fn add(
+        &self,
+        window: Option<NaiveDate>,
+        change: Option<&Change>,
+        totals: &mut [f64],
+    ) -> Result<(), String> {
+        name(&self.name)?;
+        magnitude(self.amount, "amount")?;
+        let delay = change.map_or(0, |c| c.delay_weeks);
+        let amount = self.amount * change.map_or(1.0, |c| c.amount_factor);
+        magnitude(amount, "scaled amount")?;
+        if self.start_week == 0 || self.end_week.is_some_and(|end| end < self.start_week) {
+            return Err("require 1 <= start_week <= end_week".into());
+        }
+        let start = self.start_week.saturating_add(delay);
+        let end = self
+            .end_week
+            .unwrap_or(u64::MAX)
+            .saturating_add(delay)
+            .min(totals.len() as u64);
+        let mut add = |week: u64| totals[week as usize - 1] += amount;
+        match self.recurrence {
+            Recurrence::Monthly | Recurrence::Quarterly => {
+                let window = window.ok_or("monthly and quarterly flows need window_start")?;
+                let anchor = date(self.anchor_date.ok_or("missing anchor_date")?)?;
+                let days = delay.checked_mul(7).ok_or("delay too large")?;
+                let shifted = anchor
+                    .checked_add_days(Days::new(days))
+                    .ok_or("delay outside calendar")?;
+                let step = if matches!(self.recurrence, Recurrence::Monthly) {
+                    1
+                } else {
+                    3
+                };
+                calendar_weeks(window, date(shifted)?, step, start..=end, add);
+            }
+            _ if self.anchor_date.is_some() => {
+                return Err("only monthly and quarterly flows take anchor_date".into());
+            }
+            Recurrence::Once => {
+                if start <= end {
+                    add(start);
+                }
+            }
+            Recurrence::Weekly => (start..=end).for_each(add),
+            Recurrence::Biweekly => (start..=end).step_by(2).for_each(add),
+        }
+        Ok(())
+    }
+}
+
+fn calendar_weeks(
+    window: NaiveDate,
+    anchor: NaiveDate,
+    step: u32,
+    weeks: RangeInclusive<u64>,
+    mut add: impl FnMut(u64),
+) {
+    // Always offset the original day. February must not reset a 31st anchor.
+    let month = |day: NaiveDate| day.year() as u32 * 12 + day.month0();
+    let elapsed = month(window).saturating_sub(month(anchor));
+    let mut offset = elapsed / step * step;
+    while let Some(day) = anchor.checked_add_months(Months::new(offset)) {
+        let week = (day - window).num_days().div_euclid(7) + 1;
+        if day.year() > 9999 || week > *weeks.end() as i64 {
+            break;
+        }
+        if let Ok(week) = u64::try_from(week)
+            && weeks.contains(&week)
+        {
+            add(week);
+        }
+        offset += step;
+    }
+}
+
+pub fn totals(
+    config: &Config,
+    base: &[Flow],
+    changes: &[Change],
+    additions: &[Flow],
+    extras: &BTreeMap<usize, f64>,
+) -> Result<Vec<f64>, String> {
+    let mut amounts = vec![0.0; config.weeks];
+    let mut by_name = BTreeMap::new();
+    for change in changes {
+        magnitude(change.amount_factor, "amount_factor")?;
+        let key = name(&change.name)?;
+        if by_name.insert(key, (change, false)).is_some() {
+            return Err(format!("duplicate change for {key}"));
+        }
+    }
+    for flow in base {
+        let change = by_name.get_mut(flow.name.trim()).map(|(change, seen)| {
+            *seen = true;
+            *change
+        });
+        flow.add(config.window_start, change, &mut amounts)?;
+    }
+    if let Some((key, _)) = by_name.iter().find(|(_, (_, seen))| !seen) {
+        return Err(format!("no matching base flow named {key}"));
+    }
+    for flow in additions {
+        flow.add(config.window_start, None, &mut amounts)?;
+    }
+    for (&week, &amount) in extras {
+        magnitude(amount, "extra amount")?;
+        if !(1..=config.weeks).contains(&week) {
+            return Err(format!("extra week {week} outside forecast"));
+        }
+        amounts[week - 1] += amount;
+    }
+    Ok(amounts)
+}

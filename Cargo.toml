@@ -1,0 +1,34 @@
+[package]
+name = "au-fpa-pack"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Weekly cash forecasts, facility headroom and scenario comparisons from OzFPA"
+license = "Apache-2.0 AND MIT"
+repository = "https://github.com/ryanduguid/OzFPA"
+readme = "rust/README.md"
+publish = ["crates-io"]
+include = ["/rust/*.rs", "/rust/*.yaml", "/LICENSE", "/NOTICE", "/PORTING.md"]
+
+[lib]
+path = "rust/lib.rs"
+
+[[bin]]
+name = "au-fpa-pack"
+path = "rust/main.rs"
+
+[[test]]
+name = "cash13"
+path = "rust/tests.rs"
+
+[dependencies]
+caseless = "0.2.2"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10.7"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

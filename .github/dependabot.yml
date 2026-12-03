@@ -37,7 +37,7 @@ updates:
       # unapproved SHAs to the portfolio audit, so re-pin by hand instead.
       - dependency-name: "ryanduguid/release-policy/.github/workflows/*"
   - package-ecosystem: cargo
-    directory: /tools/fixture-screen
+    directories: ["/", "/tools/fixture-screen"]
     schedule:
       interval: weekly
     cooldown:
