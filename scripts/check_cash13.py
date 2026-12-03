@@ -151,6 +151,42 @@ def payroll_events(rows):
     return events
 
 
+def settlement_reference(config):
+    from decimal import Decimal
+
+    from pyfpa.au.payg_withholding import RolePay, RoleWithholding
+    from pyfpa.au.payroll_settlement import settlement_events
+
+    columns = ["source_period", "gross_wages", "bonuses", "super_guarantee", "payroll_tax", "workers_comp"]
+    frame = pd.DataFrame(config["payroll"], columns=columns)
+    frame.index = pd.PeriodIndex(frame.pop("source_period"), freq="M")
+    due_dates = {}
+    for row in config.get("due_dates", []):
+        obligation = date.fromisoformat(str(row["obligation_date"]))
+        due_dates.setdefault(row["component"], {})[obligation] = date.fromisoformat(str(row["due_date"]))
+    roles = config.get("role_withholding")
+    results = None if roles is None else [
+        RoleWithholding(
+            RolePay(role["role_name"], date.fromisoformat(str(role["payday"])),
+                    Decimal(role["earnings"]), "weekly", 2, True),
+            Decimal(role["withholding"]), "{}",
+        )
+        for role in roles
+    ]
+    events = settlement_events(
+        frame, [date.fromisoformat(str(day)) for day in config["paydays"]],
+        payg_withholding_rate_assumption=config.get("payg_withholding_rate_assumption"),
+        due_rules={component: dates.__getitem__ for component, dates in due_dates.items()},
+        pay_days_before_due=config.get("pay_days_before_due"), role_withholding=results,
+    )
+    return [
+        {"component": event.component, "source_period": str(event.source_period), "amount": event.amount,
+         "obligation_date": event.obligation_date.isoformat(), "due_date": event.due_date.isoformat(),
+         "cash_date": event.cash_date.isoformat()}
+        for event in events
+    ]
+
+
 def schedules_reference(config):
     from pyfpa.config.schemas import EntityConfig
     from pyfpa.models.cogs import cogs_from_config
@@ -252,6 +288,9 @@ def tax_reference(command, config):
 
 
 def compare(command, config, changes):
+    if command == "settlement-events":
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": settlement_reference(yaml.safe_load(source))}
     if command == "collection-profile":
         from pyfpa.models.working_capital import collection_profile_from_history
 

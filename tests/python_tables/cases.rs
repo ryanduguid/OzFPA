@@ -2,6 +2,7 @@
 
 #[path = "models.rs"]
 mod models;
+mod payroll;
 #[path = "../../rust/random.rs"]
 mod random;
 mod tax;
@@ -440,6 +441,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     monthly(&mut rows);
     models::models(&mut rows);
     tax::schedules(&mut rows);
+    payroll::events(&mut rows);
     receipts(&mut rows);
     rows
 }

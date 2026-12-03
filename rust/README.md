@@ -202,7 +202,24 @@ due and cash dates and a non-negative amount. Use `net_wages`,
 The obligation date sets the expense month. The cash date sets the payment
 month. A payment can come before its due date. Both dates must be on or
 after the obligation. An earlier obligation still unpaid when the forecast
-starts opens a liability. Use Python to generate events from paydays.
+starts opens a liability.
+
+Run `au-fpa-pack settlement-events rust/payroll-events.yaml` to turn monthly
+payroll costs and paydays into events. Supply either
+`payg_withholding_rate_assumption` or `role_withholding`. The rate method
+splits monthly wages and withholding over the month's paydays. Supply role
+earnings and previously calculated withholding as quoted AUD amounts with
+up to 2 decimal places. Quoted amounts accept underscores and Unicode 18
+decimal digits. Role totals must agree with the month's gross wages
+within half a cent per payment. Keep the withholding calculation evidence
+with the role records.
+
+Supply a `due_dates` row for each payable cost and obligation date. Wages
+fall due on payday. Super follows the paydays, and payroll tax and workers
+comp accrue at month end. The example dates are illustrative. Use
+`pay_days_before_due` to bring forward a component's cash date. Library
+callers can pass functions for the due dates to `settlement_events`. Use
+the returned events as `payroll` in the monthly, weekly and tax reports.
 
 For just the monthly payroll table, run
 `au-fpa-pack monthly-settlement rust/settlement.yaml` or call

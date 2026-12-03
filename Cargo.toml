@@ -29,6 +29,7 @@ path = "rust/tests.rs"
 [dependencies]
 caseless = "0.2.2"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+num-bigint = "0.5.1"
 rand_mt = { version = "6.1", default-features = false }
 rust_decimal = { version = "1.43", default-features = false }
 serde = { version = "1", features = ["derive"] }

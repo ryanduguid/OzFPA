@@ -1,6 +1,8 @@
 use au_fpa_pack::{cash13, risk_week_actions};
 use std::process::Command;
 
+mod payroll_events_tests;
+
 mod dated_tests;
 mod invoice_tests;
 mod model_tests;

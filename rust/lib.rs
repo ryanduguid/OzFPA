@@ -15,9 +15,11 @@ mod inputs;
 mod model;
 mod monthly;
 mod payg_instalments;
+mod payroll_events;
 mod random;
 mod receivables;
 mod reforecast;
+mod role_payments;
 mod schedules;
 mod score;
 mod settlement;
@@ -35,13 +37,17 @@ pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
+pub use payroll_events::{
+    PayrollMonth, Withholding, settlement_events, settlement_events_from_config,
+};
 pub use receivables::{
     Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
 };
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
+pub use role_payments::RolePayment;
 pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};
-pub use settlement::{monthly_settlement, settlement_weekly_flows};
+pub use settlement::{PayrollEvent, monthly_settlement, settlement_weekly_flows};
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};

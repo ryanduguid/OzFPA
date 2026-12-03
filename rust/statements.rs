@@ -14,7 +14,7 @@ use crate::model::{Cash, amount};
 use crate::monthly::month_start;
 use crate::schedules::{Month, Projection, Row, numbers};
 use crate::score::sum;
-use crate::settlement::{Event, grouped, settle};
+use crate::settlement::{PayrollEvent, grouped, settle};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +22,7 @@ struct Input {
     entity: Entity,
     gst: Option<Assumptions>,
     #[serde(default, deserialize_with = "non_null")]
-    payroll: Vec<Event>,
+    payroll: Vec<PayrollEvent>,
 }
 
 /// The balance sheet starts one month before the other statements.

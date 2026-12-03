@@ -17,6 +17,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack weekly-actuals-score CONFIG.yaml
        au-fpa-pack monthly-actuals-score CONFIG.yaml
        au-fpa-pack schedules CONFIG.yaml
+       au-fpa-pack settlement-events CONFIG.yaml
        au-fpa-pack monthly-settlement CONFIG.yaml
        au-fpa-pack weekly-settlement CONFIG.yaml
        au-fpa-pack monthly-gst CONFIG.yaml
@@ -95,6 +96,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some("payments-by-month") => calculate(file, au_fpa_pack::payments_by_month)?,
                 Some("tax-report") => calculate(file, au_fpa_pack::tax_report)?,
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
+                Some("settlement-events") => {
+                    calculate(file, au_fpa_pack::settlement_events_from_config)?
+                }
                 Some("monthly-settlement") => calculate(file, au_fpa_pack::monthly_settlement)?,
                 Some("weekly-settlement") => calculate(file, au_fpa_pack::settlement_weekly_flows)?,
                 Some("collections") => calculate(file, au_fpa_pack::collections)?,

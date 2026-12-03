@@ -1,7 +1,7 @@
 //! Roll dated payroll obligations and payments into monthly liabilities.
 
 use chrono::NaiveDate;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
 use crate::MonthlyTable;
@@ -12,7 +12,7 @@ use crate::monthly::{month_start, ordinal};
 use crate::schedules::Row;
 use crate::score::sum;
 
-const COMPONENTS: [&str; 5] = [
+pub(crate) const COMPONENTS: [&str; 5] = [
     "net_wages",
     "payg_withholding",
     "super_guarantee",
@@ -21,22 +21,23 @@ const COMPONENTS: [&str; 5] = [
 ];
 type Amounts = [f64; COMPONENTS.len()];
 
-#[derive(Deserialize)]
+/// A non-negative payroll cost with separate obligation, due and payment dates.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Event {
+pub struct PayrollEvent {
     pub component: String,
     pub source_period: String,
     #[serde(deserialize_with = "date")]
-    obligation_date: NaiveDate,
+    pub obligation_date: NaiveDate,
     #[serde(deserialize_with = "date")]
     pub due_date: NaiveDate,
     #[serde(deserialize_with = "date")]
-    cash_date: NaiveDate,
+    pub cash_date: NaiveDate,
     pub amount: f64,
 }
 
-impl Event {
-    pub fn validate(&self) -> Result<usize, String> {
+impl PayrollEvent {
+    pub(crate) fn validate(&self) -> Result<usize, String> {
         let component = COMPONENTS
             .iter()
             .position(|&c| c == self.component)
@@ -109,7 +110,7 @@ impl Payroll {
 }
 
 pub(crate) fn settle(
-    events: &[Event],
+    events: &[PayrollEvent],
     months: &[String],
 ) -> Result<(Amounts, Vec<Payroll>), String> {
     let first = ordinal(month_start(&months[0])?);
@@ -188,7 +189,7 @@ struct Input {
     start_month: String,
     horizon_months: usize,
     #[serde(deserialize_with = "non_null")]
-    payroll: Vec<Event>,
+    payroll: Vec<PayrollEvent>,
 }
 
 /// Aggregate dated settlement events, including opening obligations and
@@ -211,7 +212,7 @@ struct WeeklyInput {
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(deserialize_with = "non_null")]
-    payroll: Vec<Event>,
+    payroll: Vec<PayrollEvent>,
 }
 
 /// Allocate each payroll payment to the week holding its cash date. Keep the

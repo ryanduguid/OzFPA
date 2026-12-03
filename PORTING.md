@@ -21,7 +21,7 @@ command name so the 2 installations can share a directory.
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
 | `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
-| `au/payroll_settlement.py` | Monthly obligations and balances and weekly cash flows from dated events |
+| `au/payroll_settlement.py` | Dated payroll events using average-rate or exact per-role withholding, monthly liabilities and weekly cash flows |
 | `au/gst.py` | Monthly GST, BAS payments and refunds with holiday adjustments, and weekly cash flows using caller-supplied refund dates |
 | `au/payg_instalments.py` | Quarterly instalments by rate or notice and signed payments grouped by due month |
 | `au/fbt.py` | Annual settlements and weekly cash flows using caller-supplied refund receipt dates |
@@ -31,7 +31,7 @@ command name so the 2 installations can share a directory.
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates
 all 5 tables from the same entity. Use Python to substitute external
-revenue or cost tables, generate payroll events or export a workbook.
+revenue or cost tables or export a workbook.
 Use YAML numbers, booleans, whole month counts and dates in years 1 to
 9999. Python can coerce some additional scalar spellings.
 

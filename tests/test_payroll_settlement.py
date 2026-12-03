@@ -213,6 +213,24 @@ def test_settlement_refuses_what_it_cannot_place(kwargs, message):
 
 
 @pytest.mark.parametrize(
+    ("amount", "reason"),
+    [(-float.fromhex("0x1p-1074"), "finite amount of 0 or more"),
+     (float.fromhex("0x1p-1074"), "too small to split across paydays")],
+)
+def test_a_payday_cost_cannot_disappear_when_split(amount, reason):
+    payroll = _payroll(super_guarantee=[amount, 600.0, 480.0])
+    with pytest.raises(ValueError, match=reason):
+        _events(payroll=payroll)
+
+
+@pytest.mark.parametrize("rate", [0.25, 0.5, 0.75])
+def test_gross_cannot_disappear_when_split_at_the_assumed_rate(rate):
+    payroll = _payroll(gross_wages=[float.fromhex("0x1p-1074"), 5000.0, 4000.0])
+    with pytest.raises(ValueError, match="gross wages are too small to split"):
+        _events(payroll=payroll, rate=rate)
+
+
+@pytest.mark.parametrize(
     "months",
     [
         pd.PeriodIndex([pd.Period("2026-06", freq="M"), pd.Period("2026-08", freq="M")]),

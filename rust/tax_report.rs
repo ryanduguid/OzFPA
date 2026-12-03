@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::capital::{PreciseSum, precise_sum};
 use crate::entity::finite;
 use crate::inputs::{date, iso_date, non_null, parse};
-use crate::settlement::Event;
+use crate::settlement::PayrollEvent;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +30,7 @@ struct ReportInput {
     #[serde(default, deserialize_with = "non_null")]
     payg_instalments: Vec<Scheduled>,
     #[serde(default, deserialize_with = "non_null")]
-    payroll: Vec<Event>,
+    payroll: Vec<PayrollEvent>,
     #[serde(default, deserialize_with = "non_null")]
     fbt: Vec<Scheduled>,
     #[serde(default, deserialize_with = "non_null")]
