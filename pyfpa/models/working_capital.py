@@ -14,6 +14,16 @@ _DAYS_PER_MONTH = 30.0
 _FLOW_TOLERANCE = 1e-6
 
 
+def _reconcile(terms: tuple[float, ...], flow: str, period: pd.Period) -> float:
+    """Keep small cash differences when large accruals cancel."""
+    # At most 13 terms. Scaling by a power of two keeps the intermediate
+    # sum finite even when several near-maximum balances precede an offset.
+    gap = math.fsum(value / 16.0 for value in terms) * 16.0
+    if not math.isfinite(gap) or abs(gap) > _FLOW_TOLERANCE:
+        raise ValueError(f"{flow} mismatch with scheduled cash in {period}")
+    return gap
+
+
 def _refuse_impossible_flows(
     revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame, profile: pd.DataFrame | None
 ) -> None:
@@ -24,13 +34,9 @@ def _refuse_impossible_flows(
     inventory days, moves the balance by more than the month's flow. A collection
     profile can also imply a negative receipt from opening receivables.
     """
-    # Net receivables fall for bad debts as well as cash collections.
-    receipts = revenue - balances["d_ar"]
-    if profile is not None:
-        receipts = receipts - profile["bad_debts"]
     flows = pd.DataFrame(
         {
-            "customer receipts": receipts,
+            "customer receipts": revenue - balances["d_ar"],
             "purchases": cogs + balances["d_inventory"],
         },
         index=balances.index,
@@ -41,10 +47,12 @@ def _refuse_impossible_flows(
             reason = "the days-based balance moved by more than the month's flow"
             if flow == "customer receipts" and profile is not None:
                 scheduled = profile["receipts"].iat[i]
-                gap = amount - scheduled
-                if not math.isfinite(gap) or abs(gap) > _FLOW_TOLERANCE:
-                    raise ValueError(f"customer receipts disagree with the change in net receivables in {period}")
-                amount = min(amount, scheduled)
+                # Net receivables fall for bad debts as well as collections.
+                gap = _reconcile(
+                    (revenue.iat[i], -profile["bad_debts"].iat[i], -balances["d_ar"].iat[i], -scheduled),
+                    "customer receipts", period,
+                )
+                amount = min(scheduled, scheduled + gap)
                 reason = "check the opening receivables and their collection profile"
             if amount < -_FLOW_TOLERANCE:
                 raise ValueError(
@@ -180,7 +188,13 @@ def working_capital_from_config(
     purchases or supplier payments in any month, naming the first such month
     and flow.
     """
-    cfg = _validated_snapshot(cfg)
+    return _working_capital(_validated_snapshot(cfg), revenue_df, cogs_df)[0]
+
+
+def _working_capital(
+    cfg: EntityConfig, revenue_df: pd.DataFrame, cogs_df: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.Series | None]:
+    """Keep scheduled collections for the cash check without adding public columns."""
     idx = revenue_df.index
     wc = cfg.working_capital
     opening = cfg.opening_balances
@@ -212,4 +226,4 @@ def working_capital_from_config(
         df = df.join(receivables.drop(columns="ar"))
     if purchases is not None:
         df = df.assign(purchases=purchases)
-    return df
+    return df, None if receivables is None else receivables["receipts"]

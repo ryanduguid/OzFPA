@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use yaml_serde::Value;
 
 use crate::MonthlyTable;
-use crate::capital::Balances;
+use crate::capital::{Balances, reconcile};
 use crate::entity::{Debt, DebtKind, Entity, ExpenseKind, finite};
 use crate::inputs::parse;
 use crate::score::forecast_sum;
@@ -117,6 +117,7 @@ struct Cash {
     sales: Vec<f64>,
     tax: Tax,
     change: f64,
+    residual: f64,
 }
 
 impl Cash {
@@ -130,7 +131,7 @@ impl Cash {
         let (revenue, cogs, opex) = trading;
         self.sales.push(revenue);
         let wc = &cfg.working_capital;
-        let impact = balances.cash_impact(wc, &self.sales, cogs)?;
+        let (impact, scheduled) = balances.cash_impact(wc, &self.sales, cogs)?;
         let (interest, principal) = service(&mut cfg.debt);
         let gross = revenue - cogs;
         let bad = revenue * wc.bad_debt_share;
@@ -141,10 +142,13 @@ impl Cash {
         if wc.bad_debt_share > 0.0 {
             row.insert("bad_debts".into(), Value::from(bad));
         }
-        if let Some(annual) = &cfg.income_tax {
+        let paid = if let Some(annual) = &cfg.income_tax {
             let paid = annual.payments.get(month).copied().unwrap_or(0.0);
             row.insert("tax_paid".into(), Value::from(paid));
-        }
+            paid
+        } else {
+            tax
+        };
         for (line, value) in [
             ("revenue", revenue),
             ("cogs", cogs),
@@ -163,7 +167,25 @@ impl Cash {
             finite(value, line)?;
             row.insert(line.into(), Value::from(value));
         }
+        let opening = cfg.opening_balances.cash + self.change;
         complete(&mut row, cfg.opening_balances.cash, &mut self.change)?;
+        if let Some([receipts, cost, stock, payables]) = scheduled {
+            let cash = [receipts, cost, stock, payables, -opex, -interest, -paid];
+            reconcile(
+                cash.into_iter()
+                    .chain([-amount(&row, "operating_cash_flow")?]),
+                "operating cash",
+            )?;
+            // Keep sub-tolerance rounding across months in the closing check.
+            let closing = [
+                opening,
+                -cfg.capex_monthly,
+                -principal,
+                -amount(&row, "ending_cash")?,
+                self.residual,
+            ];
+            self.residual = reconcile(cash.into_iter().chain(closing), "closing cash")?;
+        }
         Ok(row)
     }
 }

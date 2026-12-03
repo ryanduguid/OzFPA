@@ -75,6 +75,12 @@ fn carry_uncollected_sales_write_offs_and_surplus_stock() {
     assert_eq!(rows["2026-07"]["wc_cash_impact"].as_f64(), Some(-220.0));
     assert_eq!(rows["2026-08"]["wc_cash_impact"].as_f64(), Some(170.0));
     assert_eq!(rows["2026-09"]["wc_cash_impact"].as_f64(), Some(0.0));
+
+    // Cash follows the refund even though July still accrues tax.
+    cfg["income_tax"] = json!({"payments":{"2026-07":-15}});
+    let paid = run(&cfg);
+    assert_eq!(paid["2026-07"]["tax"].as_f64(), Some(34.375));
+    assert_eq!(paid["2026-07"]["operating_cash_flow"].as_f64(), Some(-57.5));
 }
 
 fn loss_year() -> Value {
@@ -101,15 +107,19 @@ fn allowance_cannot_hide_a_negative_collection() {
     assert_eq!(run(&cfg).len(), 3);
 }
 
-#[test]
-fn rounded_debtors_cannot_create_cash_before_collection() {
-    let mut cfg = json!({
+fn deferred_sales() -> Value {
+    json!({
         "name":"Books", "start_month":"2026-07", "horizon_months":2, "tax_rate":0,
         "channels":[{"name":"Sales","annual_revenue":12,"cogs_pct":0,"seasonality":vec![1; 12]}],
         "working_capital":{"dpo_days":0,"dio_days":0,
             "collection_profile":[0,0,1],"opening_ar_collection_profile":[0,0,1]},
         "opening_balances":{"cash":-0.5,"ar":100}
-    });
+    })
+}
+
+#[test]
+fn rounded_debtors_cannot_create_cash_before_collection() {
+    let mut cfg = deferred_sales();
     for row in run(&cfg).values() {
         assert_eq!(row["ending_cash"].as_f64(), Some(-0.5));
     }
@@ -126,6 +136,48 @@ fn rounded_debtors_cannot_create_cash_before_collection() {
         cfg["opening_balances"]["ar"] = json!(opening);
         reject(&cfg, "negative customer receipts");
     }
+}
+
+#[test]
+fn reconcile_profile_cash_even_when_large_accruals_cancel() {
+    let mut cfg = deferred_sales();
+    cfg["horizon_months"] = json!(1);
+    cfg["channels"][0]["annual_revenue"] = json!(12 * (1_u64 << 53));
+    cfg["opening_balances"] = json!({"cash":-0.125,"ar":100});
+    cfg["working_capital"] = json!({
+        "dpo_days":0,"dio_days":0,"collection_profile":[0,0.25],
+        "opening_ar_collection_profile":[0,1],"bad_debt_share":0.75,"write_off_after_months":1
+    });
+    assert_eq!(run(&cfg)["2026-07"]["ending_cash"].as_f64(), Some(-0.125));
+    cfg["opening_balances"]["ar"] = json!(100.25);
+    reject(&cfg, "2026-07: customer receipts");
+
+    // The debtor movement can reconcile exactly whilst a small fee rounds away.
+    cfg["working_capital"] = json!({"dpo_days":0,"dio_days":0,"collection_profile":[0,1]});
+    cfg["opening_balances"] = json!({"cash":0.125});
+    cfg["opex"] = json!([{"name":"Fee","kind":"fixed","monthly_amount":0.25}]);
+    reject(&cfg, "2026-07: operating cash");
+}
+
+#[test]
+fn small_closing_differences_accumulate_across_months() {
+    let mut cfg = deferred_sales();
+    cfg["channels"][0]["annual_revenue"] = json!(12.0 * 0.0000006);
+    cfg["working_capital"] = json!({"dpo_days":0,"dio_days":0,"collection_profile":[1]});
+    cfg["opening_balances"] = json!({"cash":1_u64 << 40});
+    reject(&cfg, "2026-08: closing cash");
+}
+
+#[test]
+fn offset_large_receipts_against_capex_without_overflowing_the_check() {
+    let mut cfg = deferred_sales();
+    let big = 2.0_f64.powi(1023);
+    cfg["horizon_months"] = json!(1);
+    cfg["channels"][0]["annual_revenue"] = json!(0);
+    cfg["working_capital"]["opening_ar_collection_profile"] = json!([1]);
+    cfg["opening_balances"] = json!({"cash":big,"ar":big});
+    cfg["capex_monthly"] = json!(big);
+    assert_eq!(run(&cfg)["2026-07"]["ending_cash"].as_f64(), Some(big));
 }
 
 #[test]

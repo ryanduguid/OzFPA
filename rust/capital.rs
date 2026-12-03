@@ -30,13 +30,12 @@ pub(crate) struct WorkingCapital {
     inventory_basis: Inventory,
 }
 
-// Match math.fsum for non-negative shares. Keep each addition's exact
-// residual so a total on the acceptance boundary rounds only once.
-fn share_total(shares: &[f64]) -> Result<f64, String> {
+// Match math.fsum. Keep each addition's exact residual so large opposing
+// amounts cannot erase small cash flows before the final rounding.
+fn precise_sum(values: impl IntoIterator<Item = f64>, label: &str) -> Result<f64, String> {
     let mut parts = Vec::<f64>::new();
-    for &share in shares {
-        magnitude(share, "collection share")?;
-        let mut high = share;
+    for value in values {
+        let mut high = value;
         parts.retain_mut(|low| {
             if high.abs() < low.abs() {
                 std::mem::swap(&mut high, low);
@@ -46,11 +45,10 @@ fn share_total(shares: &[f64]) -> Result<f64, String> {
             high = next;
             *low != 0.0
         });
-        finite(high, "collection share total")?;
-        parts.push(high);
-    }
-    if parts.is_empty() {
-        return Err("empty collection profile".into());
+        finite(high, label)?;
+        if high != 0.0 {
+            parts.push(high);
+        }
     }
     let mut total = 0.0;
     while let Some(part) = parts.pop() {
@@ -74,13 +72,29 @@ fn share_total(shares: &[f64]) -> Result<f64, String> {
 }
 
 fn profile(shares: &[f64], expected: f64, slack: f64) -> Result<(), String> {
-    let actual = share_total(shares)?;
+    if shares.is_empty() {
+        return Err("empty collection profile".into());
+    }
+    for &share in shares {
+        magnitude(share, "collection share")?;
+    }
+    let actual = precise_sum(shares.iter().copied(), "collection share total")?;
     if (actual - expected).abs() > (1e-9 * actual.max(expected)).max(slack) {
         return Err(format!(
             "collection shares must sum to {expected}, got {actual}"
         ));
     }
     Ok(())
+}
+
+pub(crate) fn reconcile(terms: impl IntoIterator<Item = f64>, flow: &str) -> Result<f64, String> {
+    // Scale the dozen or fewer terms by a power of two so a large receipt
+    // and opening cash can be added before an equally large payment.
+    let gap = precise_sum(terms.into_iter().map(|value| value / 16.0), flow)? * 16.0;
+    if !gap.is_finite() || gap.abs() > FLOW_TOLERANCE {
+        return Err(format!("{flow} mismatch with scheduled cash"));
+    }
+    Ok(gap)
 }
 
 impl WorkingCapital {
@@ -175,7 +189,7 @@ impl Balances {
         wc: &WorkingCapital,
         sales: &[f64],
         cost: f64,
-    ) -> Result<f64, String> {
+    ) -> Result<(f64, Option<[f64; 4]>), String> {
         let (ar, scheduled) = self.receivables(wc, sales);
         let ap = cost * (wc.dpo_days / 30.0);
         let target = cost * (wc.dio_days / 30.0);
@@ -187,12 +201,11 @@ impl Balances {
         let revenue = sales[sales.len() - 1];
         let mut receipts = revenue - da;
         if let Some(cash) = scheduled {
-            receipts -= revenue * wc.bad_debt_share;
-            let gap = receipts - cash;
-            if !gap.is_finite() || gap.abs() > FLOW_TOLERANCE {
-                return Err("customer receipts disagree with the change in net receivables".into());
-            }
-            receipts = receipts.min(cash);
+            let gap = reconcile(
+                [revenue, -revenue * wc.bad_debt_share, -da, -cash],
+                "customer receipts",
+            )?;
+            receipts = cash.min(cash + gap);
         }
         let purchases = cost + di;
         for (label, value) in [
@@ -208,6 +221,7 @@ impl Balances {
             }
         }
         (self.ar, self.ap, self.stock) = (ar, ap, stock);
-        Ok(-da + dp - di)
+        // Preserve the separate payment terms for the direct cash check.
+        Ok((-da + dp - di, scheduled.map(|cash| [cash, -cost, -di, dp])))
     }
 }

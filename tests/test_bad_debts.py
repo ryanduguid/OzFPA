@@ -83,6 +83,45 @@ def test_check_both_receipts_even_when_they_reconcile(sales, opening):
         cashflow_from_config(cfg)
 
 
+def test_bad_debt_expense_cannot_round_away_a_receipts_difference():
+    cfg = _config({
+        "collection_profile": [0.0, 0.25], "opening_ar_collection_profile": [0.0, 1.0],
+        "bad_debt_share": 0.75, "write_off_after_months": 1,
+    }, months=1)
+    cfg.channels[0].annual_revenue = 12.0 * 2**53
+    cfg.opening_balances.cash = -0.125
+    cfg.opening_balances.ar = 100.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == -0.125
+    cfg.opening_balances.ar = 100.25
+    with pytest.raises(ValueError, match="customer receipts.*2026-07"):
+        cashflow_from_config(cfg)
+
+
+def test_reconciled_debtors_still_require_the_fee_to_reach_operating_cash():
+    data = _config({"collection_profile": [0.0, 1.0]}, months=1).model_dump()
+    data["channels"][0]["annual_revenue"] = 12.0 * 2**53
+    data["opening_balances"]["cash"] = 0.125
+    data["opex"] = [{"name": "Fee", "kind": "fixed", "monthly_amount": 0.25}]
+    with pytest.raises(ValueError, match="operating cash.*2026-07"):
+        cashflow_from_config(EntityConfig.model_validate(data))
+
+
+def test_small_closing_differences_accumulate_across_months():
+    cfg = _config({"collection_profile": [1.0]}, months=2)
+    cfg.channels[0].annual_revenue = 12.0 * 0.0000006
+    cfg.opening_balances.cash = float(2**40)
+    with pytest.raises(ValueError, match="closing cash.*2026-08"):
+        cashflow_from_config(cfg)
+
+
+def test_receipts_funding_capex_can_exceed_float_range_when_added_to_opening_cash():
+    cfg = _config({"collection_profile": [1.0], "opening_ar_collection_profile": [1.0]}, months=1)
+    cfg.channels[0].annual_revenue = 0.0
+    big = float(2**1023)
+    cfg.opening_balances.cash = cfg.opening_balances.ar = cfg.capex_monthly = big
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == big
+
+
 def test_one_sale_is_collected_or_written_off_once():
     revenue, cogs = _frames([100, 0, 0, 0, 0])
     df = working_capital_from_config(_config(BAD_DEBTS), revenue, cogs)

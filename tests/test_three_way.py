@@ -285,6 +285,18 @@ def _payroll_events():
     return settlement_events(payroll, paydays, payg_withholding_rate_assumption=0.2, due_rules=rules)
 
 
+def test_collection_profile_reconciles_with_cash_payroll_and_tax():
+    cfg = _config(
+        horizon_months=3,
+        working_capital=WorkingCapitalConfig(
+            collection_profile=[0.5, 0.5], opening_ar_collection_profile=[1.0], dpo_days=30, dio_days=60,
+        ),
+        income_tax=IncomeTaxConfig(payments={"2026-08": 2000.0}),
+    )
+    result = three_way_from_config(cfg, payroll=_payroll_events())
+    _assert_statements_hold(result, cfg)
+
+
 def test_payroll_liabilities_follow_the_settlement_events():
     cfg = _config(horizon_months=3)
     events = _payroll_events()
