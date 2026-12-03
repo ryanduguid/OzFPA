@@ -79,7 +79,13 @@ def current_cases():
         "extra_receipts": {1: 1},
         "extra_payments": {1: 3},
     }
-    yield yaml.safe_dump(source), yaml.safe_dump({"scenarios": [change]})
+    # Keep a second case where dropping either addition changes the balance.
+    visible = {
+        "name": "Both sides",
+        "add_receipts": [{**unit, "amount": 17}],
+        "add_disbursements": [{**unit, "amount": 5}],
+    }
+    yield yaml.safe_dump(source), yaml.safe_dump({"scenarios": [change, visible]})
     for weeks in range(1, 53):
         config = {
             "opening_cash": 150,
