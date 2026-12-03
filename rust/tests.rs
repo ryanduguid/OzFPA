@@ -291,6 +291,17 @@ buffer: 0.0049",
 }
 
 #[test]
+fn last_week_can_end_on_the_last_calendar_date() {
+    let bands = cash_floor_bands(
+        "opening_cash: 0\nwindow_start: 9999-12-31\nwindow_end: 9999-12-31
+events: []\ndelays: []\nseed: 0\nruns: 1",
+    )
+    .unwrap();
+    assert_eq!(bands.paths[0].week_end, "9999-12-31");
+    assert_eq!(bands.summary.floor.p50, 0.0);
+}
+
+#[test]
 fn empty_weeks_carry_the_last_close_and_a_first_day_receipt_counts() {
     let config = "opening_cash: -10
 window_start: 2026-01-01
@@ -397,6 +408,10 @@ days_sooner: [366]
         (row.floor_before, row.floor_after, row.gain),
         (10.0, 15.0, 5.0)
     );
+    // A sub-cent invoice still counts towards lateness but cannot change posted cash.
+    let tiny = collections(&source.replace("receipts: 5", "receipts: 0.004")).unwrap();
+    assert_eq!(tiny.debtors[0].weighted_days_late, 1.0);
+    assert_eq!(tiny.levers[0].gain, 0.0);
     assert!(collections(&source.replace("id: sale", "id: ''")).is_err());
 }
 

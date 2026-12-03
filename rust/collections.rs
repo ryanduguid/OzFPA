@@ -192,7 +192,7 @@ impl Input {
             let moved = (invoice.expected - Days::new(u64::from(days)))
                 .max(invoice.due)
                 .max(self.window_start);
-            if moved == invoice.expected {
+            if moved == invoice.expected || invoice.cents == 0 {
                 continue;
             }
             if invoice.expected <= self.window_end {
