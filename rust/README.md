@@ -92,6 +92,14 @@ An active line needs a nonzero actual in each week and in the combined
 period. A missing week, a balance that fails to reconcile or an undefined
 score stops the whole calculation.
 
+Write whole amounts as integers when the source gives integers. After the
+first close, reconciliation keeps integer additions and subtractions exact
+until a decimal operand enters the calculation. The opening forecast balance
+and the scores use floating point. When all active weights are integers, the
+score divides them by their exact total before rounding. Use a consistent
+numeric type for weights. Mixing large integers with decimals can change
+the last bit between Windows and Linux, as it does in Python 3.14.
+
 ## Roll a forecast forward
 
 Run `au-fpa-pack reforecast roll.yaml` with the packaged `rust/roll.yaml`

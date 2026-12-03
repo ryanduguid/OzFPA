@@ -24,8 +24,14 @@ It keeps the earlier middle observation for even samples. The reforecast
 matches previous receipts by name, amount and week. Only one matching
 one-off flow leaves the schedule for each placed invoice.
 
-The Rust input uses ISO dates, named fields and finite numbers. Invoice IDs
-may be text or integers. Give each printed ID one meaning. As in Python,
+The Rust input uses ISO dates, named fields and finite numbers. Use signed
+or unsigned 64-bit integers for exact whole amounts. Reconciliation keeps
+the type of the previous reported close. Scoring converts observations to
+floating point after reconciliation. Mixed weight totals follow the
+[CPython 3.14 summation rules](https://github.com/python/cpython/blob/v3.14.0/Python/bltinmodule.c#L2675-L2747)
+on the host platform.
+
+Invoice IDs may be text or integers. Give each printed ID one meaning. As in Python,
 an integer and its decimal spelling refer to the same invoice across
 forecasts. Use the same type on each historical payment and its invoice.
 Rust also refuses incomplete previous placements and dates outside the

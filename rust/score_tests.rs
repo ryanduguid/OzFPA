@@ -4,6 +4,56 @@ use serde_json::{Value, json};
 const EXAMPLE: &str = include_str!("score.yaml");
 
 #[test]
+fn carry_integer_closes_until_a_float_enters_the_calculation() {
+    let input = r"
+forecast: {window_start: 2026-01-01, weeks: 2, opening_cash: 2}
+score_lines: [ending_cash]
+actuals_by_week:
+  2026-01-01: {receipts: 0, disbursements: 0, ending_cash: 2}
+  2026-01-08: {receipts: 9007199254740991, disbursements: 9007199254740991, ending_cash: 2}
+";
+    assert_eq!(weekly_actuals_score(input).unwrap().overall.fitness, 0.0);
+    let wrong = input.replace("0991, ending_cash: 2", "0991, ending_cash: 1");
+    assert!(
+        weekly_actuals_score(&wrong)
+            .unwrap_err()
+            .contains("does not reconcile")
+    );
+    // A floating prior close changes the addition, even with whole receipts.
+    let mixed = wrong.replacen("ending_cash: 2", "ending_cash: 2.0", 1);
+    assert_eq!(weekly_actuals_score(&mixed).unwrap().overall.fitness, 1.0);
+    let large = input.replace("9007199254740991", "18446744073709551615");
+    assert_eq!(weekly_actuals_score(&large).unwrap().overall.fitness, 0.0);
+}
+
+#[test]
+fn divide_integer_weights_once_including_ties_to_even() {
+    for (a, b, expected) in [
+        (9007199254740991_u64, 2, 0.9999999999999998),
+        (9007199254740993, 9007199254740991, 0.5),
+        (9007199254740995, 9007199254740989, 0.5000000000000002),
+        (u64::MAX, u64::MAX, 0.5),
+    ] {
+        let input = format!("{EXAMPLE}\nweights: {{receipts: {a}, disbursements: {b}}}");
+        let score = weekly_actuals_score(&input).unwrap();
+        assert_eq!(score.overall.weights["receipts"], expected);
+    }
+}
+
+#[test]
+fn keep_input_order_after_an_oversized_integer_weight() {
+    let input = r"
+forecast: {window_start: 2026-01-01, opening_cash: 2}
+actuals_by_week:
+  2026-01-01: {receipts: 3, disbursements: 2, ending_cash: 3, net_cash: 1}
+score_lines: [receipts, ending_cash, net_cash, disbursements]
+weights: {receipts: 9223372036854775808, ending_cash: 1024.0, net_cash: 1024.0, disbursements: 1024.0}
+";
+    let score = weekly_actuals_score(input).unwrap();
+    assert_eq!(score.overall.weights["receipts"], 1.0);
+}
+
+#[test]
 fn score_the_last_balance_and_total_flows() {
     let result = weekly_actuals_score(EXAMPLE).unwrap();
     let first = &result.per_week[&1];

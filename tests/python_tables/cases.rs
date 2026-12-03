@@ -288,6 +288,13 @@ fn receipts(rows: &mut Vec<Value>) {
         let mut closed = closed_weeks(&case, start, 1 + n % 8);
         rows.push(json!(["predicted-receipts", case, null]));
         rows.push(json!(["reforecast", case, closed]));
+        if n == 1 {
+            closed["actuals_by_week"] = json!({
+                "2024-02-26":{"receipts":0,"disbursements":0,"ending_cash":50},
+                "2024-03-04":{"receipts":9007199254740991_i64,"disbursements":9007199254740991_i64,"ending_cash":50}
+            });
+            rows.push(json!(["reforecast", case, closed]));
+        }
         if n == 24 {
             // This last case exercises a deliberate difference from 0.9.0.
             closed["forecast"]["receipts"][0]["name"] = json!(" Sale ");
@@ -297,6 +304,33 @@ fn receipts(rows: &mut Vec<Value>) {
 }
 
 fn scores(rows: &mut Vec<Value>) {
+    // Exercise both C long widths used by the Python reference.
+    for (large, small) in [(1_u64 << 53, 1.0), (1_u64 << 63, 1024.0)] {
+        rows.push(json!(["weekly-actuals-score", {
+            "forecast":{"window_start":"2026-01-01","opening_cash":2},
+            "actuals_by_week":{"2026-01-01":{"receipts":3,"disbursements":2,"ending_cash":3,"net_cash":1}},
+            "score_lines":["disbursements","ending_cash","net_cash","receipts"],
+            "weights":{"disbursements":large,"ending_cash":small,"net_cash":small,"receipts":small}
+        },null]));
+    }
+    rows.push(json!(["weekly-actuals-score", {
+        "forecast":{"window_start":"2026-01-01","weeks":2,"opening_cash":2},
+        "score_lines":["ending_cash"],
+        "actuals_by_week":{
+            "2026-01-01":{"receipts":0,"disbursements":0,"ending_cash":2},
+            "2026-01-08":{"receipts":9007199254740991_i64,"disbursements":9007199254740991_i64,"ending_cash":2}
+        }
+    },null]));
+    for weights in [
+        json!({"receipts":9007199254740991_i64,"disbursements":2}),
+        json!({"disbursements":9007199254740991_i64,"ending_cash":2,"receipts":0.5}),
+    ] {
+        rows.push(json!(["weekly-actuals-score", {
+            "forecast":{"window_start":"2026-01-01","opening_cash":2},
+            "actuals_by_week":{"2026-01-01":{"receipts":3,"disbursements":2,"ending_cash":3}},
+            "weights":weights
+        },null]));
+    }
     rows.push(json!(["weekly-actuals-score", {
         "forecast":{"opening_cash":-20,"facility_limit":10,"window_start":"2026-01-01","weeks":2,
             "receipts":[{"name":"Sale","amount":5,"start_week":2}]},

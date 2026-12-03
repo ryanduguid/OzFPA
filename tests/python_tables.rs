@@ -109,6 +109,33 @@ fn rejects_invalid_scenarios_without_partial_output() {
     fs::remove_dir(dir).unwrap();
 }
 
+#[test]
+fn rejects_inconsistent_integer_closes_without_partial_output() {
+    let dir = env::temp_dir().join(format!("au-fpa-pack-balance-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let base = "forecast: {window_start: 2026-01-01, weeks: 2, opening_cash: 2}
+actuals_by_week:
+  2026-01-01: {receipts: 0, disbursements: 0, ending_cash: 2}
+  2026-01-08: {receipts: 9007199254740991, disbursements: 9007199254740991, ending_cash: 1}
+";
+    for (command, extra) in [
+        ("weekly-actuals-score", "score_lines: [ending_cash]"),
+        (
+            "reforecast",
+            "predicted: []\ninvoices: []\nreceipts: []\nopen_invoices: []",
+        ),
+    ] {
+        let output = invoke(&dir, command, &format!("{base}{extra}"), None, 0);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("actual balance does not reconcile for 2026-01-08")
+        );
+    }
+    fs::remove_dir(dir).unwrap();
+}
+
 fn python_cases(shared: bool) -> Vec<Case> {
     let venv = env::var_os("VIRTUAL_ENV").expect("activate the Python environment first");
     let python = Path::new(&venv).join(if cfg!(windows) {
@@ -121,7 +148,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 256 } else { 310 });
+    assert_eq!(inputs.len(), if shared { 262 } else { 316 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())

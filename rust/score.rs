@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::Week;
-use crate::actuals::{Actual as Cash, reconcile};
+use crate::actuals::{Actual as Cash, Amount, reconcile};
 use crate::inputs::{Config, Scenario, magnitude, parse};
 
 #[derive(Deserialize)]
@@ -87,15 +87,59 @@ fn forecast_sum(values: &[f64]) -> f64 {
     remainder.iter().fold(left + right, |acc, x| acc + x)
 }
 
+// Divide positive integer weights before rounding, as Python does. For
+// larger totals, form the 53 significant bits by binary long division.
+// The doubled remainder distinguishes a tie from either side of halfway.
+fn integer_share(mut n: i128, total: i128) -> f64 {
+    if total <= 1 << 53 {
+        return n as f64 / total as f64;
+    }
+    let mut bits = 0_u64;
+    let mut scale = 2.0;
+    while bits < 1 << 52 {
+        bits = 2 * bits + (n / total) as u64;
+        n = 2 * (n % total);
+        scale *= 0.5;
+    }
+    if n > total || (n == total && bits & 1 == 1) {
+        bits += 1;
+    }
+    bits as f64 * scale
+}
+
+fn weight_total(selected: &[(&str, Amount)]) -> Amount {
+    let mut total = Amount::Integer(0);
+    let mut rest = selected.iter().map(|(_, w)| *w);
+    while let Some(weight) = rest.next() {
+        total = total + weight;
+        // CPython 3.14 leaves its fast sum loop if an integer exceeds C long
+        // (32 bits on Windows) or the running total exceeds Py_ssize_t.
+        // Any later floats then use ordinary addition in input order.
+        if let (Amount::Integer(n), Amount::Integer(acc)) = (weight, total)
+            && (n > std::ffi::c_long::MAX as i128 || acc > isize::MAX as i128)
+        {
+            return rest.fold(total, std::ops::Add::add);
+        }
+        if let Amount::Float(first) = total {
+            // Python starts compensated summation after adding the first float.
+            return Amount::Float(sum(std::iter::once(first).chain(rest.map(Amount::value))));
+        }
+    }
+    total
+}
+
 impl Input {
     fn active(&self) -> Result<Vec<(&str, f64)>, String> {
         let mut selected = Vec::new();
         if let Some(weights) = &self.weights {
             for (key, value) in weights {
                 let line = key.as_str().ok_or("score line names must be text")?;
-                let weight = value.as_f64().ok_or("score weights must be numbers")?;
-                magnitude(weight, "weight")?;
-                if weight > 0.0 {
+                let yaml_serde::Value::Number(n) = value else {
+                    return Err("score weights must be numbers".into());
+                };
+                let weight = Amount::from(n.clone());
+                magnitude(weight.value(), "weight")?;
+                if weight.value() > 0.0 {
                     if !self.score_lines.iter().any(|s| s == line) {
                         return Err(format!("weighted line {line} missing from score_lines"));
                     }
@@ -105,29 +149,37 @@ impl Input {
         } else {
             for line in &self.score_lines {
                 if !selected.iter().any(|(key, _)| *key == line) {
-                    selected.push((line.as_str(), if line == "ending_cash" { 0.4 } else { 1.0 }));
+                    selected.push((
+                        line.as_str(),
+                        Amount::Float(if line == "ending_cash" { 0.4 } else { 1.0 }),
+                    ));
                 }
             }
         }
-        let total = sum(selected.iter().map(|(_, weight)| *weight));
-        if !total.is_finite() || total <= 0.0 {
+        let total = weight_total(&selected);
+        if !total.value().is_finite() || total.value() <= 0.0 {
             return Err("score weights must have a finite positive total".into());
         }
-        for (_, weight) in &mut selected {
-            *weight /= total;
-            if *weight == 0.0 {
+        let mut active = Vec::with_capacity(selected.len());
+        for (line, weight) in selected {
+            let share = match (weight, total) {
+                (Amount::Integer(n), Amount::Integer(d)) => integer_share(n, d),
+                _ => weight.value() / total.value(),
+            };
+            if share == 0.0 {
                 return Err("a positive weight rounded to zero".into());
             }
+            active.push((line, share));
         }
-        Ok(selected)
+        Ok(active)
     }
 }
 
 fn pair(line: &str, w: &Week, a: &Actual) -> Result<(f64, f64), String> {
     match line {
-        "ending_cash" => Ok((w.ending_cash, a.cash.ending_cash)),
-        "receipts" => Ok((w.receipts, a.cash.receipts)),
-        "disbursements" => Ok((w.disbursements, a.cash.disbursements)),
+        "ending_cash" => Ok((w.ending_cash, a.cash.ending_cash.value())),
+        "receipts" => Ok((w.receipts, a.cash.receipts.value())),
+        "disbursements" => Ok((w.disbursements, a.cash.disbursements.value())),
         "net_cash" => Ok((w.net_cash, a.net_cash.ok_or("missing actual net_cash")?)),
         "headroom" => Ok((
             w.headroom.ok_or("forecast has no facility")?,
