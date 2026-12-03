@@ -10,6 +10,12 @@ const PROFILE: &str = include_str!("profile.yaml");
 
 #[test]
 fn instalments_follow_calendar_months_including_empty_months() {
+    let output = run(&["collection-profile", "rust/profile.yaml"]);
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!([0.0625, 0.1875, 0.0, 0.75])
+    );
     assert_eq!(
         collection_profile_from_history(PROFILE).unwrap(),
         [0.0625, 0.1875, 0.0, 0.75]
@@ -27,6 +33,29 @@ fn instalments_follow_calendar_months_including_empty_months() {
             "{new}"
         );
     }
+}
+
+#[test]
+fn weekly_predictions_reject_ambiguous_ids_and_rounded_overpayments() {
+    let aliases = LEDGER.replace("P1", "7").replace("P2", "'7'");
+    assert!(
+        predicted_receipts(&aliases)
+            .unwrap_err()
+            .contains("duplicate paid invoice 7")
+    );
+
+    let mut doc: Value = yaml_serde::from_str(LEDGER).unwrap();
+    doc["invoices"][1]["amount"] = json!(1e16);
+    doc["receipts"][1]["amount"] = json!(1e16);
+    assert!(predicted_receipts(&doc.to_string()).is_ok());
+    doc["receipts"].as_array_mut().unwrap().push(json!({
+        "invoice":"P2","received_on":"2026-01-11","amount":1
+    }));
+    assert!(
+        predicted_receipts(&doc.to_string())
+            .unwrap_err()
+            .contains("paid to the cent")
+    );
 }
 
 #[test]
@@ -63,6 +92,19 @@ fn a_payment_just_inside_half_a_cent_counts_but_the_boundary_does_not() {
     );
     doc["receipts"].as_array_mut().unwrap().pop();
     assert!(collection_profile_from_history(&doc.to_string()).is_err());
+
+    // The same strict boundary applies when the customer paid too much.
+    doc["invoices"][0]["amount"] = json!(0.005);
+    doc["receipts"][0]["amount"] = json!(0.01);
+    assert!(collection_profile_from_history(&doc.to_string()).is_err());
+    doc["invoices"][0]["amount"] = json!(0.005_f64.next_up());
+    doc["receipts"].as_array_mut().unwrap().push(json!({
+        "invoice":1,"received_on":"2026-01-02","amount":7e-19
+    }));
+    assert_eq!(
+        collection_profile_from_history(&doc.to_string()).unwrap(),
+        [1.]
+    );
 }
 
 #[test]
