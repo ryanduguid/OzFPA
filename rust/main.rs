@@ -15,6 +15,10 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack reforecast CONFIG.yaml
        au-fpa-pack weekly-actuals-score CONFIG.yaml
        au-fpa-pack monthly-actuals-score CONFIG.yaml
+       au-fpa-pack schedules CONFIG.yaml
+       au-fpa-pack monthly-settlement CONFIG.yaml
+       au-fpa-pack bas-schedule CONFIG.yaml
+       au-fpa-pack three-way CONFIG.yaml
        au-fpa-pack cashflow CONFIG.yaml [--delay FROM_MONTH TO_MONTH AMOUNT]";
 
 fn read(path: &Path) -> Result<String, String> {
@@ -62,6 +66,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let file = Path::new(config);
             match command.to_str() {
                 Some("cashflow") => calculate(file, au_fpa_pack::cashflow_from_config)?,
+                Some("schedules") => calculate(file, au_fpa_pack::schedules_from_config)?,
+                Some("bas-schedule") => calculate(file, au_fpa_pack::bas_schedule)?,
+                Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
+                Some("monthly-settlement") => calculate(file, au_fpa_pack::monthly_settlement)?,
                 Some("collections") => calculate(file, au_fpa_pack::collections)?,
                 Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
                 Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,

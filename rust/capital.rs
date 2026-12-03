@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::entity::{Opening, finite};
 use crate::inputs::magnitude;
 
-const FLOW_TOLERANCE: f64 = 1e-6;
+pub(crate) const FLOW_TOLERANCE: f64 = 1e-6;
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,6 +101,14 @@ pub(crate) fn reconcile(terms: impl IntoIterator<Item = f64>, flow: &str) -> Res
     Ok(gap)
 }
 
+pub(crate) fn check_gap(terms: impl IntoIterator<Item = f64>, label: &str) -> Result<f64, String> {
+    let gap = cash_sum(terms, label)?;
+    if !gap.is_finite() || gap.abs() > FLOW_TOLERANCE {
+        return Err(format!("{label} (difference {gap})"));
+    }
+    Ok(gap)
+}
+
 impl WorkingCapital {
     pub fn validate(&self, opening_ar: f64) -> Result<(), String> {
         magnitude(self.dpo_days, "dpo_days")?;
@@ -144,6 +152,32 @@ pub(crate) struct Balances {
     stock: f64,
 }
 
+pub(crate) struct Collections {
+    pub receipts: f64,
+    pub bad_debts: f64,
+    pub write_offs: f64,
+    pub gross_ar: f64,
+    pub allowance: f64,
+}
+
+pub(crate) struct Movement {
+    pub ar: f64,
+    pub ap: f64,
+    pub inventory: f64,
+    pub d_ar: f64,
+    pub d_ap: f64,
+    pub d_inventory: f64,
+    pub purchases: Option<f64>,
+    pub collections: Option<Collections>,
+    pub scheduled: Option<[f64; 4]>,
+}
+
+impl Movement {
+    pub fn impact(&self) -> f64 {
+        -self.d_ar + self.d_ap - self.d_inventory
+    }
+}
+
 impl Balances {
     pub fn new(opening: &Opening) -> Self {
         Self {
@@ -156,7 +190,7 @@ impl Balances {
         }
     }
 
-    fn receivables(&mut self, wc: &WorkingCapital, sales: &[f64]) -> (f64, Option<f64>) {
+    fn receivables(&mut self, wc: &WorkingCapital, sales: &[f64]) -> (f64, Option<Collections>) {
         let month = sales.len() - 1;
         if let Some(days) = wc.dso_days {
             return (sales[month] * (days / 30.0), None);
@@ -181,20 +215,27 @@ impl Balances {
             .and_then(|lag| month.checked_sub(lag))
             .map_or(0.0, |i| sales[i] * wc.bad_debt_share);
         self.gross_change += sales[month] - cash - write_off;
-        self.allowance += sales[month] * wc.bad_debt_share - write_off;
-        (
-            self.opening_ar + self.gross_change - self.allowance,
-            Some(cash),
-        )
+        let bad_debts = sales[month] * wc.bad_debt_share;
+        self.allowance += bad_debts - write_off;
+        let gross_ar = self.opening_ar + self.gross_change;
+        let collections = Collections {
+            receipts: cash,
+            bad_debts,
+            write_offs: write_off,
+            gross_ar,
+            allowance: self.allowance,
+        };
+        (gross_ar - self.allowance, Some(collections))
     }
 
-    pub fn cash_impact(
+    pub fn advance(
         &mut self,
         wc: &WorkingCapital,
         sales: &[f64],
         cost: f64,
-    ) -> Result<(f64, Option<[f64; 4]>), String> {
-        let (ar, scheduled) = self.receivables(wc, sales);
+    ) -> Result<Movement, String> {
+        let (ar, collections) = self.receivables(wc, sales);
+        let scheduled = collections.as_ref().map(|c| c.receipts);
         let ap = cost * (wc.dpo_days / 30.0);
         let target = cost * (wc.dio_days / 30.0);
         let (stock, replenishment) = match wc.inventory_basis {
@@ -242,9 +283,16 @@ impl Balances {
             }
         }
         (self.ar, self.ap, self.stock) = (ar, ap, stock);
-        Ok((
-            -da + dp - di,
-            scheduled.map(|cash| [cash, purchase, stock_change, dp]),
-        ))
+        Ok(Movement {
+            ar,
+            ap,
+            inventory: stock,
+            d_ar: da,
+            d_ap: dp,
+            d_inventory: di,
+            purchases: replenishment,
+            collections,
+            scheduled: scheduled.map(|cash| [cash, purchase, stock_change, dp]),
+        })
     }
 }

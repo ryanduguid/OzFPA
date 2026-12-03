@@ -1,0 +1,9 @@
+start_month: 2026-07
+horizon_months: 2
+payroll:
+  - component: super_guarantee
+    source_period: 2026-07
+    obligation_date: 2026-07-31
+    due_date: 2026-08-10
+    cash_date: 2026-08-07
+    amount: 20

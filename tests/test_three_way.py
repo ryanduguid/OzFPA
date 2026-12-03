@@ -14,7 +14,11 @@ from pydantic import ValidationError
 from pyfpa import load_config, three_way_from_config
 from pyfpa.au.gst import BasCycle, GstAssumptions, LodgmentChannel, monthly_gst
 from pyfpa.au.paygw import paygw_due_rule
-from pyfpa.au.payroll_settlement import monthly_settlement, settlement_events
+from pyfpa.au.payroll_settlement import (
+    SettlementEvent,
+    monthly_settlement,
+    settlement_events,
+)
 from pyfpa.au.super_guarantee import super_due_rule
 from pyfpa.config.schemas import (
     Channel,
@@ -294,6 +298,44 @@ def test_collection_profile_reconciles_with_cash_payroll_and_tax():
         income_tax=IncomeTaxConfig(payments={"2026-08": 2000.0}),
     )
     result = three_way_from_config(cfg, payroll=_payroll_events())
+    _assert_statements_hold(result, cfg)
+
+
+def test_paid_wages_must_reduce_profit_and_cash_even_when_the_statements_balance():
+    cfg = EntityConfig(
+        name="Books", start_month="2026-07", horizon_months=1, tax_rate=0.0,
+        channels=[Channel(name="Shop", annual_revenue=1e16, seasonality=[0.0] * 6 + [1.0] + [0.0] * 5, cogs_pct=0)],
+        working_capital=WorkingCapitalConfig(dso_days=0, dpo_days=0, dio_days=0),
+    )
+    day = date(2026, 7, 1)
+    month = pd.Period(day, freq="M")
+    with pytest.raises(ValueError, match="EBITDA in 2026-07"):
+        three_way_from_config(cfg, payroll=[SettlementEvent("net_wages", month, day, day, day, 1.0)])
+    result = three_way_from_config(cfg, payroll=[SettlementEvent("net_wages", month, day, day, day, 2.0)])
+    assert result.cash_flow.at[month, "closing_cash"] == 1e16 - 2.0
+
+
+def test_payroll_groups_must_reach_total_liabilities_even_in_the_opening_month():
+    cfg = _config(start_month="2026-07", horizon_months=1, opening_balances=OpeningBalances(),
+                  debt=[], da_monthly=0.0, working_capital=WorkingCapitalConfig(dso_days=0, dpo_days=0, dio_days=0))
+    june, august = date(2026, 6, 26), date(2026, 8, 20)
+    month = pd.Period(june, freq="M")
+    events = [SettlementEvent("payg_withholding", month, june, august, august, 1e16),
+              SettlementEvent("super_guarantee", month, june, august, august, 1.0)]
+    with pytest.raises(ValueError, match="total liabilities in 2026-06"):
+        three_way_from_config(cfg, payroll=events)
+
+
+def test_opening_payroll_excludes_already_settled_history():
+    cfg = _config(start_month="2026-07")
+    june, july = date(2026, 6, 26), date(2026, 7, 20)
+    period = pd.Period("2026-06", freq="M")
+    events = [
+        SettlementEvent("payg_withholding", period, june, june, june, 1e16),
+        SettlementEvent("payg_withholding", period, june, july, july, 1.0),
+    ]
+    result = three_way_from_config(cfg, payroll=events)
+    assert result.balance_sheet["paygw_payable"].iloc[:2].tolist() == [1.0, 0.0]
     _assert_statements_hold(result, cfg)
 
 

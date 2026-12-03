@@ -5,25 +5,18 @@ import math
 import numpy as np
 import pandas as pd
 
+from pyfpa._totals import FLOW_TOLERANCE, cash_sum
 from pyfpa.au.calendar import require_iso
 from pyfpa.config._snapshot import _validated_snapshot
 from pyfpa.config.schemas import EntityConfig, WorkingCapitalConfig
 
 _DAYS_PER_MONTH = 30.0
-# Allow this much rounding in dollar flows derived from balance movements.
-_FLOW_TOLERANCE = 1e-6
-
-
-def _cash_sum(terms: tuple[float, ...]) -> float:
-    # At most 13 terms. Scaling by a power of two keeps the intermediate
-    # sum finite even when several near-maximum balances precede an offset.
-    return math.fsum(value / 16.0 for value in terms) * 16.0
 
 
 def _reconcile(terms: tuple[float, ...], flow: str, period: pd.Period) -> float:
     """Keep small cash differences when large accruals cancel."""
-    gap = _cash_sum(terms)
-    if not math.isfinite(gap) or abs(gap) > _FLOW_TOLERANCE:
+    gap = cash_sum(terms)
+    if not math.isfinite(gap) or abs(gap) > FLOW_TOLERANCE:
         raise ValueError(f"{flow} mismatch with scheduled cash in {period}")
     return gap
 
@@ -67,7 +60,7 @@ def _refuse_impossible_flows(
                     (cogs.iat[i], balances["d_inventory"].iat[i], -balances["purchases"].iat[i]),
                     "purchases", period,
                 )
-            if amount < -_FLOW_TOLERANCE:
+            if amount < -FLOW_TOLERANCE:
                 raise ValueError(
                     f"working capital implies negative {flow} of {amount:,.2f} in {period}: {reason}"
                 )
@@ -110,11 +103,11 @@ def _replenished_inventory(cogs: pd.Series, target: pd.Series, opening: float) -
     stock = opening
     for period, used, wanted in zip(cogs.index, cogs, target, strict=True):
         bought = max(0.0, wanted - stock + used)
-        gap = _cash_sum((wanted, -stock, used, -bought))
+        gap = cash_sum((wanted, -stock, used, -bought))
         stock = stock + bought - used
         # Surplus stock can carry forward only when nothing was bought.
         for delta in (gap, wanted - stock):
-            if delta > _FLOW_TOLERANCE or (bought > 0 and delta < -_FLOW_TOLERANCE):
+            if delta > FLOW_TOLERANCE or (bought > 0 and delta < -FLOW_TOLERANCE):
                 raise ValueError(f"purchases miss the inventory target in {period}")
         purchases.append(bought)
         closing.append(stock)

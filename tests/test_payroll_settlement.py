@@ -142,6 +142,31 @@ def test_paying_early_moves_only_the_cash_date():
     assert (tax.due_date, tax.cash_date) == (date(2026, 7, 7), date(2026, 7, 5))
 
 
+def test_settled_history_cannot_erase_a_small_opening_liability():
+    day, paid = date(2026, 5, 29), date(2026, 6, 21)
+    month = pd.Period("2026-05", freq="M")
+    history = SettlementEvent("payg_withholding", month, day, day, day, 1e16)
+    unpaid = SettlementEvent("payg_withholding", month, day, paid, paid, 1.0)
+    row = monthly_settlement([history, unpaid], MONTHS).iloc[0]
+    assert row["payg_withholding_cash"] == 1
+    assert row["payg_withholding_closing"] == 0
+
+
+@pytest.mark.parametrize(("amount", "earlier", "reason"), [
+    (1e16, True, "closing"),
+    (1e16, False, "obligations"),
+    (1e308, False, "non-finite"),
+])
+def test_payroll_refuses_to_lose_a_liability(amount, earlier, reason):
+    first, later = date(2026, 6, 5), date(2026, 7, 8)
+    day = date(2026, 5, 29) if earlier else first
+    large = SettlementEvent("payg_withholding", MONTHS[0], first, later, later, amount)
+    small = SettlementEvent("payg_withholding", MONTHS[0], day, later, later, 1.0)
+    events = [large, small] if amount < 1e308 else [large, large]
+    with pytest.raises(ValueError, match=reason):
+        monthly_settlement(events, MONTHS)
+
+
 def test_obligations_before_the_first_month_open_the_liability():
     opening = SettlementEvent("payg_withholding", pd.Period("2026-05", freq="M"), date(2026, 5, 29),
                               date(2026, 6, 21), date(2026, 6, 21), 900.0)

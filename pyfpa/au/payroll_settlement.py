@@ -22,7 +22,7 @@ module: due-date rules are passed in.
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,6 +31,7 @@ from decimal import Context, Decimal, DecimalException, Inexact, localcontext
 
 import pandas as pd
 
+from pyfpa._totals import check_gap
 from pyfpa.au.payg_withholding import RoleWithholding
 from pyfpa.cash13.schemas import WeeklyFlow
 
@@ -222,26 +223,62 @@ def monthly_settlement(events: Sequence[SettlementEvent], months: pd.PeriodIndex
     the last month leaves the amount in closing liability. `months` must run
     consecutively: a skipped month would drop its obligations from the roll-forward.
     """
+    return _settlement(events, months)[0]
+
+
+def _settlement(
+    events: Sequence[SettlementEvent], months: pd.PeriodIndex
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Keep the opening balances for the balance sheet, before the first month's movements."""
     if not isinstance(months, pd.PeriodIndex) or months.freqstr != "M" or not (
             len(months) and months.is_unique and months.is_monotonic_increasing
             and len(months) == months[-1].ordinal - months[0].ordinal + 1):
         raise ValueError("months must be a monthly PeriodIndex running consecutively, without gaps or repeats")
-    columns =[f"{c}_{kind}" for c in COMPONENTS for kind in ("obligations", "cash", "closing")]
-    table = pd.DataFrame(0.0, index=months, columns=[*columns, "total_cash"])
     first = months[0]
+    outstanding: dict[str, list[float]] = defaultdict(list)
+    accrued: dict[tuple[str, pd.Period], list[float]] = defaultdict(list)
+    paid: dict[tuple[str, pd.Period], list[float]] = defaultdict(list)
+    for event in events:
+        start = pd.Period(event.obligation_date, freq="M")
+        end = pd.Period(event.cash_date, freq="M")
+        if start < first <= end:
+            outstanding[event.component].append(event.amount)
+        if first <= start <= months[-1]:
+            accrued[event.component, start].append(event.amount)
+        if first <= end <= months[-1]:
+            paid[event.component, end].append(event.amount)
+
+    columns: dict[str, list[float]] = {}
+    opening = {}
     for component in COMPONENTS:
-        own = [e for e in events if e.component == component]
-        opening = sum(e.amount for e in own if pd.Period(e.obligation_date, freq="M") < first) - sum(
-            e.amount for e in own if pd.Period(e.cash_date, freq="M") < first)
-        closing = opening
+        balances: list[float] = []
+        costs: list[float] = []
+        payments: list[float] = []
+        opening[component] = closing = sum(outstanding[component], 0.0)
+        residual = check_gap([*outstanding[component], -closing], f"opening {component}")
         for month in months:
-            obligations = sum(e.amount for e in own if pd.Period(e.obligation_date, freq="M") == month)
-            cash = sum(e.amount for e in own if pd.Period(e.cash_date, freq="M") == month)
-            closing += obligations - cash
-            table.loc[month, [f"{component}_obligations", f"{component}_cash", f"{component}_closing"]] = [
-                obligations, cash, closing]
+            due = accrued[component, month]
+            cash = paid[component, month]
+            cost, payment = sum(due, 0.0), sum(cash, 0.0)
+            label = f"{component} in {month}"
+            cost_gap = check_gap([*due, -cost], f"obligations for {label}")
+            cash_gap = check_gap([*cash, -payment], f"payments for {label}")
+            end_balance = closing + (cost - payment)
+            residual = check_gap(
+                [closing, cost, -payment, -end_balance, residual, cost_gap, -cash_gap], f"closing {label}"
+            )
+            closing = end_balance
+            costs.append(cost)
+            payments.append(payment)
+            balances.append(closing)
+        columns[f"{component}_obligations"] = costs
+        columns[f"{component}_cash"] = payments
+        columns[f"{component}_closing"] = balances
+    table = pd.DataFrame(columns, index=months)
     table["total_cash"] = table[[f"{c}_cash" for c in COMPONENTS]].sum(axis=1)
-    return table
+    for month, row in table.iterrows():
+        check_gap([*(row[f"{c}_cash"] for c in COMPONENTS), -row["total_cash"]], f"payroll cash in {month}")
+    return table, opening
 
 
 def settlement_weekly_flows(events: Sequence[SettlementEvent], window_start: date,

@@ -42,7 +42,7 @@ fn year() -> usize {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Channel {
-    name: String,
+    pub name: String,
     pub annual_revenue: f64,
     #[serde(default)]
     pub growth_rate: f64,
@@ -60,7 +60,7 @@ pub(crate) enum ExpenseKind {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Expense {
-    name: String,
+    pub name: String,
     pub kind: ExpenseKind,
     #[serde(default)]
     pub monthly_amount: f64,
@@ -95,9 +95,9 @@ pub(crate) struct Opening {
     pub ap: f64,
     pub inventory: f64,
     pub nol: f64,
-    fixed_assets: f64,
-    income_tax_payable: f64,
-    gst_payable: f64,
+    pub fixed_assets: f64,
+    pub income_tax_payable: f64,
+    pub gst_payable: f64,
 }
 
 #[derive(Deserialize)]
@@ -115,15 +115,19 @@ pub(crate) fn finite(value: f64, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn fraction(value: f64, label: &str) -> Result<(), String> {
+pub(crate) fn fraction(value: f64, label: &str) -> Result<(), String> {
     if !(0.0..=1.0).contains(&value) {
         return Err(format!("{label} must be between zero and one"));
     }
     Ok(())
 }
 
-fn add_name(seen: &mut BTreeSet<String>, raw: &str, group: &str) -> Result<(), String> {
-    let key = default_case_fold_str(name(raw)?);
+fn add_name(seen: &mut BTreeSet<String>, raw: &mut String, group: &str) -> Result<(), String> {
+    let clean = name(raw)?;
+    if clean.len() != raw.len() {
+        *raw = clean.to_owned();
+    }
+    let key = default_case_fold_str(raw);
     if group != "debt" && key == "total" {
         return Err(format!("total is reserved in {group}"));
     }
@@ -152,43 +156,51 @@ impl Channel {
     }
 }
 
+pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>), String> {
+    if !(1..=120).contains(&count) {
+        return Err("supply 1 to 120 months".into());
+    }
+    let start = month_start(first)?;
+    let mut months = Vec::with_capacity(count);
+    for offset in 0..count {
+        let day = start + Months::new(offset as u32);
+        if day.year() > 9999 {
+            return Err("forecast extends past 9999-12".into());
+        }
+        months.push(day.format("%Y-%m").to_string());
+    }
+    Ok((start.month0() as usize, months))
+}
+
 impl Entity {
     pub fn prepare(&mut self) -> Result<(usize, Vec<String>), String> {
-        if !(1..=120).contains(&self.horizon_months) || self.channels.is_empty() {
-            return Err("supply 1 to 120 months and at least one channel".into());
+        if self.channels.is_empty() {
+            return Err("supply at least one channel".into());
         }
-        let start = month_start(&self.start_month)?;
-        let mut months = Vec::with_capacity(self.horizon_months);
-        for offset in 0..self.horizon_months {
-            let day = start + Months::new(offset as u32);
-            if day.year() > 9999 {
-                return Err("forecast extends past 9999-12".into());
-            }
-            months.push(day.format("%Y-%m").to_string());
-        }
-        self.check_opening_and_tax(&months, start.month())?;
+        let (start, months) = periods(&self.start_month, self.horizon_months)?;
+        self.check_opening_and_tax(&months, start as u32 + 1)?;
         self.working_capital.validate(self.opening_balances.ar)?;
         magnitude(self.da_monthly, "da_monthly")?;
         magnitude(self.capex_monthly, "capex_monthly")?;
         let mut seen = BTreeSet::new();
         for channel in &mut self.channels {
-            add_name(&mut seen, &channel.name, "channel")?;
+            add_name(&mut seen, &mut channel.name, "channel")?;
             channel.normalise()?;
         }
         seen.clear();
-        for line in &self.opex {
-            add_name(&mut seen, &line.name, "opex")?;
+        for line in &mut self.opex {
+            add_name(&mut seen, &mut line.name, "opex")?;
             magnitude(line.monthly_amount, "monthly_amount")?;
             magnitude(line.pct_of_revenue, "pct_of_revenue")?;
         }
         seen.clear();
-        for loan in &self.debt {
-            add_name(&mut seen, &loan.name, "debt")?;
+        for loan in &mut self.debt {
+            add_name(&mut seen, &mut loan.name, "debt")?;
             magnitude(loan.balance, "opening_balance")?;
             magnitude(loan.annual_rate, "annual_rate")?;
             magnitude(loan.monthly_principal, "monthly_principal")?;
         }
-        Ok((start.month0() as usize, months))
+        Ok((start, months))
     }
 
     fn check_opening_and_tax(&self, months: &[String], first: u32) -> Result<(), String> {

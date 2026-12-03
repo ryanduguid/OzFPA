@@ -19,11 +19,15 @@ command name so the 2 installations can share a directory.
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
-| `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Channel sales, costs, debt service and working capital used by the base forecast |
+| `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
+| `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
+| `au/payroll_settlement.py` | Monthly obligations, cash and closing balances from dated events |
+| `au/gst.py` | BAS payments and refunds by due date, including holiday adjustments |
 
-The monthly command returns the same forecast columns as
-`cashflow_from_config`, keyed by month. The separate Python component
-tables, three-way statements, payroll and GST layers stay in Python.
+The cash flow command returns the same forecast columns as
+`cashflow_from_config`, keyed by month. The schedules command calculates
+all 5 tables from the same entity. Use Python to substitute external
+revenue or cost tables, generate payroll events or export a workbook.
 Use YAML numbers, booleans, whole month counts and dates in years 1 to
 9999. Python can coerce some additional scalar spellings.
 
@@ -38,6 +42,21 @@ the receipts calculated by the collection profile. A fall in net receivables
 can include a bad debt and would overstate cash collected. Both also stop if
 income to date or a carried loss becomes non-finite. Earlier results involving
 negative opening receivables or extremely large losses may need checking.
+
+The monthly payroll calculation in both implementations groups events by
+obligation and cash month. It counts only items still unpaid at the start
+and keeps that opening balance for the statements. Python 0.9.0 could lose
+a small liability when subtracting lifetime totals or reversing the first
+month. Recheck those forecasts if amounts differed greatly in size.
+
+Both implementations check statement movements and reject material
+differences in earnings, cash, debt, fixed assets, income tax movements
+and balance sheet totals. Python 0.9.0 can return a table in some of
+these cases. Rust also checks that channel and expense totals, loan
+payments and debt totals retain the individual amounts within the same
+tolerance. The comparison suite checks each
+reported field against the Python tables on shared inputs. It uses the
+same two bundled calendar files in both languages.
 
 For monthly scoring the Rust interface requires unambiguous `YYYY-MM`
 keys. It sorts both tables by month. The fitting callback supplies forecast

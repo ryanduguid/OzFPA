@@ -156,7 +156,70 @@ The provision can reverse within the year. Cash then follows only the
 `payments` mapping by month, including negative refunds. If a forecast
 loss could reduce a later year's tax, specify `forecast_losses_deductible`.
 The model uses pre-tax income as a proxy and does not decide eligibility.
-Use Python for the separate three-way forecast, payroll and GST layers.
+
+## Inspect the schedules and statements
+
+Run `au-fpa-pack schedules rust/model.yaml` to see sales and cost of goods
+sold by channel, expenses by line, debt service and working capital. Each
+table has one row per month. The working capital table includes forecast
+orders under replenishment. When bad debts apply it also shows receipts,
+write-offs, gross debtors and the allowance. The library entry point is
+`schedules_from_config`.
+
+Run `au-fpa-pack three-way rust/statements.yaml` to see profit and loss,
+the balance sheet and the cash flow statement. Put the base configuration
+under `entity`. Both `gst` and `payroll` are optional. In the example, July
+closes with 1,114 in cash and 20 still owed for super.
+
+```rust
+let input = std::fs::read_to_string("rust/statements.yaml")?;
+let statements = au_fpa_pack::three_way_from_config(&input)?;
+let july = &statements.balance_sheet["2026-07"];
+assert_eq!(july["cash"].as_f64(), Some(1114.0));
+```
+
+The balance sheet starts with the prior month. Opening equity is net
+assets. Later equity follows profit. Inspect `check_balance` for the
+remaining difference. Rust rejects material differences on its balance
+and movement checks. As with the cash model, these checks allow $0.000001
+for rounding. They cannot recover precision already lost in the inputs.
+
+### Payroll payments
+
+Supply dated events. Each needs a component, a source month, the obligation,
+due and cash dates and a non-negative amount. Use `net_wages`,
+`payg_withholding`, `super_guarantee`, `payroll_tax` or `workers_comp`.
+The obligation date sets the expense month. The cash date sets the payment
+month. A payment can come before its due date. Both dates must be on or
+after the obligation. An earlier obligation still unpaid when the forecast
+starts opens a liability. Use Python to generate events from paydays.
+
+For just the monthly payroll table, run
+`au-fpa-pack monthly-settlement rust/settlement.yaml` or call
+`monthly_settlement` with `start_month`, `horizon_months` and `payroll`.
+
+### GST and BAS dates
+
+Use `gst: {}` for the bundled rate, fully taxable sales, fully creditable
+purchases and original quarterly dates. Set `taxable_sales_pct` and
+`creditable_purchases_pct` as fractions. Set `gst_rate` for a scenario.
+Opening debtors and creditors exclude GST. Opening GST payable joins the
+period containing the month before the forecast. GST needs a model without
+bad debts. Stock purchases, operating expenses and capex enter input GST.
+
+Run `au-fpa-pack bas-schedule rust/bas.yaml` or call `bas_schedule` with
+`gst` and consecutive monthly `net_gst` amounts. Positive amounts are
+payments and negative amounts are refunds. An unfinished quarter stays
+open. Dates roll forwards over weekends and the bundled public holidays.
+The caller decides eligibility. For quarterly lodgment choose `original`,
+`online` or `agent` under `lodgment_channel`. For `bas_cycle: monthly`,
+use `original` unless applying the December agent date. In that case use
+`agent` with `december_agent_date: true`.
+
+The package reads the calendar bundled at build time. The current files
+cover BAS period ends through June 2027 and holiday adjustments from
+January 2026 through August 2027. A missing agent date or a required date
+outside the reviewed range stops the calculation.
 
 ## Score monthly forecasts
 

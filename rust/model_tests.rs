@@ -1,4 +1,6 @@
-use au_fpa_pack::{apply_receipt_delay, cashflow_from_config, holdout_backtest};
+use au_fpa_pack::{
+    apply_receipt_delay, cashflow_from_config, holdout_backtest, schedules_from_config,
+};
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = include_str!("model.yaml");
@@ -59,6 +61,76 @@ actuals_by_month:
 }
 
 #[test]
+fn schedules_preserve_trimmed_names_and_tie_to_cash_flow() {
+    let tables = schedules_from_config(
+        &EXAMPLE
+            .replace("Sales", " ' Sales '")
+            .replace("Rent", "' Rent '"),
+    )
+    .unwrap();
+    let july = "2026-07";
+    let value = |x: &yaml_serde::Value| x.as_f64().unwrap();
+    assert_eq!(value(&tables.revenue[july]["Sales"]), 1200.0);
+    assert_eq!(value(&tables.cogs[july]["Sales"]), 480.0);
+    assert_eq!(value(&tables.opex[july]["Rent"]), 300.0);
+    assert_eq!(value(&tables.opex[july]["Fees"]), 120.0);
+    assert_eq!(value(&tables.debt[july]["ending_debt"]), 250.0);
+    assert_eq!(value(&tables.debt["2026-09"]["ending_debt"]), 200.0);
+    assert_eq!(tables.working_capital[july].len(), 7);
+    for (month, row) in cashflow_from_config(EXAMPLE).unwrap() {
+        assert_eq!(tables.revenue[&month]["total"], row["revenue"]);
+        assert_eq!(tables.cogs[&month]["total"], row["cogs"]);
+        assert_eq!(tables.opex[&month]["total"], row["opex"]);
+        assert_eq!(tables.debt[&month]["principal"], row["principal"]);
+        assert_eq!(
+            tables.working_capital[&month]["wc_cash_impact"],
+            row["wc_cash_impact"]
+        );
+    }
+    let output = super::run(&["schedules", "rust/model.yaml"]);
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        serde_json::to_value(tables).unwrap()
+    );
+}
+
+#[test]
+fn reported_totals_must_include_small_lines_and_repayments() {
+    let mut cfg = sample();
+    cfg["opex"] = json!([
+        {"name":"Fees","kind":"fixed","monthly_amount":1e16},
+        {"name":"Rent","kind":"fixed","monthly_amount":1}
+    ]);
+    assert!(
+        schedules_from_config(&cfg.to_string())
+            .unwrap_err()
+            .contains("opex")
+    );
+    cfg["opex"] = json!([]);
+    cfg["debt"][0]["opening_balance"] = json!(1e16);
+    cfg["debt"][0]["monthly_principal"] = json!(1);
+    assert!(
+        schedules_from_config(&cfg.to_string())
+            .unwrap_err()
+            .contains("loan balance")
+    );
+}
+
+#[test]
+fn refuse_a_nonfinite_closing_debt_even_when_no_interest_is_charged() {
+    let mut cfg = sample();
+    let loan = json!({"name":"A","kind":"loc","annual_rate":0,"opening_balance":1e308});
+    cfg["debt"] = json!([loan, loan]);
+    cfg["debt"][1]["name"] = json!("B");
+    assert!(
+        schedules_from_config(&cfg.to_string())
+            .unwrap_err()
+            .contains("ending_debt")
+    );
+}
+
+#[test]
 fn carry_uncollected_sales_write_offs_and_surplus_stock() {
     let mut cfg = sample();
     cfg["working_capital"] = json!({
@@ -67,6 +139,13 @@ fn carry_uncollected_sales_write_offs_and_surplus_stock() {
         "inventory_basis":"replenishment"
     });
     cfg["opening_balances"] = json!({"ar":100,"inventory":600});
+    let tables = schedules_from_config(&cfg.to_string()).unwrap();
+    let august = &tables.working_capital["2026-08"];
+    assert_eq!(august["write_offs"].as_f64(), Some(150.0));
+    assert_eq!(august["allowance"].as_f64(), Some(150.0));
+    assert_eq!(august["gross_ar"].as_f64(), Some(900.0));
+    assert_eq!(august["receipts"].as_f64(), Some(1100.0));
+    assert_eq!(august["purchases"].as_f64(), Some(360.0));
     let rows = run(&cfg);
     assert_eq!(rows["2026-07"]["bad_debts"].as_f64(), Some(150.0));
     assert_eq!(rows["2026-07"]["ebitda"].as_f64(), Some(150.0));

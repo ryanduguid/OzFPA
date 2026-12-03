@@ -39,6 +39,57 @@ fn model(months: usize, count: usize) -> Value {
 }
 
 pub(super) fn models(rows: &mut Vec<Value>) {
+    for (command, source) in [
+        ("three-way", include_str!("../../rust/statements.yaml")),
+        (
+            "monthly-settlement",
+            include_str!("../../rust/settlement.yaml"),
+        ),
+        ("bas-schedule", include_str!("../../rust/bas.yaml")),
+    ] {
+        rows.push(json!([command, source, null]));
+    }
+    let mut events = Vec::new();
+    for (i, component) in [
+        "net_wages",
+        "payg_withholding",
+        "super_guarantee",
+        "payroll_tax",
+        "workers_comp",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (start, end) in [
+            ("2026-05", "2026-05"),
+            ("2026-06", "2026-07"),
+            ("2026-07", "2026-07"),
+            ("2026-12", "2027-01"),
+            ("2027-03", "2027-07"),
+        ] {
+            events.push(json!({
+                "component":component, "source_period":start, "obligation_date":format!("{start}-05"),
+                "due_date":format!("{end}-21"), "cash_date":format!("{end}-15"), "amount":(i+2) as f64 / 7.0
+            }));
+        }
+    }
+    rows.push(json!(["monthly-settlement", {"start_month":"2026-07","horizon_months":9,"payroll":events}, null]));
+    for mut gst in [
+        json!({}),
+        json!({"bas_cycle":"monthly"}),
+        json!({"lodgment_channel":"online"}),
+        json!({"lodgment_channel":"agent"}),
+        json!({"bas_cycle":"monthly", "lodgment_channel":"agent","december_agent_date":true,"gst_rate":0.05}),
+    ] {
+        gst["taxable_sales_pct"] = json!(0.37);
+        gst["creditable_purchases_pct"] = json!(0.63);
+        let mut entity = model(9, 2);
+        entity["opening_balances"]["gst_payable"] = json!(-19.8);
+        let doc = json!({"entity":entity,"gst":gst,"payroll":events});
+        rows.push(json!(["three-way", doc, null]));
+        let net = json!({"2026-12":-12.35,"2027-01":56.7,"2027-02":-4.91,"2027-03":0.11});
+        rows.push(json!(["bas-schedule",{"gst":gst,"net_gst":net},null]));
+    }
     rows.push(json!([
         "cashflow",
         include_str!("../../rust/model.yaml"),
@@ -47,6 +98,8 @@ pub(super) fn models(rows: &mut Vec<Value>) {
     for months in [1, 2, 11, 12, 13, 24, 36, 49, 120] {
         for count in [1, 2, 9, 19] {
             rows.push(json!(["cashflow", model(months, count), null]));
+            rows.push(json!(["schedules", model(months, count), null]));
+            rows.push(json!(["three-way", {"entity":model(months, count)}, null]));
         }
     }
     for count in [1, 2, 9, 19] {

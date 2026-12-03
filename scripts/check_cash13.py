@@ -112,7 +112,66 @@ def month_reference(config):
     return result.model_dump(mode="json")
 
 
+def by_month(table):
+    return {str(month): row for month, row in table.to_dict("index").items()}
+
+
+def schedules_reference(config):
+    from pyfpa.config.schemas import EntityConfig
+    from pyfpa.models.cogs import cogs_from_config
+    from pyfpa.models.debt import debt_from_config
+    from pyfpa.models.opex import opex_from_config
+    from pyfpa.models.revenue import revenue_from_config
+    from pyfpa.models.working_capital import working_capital_from_config
+
+    cfg = EntityConfig.model_validate(config)
+    sales = revenue_from_config(cfg)
+    cost = cogs_from_config(cfg, sales)
+    return {
+        "revenue": by_month(sales),
+        "cogs": by_month(cost),
+        "opex": by_month(opex_from_config(cfg, sales)),
+        "debt": by_month(debt_from_config(cfg)),
+        "working_capital": by_month(working_capital_from_config(cfg, sales, cost)),
+    }
+
+
+def statement_reference(command, config):
+    from pyfpa.au.gst import GstAssumptions, bas_schedule
+    from pyfpa.au.payroll_settlement import SettlementEvent, monthly_settlement
+    from pyfpa.config.schemas import EntityConfig
+    from pyfpa.models.three_way import three_way_from_config
+
+    gst = GstAssumptions.model_validate(config["gst"]) if "gst" in config else None
+    if command == "bas-schedule":
+        net = pd.Series(config["net_gst"], dtype=float).sort_index()
+        net.index = pd.PeriodIndex(net.index, freq="M")
+        return [
+            {k: v.isoformat() if isinstance(v, date) else v for k, v in row.items()}
+            for row in bas_schedule(net, gst).to_dict("records")
+        ]
+    events = []
+    for raw in config.get("payroll", []):
+        item = dict(raw)
+        item["source_period"] = pd.Period(item["source_period"], freq="M")
+        for key in ("obligation_date", "due_date", "cash_date"):
+            item[key] = date.fromisoformat(str(item[key]))
+        events.append(SettlementEvent(**item))
+    if command == "monthly-settlement":
+        months = pd.period_range(config["start_month"], periods=config["horizon_months"], freq="M")
+        return by_month(monthly_settlement(events, months))
+    result = three_way_from_config(EntityConfig.model_validate(config["entity"]), gst=gst, payroll=events)
+    return {key: by_month(getattr(result, key)) for key in ("profit_and_loss", "balance_sheet", "cash_flow")}
+
+
 def compare(command, config, changes):
+    if command in ("three-way", "bas-schedule", "monthly-settlement"):
+        source = as_yaml(config)
+        expected = statement_reference(command, yaml.safe_load(source))
+        return {"command": command, "config": source, "expected": expected}
+    if command == "schedules":
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": schedules_reference(yaml.safe_load(source))}
     if command == "cashflow":
         from pyfpa.config.schemas import EntityConfig
         from pyfpa.models.cashflow import apply_receipt_delay, cashflow_from_config
@@ -121,7 +180,7 @@ def compare(command, config, changes):
         table = cashflow_from_config(EntityConfig.model_validate(yaml.safe_load(source)))
         if changes is not None:
             table = apply_receipt_delay(table, *changes)
-        expected = {str(month): row for month, row in table.to_dict("index").items()}
+        expected = by_month(table)
         delay = [str(value) for value in changes] if changes is not None else None
         return {"command": command, "config": source, "expected": expected, "delay": delay}
     if command == "monthly-actuals-score":

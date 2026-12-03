@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use yaml_serde::Value;
 
 use crate::MonthlyTable;
-use crate::capital::{Balances, reconcile};
-use crate::entity::{Debt, DebtKind, Entity, ExpenseKind, finite};
+use crate::capital::reconcile;
+use crate::entity::{Entity, finite};
 use crate::inputs::parse;
-use crate::score::forecast_sum;
+use crate::schedules::{Month, Projection, Row};
+use crate::settlement::Payroll;
 
 #[derive(Default)]
 struct Tax {
@@ -56,89 +57,51 @@ impl Tax {
     }
 }
 
-fn service(debt: &mut [Debt]) -> (f64, f64) {
-    let (mut interest, mut principal) = (0.0, 0.0);
-    for loan in debt {
-        interest += loan.balance * (loan.annual_rate / 12.0);
-        if matches!(loan.kind, DebtKind::TermLoan) {
-            let payment = loan.monthly_principal.min(loan.balance);
-            principal += payment;
-            loan.balance -= payment;
-        }
-    }
-    (interest, principal)
-}
-
-// With one period the reference table's row is contiguous. With more
-// periods the row strides across columns and adds them in input order.
-fn across(months: usize, values: impl Iterator<Item = f64>) -> f64 {
-    if months == 1 {
-        // The table starts the reduction at positive zero, including an empty expense row.
-        0.0 + forecast_sum(&values.collect::<Vec<_>>())
-    } else {
-        values.fold(0.0, |total, x| total + x)
-    }
-}
-
-fn trading(
-    cfg: &Entity,
-    calendar: usize,
-    growth: &[f64],
-    amounts: &mut Vec<f64>,
-) -> (f64, f64, f64) {
-    amounts.clear();
-    amounts.extend(
-        cfg.channels
-            .iter()
-            .zip(growth)
-            .map(|(c, g)| c.annual_revenue * c.seasonality[calendar] * g),
-    );
-    let n = cfg.horizon_months;
-    let revenue = across(n, amounts.iter().copied());
-    let cost = across(
-        n,
-        cfg.channels
-            .iter()
-            .zip(amounts)
-            .map(|(c, x)| c.cogs_pct * *x),
-    );
-    let expenses = across(
-        n,
-        cfg.opex.iter().map(|line| match line.kind {
-            ExpenseKind::Fixed => line.monthly_amount,
-            ExpenseKind::Variable => revenue * line.pct_of_revenue,
-        }),
-    );
-    (revenue, cost, expenses)
-}
-
 #[derive(Default)]
-struct Cash {
-    sales: Vec<f64>,
+pub(crate) struct Cash {
     tax: Tax,
     change: f64,
     residual: f64,
 }
 
 impl Cash {
-    fn row(
+    pub fn new(cfg: &Entity) -> Self {
+        let mut cash = Self::default();
+        cash.tax.available = cfg.opening_balances.nol;
+        cash
+    }
+
+    pub fn row(
         &mut self,
-        cfg: &mut Entity,
-        balances: &mut Balances,
-        month: &str,
-        trading: (f64, f64, f64),
-    ) -> Result<BTreeMap<String, Value>, String> {
-        let (revenue, cogs, opex) = trading;
-        self.sales.push(revenue);
+        p: &Projection,
+        i: usize,
+        activity: &Month,
+        payroll: Option<&Payroll>,
+    ) -> Result<Row, String> {
+        let cfg = &p.cfg;
+        let month = &p.months[i];
+        let Month {
+            revenue,
+            cogs,
+            opex,
+            interest,
+            principal,
+            ..
+        } = *activity;
         let wc = &cfg.working_capital;
-        let (impact, scheduled) = balances.cash_impact(wc, &self.sales, cogs)?;
-        let (interest, principal) = service(&mut cfg.debt);
+        let impact = activity.wc.impact();
+        let scheduled = activity.wc.scheduled;
         let gross = revenue - cogs;
         let bad = revenue * wc.bad_debt_share;
-        let ebitda = gross - opex - bad;
-        let pretax = ebitda - cfg.da_monthly - interest;
-        let tax = self.tax.expense(cfg, self.sales.len() - 1, pretax)?;
+        let mut ebitda = gross - opex - bad;
         let mut row = BTreeMap::new();
+        if let Some(pay) = payroll {
+            ebitda -= pay.cost();
+            row.insert("payroll".into(), Value::from(pay.cost()));
+            row.insert("payroll_paid".into(), Value::from(pay.paid()));
+        }
+        let pretax = ebitda - cfg.da_monthly - interest;
+        let tax = self.tax.expense(cfg, i, pretax)?;
         if wc.bad_debt_share > 0.0 {
             row.insert("bad_debts".into(), Value::from(bad));
         }
@@ -178,6 +141,7 @@ impl Cash {
                 -opex,
                 -interest,
                 -paid,
+                -payroll.map_or(0.0, Payroll::paid),
             ];
             reconcile(
                 cash.into_iter()
@@ -198,7 +162,7 @@ impl Cash {
     }
 }
 
-fn amount(row: &BTreeMap<String, Value>, line: &str) -> Result<f64, String> {
+pub(crate) fn amount(row: &Row, line: &str) -> Result<f64, String> {
     row.get(line)
         .and_then(Value::as_f64)
         .filter(|x| x.is_finite())
@@ -214,6 +178,9 @@ fn complete(
         amount(row, "net_income")? + amount(row, "da")? + amount(row, "wc_cash_impact")?;
     if row.contains_key("tax_paid") {
         operating = operating + amount(row, "tax")? - amount(row, "tax_paid")?;
+    }
+    if row.contains_key("payroll") {
+        operating = operating + amount(row, "payroll")? - amount(row, "payroll_paid")?;
     }
     let free = operating - amount(row, "capex")?;
     let change = free - amount(row, "principal")?;
@@ -277,25 +244,12 @@ pub fn apply_receipt_delay(
 /// Tax is a forecast assumption. The separate payroll and GST layers of the
 /// three-way model are outside this calculation.
 pub fn cashflow_from_config(config: &str) -> Result<MonthlyTable, String> {
-    let mut cfg: Entity = parse(config)?;
-    let (start, months) = cfg.prepare()?;
-    let mut balances = Balances::new(&cfg.opening_balances);
-    let mut cash = Cash::default();
-    cash.tax.available = cfg.opening_balances.nol;
-    let mut growth = vec![1.0; cfg.channels.len()];
-    let mut amounts = Vec::with_capacity(cfg.channels.len());
+    let projection = Projection::new(parse(config)?)?;
+    let mut cash = Cash::new(&projection.cfg);
     let mut rows = MonthlyTable::new();
-    for (i, month) in months.into_iter().enumerate() {
-        if i > 0 && i.is_multiple_of(12) {
-            for (factor, channel) in growth.iter_mut().zip(&cfg.channels) {
-                *factor = (1.0 + channel.growth_rate).powf((i / 12) as f64);
-            }
-        }
-        let activity = trading(&cfg, (start + i) % 12, &growth, &mut amounts);
-        let row = cash
-            .row(&mut cfg, &mut balances, &month, activity)
-            .map_err(|e| format!("{month}: {e}"))?;
-        rows.insert(month, row);
-    }
+    projection.run(|p, i, activity| {
+        rows.insert(p.months[i].clone(), cash.row(p, i, &activity, None)?);
+        Ok(())
+    })?;
     Ok(rows)
 }
