@@ -169,8 +169,16 @@ impl Cash {
         }
         let opening = cfg.opening_balances.cash + self.change;
         complete(&mut row, cfg.opening_balances.cash, &mut self.change)?;
-        if let Some([receipts, cost, stock, payables]) = scheduled {
-            let cash = [receipts, cost, stock, payables, -opex, -interest, -paid];
+        if let Some([receipts, purchase, stock_change, payables]) = scheduled {
+            let cash = [
+                receipts,
+                purchase,
+                stock_change,
+                payables,
+                -opex,
+                -interest,
+                -paid,
+            ];
             reconcile(
                 cash.into_iter()
                     .chain([-amount(&row, "operating_cash_flow")?]),

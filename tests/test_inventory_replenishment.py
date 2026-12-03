@@ -36,6 +36,12 @@ def _frames(cogs: list[float]) -> tuple[pd.DataFrame, pd.DataFrame]:
 REPLENISH = {"inventory_basis": "replenishment"}
 
 
+def test_rounding_an_order_to_zero_cannot_leave_stock_below_target():
+    cfg = _config({**REPLENISH, "dio_days": 7.5}, inventory=5.0 * 2**51 + 2.0)
+    with pytest.raises(ValueError, match="purchases miss the inventory target"):
+        working_capital_from_config(cfg, *_frames([2.0**53 + 2.0]))
+
+
 def test_excess_stock_is_run_down_and_purchases_restart_when_the_target_needs_them():
     # 30 inventory days make the target one month of cost of sales.
     # Jul: 500 on hand against a 100 target buys nothing; 400 left.

@@ -14,11 +14,15 @@ _DAYS_PER_MONTH = 30.0
 _FLOW_TOLERANCE = 1e-6
 
 
-def _reconcile(terms: tuple[float, ...], flow: str, period: pd.Period) -> float:
-    """Keep small cash differences when large accruals cancel."""
+def _cash_sum(terms: tuple[float, ...]) -> float:
     # At most 13 terms. Scaling by a power of two keeps the intermediate
     # sum finite even when several near-maximum balances precede an offset.
-    gap = math.fsum(value / 16.0 for value in terms) * 16.0
+    return math.fsum(value / 16.0 for value in terms) * 16.0
+
+
+def _reconcile(terms: tuple[float, ...], flow: str, period: pd.Period) -> float:
+    """Keep small cash differences when large accruals cancel."""
+    gap = _cash_sum(terms)
     if not math.isfinite(gap) or abs(gap) > _FLOW_TOLERANCE:
         raise ValueError(f"{flow} mismatch with scheduled cash in {period}")
     return gap
@@ -42,6 +46,10 @@ def _refuse_impossible_flows(
         index=balances.index,
     )
     flows["supplier payments"] = flows["purchases"] - balances["d_ap"]
+    if "purchases" in balances:
+        flows["supplier payments"] = np.minimum(
+            flows["supplier payments"], balances["purchases"] - balances["d_ap"]
+        )
     for i, (period, row) in enumerate(flows.iterrows()):
         for flow, amount in row.items():
             reason = "the days-based balance moved by more than the month's flow"
@@ -54,6 +62,11 @@ def _refuse_impossible_flows(
                 )
                 amount = min(scheduled, scheduled + gap)
                 reason = "check the opening receivables and their collection profile"
+            if flow == "purchases" and "purchases" in balances:
+                _reconcile(
+                    (cogs.iat[i], balances["d_inventory"].iat[i], -balances["purchases"].iat[i]),
+                    "purchases", period,
+                )
             if amount < -_FLOW_TOLERANCE:
                 raise ValueError(
                     f"working capital implies negative {flow} of {amount:,.2f} in {period}: {reason}"
@@ -95,9 +108,14 @@ def _replenished_inventory(cogs: pd.Series, target: pd.Series, opening: float) -
     """Purchases and closing stock when purchases top stock up to the target but never fall below nil."""
     purchases, closing = [], []
     stock = opening
-    for used, wanted in zip(cogs, target, strict=True):
+    for period, used, wanted in zip(cogs.index, cogs, target, strict=True):
         bought = max(0.0, wanted - stock + used)
+        gap = _cash_sum((wanted, -stock, used, -bought))
         stock = stock + bought - used
+        # Surplus stock can carry forward only when nothing was bought.
+        for delta in (gap, wanted - stock):
+            if delta > _FLOW_TOLERANCE or (bought > 0 and delta < -_FLOW_TOLERANCE):
+                raise ValueError(f"purchases miss the inventory target in {period}")
         purchases.append(bought)
         closing.append(stock)
     return pd.Series(purchases, index=cogs.index), pd.Series(closing, index=cogs.index)
@@ -218,7 +236,6 @@ def _working_capital(
         d_ap=df["ap"].diff().fillna(df["ap"] - opening.ap),
         d_inventory=df["inventory"].diff().fillna(df["inventory"] - opening.inventory),
     )
-    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receivables)
     df = df.assign(
         wc_cash_impact=(-df["d_ar"] + df["d_ap"] - df["d_inventory"])
     )
@@ -226,4 +243,5 @@ def _working_capital(
         df = df.join(receivables.drop(columns="ar"))
     if purchases is not None:
         df = df.assign(purchases=purchases)
+    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receivables)
     return df, None if receivables is None else receivables["receipts"]

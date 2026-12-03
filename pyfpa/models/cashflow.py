@@ -173,8 +173,10 @@ def _check_scheduled_cash(
     """Cross-check the indirect forecast against collections and cash payments."""
     carry = 0.0
     for i, (period, row) in enumerate(forecast.iterrows()):
+        # A small replenishment can round away when added to opening stock.
+        purchases = (-wc["purchases"].iat[i],) if "purchases" in wc else (-row["cogs"], -wc["d_inventory"].iat[i])
         cash = (
-            receipts.iat[i], -row["cogs"], -wc["d_inventory"].iat[i], wc["d_ap"].iat[i],
+            receipts.iat[i], *purchases, wc["d_ap"].iat[i],
             -row["opex"], -row["interest"], -row.get("tax_paid", row["tax"]), -row.get("payroll_paid", 0.0),
         )
         _reconcile((*cash, -row["operating_cash_flow"]), "operating cash", period)

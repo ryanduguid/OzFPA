@@ -87,10 +87,14 @@ fn profile(shares: &[f64], expected: f64, slack: f64) -> Result<(), String> {
     Ok(())
 }
 
+fn cash_sum(terms: impl IntoIterator<Item = f64>, flow: &str) -> Result<f64, String> {
+    // Scale the dozen or fewer terms by a power of two to avoid overflow
+    // before large opposing amounts cancel.
+    Ok(precise_sum(terms.into_iter().map(|value| value / 16.0), flow)? * 16.0)
+}
+
 pub(crate) fn reconcile(terms: impl IntoIterator<Item = f64>, flow: &str) -> Result<f64, String> {
-    // Scale the dozen or fewer terms by a power of two so a large receipt
-    // and opening cash can be added before an equally large payment.
-    let gap = precise_sum(terms.into_iter().map(|value| value / 16.0), flow)? * 16.0;
+    let gap = cash_sum(terms, flow)?;
     if !gap.is_finite() || gap.abs() > FLOW_TOLERANCE {
         return Err(format!("{flow} mismatch with scheduled cash"));
     }
@@ -193,9 +197,19 @@ impl Balances {
         let (ar, scheduled) = self.receivables(wc, sales);
         let ap = cost * (wc.dpo_days / 30.0);
         let target = cost * (wc.dio_days / 30.0);
-        let stock = match wc.inventory_basis {
-            Inventory::Days => target,
-            Inventory::Replenishment => self.stock + (target - self.stock + cost).max(0.0) - cost,
+        let (stock, replenishment) = match wc.inventory_basis {
+            Inventory::Days => (target, None),
+            Inventory::Replenishment => {
+                let bought = (target - self.stock + cost).max(0.0);
+                let gap = cash_sum([target, -self.stock, cost, -bought], "purchases")?;
+                let closing = self.stock + bought - cost;
+                for delta in [gap, target - closing] {
+                    if delta > FLOW_TOLERANCE || (bought > 0.0 && delta < -FLOW_TOLERANCE) {
+                        return Err("purchases miss the inventory target".into());
+                    }
+                }
+                (closing, Some(bought))
+            }
         };
         let (da, dp, di) = (ar - self.ar, ap - self.ap, stock - self.stock);
         let revenue = sales[sales.len() - 1];
@@ -208,10 +222,17 @@ impl Balances {
             receipts = cash.min(cash + gap);
         }
         let purchases = cost + di;
+        // Stock movements can lose a small purchase against a large opening balance.
+        let ([purchase, stock_change], payments) = if let Some(bought) = replenishment {
+            reconcile([cost, di, -bought], "purchases")?;
+            ([-bought, 0.0], (purchases - dp).min(bought - dp))
+        } else {
+            ([-cost, -di], purchases - dp)
+        };
         for (label, value) in [
             ("customer receipts", receipts),
             ("purchases", purchases),
-            ("supplier payments", purchases - dp),
+            ("supplier payments", payments),
         ] {
             finite(value, label)?;
             if value < -FLOW_TOLERANCE {
@@ -221,7 +242,9 @@ impl Balances {
             }
         }
         (self.ar, self.ap, self.stock) = (ar, ap, stock);
-        // Preserve the separate payment terms for the direct cash check.
-        Ok((-da + dp - di, scheduled.map(|cash| [cash, -cost, -di, dp])))
+        Ok((
+            -da + dp - di,
+            scheduled.map(|cash| [cash, purchase, stock_change, dp]),
+        ))
     }
 }

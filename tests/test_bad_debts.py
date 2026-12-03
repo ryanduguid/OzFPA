@@ -114,6 +114,29 @@ def test_small_closing_differences_accumulate_across_months():
         cashflow_from_config(cfg)
 
 
+def test_a_replenishment_cannot_disappear_into_opening_stock():
+    cfg = _config({"collection_profile": [0.0, 1.0], "inventory_basis": "replenishment", "dio_days": 15}, months=1)
+    cfg.channels[0].cogs_pct = 1.0
+    cfg.channels[0].annual_revenue = 120.0
+    cfg.opening_balances.cash = 0.5
+    cfg.opening_balances.inventory = 14.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == -0.5
+    # Both cases buy one dollar of stock. Only the large opening loses it.
+    cfg.channels[0].annual_revenue = float(2**56 + 16)
+    cfg.opening_balances.inventory = float(2**53)
+    with pytest.raises(ValueError, match="purchases.*2026-07"):
+        cashflow_from_config(cfg)
+
+    # The smaller purchase and a fee each fit the tolerance. Together they exceed it.
+    data = cfg.model_dump()
+    unit = 2.0**-20
+    data["channels"][0]["annual_revenue"] *= unit
+    data["opening_balances"].update(cash=2**34, inventory=2**33)
+    data["opex"] = [{"name": "Fee", "kind": "fixed", "monthly_amount": unit}]
+    with pytest.raises(ValueError, match="closing cash.*2026-07"):
+        cashflow_from_config(EntityConfig.model_validate(data))
+
+
 def test_receipts_funding_capex_can_exceed_float_range_when_added_to_opening_cash():
     cfg = _config({"collection_profile": [1.0], "opening_ar_collection_profile": [1.0]}, months=1)
     cfg.channels[0].annual_revenue = 0.0

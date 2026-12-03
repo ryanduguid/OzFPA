@@ -169,6 +169,38 @@ fn small_closing_differences_accumulate_across_months() {
 }
 
 #[test]
+fn a_replenishment_cannot_disappear_into_opening_stock() {
+    let mut cfg = deferred_sales();
+    cfg["horizon_months"] = json!(1);
+    cfg["channels"][0]["cogs_pct"] = json!(1);
+    cfg["working_capital"] = json!({
+        "dpo_days":0,"dio_days":15,"collection_profile":[0,1],"inventory_basis":"replenishment"
+    });
+    cfg["opening_balances"] = json!({"cash":0.5,"inventory":14});
+    cfg["channels"][0]["annual_revenue"] = json!(120);
+    assert_eq!(run(&cfg)["2026-07"]["ending_cash"].as_f64(), Some(-0.5));
+    // Both cases buy one dollar of stock. Only the large opening loses it.
+    cfg["opening_balances"]["inventory"] = json!(1_u64 << 53);
+    cfg["channels"][0]["annual_revenue"] = json!((1_u64 << 56) + 16);
+    reject(&cfg, "2026-07: purchases");
+
+    // Rounding the order down to zero must not leave stock below target.
+    cfg["working_capital"]["dio_days"] = json!(7.5);
+    cfg["channels"][0]["annual_revenue"] = json!(12.0 * (2.0_f64.powi(53) + 2.0));
+    cfg["opening_balances"]["inventory"] = json!(5 * (1_u64 << 51) + 2);
+    reject(&cfg, "purchases miss the inventory target");
+
+    // A smaller lost purchase is within tolerance on its own. Together
+    // with a fee lost in closing cash it must still fail the direct check.
+    let unit = 2.0_f64.powi(-20);
+    cfg["working_capital"]["dio_days"] = json!(15);
+    cfg["channels"][0]["annual_revenue"] = json!((2.0_f64.powi(56) + 16.0) * unit);
+    cfg["opening_balances"] = json!({"cash":1_u64 << 34,"inventory":1_u64 << 33});
+    cfg["opex"] = json!([{"name":"Fee","kind":"fixed","monthly_amount":unit}]);
+    reject(&cfg, "2026-07: closing cash");
+}
+
+#[test]
 fn offset_large_receipts_against_capex_without_overflowing_the_check() {
     let mut cfg = deferred_sales();
     let big = 2.0_f64.powi(1023);

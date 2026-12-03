@@ -138,7 +138,10 @@ The first share arrives in the month of sale. Supply
 `opening_ar_collection_profile` for any opening receivables. If some sales
 will go unpaid, specify `bad_debt_share` and `write_off_after_months`.
 For inventory that carries forward when sales fall, set `inventory_basis`
-to `replenishment`. The model rejects negative receipts, purchases or
+to `replenishment`. The model checks the order and closing stock against
+the target and reconciles each purchase with cost of sales plus the
+increase in stock. It uses the actual purchase when
+checking payments. The model rejects negative receipts, purchases or
 supplier payments. Scheduled receipts must also match revenue less bad
 debts and the increase in net receivables. For a collection profile, the
 base forecast also checks operating and closing cash directly against
