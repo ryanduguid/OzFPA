@@ -4,7 +4,7 @@
 mod inputs;
 
 use caseless::default_case_fold_str;
-use inputs::{Alternatives, Config, Scenario, date, magnitude, name, parse, totals};
+use inputs::{Alternatives, Config, Scenario, magnitude, name, parse, totals};
 use serde::Serialize;
 
 /// The base weekly path and one summary for each case, base first.
@@ -60,16 +60,7 @@ pub struct Facility {
 /// ```
 pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String> {
     let cfg: Config = parse(config).map_err(|e| format!("forecast: {e}"))?;
-    if !(1..=52).contains(&cfg.weeks) {
-        return Err("weeks must be between 1 and 52".into());
-    }
-    cfg.window_start.map(date).transpose()?;
-    magnitude(cfg.headroom_buffer, "headroom_buffer")?;
-    if let Some(limit) = cfg.facility_limit {
-        magnitude(limit, "facility_limit")?;
-    } else if cfg.headroom_buffer > 0.0 {
-        return Err("headroom_buffer needs a facility_limit".into());
-    }
+    cfg.validate()?;
     let alternatives = match scenarios {
         Some(text) => {
             parse::<Alternatives>(text)
@@ -101,6 +92,19 @@ pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String>
 }
 
 impl Config {
+    fn validate(&self) -> Result<(), String> {
+        if !(1..=52).contains(&self.weeks) {
+            return Err("weeks must be between 1 and 52".into());
+        }
+        magnitude(self.headroom_buffer, "headroom_buffer")?;
+        if let Some(limit) = self.facility_limit {
+            magnitude(limit, "facility_limit")?;
+        } else if self.headroom_buffer > 0.0 {
+            return Err("headroom_buffer needs a facility_limit".into());
+        }
+        Ok(())
+    }
+
     fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
         let mut balance = case.opening_cash.unwrap_or(self.opening_cash);
         let receipts = totals(

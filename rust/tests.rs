@@ -117,6 +117,9 @@ disbursements: [{name: Rent, amount: 1, start_week: 1}]",
 #[test]
 fn invalid_forecasts_fail_before_output() {
     assert!(cash13("[]", None).is_err());
+    assert!(cash13("opening_cash: 1\nreceipts: null", None).is_err());
+    assert!(cash13("opening_cash: 1\nwindow_start: 2024-1-2", None).is_err());
+    assert!(cash13("opening_cash: 1\nwindow_start: null", None).is_ok());
     for bad in [
         "[]",
         "unknown: true",
@@ -155,6 +158,8 @@ fn invalid_forecasts_fail_before_output() {
 
 #[test]
 fn invalid_scenarios_reject_the_whole_batch() {
+    assert!(cash13(BASE, Some("scenarios: null")).is_err());
+    assert!(cash13(BASE, Some("scenarios: [{name: A, extra_receipts: null}]")).is_err());
     for bad in [
         "{}",
         "scenarios: [{name: BASE}]",

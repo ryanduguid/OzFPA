@@ -1,7 +1,10 @@
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer,
+    de::{DeserializeOwned, Error},
+};
 
 pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     // Resolve scalar types and reject duplicate mapping keys before deserialising.
@@ -12,19 +15,36 @@ pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     yaml_serde::from_value(value).map_err(|e| e.to_string())
 }
 
+// YAML treats null as an empty collection. Only an omitted field may default.
+fn non_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Result<T, D::Error> {
+    Option::deserialize(input)?.ok_or_else(|| D::Error::custom("expected a collection, found null"))
+}
+
+fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
+    let Some(text) = Option::<String>::deserialize(input)? else {
+        return Ok(None);
+    };
+    let day: NaiveDate = text.parse().map_err(D::Error::custom)?;
+    if day.year() < 1 || day.year() > 9999 || day.to_string() != text {
+        return Err(D::Error::custom("expected YYYY-MM-DD in years 1 to 9999"));
+    }
+    Ok(Some(day))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub opening_cash: f64,
     #[serde(default = "horizon")]
     pub weeks: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub receipts: Vec<Flow>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub disbursements: Vec<Flow>,
     pub facility_limit: Option<f64>,
     #[serde(default)]
     pub headroom_buffer: f64,
+    #[serde(default, deserialize_with = "iso_date")]
     pub window_start: Option<NaiveDate>,
 }
 
@@ -35,6 +55,7 @@ fn horizon() -> usize {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alternatives {
+    #[serde(deserialize_with = "non_null")]
     pub scenarios: Vec<Scenario>,
 }
 
@@ -43,17 +64,17 @@ pub struct Alternatives {
 pub struct Scenario {
     pub name: String,
     pub opening_cash: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub receipts: Vec<Change>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub disbursements: Vec<Change>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub add_receipts: Vec<Flow>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub add_disbursements: Vec<Flow>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub extra_receipts: BTreeMap<usize, f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "non_null")]
     pub extra_payments: BTreeMap<usize, f64>,
 }
 
@@ -80,6 +101,7 @@ pub struct Flow {
     end_week: Option<u64>,
     #[serde(default)]
     recurrence: Recurrence,
+    #[serde(default, deserialize_with = "iso_date")]
     anchor_date: Option<NaiveDate>,
 }
 
@@ -110,15 +132,16 @@ pub fn name(raw: &str) -> Result<&str, String> {
     Ok(clean)
 }
 
-pub fn date(day: NaiveDate) -> Result<NaiveDate, String> {
-    if (1..=9999).contains(&day.year()) {
-        Ok(day)
-    } else {
-        Err("date outside years 1 to 9999".into())
-    }
-}
-
 impl Flow {
+    fn shifted_anchor(&self, delay: u64) -> Result<NaiveDate, String> {
+        let anchor = self.anchor_date.ok_or("missing anchor_date")?;
+        let days = delay.checked_mul(7).ok_or("delay too large")?;
+        anchor
+            .checked_add_days(Days::new(days))
+            .filter(|day| day.year() <= 9999)
+            .ok_or_else(|| "delay outside calendar".into())
+    }
+
     fn add(
         &self,
         window: Option<NaiveDate>,
@@ -143,17 +166,13 @@ impl Flow {
         match self.recurrence {
             Recurrence::Monthly | Recurrence::Quarterly => {
                 let window = window.ok_or("monthly and quarterly flows need window_start")?;
-                let anchor = date(self.anchor_date.ok_or("missing anchor_date")?)?;
-                let days = delay.checked_mul(7).ok_or("delay too large")?;
-                let shifted = anchor
-                    .checked_add_days(Days::new(days))
-                    .ok_or("delay outside calendar")?;
+                let shifted = self.shifted_anchor(delay)?;
                 let step = if matches!(self.recurrence, Recurrence::Monthly) {
                     1
                 } else {
                     3
                 };
-                calendar_weeks(window, date(shifted)?, step, start..=end, add);
+                calendar_weeks(window, shifted, step, start..=end, add);
             }
             _ if self.anchor_date.is_some() => {
                 return Err("only monthly and quarterly flows take anchor_date".into());
