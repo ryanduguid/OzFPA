@@ -55,9 +55,9 @@ succeeded. These are the commands each job runs (`ci.yml` unless named):
   then `python -m fuzz.xero_import fuzz/corpus -max_total_time=60 -max_len=4096 -timeout=2 -rss_limit_mb=1024`.
 - **live-network** (weekly and on demand, not a gate):
   `uv run --locked --extra dev pytest -m network`.
-- **public-fixtures** (`joined-fixtures.yml`, Linux and Windows): runs
-  `utility_workflows.py` from Accounting Review Pipeline for the close-forecast, quarter,
-  job-cash and grant-cash workflows; see 'The workflow' below.
+- **public-fixtures** (`joined-fixtures.yml`, Linux and Windows): builds Accounting
+  Review Pipeline's Rust `utility_workflows` example once and runs the close-forecast,
+  quarter, job-cash and grant-cash workflows. See 'The workflow' below.
 - **Analyze (python)** and **Analyze (actions)** (`codeql.yml`): CodeQL, with no build.
 - **secrets** (`secrets.yml`): the shared secrets scan, with this repository's `.gitleaks.toml`.
 - **Attribution policy** (`no-ai-attribution.yml`): refuses AI authorship credit in PR
