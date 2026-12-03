@@ -169,8 +169,33 @@ fn refuse_invalid_costs_before_an_equal_split_can_drop_them() {
 }
 
 #[test]
+fn average_wages_and_a_zero_role_register_both_keep_super_payments() {
+    let mut input = fixture();
+    input["payroll"][0]["gross_wages"] = json!(800);
+    input["payg_withholding_rate_assumption"] = json!(0.2);
+    input["role_withholding"] = Value::Null;
+    let events = settlement_events_from_config(&input.to_string()).unwrap();
+    assert_eq!(events[0].amount, 320.0);
+    assert_eq!(events[1].amount, 80.0);
+    assert_eq!(events[2].amount, 48.0);
+
+    input["payroll"][0]["gross_wages"] = json!(0);
+    input["payg_withholding_rate_assumption"] = Value::Null;
+    input["role_withholding"] = json!([]);
+    let events = settlement_events_from_config(&input.to_string()).unwrap();
+    assert_eq!(events[0].component, "super_guarantee");
+    assert_eq!(events[0].amount, 48.0);
+    assert_eq!(events[1].amount, 48.0);
+}
+
+#[test]
 fn reject_ambiguous_paydays_and_due_rules() {
     for (from, to, expected) in [
+        (
+            "source_period: 2026-07",
+            "source_period: 2026-13",
+            "expected a YYYY-MM month",
+        ),
         (
             "2026-07-10, 2026-07-03",
             "2026-07-03, 2026-07-03",

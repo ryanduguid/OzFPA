@@ -289,8 +289,11 @@ def tax_reference(command, config):
 
 def compare(command, config, changes):
     if command == "settlement-events":
-        source = as_yaml(config)
-        return {"command": command, "config": source, "expected": settlement_reference(yaml.safe_load(source))}
+        if isinstance(config, str):
+            source, settings = config, yaml.safe_load(config)
+        else:
+            source, settings = json.dumps(config, allow_nan=False), config
+        return {"command": command, "config": source, "expected": settlement_reference(settings)}
     if command == "collection-profile":
         from pyfpa.models.working_capital import collection_profile_from_history
 
