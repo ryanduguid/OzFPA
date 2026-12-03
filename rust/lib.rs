@@ -1,12 +1,15 @@
-//! OzFPA weekly cash forecasts, payment estimates, actions and monthly forecast scoring.
+//! OzFPA weekly and monthly cash forecasts, payment estimates, actions and scoring.
 #![forbid(unsafe_code)]
 
 mod actions;
 mod actuals;
 mod bands;
+mod capital;
 mod collections;
 mod dated;
+mod entity;
 mod inputs;
+mod model;
 mod monthly;
 mod random;
 mod receivables;
@@ -17,6 +20,7 @@ pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use inputs::{Config, Flow, Recurrence};
+pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use receivables::{Id, Invoice, Prediction, Predictions, predicted_receipts};
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};

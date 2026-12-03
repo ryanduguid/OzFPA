@@ -31,11 +31,14 @@ fn default_lines() -> Vec<String> {
         .into()
 }
 
-fn months(rows: &MonthlyTable, consecutive: bool) -> Result<(), String> {
+pub(crate) fn month_start(key: &str) -> Result<chrono::NaiveDate, String> {
+    parse_date(&format!("{key}-01")).map_err(|_| format!("expected a YYYY-MM month, got {key}"))
+}
+
+pub(crate) fn months(rows: &MonthlyTable, consecutive: bool) -> Result<(), String> {
     let mut next = None;
     for key in rows.keys() {
-        let day = parse_date(&format!("{key}-01"))
-            .map_err(|_| format!("expected a YYYY-MM month, got {key}"))?;
+        let day = month_start(key)?;
         if consecutive && next.is_some_and(|expected| day != expected) {
             return Err(format!("missing month before {key}"));
         }

@@ -18,12 +18,31 @@ command name so the 2 installations can share a directory.
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
+| `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
+| `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Channel sales, costs, debt service and working capital used by the base forecast |
+
+The monthly command returns the same forecast columns as
+`cashflow_from_config`, keyed by month. The separate Python component
+tables, three-way statements, payroll and GST layers stay in Python.
+Use YAML numbers, booleans, whole month counts and dates in years 1 to
+9999. Python can coerce some additional scalar spellings.
+
+Growth compounds once per forecast year. Seasonality follows the calendar
+month. The model retains sales history for collection lags
+and updates loan balances, provisions and cumulative cash as it goes.
+Profile checks keep the residuals of floating point additions for the
+same final rounding as Python's `math.fsum`.
+
+Two checks are stricter than Python 0.9.0. Both implementations here check
+the receipts calculated by the collection profile. A fall in net receivables
+can include a bad debt and would overstate cash collected. Both also stop if
+income to date or a carried loss becomes non-finite. Earlier results involving
+negative opening receivables or extremely large losses may need checking.
 
 For monthly scoring the Rust interface requires unambiguous `YYYY-MM`
 keys. It sorts both tables by month. The fitting callback supplies forecast
-rows directly. Python builds those rows from an entity configuration.
+rows directly. It can build them with `cashflow_from_config`.
 Comparing saved rows alone cannot prove that a model used only earlier data.
-Keep the Python model builder for configurations that need it.
 
 An integer forecast column retains its exact total before conversion to
 binary64. Floating columns follow the

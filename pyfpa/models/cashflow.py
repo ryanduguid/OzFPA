@@ -53,8 +53,12 @@ def _income_year_tax(pretax: pd.Series, opening_loss: float, tax_rate: float,
                 available += -to_date
             elif forecast_losses_deductible is None:
                 unknown += -to_date
+            if not math.isfinite(available) or not math.isfinite(unknown):
+                raise ValueError(f"non-finite loss balance in {period}")
             to_date = provided = 0.0
         to_date += value
+        if not math.isfinite(to_date):
+            raise ValueError(f"non-finite income to date in {period}")
         # At a nil rate the loss cannot change any tax, so its deductibility is moot.
         if unknown and tax_rate and to_date > available:
             raise ValueError(

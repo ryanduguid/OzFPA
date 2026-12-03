@@ -16,19 +16,20 @@ _NEGATIVE_FLOW_TOLERANCE = 1e-6
 
 
 def _refuse_impossible_flows(
-    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame
+    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame, profile_receipts: pd.Series | None
 ) -> None:
     """Raise if the balances imply a negative receipt, purchase or payment.
 
     A days-based balance tracks the month's own flow, so above 30 days a sharp
     rise in revenue or cost of sales, or a sharp fall in cost of sales against
-    inventory days, moves the balance by more than the month's flow. Revenue and
-    cost of sales are never negative in this kernel, so a negative derived flow
-    can only mean the days assumption cannot follow that month.
+    inventory days, moves the balance by more than the month's flow. A collection
+    profile can also imply a negative receipt from opening receivables.
     """
+    # Net receivables fall for bad debts as well as cash collections.
+    receipts = revenue - balances["d_ar"] if profile_receipts is None else profile_receipts
     flows = pd.DataFrame(
         {
-            "customer receipts": revenue - balances["d_ar"],
+            "customer receipts": receipts,
             "purchases": cogs + balances["d_inventory"],
         },
         index=balances.index,
@@ -37,9 +38,11 @@ def _refuse_impossible_flows(
     for period, row in flows.iterrows():
         for flow, amount in row.items():
             if amount < -_NEGATIVE_FLOW_TOLERANCE:
+                reason = "the days-based balance moved by more than the month's flow"
+                if flow == "customer receipts" and profile_receipts is not None:
+                    reason = "check the opening receivables and their collection profile"
                 raise ValueError(
-                    f"working capital implies negative {flow} of {amount:,.2f} in {period}: "
-                    "the days-based balance moved by more than the month's flow"
+                    f"working capital implies negative {flow} of {amount:,.2f} in {period}: {reason}"
                 )
 
 
@@ -194,7 +197,8 @@ def working_capital_from_config(
         d_ap=df["ap"].diff().fillna(df["ap"] - opening.ap),
         d_inventory=df["inventory"].diff().fillna(df["inventory"] - opening.inventory),
     )
-    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df)
+    receipts = receivables["receipts"] if receivables is not None else None
+    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receipts)
     df = df.assign(
         wc_cash_impact=(-df["d_ar"] + df["d_ap"] - df["d_inventory"])
     )

@@ -3,6 +3,7 @@ use std::process::Command;
 
 mod dated_tests;
 mod invoice_tests;
+mod model_tests;
 mod monthly_tests;
 mod score_tests;
 

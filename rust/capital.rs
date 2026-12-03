@@ -1,0 +1,199 @@
+//! Working capital movements for the monthly cash model.
+
+use serde::Deserialize;
+
+use crate::entity::{Opening, finite};
+use crate::inputs::magnitude;
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Inventory {
+    #[default]
+    Days,
+    Replenishment,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkingCapital {
+    dso_days: Option<f64>,
+    dpo_days: f64,
+    dio_days: f64,
+    collection_profile: Option<Vec<f64>>,
+    opening_ar_collection_profile: Option<Vec<f64>>,
+    #[serde(default)]
+    pub bad_debt_share: f64,
+    write_off_after_months: Option<usize>,
+    #[serde(default)]
+    inventory_basis: Inventory,
+}
+
+// Match math.fsum for non-negative shares. Keep each addition's exact
+// residual so a total on the acceptance boundary rounds only once.
+fn share_total(shares: &[f64]) -> Result<f64, String> {
+    let mut parts = Vec::<f64>::new();
+    for &share in shares {
+        magnitude(share, "collection share")?;
+        let mut high = share;
+        parts.retain_mut(|low| {
+            if high.abs() < low.abs() {
+                std::mem::swap(&mut high, low);
+            }
+            let next = high + *low;
+            *low -= next - high;
+            high = next;
+            *low != 0.0
+        });
+        finite(high, "collection share total")?;
+        parts.push(high);
+    }
+    if parts.is_empty() {
+        return Err("empty collection profile".into());
+    }
+    let mut total = 0.0;
+    while let Some(part) = parts.pop() {
+        let next = total + part;
+        let tail = part - (next - total);
+        total = next;
+        if tail != 0.0 {
+            // A smaller residual with the same sign breaks an exact halfway tie.
+            let step = 2.0 * tail;
+            if parts
+                .last()
+                .is_some_and(|x| x.is_sign_positive() == tail.is_sign_positive())
+                && (total + step) - total == step
+            {
+                total += step;
+            }
+            break;
+        }
+    }
+    Ok(total)
+}
+
+fn profile(shares: &[f64], expected: f64, slack: f64) -> Result<(), String> {
+    let actual = share_total(shares)?;
+    if (actual - expected).abs() > (1e-9 * actual.max(expected)).max(slack) {
+        return Err(format!(
+            "collection shares must sum to {expected}, got {actual}"
+        ));
+    }
+    Ok(())
+}
+
+impl WorkingCapital {
+    pub fn validate(&self, opening_ar: f64) -> Result<(), String> {
+        magnitude(self.dpo_days, "dpo_days")?;
+        magnitude(self.dio_days, "dio_days")?;
+        let loss = self.bad_debt_share;
+        if !(0.0..1.0).contains(&loss) || (loss > 0.0) != self.write_off_after_months.is_some() {
+            return Err(
+                "bad_debt_share must be in [0, 1) and needs a write-off lag exactly when positive"
+                    .into(),
+            );
+        }
+        match (self.dso_days, &self.collection_profile) {
+            (Some(days), None) => {
+                magnitude(days, "dso_days")?;
+                if self.opening_ar_collection_profile.is_some() || loss > 0.0 {
+                    return Err(
+                        "opening collection shares and bad debts need collection_profile".into(),
+                    );
+                }
+            }
+            (None, Some(shares)) => {
+                profile(shares, 1.0 - loss, loss.next_up() - loss)?;
+                if let Some(opening) = &self.opening_ar_collection_profile {
+                    profile(opening, 1.0, 0.0)?;
+                } else if opening_ar != 0.0 {
+                    return Err("opening receivables need opening_ar_collection_profile".into());
+                }
+            }
+            _ => return Err("supply exactly one of dso_days and collection_profile".into()),
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Balances {
+    opening_ar: f64,
+    gross_change: f64,
+    allowance: f64,
+    ar: f64,
+    ap: f64,
+    stock: f64,
+}
+
+impl Balances {
+    pub fn new(opening: &Opening) -> Self {
+        Self {
+            opening_ar: opening.ar,
+            gross_change: 0.0,
+            allowance: 0.0,
+            ar: opening.ar,
+            ap: opening.ap,
+            stock: opening.inventory,
+        }
+    }
+
+    fn receivables(&mut self, wc: &WorkingCapital, sales: &[f64]) -> (f64, f64) {
+        let month = sales.len() - 1;
+        if let Some(days) = wc.dso_days {
+            let ar = sales[month] * (days / 30.0);
+            return (ar, sales[month] - (ar - self.ar));
+        }
+        let shares = wc
+            .collection_profile
+            .as_ref()
+            .expect("validated collection basis");
+        let mut cash = 0.0;
+        for (share, amount) in shares.iter().zip(sales.iter().rev()) {
+            cash += share * amount;
+        }
+        if let Some(share) = wc
+            .opening_ar_collection_profile
+            .as_ref()
+            .and_then(|s| s.get(month))
+        {
+            cash += share * self.opening_ar;
+        }
+        let write_off = wc
+            .write_off_after_months
+            .and_then(|lag| month.checked_sub(lag))
+            .map_or(0.0, |i| sales[i] * wc.bad_debt_share);
+        self.gross_change += sales[month] - cash - write_off;
+        self.allowance += sales[month] * wc.bad_debt_share - write_off;
+        (self.opening_ar + self.gross_change - self.allowance, cash)
+    }
+
+    pub fn cash_impact(
+        &mut self,
+        wc: &WorkingCapital,
+        sales: &[f64],
+        cost: f64,
+    ) -> Result<f64, String> {
+        let (ar, receipts) = self.receivables(wc, sales);
+        let ap = cost * (wc.dpo_days / 30.0);
+        let target = cost * (wc.dio_days / 30.0);
+        let stock = match wc.inventory_basis {
+            Inventory::Days => target,
+            Inventory::Replenishment => self.stock + (target - self.stock + cost).max(0.0) - cost,
+        };
+        let (da, dp, di) = (ar - self.ar, ap - self.ap, stock - self.stock);
+        let purchases = cost + di;
+        for (label, value) in [
+            ("customer receipts", receipts),
+            ("purchases", purchases),
+            ("supplier payments", purchases - dp),
+        ] {
+            finite(value, label)?;
+            if value < -1e-6 {
+                return Err(format!(
+                    "working capital implies negative {label} of {value}"
+                ));
+            }
+        }
+        (self.ar, self.ap, self.stock) = (ar, ap, stock);
+        Ok(-da + dp - di)
+    }
+}

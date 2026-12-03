@@ -1,4 +1,4 @@
-# OzFPA cash forecasts and forecast scoring
+# OzFPA weekly and monthly cash forecasts
 
 Use `au-fpa-pack` to find the lowest cash balance, the first week below
 zero and every week below a facility buffer. Compare up to 3 alternatives
@@ -99,6 +99,56 @@ and the scores use floating point. When all active weights are integers, the
 score divides them by their exact total before rounding. Use a consistent
 numeric type for weights. Mixing large integers with decimals can change
 the last bit between Windows and Linux, as it does in Python 3.14.
+
+## Build a monthly cash forecast
+
+Run `au-fpa-pack cashflow rust/model.yaml` from the checkout or pass an
+entity YAML document to `cashflow_from_config`. The command writes a JSON
+table keyed by month. Each row takes revenue through costs, interest,
+tax, working capital, capital spending and principal payments to closing
+cash. Use the table as `forecast_by_month` when scoring.
+
+Give the entity a name, a start month, a tax rate, at least one sales
+channel and working capital assumptions. The horizon defaults to 12 months
+and can range from 1 to 120. For example, the following shop sells evenly
+throughout the year. It collects after 15 days on the model's 30-day basis.
+
+```yaml
+name: Canal Books
+start_month: 2026-07
+tax_rate: 0.25
+channels:
+  - name: Sales
+    annual_revenue: 14400
+    seasonality: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    cogs_pct: 0.4
+working_capital: {dso_days: 15, dpo_days: 15, dio_days: 0}
+opening_balances: {cash: 1000}
+```
+
+The fuller example in `rust/model.yaml` includes expenses, equipment debt
+and a credit facility. Its first closing balance is 745.625 in the model's
+unrounded units. Run `au-fpa-pack cashflow rust/model.yaml --delay 2026-07 2026-09 120`
+to move a receipt of 120 from July to September. July closes at 625.625
+and the income statement is unchanged. In Rust call `apply_receipt_delay`
+on the base table. Both months must fall within the forecast.
+
+For collections by lag, replace `dso_days` with `collection_profile`.
+The first share arrives in the month of sale. Supply
+`opening_ar_collection_profile` for any opening receivables. If some sales
+will go unpaid, specify `bad_debt_share` and `write_off_after_months`.
+For inventory that carries forward when sales fall, set `inventory_basis`
+to `replenishment`. The model refuses implied negative receipts, purchases
+or supplier payments beyond its floating point tolerance.
+
+The tax rate is an input. The default approximation uses opening losses
+against profitable months and pays the resulting expense each month.
+For an income year provision, start in July and supply `income_tax`.
+The provision can reverse within the year. Cash then follows only the
+`payments` mapping by month, including negative refunds. If a forecast
+loss could reduce a later year's tax, specify `forecast_losses_deductible`.
+The model uses pre-tax income as a proxy and does not decide eligibility.
+Use Python for the separate three-way forecast, payroll and GST layers.
 
 ## Score monthly forecasts
 

@@ -113,6 +113,17 @@ def month_reference(config):
 
 
 def compare(command, config, changes):
+    if command == "cashflow":
+        from pyfpa.config.schemas import EntityConfig
+        from pyfpa.models.cashflow import apply_receipt_delay, cashflow_from_config
+
+        source = as_yaml(config)
+        table = cashflow_from_config(EntityConfig.model_validate(yaml.safe_load(source)))
+        if changes is not None:
+            table = apply_receipt_delay(table, *changes)
+        expected = {str(month): row for month, row in table.to_dict("index").items()}
+        delay = [str(value) for value in changes] if changes is not None else None
+        return {"command": command, "config": source, "expected": expected, "delay": delay}
     if command == "monthly-actuals-score":
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": month_reference(yaml.safe_load(source))}

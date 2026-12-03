@@ -55,6 +55,15 @@ def _provision(values: list[float], *, opening_loss: float = 0.0, deductible: bo
     return [round(value, 6) for value in _income_year_tax(pretax, opening_loss, RATE, deductible)]
 
 
+def test_refuse_nonfinite_income_and_carried_losses():
+    with pytest.raises(ValueError, match="non-finite income to date in 2025-08"):
+        _provision([-1e308, -1e308])
+    with pytest.raises(ValueError, match="non-finite loss balance in 2026-07"):
+        _provision([-2.5e306] * 13, opening_loss=1.65e308, deductible=True)
+    with pytest.raises(ValueError, match="non-finite loss balance in 2027-07"):
+        _provision([-8e306] * 25)
+
+
 def test_by_default_each_profitable_month_of_a_nil_year_is_taxed():
     df = cashflow_from_config(_config(LOSS_FIRST))
     assert df["pretax_income"].round(6).tolist() == [-200.0, 200.0] * 6

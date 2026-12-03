@@ -45,6 +45,17 @@ def _rounded(series: pd.Series) -> list[float]:
     return [round(value, 6) for value in series]
 
 
+def test_bad_debt_allowance_cannot_hide_a_negative_collection():
+    cfg = _config({**BAD_DEBTS, "opening_ar_collection_profile": [1.0]}, months=1)
+    # Current receipts are 50 and opening debtors contribute -53. The allowance
+    # of 5 makes revenue less the change in net receivables look positive.
+    cfg.opening_balances.ar = -53.0
+    with pytest.raises(ValueError, match=r"negative customer receipts of -3\.00 in 2026-07"):
+        cashflow_from_config(cfg)
+    cfg.opening_balances.ar = -50.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == pytest.approx(0.0)
+
+
 def test_one_sale_is_collected_or_written_off_once():
     revenue, cogs = _frames([100, 0, 0, 0, 0])
     df = working_capital_from_config(_config(BAD_DEBTS), revenue, cogs)

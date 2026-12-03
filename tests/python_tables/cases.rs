@@ -1,5 +1,7 @@
 //! Reproduce the original fixture sequence so changes stay comparable.
 
+#[path = "models.rs"]
+mod models;
 #[path = "../../rust/random.rs"]
 mod random;
 
@@ -435,6 +437,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     actions(&mut rows);
     scores(&mut rows);
     monthly(&mut rows);
+    models::models(&mut rows);
     receipts(&mut rows);
     rows
 }

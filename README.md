@@ -92,8 +92,9 @@ Read the [assumptions and limits](examples/lumbridge-services/README.md) before 
 The [Rust library and command](rust/README.md) project weekly cash, estimate
 invoice receipt dates and roll forecasts forward as actuals arrive. They also
 compare scenarios, simulate delays and rank actions for weeks with a cash
-shortfall. For monthly forecasts, score matching tables or reserve the final
-months before fitting a model in Rust. The command returns JSON
+shortfall. For monthly cash, build a forecast from an entity configuration,
+move a receipt between months or score the forecast against actuals. The
+Rust library can reserve the final months before fitting a model. The command returns JSON
 without Python. Build from this checkout with
 `cargo install --locked --path .`. See [the supported inputs and checks](PORTING.md).
 

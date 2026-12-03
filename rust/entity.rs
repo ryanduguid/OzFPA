@@ -1,0 +1,220 @@
+//! Validate the monthly model before calculating any periods.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use caseless::default_case_fold_str;
+use chrono::{Datelike, Months};
+use serde::Deserialize;
+
+use crate::capital::WorkingCapital;
+use crate::inputs::{magnitude, name, non_null};
+use crate::monthly::month_start;
+use crate::score::sum;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Entity {
+    #[serde(rename = "name")]
+    _name: String,
+    start_month: String,
+    #[serde(default = "year")]
+    pub horizon_months: usize,
+    pub tax_rate: f64,
+    #[serde(default)]
+    pub da_monthly: f64,
+    #[serde(default)]
+    pub capex_monthly: f64,
+    pub channels: Vec<Channel>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub opex: Vec<Expense>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub debt: Vec<Debt>,
+    pub working_capital: WorkingCapital,
+    #[serde(default, deserialize_with = "non_null")]
+    pub opening_balances: Opening,
+    pub income_tax: Option<IncomeTax>,
+}
+
+fn year() -> usize {
+    12
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Channel {
+    name: String,
+    pub annual_revenue: f64,
+    #[serde(default)]
+    pub growth_rate: f64,
+    pub seasonality: [f64; 12],
+    pub cogs_pct: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExpenseKind {
+    Fixed,
+    Variable,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Expense {
+    name: String,
+    pub kind: ExpenseKind,
+    #[serde(default)]
+    pub monthly_amount: f64,
+    #[serde(default)]
+    pub pct_of_revenue: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DebtKind {
+    TermLoan,
+    Loc,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Debt {
+    name: String,
+    pub kind: DebtKind,
+    #[serde(rename = "opening_balance")]
+    pub balance: f64,
+    pub annual_rate: f64,
+    #[serde(default)]
+    pub monthly_principal: f64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Opening {
+    pub cash: f64,
+    pub ar: f64,
+    pub ap: f64,
+    pub inventory: f64,
+    pub nol: f64,
+    fixed_assets: f64,
+    income_tax_payable: f64,
+    gst_payable: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IncomeTax {
+    pub forecast_losses_deductible: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub payments: BTreeMap<String, f64>,
+}
+
+pub(crate) fn finite(value: f64, label: &str) -> Result<(), String> {
+    if !value.is_finite() {
+        return Err(format!("{label} must be finite"));
+    }
+    Ok(())
+}
+
+fn fraction(value: f64, label: &str) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&value) {
+        return Err(format!("{label} must be between zero and one"));
+    }
+    Ok(())
+}
+
+fn add_name(seen: &mut BTreeSet<String>, raw: &str, group: &str) -> Result<(), String> {
+    let key = default_case_fold_str(name(raw)?);
+    if group != "debt" && key == "total" {
+        return Err(format!("total is reserved in {group}"));
+    }
+    if !seen.insert(key) {
+        return Err(format!("duplicate {group} name {raw}"));
+    }
+    Ok(())
+}
+
+impl Channel {
+    fn normalise(&mut self) -> Result<(), String> {
+        magnitude(self.annual_revenue, "annual_revenue")?;
+        fraction(self.cogs_pct, "cogs_pct")?;
+        if !self.growth_rate.is_finite() || self.growth_rate <= -1.0 {
+            return Err("growth_rate must be finite and greater than -1".into());
+        }
+        let total = sum(self.seasonality);
+        if !total.is_finite() || total <= 0.0 {
+            return Err("seasonality needs a finite positive total".into());
+        }
+        for weight in &mut self.seasonality {
+            magnitude(*weight, "seasonality")?;
+            *weight /= total;
+        }
+        Ok(())
+    }
+}
+
+impl Entity {
+    pub fn prepare(&mut self) -> Result<(usize, Vec<String>), String> {
+        if !(1..=120).contains(&self.horizon_months) || self.channels.is_empty() {
+            return Err("supply 1 to 120 months and at least one channel".into());
+        }
+        let start = month_start(&self.start_month)?;
+        let mut months = Vec::with_capacity(self.horizon_months);
+        for offset in 0..self.horizon_months {
+            let day = start + Months::new(offset as u32);
+            if day.year() > 9999 {
+                return Err("forecast extends past 9999-12".into());
+            }
+            months.push(day.format("%Y-%m").to_string());
+        }
+        self.check_opening_and_tax(&months, start.month())?;
+        self.working_capital.validate(self.opening_balances.ar)?;
+        magnitude(self.da_monthly, "da_monthly")?;
+        magnitude(self.capex_monthly, "capex_monthly")?;
+        let mut seen = BTreeSet::new();
+        for channel in &mut self.channels {
+            add_name(&mut seen, &channel.name, "channel")?;
+            channel.normalise()?;
+        }
+        seen.clear();
+        for line in &self.opex {
+            add_name(&mut seen, &line.name, "opex")?;
+            magnitude(line.monthly_amount, "monthly_amount")?;
+            magnitude(line.pct_of_revenue, "pct_of_revenue")?;
+        }
+        seen.clear();
+        for loan in &self.debt {
+            add_name(&mut seen, &loan.name, "debt")?;
+            magnitude(loan.balance, "opening_balance")?;
+            magnitude(loan.annual_rate, "annual_rate")?;
+            magnitude(loan.monthly_principal, "monthly_principal")?;
+        }
+        Ok((start.month0() as usize, months))
+    }
+
+    fn check_opening_and_tax(&self, months: &[String], first: u32) -> Result<(), String> {
+        let opening = &self.opening_balances;
+        finite(opening.cash, "cash")?;
+        finite(opening.ar, "ar")?;
+        finite(opening.ap, "ap")?;
+        finite(opening.inventory, "inventory")?;
+        finite(opening.income_tax_payable, "income_tax_payable")?;
+        finite(opening.gst_payable, "gst_payable")?;
+        magnitude(opening.fixed_assets, "fixed_assets")?;
+        magnitude(opening.nol, "nol")?;
+        fraction(self.tax_rate, "tax_rate")?;
+        if let Some(tax) = &self.income_tax {
+            if first != 7 {
+                return Err("income_tax requires a July start".into());
+            }
+            for (month, amount) in &tax.payments {
+                if months.binary_search(month).is_err() {
+                    return Err(format!("tax payment outside forecast: {month}"));
+                }
+                finite(*amount, "income_tax payment")?;
+            }
+        } else if opening.income_tax_payable != 0.0 {
+            return Err("income_tax_payable needs income_tax".into());
+        }
+        Ok(())
+    }
+}

@@ -14,7 +14,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack predicted-receipts CONFIG.yaml
        au-fpa-pack reforecast CONFIG.yaml
        au-fpa-pack weekly-actuals-score CONFIG.yaml
-       au-fpa-pack monthly-actuals-score CONFIG.yaml";
+       au-fpa-pack monthly-actuals-score CONFIG.yaml
+       au-fpa-pack cashflow CONFIG.yaml [--delay FROM_MONTH TO_MONTH AMOUNT]";
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -47,9 +48,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
+        [command, config, flag, from, to, value] if command == "cashflow" && flag == "--delay" => {
+            let rows = au_fpa_pack::cashflow_from_config(&read(config.as_ref())?)?;
+            let shifted = au_fpa_pack::apply_receipt_delay(
+                &rows,
+                from.to_str().ok_or(USAGE)?,
+                to.to_str().ok_or(USAGE)?,
+                value.to_str().ok_or(USAGE)?.parse()?,
+            )?;
+            serde_json::to_string(&shifted)?
+        }
         [command, config] => {
             let file = Path::new(config);
             match command.to_str() {
+                Some("cashflow") => calculate(file, au_fpa_pack::cashflow_from_config)?,
                 Some("collections") => calculate(file, au_fpa_pack::collections)?,
                 Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
                 Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,

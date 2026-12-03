@@ -20,6 +20,7 @@ struct Case {
     command: String,
     config: String,
     scenarios: Option<String>,
+    delay: Option<[String; 3]>,
     expected: Value,
 }
 
@@ -64,10 +65,14 @@ fn invoke(
     command: &str,
     config: &str,
     scenarios: Option<&str>,
+    delay: Option<&[String; 3]>,
     index: usize,
 ) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"));
     cmd.current_dir(dir).arg(command).arg("cash.yaml");
+    if let Some(args) = delay {
+        cmd.arg("--delay").args(args);
+    }
     fs::write(dir.join("cash.yaml"), config).unwrap();
     if let Some(changes) = scenarios {
         fs::write(dir.join("scenarios.yaml"), changes).unwrap();
@@ -90,7 +95,11 @@ fn rejects_invalid_scenarios_without_partial_output() {
     let dir = env::temp_dir().join(format!("au-fpa-pack-invalid-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let config = "opening_cash: 100\nweeks: 1";
-    assert!(invoke(&dir, "cash13", config, None, 0).status.success());
+    assert!(
+        invoke(&dir, "cash13", config, None, None, 0)
+            .status
+            .success()
+    );
     for (changes, message) in [
         (
             "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
@@ -101,7 +110,7 @@ fn rejects_invalid_scenarios_without_partial_output() {
             "Second: no matching base flow named Missing",
         ),
     ] {
-        let output = invoke(&dir, "cash13", config, Some(changes), 1);
+        let output = invoke(&dir, "cash13", config, Some(changes), None, 1);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), message);
@@ -125,7 +134,7 @@ actuals_by_week:
             "predicted: []\ninvoices: []\nreceipts: []\nopen_invoices: []",
         ),
     ] {
-        let output = invoke(&dir, command, &format!("{base}{extra}"), None, 0);
+        let output = invoke(&dir, command, &format!("{base}{extra}"), None, None, 0);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert!(
@@ -148,7 +157,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 288 } else { 342 });
+    assert_eq!(inputs.len(), if shared { 341 } else { 395 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
@@ -192,6 +201,7 @@ fn check(shared: bool, label: &str) {
             &case.command,
             &case.config,
             case.scenarios.as_deref(),
+            case.delay.as_ref(),
             index,
         );
         let error = String::from_utf8_lossy(&output.stderr);
