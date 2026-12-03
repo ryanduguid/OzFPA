@@ -281,6 +281,9 @@ Put the income tax and instalment rows in `schedule` and run
 `income_tax.payments` in a monthly forecast. For a refund, put the expected
 date and signed amount in the input. Both the Rust and Python grouping
 preserve small amounts when larger payments and credits offset each other.
+If an intermediate sum overflows, both retry with exact rescaling. They
+refuse a total that exceeds the numeric range or a rescaling that loses
+input precision.
 
 Use `au-fpa-pack tax-report rust/tax-report.yaml` to list supplied BAS,
 PAYG instalment, FBT and company tax schedules, together with dated payroll

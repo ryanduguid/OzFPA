@@ -14,7 +14,9 @@ notice, s 45-112(3)). A date that is not a business day moves to the next
 business day, as the pack's BAS dates do.
 """
 
+import math
 from datetime import date
+from sys import float_info
 
 import pandas as pd
 import pytest
@@ -114,6 +116,23 @@ def test_payments_by_month_keeps_cents_when_large_amounts_cancel():
     schedule = pd.DataFrame({"due_date": [date(2027, 3, 2)] * 3, "amount": [1e16, 9.99, -1e16]})
     assert payments_by_month(schedule) == {"2027-03": 9.99}
     assert payments_by_month(schedule.iloc[::-1]) == {"2027-03": 9.99}
+
+
+def test_signed_payment_totals_recover_from_intermediate_overflow():
+    largest = float_info.max
+    amounts = [largest, 2.0**969, 2.0**969, -largest]
+    schedule = pd.DataFrame({"due_date": [date(2027, 3, 2)] * 4, "amount": amounts})
+    assert payments_by_month(schedule) == {"2027-03": 2.0**970}
+
+
+@pytest.mark.parametrize(("amounts", "error"), [
+    ([float_info.max] * 2, ValueError),
+    ([float_info.max, 2.0**970, math.ulp(0.0), -float_info.max], OverflowError),
+])
+def test_monthly_payment_totals_refuse_lossy_scaling_or_overflow(amounts, error):
+    schedule = pd.DataFrame({"due_date": [date(2027, 3, 2)] * len(amounts), "amount": amounts})
+    with pytest.raises(error, match="monthly tax payments"):
+        payments_by_month(schedule)
 
 
 @pytest.mark.parametrize(

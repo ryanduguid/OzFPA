@@ -264,6 +264,30 @@ fn scheduled_tax_payments_feed_the_monthly_forecast() {
 }
 
 #[test]
+fn signed_payment_totals_rescale_only_when_no_input_precision_is_lost() {
+    let part = 2.0_f64.powi(969);
+    let schedule = |amounts: &[f64]| {
+        let rows: Vec<_> = amounts
+            .iter()
+            .map(|amount| json!({"due_date":"2027-03-02","amount":amount}))
+            .collect();
+        json!({"schedule":rows}).to_string()
+    };
+    let config = schedule(&[f64::MAX, part, part, -f64::MAX]);
+    assert_eq!(
+        payments_by_month(&config).unwrap()["2027-03"],
+        2.0_f64.powi(970)
+    );
+    assert!(payments_by_month(&schedule(&[f64::MAX, f64::MAX])).is_err());
+    let loss = schedule(&[f64::MAX, part * 2.0, f64::from_bits(1), -f64::MAX]);
+    assert!(
+        payments_by_month(&loss)
+            .unwrap_err()
+            .contains("losing precision")
+    );
+}
+
+#[test]
 fn the_tax_commands_emit_complete_json_or_nothing() {
     for (command, path) in [
         ("payg-instalment-schedule", "rust/payg-instalments.yaml"),

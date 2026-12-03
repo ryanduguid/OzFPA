@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::capital::PreciseSum;
+use crate::capital::{PreciseSum, precise_sum};
 use crate::entity::finite;
 use crate::inputs::{date, iso_date, non_null, parse};
 use crate::settlement::Event;
@@ -121,24 +121,42 @@ struct PaymentsInput {
     schedule: Vec<Payment>,
 }
 
+fn payment_total(amounts: &[f64]) -> Result<f64, String> {
+    const LABEL: &str = "monthly tax payments";
+    if let Ok(total) = precise_sum(amounts.iter().copied(), LABEL)
+        && total.is_finite()
+    {
+        return Ok(total);
+    }
+    // Dividing by a power of two at least the number of entries leaves room
+    // for every intermediate addition. Refuse a scaling that would lose bits.
+    let scale = amounts.len().next_power_of_two() as f64;
+    let mut scaled = PreciseSum::default();
+    for &amount in amounts {
+        let part = amount / scale;
+        if part * scale != amount {
+            return Err("monthly tax payments cannot be scaled without losing precision".into());
+        }
+        scaled.add(part, LABEL)?;
+    }
+    let total = scaled.total() * scale;
+    finite(total, LABEL)?;
+    Ok(total)
+}
+
 /// Total the supplied signed payments by due month for `income_tax.payments`.
-/// Keep small payments and credits when large amounts cancel.
+/// Keep small payments and credits when large amounts cancel. An overflow
+/// is retried with exact power-of-two scaling.
 pub fn payments_by_month(config: &str) -> Result<BTreeMap<String, f64>, String> {
     let input: PaymentsInput = parse(config)?;
-    let mut totals = BTreeMap::<_, PreciseSum>::new();
+    let mut totals = BTreeMap::<_, Vec<f64>>::new();
     for row in input.schedule {
+        finite(row.amount, "tax payment")?;
         let key = row.due_date.format("%Y-%m").to_string();
-        totals
-            .entry(key)
-            .or_default()
-            .add(row.amount, "monthly tax payments")?;
+        totals.entry(key).or_default().push(row.amount);
     }
     totals
         .into_iter()
-        .map(|(month, sum)| {
-            let amount = sum.total();
-            finite(amount, "monthly tax payments")?;
-            Ok((month, amount))
-        })
+        .map(|(month, amounts)| Ok((month, payment_total(&amounts)?)))
         .collect()
 }

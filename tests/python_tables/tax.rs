@@ -112,5 +112,9 @@ pub(super) fn schedules(rows: &mut Vec<Value>) {
         "instalment_income":{"2026-07":1e16,"2026-08":1.0,"2026-09":1.0},
         "deferred_bas_payer":true,"rate":0.5
     }, null]));
-    assert_eq!(rows.len() - start, 45);
+    let part = 2.0_f64.powi(969);
+    let extreme = [f64::MAX, part, part, -f64::MAX]
+        .map(|amount| json!({"amount":amount,"due_date":"2027-03-02"}));
+    rows.push(json!(["payments-by-month", {"schedule":extreme}, null]));
+    assert_eq!(rows.len() - start, 46);
 }

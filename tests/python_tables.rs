@@ -157,7 +157,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 482 } else { 536 });
+    assert_eq!(inputs.len(), if shared { 483 } else { 537 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
@@ -211,17 +211,20 @@ fn check(shared: bool, label: &str) {
                 }
                 "payments-by-month" => {
                     let config: Value = yaml_serde::from_str(&case.config).unwrap();
-                    if config["schedule"][0]["amount"].as_f64() == Some(1e16) {
-                        let amount = &mut case.expected["2027-03"];
-                        assert_eq!(amount.as_f64(), Some(10.0));
-                        *amount = Value::from(9.99);
-                        corrected += 1;
-                    }
+                    let (legacy, revised) = match config["schedule"][0]["amount"].as_f64() {
+                        Some(1e16) => (10.0, 9.99),
+                        Some(f64::MAX) => (0.0, 2.0_f64.powi(970)),
+                        _ => continue,
+                    };
+                    let amount = &mut case.expected["2027-03"];
+                    assert_eq!(amount.as_f64(), Some(legacy));
+                    *amount = Value::from(revised);
+                    corrected += 1;
                 }
                 _ => {}
             }
         }
-        assert_eq!(corrected, 6);
+        assert_eq!(corrected, 7);
     }
     let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
