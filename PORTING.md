@@ -1,6 +1,6 @@
 # Rust coverage
 
-The `au-fpa-pack` crate runs weekly cash forecasts, scenario comparisons and delay simulations
+The `au-fpa-pack` crate runs weekly projections, comparisons, delay simulations and collections
 without Python. The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
@@ -11,6 +11,12 @@ command name so the 2 installations can share a directory.
 | `forecast.py` | Base weekly receipts, disbursements, net cash, closing balance and any headroom |
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
+| `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
+
+The collections calculation ranks debtors using unrounded invoice amounts.
+For cash it rounds individual postings to cents, adjusts the affected dates
+and restores them before testing the next debtor. It counts the first close
+even if there are no events that day.
 
 The delay simulation uses the same integer seed and draw order as Python.
 Each run visits the first day and dates on which money could move. It keeps
@@ -22,11 +28,16 @@ case-insensitive scenario names, opening overrides and extra weekly amounts.
 The published Python 0.9.0 predates these rules. Compare the shared inputs
 against that wheel as well.
 
-Run `scripts/check_cash13.py` with the release executable as its argument.
-For the wheel check, use a separate Python 3.14 environment containing
-`au-fpa-pack==0.9.0`. From outside the checkout, pass the absolute paths to
-the script and executable and add `--shared-only`. Check that `pyfpa.__file__`
-points into that environment. CI runs the full set against the checkout.
+Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
+Python supplies the inputs and reference tables once. The Rust test runs the
+command in an empty directory for each case and checks the output and files.
+
+For the wheel comparison, put a separate Python 3.14 environment containing
+`au-fpa-pack==0.9.0` first on `PATH`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
+points into that environment. Run
+`cargo test --locked --release --test python_tables wheel -- --ignored`.
+Both comparisons need Python, so ordinary Cargo tests leave them out. CI
+runs the checkout comparison explicitly.
 
 For supported inputs every weekly value and comparison field must match the
 Python result, including ties, missing weeks, optional columns and the order

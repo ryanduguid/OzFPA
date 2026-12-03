@@ -1,12 +1,10 @@
-"""Compare the Rust command with the Python cash tables on fabricated inputs."""
+"""Generate fabricated inputs and Python reference tables for the Rust integration test."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import random
-import subprocess
-import tempfile
 from itertools import chain
 from pathlib import Path
 
@@ -31,6 +29,8 @@ def reference(source, alternatives):
 
 
 def cases():
+    # The same base must succeed before the two invalid scenario batches.
+    yield "opening_cash: 100\nweeks: 1", None
     example = Path(__file__).resolve().parents[1] / "examples" / "ridgeline"
     yield (example / "cash13.yaml").read_text(encoding="utf-8"), (
         example / "scenarios.yaml"
@@ -115,6 +115,16 @@ def band_cases():
     rng = random.Random(501)
     start = date(2026, 1, 29)
     amounts = [0.0, 0.001, 0.005, 1.005, 2.015, 12.375, 1000.0, 1e-9]
+    # Converting cents to a float before division can round the last cent twice.
+    yield {
+        "opening_cash": 100000000000000.0,
+        "window_start": start,
+        "window_end": start,
+        "events": [{"id": "cent", "date": start, "receipts": 0.01, "payments": 0}],
+        "delays": [],
+        "seed": 0,
+        "runs": 1,
+    }
     for days in range(1, 43):
         events = [
             {
@@ -152,64 +162,70 @@ def band_reference(case):
     return {"summary": result.summary, "paths": result.paths.reset_index().to_dict("records")}
 
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, allow_nan=False).encode()
+def collection_cases():
+    from datetime import date, timedelta
+
+    rng = random.Random(97)
+    start = date(2026, 3, 1)
+    for count in range(24):
+        events = [{"id": "rent", "date": start, "receipts": 0, "payments": 30}]
+        invoices = []
+        for i in range(count):
+            key = f"sale-{i}"
+            events.append({
+                "id": key,
+                "date": start + timedelta(days=rng.randrange(18)),
+                "receipts": rng.choice([0.001, 1.005, 12.375, 45.25, 1000.0]),
+                "payments": 0,
+            })
+            invoices.append({
+                "id": key,
+                "debtor": rng.choice(["West", "East", " east ", "É"]),
+                "due_date": start + timedelta(days=rng.randrange(-6, 18)),
+            })
+        rng.shuffle(invoices)
+        yield {
+            "opening_cash": -1.005,
+            "window_start": start,
+            "window_end": start + timedelta(days=9),
+            "events": events,
+            "receivables": invoices,
+            "days_sooner": [7, 1, 366],
+        }
 
 
-def check(binary, folder, source, alternatives):
-    config = folder / "cash.yaml"
-    config.write_text(source, encoding="utf-8")
-    command = [binary, "cash13", config]
-    if alternatives is not None:
-        scenarios = folder / "scenarios.yaml"
-        scenarios.write_text(alternatives, encoding="utf-8")
-        command.extend(["--scenarios", scenarios])
-    compare(command, folder, reference(source, alternatives))
+def collection_reference(case):
+    from pyfpa.cash13.levers import debtor_lateness, pull_forward_levers
+
+    events = pd.DataFrame(case["events"])
+    events["date"] = pd.to_datetime(events["date"])
+    invoices = pd.DataFrame(case["receivables"], columns=["id", "debtor", "due_date"])
+    debtors = debtor_lateness(events, invoices)
+    levers = pull_forward_levers(**{**case, "events": events, "receivables": invoices})
+    return {"debtors": debtors.to_dict("records"), "levers": levers.to_dict("records")}
 
 
-def compare(command, folder, expected):
-    before = {p.name: p.read_bytes() for p in folder.iterdir()}
-    run = subprocess.run(command, cwd=folder, capture_output=True, timeout=30, check=False)
-    if run.returncode or run.stderr:
-        raise AssertionError((run.returncode, run.stderr, before))
-    actual = canonical(json.loads(run.stdout))
-    expected = canonical(expected)
-    if actual != expected:
-        raise AssertionError((before, actual, expected))
-    if before != {p.name: p.read_bytes() for p in folder.iterdir()}:
-        raise AssertionError("the command changed its working directory contents")
-
-
-def check_rejections(binary, folder):
-    config = folder / "cash.yaml"
-    config.write_text("opening_cash: 100\nweeks: 1", encoding="utf-8")
-    scenarios = folder / "scenarios.yaml"
+def comparisons(shared_only):
+    inputs = cases() if shared_only else chain(cases(), current_cases())
+    for source, changes in inputs:
+        yield {
+            "command": "cash13",
+            "config": source,
+            "scenarios": changes,
+            "expected": reference(source, changes),
+        }
     for invalid in [
         "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
         "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
     ]:
-        scenarios.write_text(invalid, encoding="utf-8")
-        run = subprocess.run(
-            [binary, "cash13", config, "--scenarios", scenarios], cwd=folder,
-            capture_output=True, timeout=30, check=False,
-        )
-        if run.returncode != 2 or run.stdout or not run.stderr:
-            raise AssertionError((invalid, run))
+        yield {"command": "cash13", "config": "opening_cash: 100\nweeks: 1", "scenarios": invalid}
+    for case in band_cases():
+        yield {"command": "cash-floor-bands", "config": yaml.safe_dump(case), "expected": band_reference(case)}
+    for case in collection_cases():
+        yield {"command": "collections", "config": yaml.safe_dump(case), "expected": collection_reference(case)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
     parser.add_argument("--shared-only", action="store_true", help="use only cases supported by Python 0.9.0")
-    args = parser.parse_args()
-    binary = args.binary.resolve()
-    inputs = cases() if args.shared_only else chain(cases(), current_cases())
-    with tempfile.TemporaryDirectory() as tmp:
-        for count, pair in enumerate(inputs, 1):
-            check(binary, Path(tmp), *pair)
-        check_rejections(binary, Path(tmp))
-        config = Path(tmp) / "events.yaml"
-        for simulations, case in enumerate(band_cases(), 1):
-            config.write_text(yaml.safe_dump(case), encoding="utf-8")
-            compare([binary, "cash-floor-bands", config], Path(tmp), band_reference(case))
-    print(f"{count} forecasts and {simulations} delay simulations matched the Python tables")
+    print(json.dumps(list(comparisons(parser.parse_args().shared_only)), allow_nan=False))

@@ -3,7 +3,7 @@ name = "au-fpa-pack"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Weekly cash forecasts, facility headroom, scenario comparisons and payment delay simulations from OzFPA"
+description = "Weekly cash forecasts, facility headroom, scenario comparisons, payment delays and collections from OzFPA"
 license = "Apache-2.0 AND MIT"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
@@ -29,6 +29,10 @@ rust_decimal = { version = "1.43", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 yaml_serde = "0.10.7"
+
+[dev-dependencies]
+# Compare Python and command output without rounding either JSON input.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [profile.release]
 lto = true

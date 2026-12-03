@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Days, NaiveDate};
 use rand_mt::Mt;
-use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 
+use crate::dated::{Event, cents, dollars};
 use crate::inputs::{date, magnitude, non_null, parse};
 
 const LABEL: &str = "Scenario range under the stated delay ranges, not a forecast and not a probability that cash will fall this low.";
@@ -32,16 +32,6 @@ struct Input {
 
 fn default_runs() -> usize {
     1000
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Event {
-    id: String,
-    #[serde(deserialize_with = "date")]
-    date: NaiveDate,
-    receipts: f64,
-    payments: f64,
 }
 
 /// Each named event gets its own draw, including events in the same range.
@@ -100,30 +90,6 @@ pub struct CashFloorBands {
     pub paths: Vec<WeekLow>,
 }
 
-// Match Decimal(str(amount)) before rounding. Multiplying a binary float
-// directly would round 1.005 down. Reject integers beyond exact f64 input.
-fn cents(amount: f64) -> Result<i128, String> {
-    if !amount.is_finite() || amount.abs() >= (1_u64 << 53) as f64 {
-        return Err("expected a finite amount with magnitude below 2^53".into());
-    }
-    if amount.abs() < 0.005 {
-        return Ok(0);
-    }
-    let text = serde_json::Value::from(amount).to_string();
-    let value: Decimal = text
-        .parse()
-        .ok()
-        .ok_or("amount is outside decimal precision")?;
-    Ok((value * Decimal::ONE_HUNDRED)
-        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
-        .mantissa())
-}
-
-fn dollars(cents: i128) -> f64 {
-    // A single conversion also rounds large totals the same way as integer / 100.
-    format!("{cents}e-2").parse().expect("decimal cents")
-}
-
 // CPython seeds MT19937 with little-endian 32-bit words. random() consumes
 // 27 high bits from one word and 26 from the next, even for a fixed delay.
 fn generator(seed: u64) -> Mt {
@@ -168,16 +134,6 @@ fn rules(delays: &[DelayRange]) -> Result<BTreeMap<&str, &DelayRange>, String> {
         }
     }
     Ok(by_id)
-}
-
-impl Event {
-    fn dated_amount(&self, start: NaiveDate) -> Result<(usize, i128), String> {
-        let day = usize::try_from((self.date - start).num_days())
-            .map_err(|_| format!("{} precedes window_start", self.id))?;
-        magnitude(self.receipts, "receipts")?;
-        magnitude(self.payments, "payments")?;
-        Ok((day, cents(self.receipts)? - cents(self.payments)?))
-    }
 }
 
 impl Schedule {

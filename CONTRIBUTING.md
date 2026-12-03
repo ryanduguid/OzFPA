@@ -77,8 +77,8 @@ The distribution is `au-fpa-pack`; the importable package is `pyfpa` (`import py
 For the Rust forecast, run `cargo fmt --check`, `cargo build --locked --release`,
 `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`
 at the repository root. Compare the executable with the Python tables using
-`uv run --locked --extra dev python scripts/check_cash13.py target/release/au-fpa-pack`
-(append `.exe` on Windows). See [PORTING.md](PORTING.md) for the comparison rules.
+`uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
+See [PORTING.md](PORTING.md) for the comparison rules.
 
 Pandas 3 requires openpyxl 3.1.5 or newer. Versions before 3.1.3 can retain workbook file handles
 on Windows with Python 3.11.8 or newer, preventing verified exports from replacing

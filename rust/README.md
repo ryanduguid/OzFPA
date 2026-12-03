@@ -79,9 +79,43 @@ Each delayed event draws independently from its inclusive range of 0 to
 Payments beyond the end date fall outside the calculation. The ranges are
 assumptions. The counts describe these runs only.
 
-Use unique text IDs, a seed from 0 to 2^63 − 1 and 1 to 100,000 runs
+Use unique, non-empty text IDs, a seed from 0 to 2^63 − 1 and 1 to 100,000 runs
 (default 1,000). Set `buffer` to count runs that drop strictly below a
 chosen balance. It defaults to zero. Each amount must be finite and
 smaller than 2^53 in magnitude. Only opening cash may be negative.
 The simulation rounds each amount separately to cents, with half cents
 rounded away from zero.
+
+## Compare collections
+
+Run `au-fpa-pack collections collections.yaml` or pass the same text to the
+library function `collections`. Start with the following schedule.
+
+```yaml
+opening_cash: 50
+window_start: 2026-10-01
+window_end: 2026-10-14
+events:
+  - {id: invoice-a, date: 2026-10-10, receipts: 100, payments: 0}
+  - {id: invoice-b, date: 2026-10-05, receipts: 50, payments: 0}
+  - {id: rent, date: 2026-10-03, receipts: 0, payments: 120}
+receivables:
+  - {id: invoice-a, debtor: A, due_date: 2026-10-01}
+  - {id: invoice-b, debtor: B, due_date: 2026-10-05}
+days_sooner: [7, 14]
+```
+
+The lowest closing balance is −70 after rent. Moving A’s receipt forward
+7 days puts it on the rent date and raises the low to 30. Moving B’s
+receipt has no effect because its expected date is already its due date.
+
+The `debtors` rows rank debtors by the sum of each invoice amount times
+its days late. Debtor names break ties.
+The `levers` rows test one debtor at a time. For each entry in `days_sooner`,
+the largest gain comes first. Give distinct whole numbers from 1 to 366.
+
+Each receivable names a receipt by its unique, non-empty ID and supplies
+its due date. The revised date is the latest of the shifted date, the due
+date and the first day. This can move an early receipt later and reduce cash. Receipts outside the window
+count towards the ranking but affect cash only on dates inside it. These
+calculations do not predict when debtors will pay.
