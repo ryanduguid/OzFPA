@@ -99,7 +99,7 @@ fn compare(dir: &Path, case: Case, index: usize) {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
 }
 
-fn check(shared: bool, label: &str) {
+fn python_cases(shared: bool) -> Vec<Case> {
     let venv = env::var_os("VIRTUAL_ENV").expect("activate the Python environment first");
     let python = Path::new(&venv).join(if cfg!(windows) {
         "Scripts/python.exe"
@@ -131,8 +131,13 @@ fn check(shared: bool, label: &str) {
         "{}",
         String::from_utf8_lossy(&reference.stderr)
     );
-    let mut cases: Vec<Case> = serde_json::from_slice(&reference.stdout).unwrap();
+    let cases: Vec<Case> = serde_json::from_slice(&reference.stdout).unwrap();
     assert_eq!(cases.len(), inputs.len());
+    cases
+}
+
+fn check(shared: bool, label: &str) {
+    let mut cases = python_cases(shared);
     for changes in [
         "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
         "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
