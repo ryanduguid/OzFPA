@@ -1,7 +1,10 @@
 //! OzFPA weekly cash forecasts and scenario comparisons.
 #![forbid(unsafe_code)]
 
+mod bands;
 mod inputs;
+
+pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Config, Scenario, magnitude, name, parse, totals};

@@ -66,6 +66,11 @@ def cases():
 
 
 def current_cases():
+    yield (
+        'opening_cash: 0\nweeks: 1\nreceipts: [{name: "\\u001cA", start_week: 1, amount: 100}]\n'
+        'disbursements: [{name: Rent, start_week: 1, amount: 100}]',
+        'scenarios: [{name: Stress, receipts: [{name: A, amount_factor: 0}]}]',
+    )
     # These overrides were added after the 0.9.0 Python release.
     # Adding the 2 units together before the scaled flow changes the result.
     sides = ("receipts", "disbursements")
@@ -104,6 +109,49 @@ def current_cases():
         yield yaml.safe_dump(config), yaml.safe_dump({"scenarios": scenarios})
 
 
+def band_cases():
+    from datetime import date, timedelta
+
+    rng = random.Random(501)
+    start = date(2026, 1, 29)
+    amounts = [0.0, 0.001, 0.005, 1.005, 2.015, 12.375, 1000.0, 1e-9]
+    for days in range(1, 43):
+        events = [
+            {
+                "id": f"event-{i}",
+                "date": start + timedelta(days=rng.randrange(days + 2)),
+                "receipts": rng.choice(amounts),
+                "payments": rng.choice(amounts),
+            }
+            for i in range(days % 15)
+        ]
+        # The draws follow event order, including fixed delays and out-of-window events.
+        delays = []
+        for i, high in enumerate([366, 0, 12]):
+            ids = [event["id"] for event in events[i::4]][::-1]
+            if ids:
+                delays.append({"ids": ids, "low_days": high // 3, "high_days": high, "basis": "Example"})
+        yield {
+            "opening_cash": -rng.choice(amounts),
+            "window_start": start,
+            "window_end": start + timedelta(days=days - 1),
+            "events": events,
+            "delays": delays[::-1],
+            "seed": [0, 7, 2**32, 2**63 - 1][days % 4],
+            "runs": [1, 9, 20, 103][days % 4],
+            "buffer": rng.choice(amounts),
+        }
+
+
+def band_reference(case):
+    from pyfpa.cash13.bands import DelayRange, cash_floor_bands
+
+    events = pd.DataFrame(case["events"], columns=["id", "date", "receipts", "payments"])
+    rules = [DelayRange.model_validate(rule) for rule in case["delays"]]
+    result = cash_floor_bands(**{**case, "events": events, "delays": rules})
+    return {"summary": result.summary, "paths": result.paths.reset_index().to_dict("records")}
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, allow_nan=False).encode()
 
@@ -116,16 +164,37 @@ def check(binary, folder, source, alternatives):
         scenarios = folder / "scenarios.yaml"
         scenarios.write_text(alternatives, encoding="utf-8")
         command.extend(["--scenarios", scenarios])
+    compare(command, folder, reference(source, alternatives))
+
+
+def compare(command, folder, expected):
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     run = subprocess.run(command, cwd=folder, capture_output=True, timeout=30, check=False)
     if run.returncode or run.stderr:
-        raise AssertionError((run.returncode, run.stderr, source, alternatives))
+        raise AssertionError((run.returncode, run.stderr, before))
     actual = canonical(json.loads(run.stdout))
-    expected = canonical(reference(source, alternatives))
+    expected = canonical(expected)
     if actual != expected:
-        raise AssertionError((source, alternatives, actual, expected))
+        raise AssertionError((before, actual, expected))
     if before != {p.name: p.read_bytes() for p in folder.iterdir()}:
         raise AssertionError("the command changed its working directory contents")
+
+
+def check_rejections(binary, folder):
+    config = folder / "cash.yaml"
+    config.write_text("opening_cash: 100\nweeks: 1", encoding="utf-8")
+    scenarios = folder / "scenarios.yaml"
+    for invalid in [
+        "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
+        "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
+    ]:
+        scenarios.write_text(invalid, encoding="utf-8")
+        run = subprocess.run(
+            [binary, "cash13", config, "--scenarios", scenarios], cwd=folder,
+            capture_output=True, timeout=30, check=False,
+        )
+        if run.returncode != 2 or run.stdout or not run.stderr:
+            raise AssertionError((invalid, run))
 
 
 if __name__ == "__main__":
@@ -138,4 +207,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         for count, pair in enumerate(inputs, 1):
             check(binary, Path(tmp), *pair)
-    print(f"{count} forecasts matched the Python tables")
+        check_rejections(binary, Path(tmp))
+        config = Path(tmp) / "events.yaml"
+        for simulations, case in enumerate(band_cases(), 1):
+            config.write_text(yaml.safe_dump(case), encoding="utf-8")
+            compare([binary, "cash-floor-bands", config], Path(tmp), band_reference(case))
+    print(f"{count} forecasts and {simulations} delay simulations matched the Python tables")

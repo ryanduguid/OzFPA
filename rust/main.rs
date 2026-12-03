@@ -7,18 +7,23 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]";
+const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]\n       au-fpa-pack cash-floor-bands CONFIG.yaml";
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn scenarios(args: &[std::ffi::OsString]) -> Result<Option<String>, String> {
-    match args {
-        [] => Ok(None),
-        [flag, file] if flag == "--scenarios" => read(file.as_ref()).map(Some),
-        _ => Err(USAGE.into()),
-    }
+fn forecast(
+    config: &Path,
+    args: &[std::ffi::OsString],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let alternatives = match args {
+        [] => None,
+        [flag, file] if flag == "--scenarios" => Some(read(file.as_ref())?),
+        _ => return Err(USAGE.into()),
+    };
+    let result = au_fpa_pack::cash13(&read(config)?, alternatives.as_deref())?;
+    Ok(serde_json::to_string(&result)?)
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,11 +31,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let output = match args.as_slice() {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
-        [command, config, rest @ ..] if command == "cash13" => {
-            let alternatives = scenarios(rest)?;
-            let result = au_fpa_pack::cash13(&read(config.as_ref())?, alternatives.as_deref())?;
+        [command, config] if command == "cash-floor-bands" => {
+            let result = au_fpa_pack::cash_floor_bands(&read(config.as_ref())?)?;
             serde_json::to_string(&result)?
         }
+        [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
         _ => return Err(USAGE.into()),
     };
     writeln!(io::stdout().lock(), "{output}")?;

@@ -5,30 +5,57 @@ use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, Error},
 };
+use yaml_serde::Value;
+
+// Deserialising a tagged week key can erase the tag and overwrite a payment.
+fn tagged(value: &Value) -> bool {
+    match value {
+        Value::Tagged(_) => true,
+        Value::Sequence(items) => items.iter().any(tagged),
+        Value::Mapping(entries) => entries
+            .iter()
+            .any(|(key, value)| tagged(key) || tagged(value)),
+        _ => false,
+    }
+}
 
 pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     // Resolve scalar types and reject duplicate mapping keys before deserialising.
-    let value: yaml_serde::Value = yaml_serde::from_str(text).map_err(|e| e.to_string())?;
+    let value: Value = yaml_serde::from_str(text).map_err(|e| e.to_string())?;
     if !value.is_mapping() {
         return Err("expected a YAML mapping".into());
+    }
+    if tagged(&value) {
+        return Err("unsupported YAML tag".into());
     }
     yaml_serde::from_value(value).map_err(|e| e.to_string())
 }
 
 // YAML treats null as an empty collection. Only an omitted field may default.
-fn non_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Result<T, D::Error> {
+pub fn non_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Result<T, D::Error> {
     Option::deserialize(input)?.ok_or_else(|| D::Error::custom("expected a collection, found null"))
 }
 
+pub fn date<'de, D: Deserializer<'de>>(input: D) -> Result<NaiveDate, D::Error> {
+    let text = String::deserialize(input)?;
+    parse_date(&text).map_err(D::Error::custom)
+}
+
 fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
-    let Some(text) = Option::<String>::deserialize(input)? else {
-        return Ok(None);
-    };
-    let day: NaiveDate = text.parse().map_err(D::Error::custom)?;
+    Option::<String>::deserialize(input)?
+        .as_deref()
+        .map(parse_date)
+        .transpose()
+        .map_err(D::Error::custom)
+}
+
+fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
+    let invalid = "expected YYYY-MM-DD in years 1 to 9999";
+    let day: NaiveDate = text.parse().map_err(|_| invalid)?;
     if day.year() < 1 || day.year() > 9999 || day.to_string() != text {
-        return Err(D::Error::custom("expected YYYY-MM-DD in years 1 to 9999"));
+        return Err(invalid);
     }
-    Ok(Some(day))
+    Ok(day)
 }
 
 #[derive(Deserialize)]
@@ -124,8 +151,13 @@ pub fn magnitude(value: f64, label: &str) -> Result<(), String> {
     }
 }
 
+// Python str.strip also treats the four ASCII separators as whitespace.
+fn trim_name(raw: &str) -> &str {
+    raw.trim_matches(|ch: char| ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch))
+}
+
 pub fn name(raw: &str) -> Result<&str, String> {
-    let clean = raw.trim();
+    let clean = trim_name(raw);
     if clean.is_empty() {
         return Err("a name cannot be blank".into());
     }
@@ -231,10 +263,12 @@ pub fn totals(
         }
     }
     for flow in base {
-        let change = by_name.get_mut(flow.name.trim()).map(|(change, seen)| {
-            *seen = true;
-            *change
-        });
+        let change = by_name
+            .get_mut(trim_name(&flow.name))
+            .map(|(change, seen)| {
+                *seen = true;
+                *change
+            });
         flow.add(config.window_start, change, &mut amounts)?;
     }
     if let Some((key, _)) = by_name.iter().find(|(_, (_, seen))| !seen) {

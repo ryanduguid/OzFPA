@@ -50,3 +50,38 @@ A scenario may override `opening_cash`, change a named flow by
 The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
+
+## Simulate late payments
+
+Run `au-fpa-pack cash-floor-bands delays.yaml` with the following example.
+The library function `cash_floor_bands` takes the same YAML as a string.
+
+```yaml
+opening_cash: 100
+window_start: 2026-10-01
+window_end: 2026-10-10
+seed: 7
+runs: 200
+events:
+  - {id: invoice, date: 2026-10-01, receipts: 100, payments: 0}
+  - {id: bill, date: 2026-10-04, receipts: 0, payments: 150}
+delays:
+  - {ids: [invoice], low_days: 0, high_days: 9, basis: Example payment window}
+```
+
+In 107 of these 200 runs the invoice arrives after the bill falls due.
+Cash then drops to −50. Each of the P10, P50 and P90 columns follows the
+first run that reached that ranked minimum. Each row shows that run’s
+lowest closing balance for the week. The final week can be shorter.
+
+Each delayed event draws independently from its inclusive range of 0 to
+366 days. Keep event order and the seed fixed to reproduce the draws.
+Payments beyond the end date fall outside the calculation. The ranges are
+assumptions. The counts describe these runs only.
+
+Use unique text IDs, a seed from 0 to 2^63 − 1 and 1 to 100,000 runs
+(default 1,000). Set `buffer` to count runs that drop strictly below a
+chosen balance. It defaults to zero. Each amount must be finite and
+smaller than 2^53 in magnitude. Only opening cash may be negative.
+The simulation rounds each amount separately to cents, with half cents
+rounded away from zero.

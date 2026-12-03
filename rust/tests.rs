@@ -1,4 +1,4 @@
-use au_fpa_pack::cash13;
+use au_fpa_pack::{cash_floor_bands, cash13};
 use std::process::Command;
 
 const BASE: &str = include_str!("example.yaml");
@@ -116,6 +116,7 @@ disbursements: [{name: Rent, amount: 1, start_week: 1}]",
 
 #[test]
 fn invalid_forecasts_fail_before_output() {
+    assert!(cash13("opening_cash: !estimate 1", None).is_err());
     assert!(cash13("[]", None).is_err());
     assert!(cash13("opening_cash: 1\nreceipts: null", None).is_err());
     assert!(cash13("opening_cash: 1\nwindow_start: 2024-1-2", None).is_err());
@@ -157,12 +158,29 @@ fn invalid_forecasts_fail_before_output() {
 }
 
 #[test]
+fn matching_names_uses_python_whitespace_on_both_sides() {
+    let config = r#"opening_cash: 0
+weeks: 1
+receipts:
+  - {name: A, amount: 100, start_week: 1}
+  - {name: "\u001cA", amount: 100, start_week: 1}
+disbursements: [{name: Rent, amount: 100, start_week: 1}]"#;
+    let change = r#"scenarios: [{name: Stress, receipts: [{name: "A\u001f", amount_factor: 0}]}]"#;
+    let result = cash13(config, Some(change)).unwrap();
+    assert_eq!(result.scenarios[1].ending_cash, -100.0);
+    assert_eq!(result.scenarios[1].negative_weeks, [1]);
+    assert!(cash13(&config.replace(r"\u001cA", r"\u001c"), None).is_err());
+}
+
+#[test]
 fn invalid_scenarios_reject_the_whole_batch() {
+    assert!(cash13(BASE, Some("[]")).is_err());
     assert!(cash13(BASE, Some("scenarios: null")).is_err());
     assert!(cash13(BASE, Some("scenarios: [{name: A, extra_receipts: null}]")).is_err());
     for bad in [
         "{}",
         "scenarios: [{name: BASE}]",
+        "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
         "scenarios: [{name: Straße}, {name: STRASSE}]",
         "scenarios: [{name: A}, {name: B}, {name: C}, {name: D}]",
         "scenarios: [{name: A}, {name: B, receipts: [{name: Rent}]}]",
@@ -234,4 +252,108 @@ fn command_reads_both_files_and_reports_errors_without_partial_json() {
         assert!(result.stdout.is_empty());
         assert!(!result.stderr.is_empty());
     }
+}
+
+const DELAYS: &str = include_str!("delays.yaml");
+
+#[test]
+fn whole_paths_use_the_first_run_at_each_floor() {
+    let bands = cash_floor_bands(DELAYS).unwrap();
+    let summary = bands.summary;
+    assert_eq!(summary.runs_below_zero, 107);
+    assert_eq!(summary.runs_below_buffer, 107);
+    assert_eq!(summary.floor.p50, -50.0);
+    assert_eq!(summary.floor.p90, 50.0);
+    assert_eq!(summary.representative_runs.p10, 2);
+    assert_eq!(summary.representative_runs.p50, 2);
+    assert_eq!(summary.representative_runs.p90, 0);
+    assert_eq!(bands.paths.len(), 2);
+    assert_eq!(bands.paths[0].lows.p10, -50.0);
+    assert_eq!(bands.paths[1].lows.p10, 50.0);
+    assert_eq!(bands.paths[1].week_end, "2026-10-10");
+}
+
+#[test]
+fn round_each_amount_half_up_before_netting() {
+    let bands = cash_floor_bands(
+        "opening_cash: -1.005\nwindow_start: 2026-10-01\nwindow_end: 2026-10-01
+seed: 9223372036854775807
+events: [{id: a, date: 2026-10-01, receipts: 2.015, payments: 1.005}]
+delays: []
+buffer: 0.0049",
+    )
+    .unwrap();
+    assert_eq!(bands.summary.runs, 1000);
+    assert_eq!(bands.summary.floor.p50, 0.0);
+    assert_eq!(bands.summary.runs_below_zero, 0);
+    assert_eq!(bands.summary.runs_below_buffer, 0);
+}
+
+#[test]
+fn only_in_window_events_affect_the_daily_low() {
+    let config = DELAYS
+        .replace("2026-10-10", "2026-10-04")
+        .replace("low_days: 0", "low_days: 4")
+        .replace(
+            "events:",
+            "events:\n  - {id: later, date: 2026-10-05, receipts: 0, payments: 500}",
+        );
+    let bands = cash_floor_bands(&config).unwrap();
+    assert_eq!(bands.summary.runs_below_zero, 200);
+    assert_eq!(bands.summary.floor.p90, -50.0);
+    assert_eq!(bands.paths[0].lows.p90, -50.0);
+}
+
+#[test]
+fn refuses_invalid_event_schedules() {
+    for config in [
+        "[]",
+        "{",
+        "opening_cash: !estimate 1",
+        "events: null",
+        "delays: null",
+    ] {
+        assert!(cash_floor_bands(config).is_err());
+    }
+    for (from, to) in [
+        ("id: bill", "id: 123"),
+        ("opening_cash: 100", "opening_cash: 9007199254740993"),
+        ("events:", "extra: 1\nevents:"),
+        ("2026-10-10", "2026-09-30"),
+        ("2026-10-04", "2026-09-30"),
+        ("2026-10-04", "2026-02-30"),
+        ("2026-10-04", "null"),
+        ("id: bill", "id: invoice"),
+        ("id: bill", "id: ''"),
+        ("receipts: 100", "receipts: -1"),
+        ("payments: 150", "payments: .inf"),
+        ("opening_cash: 100", "opening_cash: .nan"),
+        ("opening_cash: 100", "buffer: -1\nopening_cash: 0"),
+        ("[invoice]", "[missing]"),
+        ("[invoice]", "[invoice, invoice]"),
+        ("[invoice]", "[]"),
+        ("Example payment window", "''"),
+        ("high_days: 9", "high_days: 367"),
+        ("low_days: 0", "low_days: 10"),
+        ("seed: 7", "seed: 9223372036854775808"),
+        ("runs: 200", "runs: 0"),
+        ("runs: 200", "runs: 100001"),
+    ] {
+        assert!(
+            cash_floor_bands(&DELAYS.replace(from, to)).is_err(),
+            "{from} -> {to}"
+        );
+    }
+}
+
+#[test]
+fn delay_command_only_writes_complete_results() {
+    let out = run(&["cash-floor-bands", "rust/delays.yaml"]);
+    assert!(out.status.success(), "{out:?}");
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["summary"]["runs_below_zero"], 107);
+    assert_eq!(data["paths"][0]["p50"], -50.0);
+    let bad = run(&["cash-floor-bands", "rust/example.yaml"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
 }

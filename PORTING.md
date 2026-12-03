@@ -1,6 +1,6 @@
 # Rust coverage
 
-The `au-fpa-pack` crate runs the weekly cash forecast and scenario comparison
+The `au-fpa-pack` crate runs weekly cash forecasts, scenario comparisons and delay simulations
 without Python. The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
@@ -10,6 +10,12 @@ command name so the 2 installations can share a directory.
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
 | `forecast.py` | Base weekly receipts, disbursements, net cash, closing balance and any headroom |
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
+| `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
+
+The delay simulation uses the same integer seed and draw order as Python.
+It keeps one minimum per run and replays the stream to recover the selected
+paths. Storage grows with the sum of the run count, event count and number
+of days. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
