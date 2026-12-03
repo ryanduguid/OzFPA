@@ -50,6 +50,15 @@ pub(super) fn models(rows: &mut Vec<Value>) {
             include_str!("../../rust/settlement.yaml"),
         ),
         ("bas-schedule", include_str!("../../rust/bas.yaml")),
+        ("monthly-gst", include_str!("../../rust/monthly-gst.yaml")),
+        (
+            "gst-weekly-flows",
+            include_str!("../../rust/gst-weekly.yaml"),
+        ),
+        (
+            "weekly-settlement",
+            include_str!("../../rust/weekly-settlement.yaml"),
+        ),
     ] {
         rows.push(json!([command, source, null]));
     }
@@ -78,6 +87,24 @@ pub(super) fn models(rows: &mut Vec<Value>) {
         }
     }
     rows.push(json!(["monthly-settlement", {"start_month":"2026-07","horizon_months":9,"payroll":events}, null]));
+    for weeks in [1, 52] {
+        rows.push(json!(["weekly-settlement", {"window_start":"2026-07-09","weeks":weeks,"payroll":events}, null]));
+    }
+    rows.push(json!(["monthly-gst", {
+        "gst":{"gst_rate":0.15,"taxable_sales_pct":0.34,"creditable_purchases_pct":0.53},
+        "revenue":{"2026-12":217.23,"2027-01":-32.556},
+        "purchases":{"2026-12":-56.7,"2027-01":543.668}},
+        null]));
+    rows.push(json!(["monthly-gst", {"gst":{},"revenue":{},"purchases":{}}, null]));
+    let schedule = [
+        json!({"period_label":"2027Q2","nominal_due_date":"2027-02-28","due_date":"2027-03-02","amount":-7.89}),
+        json!({"period_label":"2027Q2","nominal_due_date":"2027-02-28","due_date":"2027-03-02","amount":6.0}),
+        json!({"period_label":"2026-12","nominal_due_date":"2027-02-21","due_date":"2027-02-22","amount":0.0}),
+    ];
+    rows.push(json!(["gst-weekly-flows", {"window_start":"2027-02-22","schedule":schedule},null]));
+    rows.push(json!(["gst-weekly-flows", {
+        "window_start":"2027-02-22","weeks":4,"schedule":schedule,"expected_receipt_on":{"2027Q2":"2027-03-22"}},
+        null]));
     for mut gst in [
         json!({}),
         json!({"bas_cycle":"monthly"}),

@@ -116,6 +116,12 @@ def by_month(table):
     return {str(month): row for month, row in table.to_dict("index").items()}
 
 
+def monthly_series(values):
+    series = pd.Series(values, dtype=float).sort_index()
+    series.index = pd.PeriodIndex(series.index, freq="M")
+    return series
+
+
 def schedules_reference(config):
     from pyfpa.config.schemas import EntityConfig
     from pyfpa.models.cogs import cogs_from_config
@@ -137,19 +143,35 @@ def schedules_reference(config):
 
 
 def statement_reference(command, config):
-    from pyfpa.au.gst import GstAssumptions, bas_schedule
-    from pyfpa.au.payroll_settlement import SettlementEvent, monthly_settlement
+    from pyfpa.au.gst import GstAssumptions, bas_schedule, gst_weekly_flows, monthly_gst
+    from pyfpa.au.payroll_settlement import (
+        SettlementEvent,
+        monthly_settlement,
+        settlement_weekly_flows,
+    )
     from pyfpa.config.schemas import EntityConfig
     from pyfpa.models.three_way import three_way_from_config
 
     gst = GstAssumptions.model_validate(config["gst"]) if "gst" in config else None
+    if command == "monthly-gst":
+        return by_month(monthly_gst(monthly_series(config["revenue"]), monthly_series(config["purchases"]), gst))
     if command == "bas-schedule":
-        net = pd.Series(config["net_gst"], dtype=float).sort_index()
-        net.index = pd.PeriodIndex(net.index, freq="M")
         return [
             {k: v.isoformat() if isinstance(v, date) else v for k, v in row.items()}
-            for row in bas_schedule(net, gst).to_dict("records")
+            for row in bas_schedule(monthly_series(config["net_gst"]), gst).to_dict("records")
         ]
+    if command == "gst-weekly-flows":
+        amounts = []
+        for raw in config["schedule"]:
+            item = dict(raw)
+            item["due_date"] = date.fromisoformat(str(item["due_date"]))
+            amounts.append(item)
+        schedule = pd.DataFrame(amounts, columns=["period_label", "due_date", "amount"])
+        expected = {k: date.fromisoformat(str(v)) for k, v in config.get("expected_receipt_on", {}).items()}
+        receipts, disbursements = gst_weekly_flows(schedule, config["window_start"], config.get("weeks", 13),
+                                                expected_receipt_on=expected)
+        return {"receipts": [flow.model_dump(mode="json") for flow in receipts],
+                "disbursements": [flow.model_dump(mode="json") for flow in disbursements]}
     events = []
     for raw in config.get("payroll", []):
         item = dict(raw)
@@ -160,6 +182,9 @@ def statement_reference(command, config):
     if command == "monthly-settlement":
         months = pd.period_range(config["start_month"], periods=config["horizon_months"], freq="M")
         return by_month(monthly_settlement(events, months))
+    if command == "weekly-settlement":
+        start = date.fromisoformat(str(config["window_start"]))
+        return [flow.model_dump(mode="json") for flow in settlement_weekly_flows(events, start, config.get("weeks", 13))]
     result = three_way_from_config(EntityConfig.model_validate(config["entity"]), gst=gst, payroll=events)
     return {key: by_month(getattr(result, key)) for key in ("profit_and_loss", "balance_sheet", "cash_flow")}
 
@@ -172,7 +197,8 @@ def compare(command, config, changes):
         case = yaml.safe_load(source)
         profile = collection_profile_from_history(pd.DataFrame(case["invoices"]), pd.DataFrame(case["receipts"]))
         return {"command": command, "config": source, "expected": profile}
-    if command in ("three-way", "bas-schedule", "monthly-settlement"):
+    if command in ("three-way", "bas-schedule", "monthly-settlement",
+                   "monthly-gst", "gst-weekly-flows", "weekly-settlement"):
         source = as_yaml(config)
         expected = statement_reference(command, yaml.safe_load(source))
         return {"command": command, "config": source, "expected": expected}

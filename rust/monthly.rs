@@ -39,7 +39,7 @@ pub(crate) fn month_start(key: &str) -> Result<NaiveDate, String> {
     parse_date(&format!("{key}-01")).map_err(|_| format!("expected a YYYY-MM month, got {key}"))
 }
 
-pub(crate) fn months(rows: &MonthlyTable, consecutive: bool) -> Result<(), String> {
+pub(crate) fn months<T>(rows: &BTreeMap<String, T>, consecutive: bool) -> Result<(), String> {
     let mut next = None;
     for key in rows.keys() {
         let day = month_start(key)?;

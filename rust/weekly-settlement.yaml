@@ -1,0 +1,15 @@
+window_start: 2027-02-22
+weeks: 4
+payroll:
+  - component: net_wages
+    source_period: 2027-02
+    obligation_date: 2027-02-22
+    due_date: 2027-02-22
+    cash_date: 2027-02-22
+    amount: 20
+  - component: super_guarantee
+    source_period: 2027-02
+    obligation_date: 2027-02-22
+    due_date: 2027-03-01
+    cash_date: 2027-02-28
+    amount: 5

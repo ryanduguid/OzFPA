@@ -1,6 +1,6 @@
 //! Use the same dated BAS rules and holiday calendar as the Python model.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::capital::check_gap;
 use crate::entity::{finite, fraction};
-use crate::inputs::{magnitude, parse};
-use crate::monthly::month_start;
+use crate::inputs::{Flow, date, horizon, magnitude, non_null, parse, parse_date, window_week};
+use crate::monthly::{month_start, months};
 
 #[derive(Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -81,12 +81,23 @@ struct Holidays {
 }
 
 /// A payment (positive) or refund (negative) for a completed BAS period.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BasPayment {
     pub period_label: String,
+    #[serde(deserialize_with = "date")]
     pub nominal_due_date: NaiveDate,
+    #[serde(deserialize_with = "date")]
     pub due_date: NaiveDate,
     pub amount: f64,
+}
+
+/// GST on sales, GST on purchases and the difference payable or refundable.
+#[derive(Debug, Serialize)]
+pub struct GstMonth {
+    pub output_gst: f64,
+    pub input_gst: f64,
+    pub net_gst: f64,
 }
 
 pub(crate) struct Calendar {
@@ -123,6 +134,20 @@ impl Calendar {
             rules: &RULES,
             holidays: &HOLIDAYS,
             pending: Vec::with_capacity(3),
+        })
+    }
+
+    pub fn accrue(&self, revenue: f64, purchases: f64) -> Result<GstMonth, String> {
+        finite(revenue, "GST-exclusive revenue")?;
+        finite(purchases, "GST-exclusive purchases")?;
+        let output_gst = revenue * self.gst.taxable_sales_pct * self.rate;
+        let input_gst = purchases * self.gst.creditable_purchases_pct * self.rate;
+        let net_gst = output_gst - input_gst;
+        finite(net_gst, "net GST")?;
+        Ok(GstMonth {
+            output_gst,
+            input_gst,
+            net_gst,
         })
     }
 
@@ -220,4 +245,93 @@ pub fn bas_schedule(config: &str) -> Result<Vec<BasPayment>, String> {
         }
     }
     Ok(payments)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MonthlyInput {
+    gst: Assumptions,
+    #[serde(deserialize_with = "non_null")]
+    revenue: BTreeMap<String, f64>,
+    #[serde(deserialize_with = "non_null")]
+    purchases: BTreeMap<String, f64>,
+}
+
+/// Calculate GST on GST-exclusive monthly amounts, before any payment timing.
+/// Both series must cover the same consecutive months. Credit adjustments can
+/// use negative amounts. The calculation does not round to cents.
+pub fn monthly_gst(config: &str) -> Result<BTreeMap<String, GstMonth>, String> {
+    let input: MonthlyInput = parse(config)?;
+    if input.revenue.keys().ne(input.purchases.keys()) {
+        return Err("revenue and purchases must share the same months".into());
+    }
+    months(&input.revenue, true)?;
+    let calendar = Calendar::new(input.gst)?;
+    input
+        .revenue
+        .into_iter()
+        .zip(input.purchases.into_values())
+        .map(|((month, revenue), purchases)| Ok((month, calendar.accrue(revenue, purchases)?)))
+        .collect()
+}
+
+/// BAS cash flows in the shape used by the weekly cash forecast.
+#[derive(Debug, Default, Serialize)]
+pub struct GstFlows {
+    pub receipts: Vec<Flow>,
+    pub disbursements: Vec<Flow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeeklyInput {
+    #[serde(deserialize_with = "date")]
+    window_start: NaiveDate,
+    #[serde(default = "horizon")]
+    weeks: usize,
+    #[serde(deserialize_with = "non_null")]
+    schedule: Vec<BasPayment>,
+    #[serde(default, deserialize_with = "non_null")]
+    expected_receipt_on: BTreeMap<String, String>,
+}
+
+/// Place BAS payments on their effective due dates and refunds on their
+/// expected receipt dates. Refunds without a supplied date use the effective
+/// due date as a forecast assumption. Rows outside the window are omitted.
+pub fn gst_weekly_flows(config: &str) -> Result<GstFlows, String> {
+    let input: WeeklyInput = parse(config)?;
+    if input.weeks == 0 {
+        return Err("weeks must be a whole number of weeks, 1 or more".into());
+    }
+    let mut unused: BTreeSet<_> = input.expected_receipt_on.keys().collect();
+    let mut flows = GstFlows::default();
+    for payment in input.schedule {
+        finite(payment.amount, "BAS amount")?;
+        let refund = payment.amount < 0.0;
+        let mut day = payment.due_date;
+        if refund && let Some(expected) = input.expected_receipt_on.get(&payment.period_label) {
+            unused.remove(&payment.period_label);
+            day = parse_date(expected)?;
+        }
+        if let Some(week) = window_week(day, input.window_start, input.weeks) {
+            let target = if refund {
+                &mut flows.receipts
+            } else {
+                &mut flows.disbursements
+            };
+            target.push(Flow::once(
+                format!("BAS {}", payment.period_label),
+                payment.amount.abs(),
+                week,
+            ));
+        }
+    }
+    if !unused.is_empty() {
+        let labels: Vec<_> = unused.into_iter().map(String::as_str).collect();
+        return Err(format!(
+            "expected_receipt_on names periods with no refund in the schedule: {}",
+            labels.join(", ")
+        ));
+    }
+    Ok(flows)
 }

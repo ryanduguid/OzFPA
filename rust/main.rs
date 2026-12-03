@@ -18,7 +18,10 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack monthly-actuals-score CONFIG.yaml
        au-fpa-pack schedules CONFIG.yaml
        au-fpa-pack monthly-settlement CONFIG.yaml
+       au-fpa-pack weekly-settlement CONFIG.yaml
+       au-fpa-pack monthly-gst CONFIG.yaml
        au-fpa-pack bas-schedule CONFIG.yaml
+       au-fpa-pack gst-weekly-flows CONFIG.yaml
        au-fpa-pack three-way CONFIG.yaml
        au-fpa-pack cashflow CONFIG.yaml [--delay FROM_MONTH TO_MONTH AMOUNT]";
 
@@ -69,8 +72,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some("cashflow") => calculate(file, au_fpa_pack::cashflow_from_config)?,
                 Some("schedules") => calculate(file, au_fpa_pack::schedules_from_config)?,
                 Some("bas-schedule") => calculate(file, au_fpa_pack::bas_schedule)?,
+                Some("monthly-gst") => calculate(file, au_fpa_pack::monthly_gst)?,
+                Some("gst-weekly-flows") => calculate(file, au_fpa_pack::gst_weekly_flows)?,
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
                 Some("monthly-settlement") => calculate(file, au_fpa_pack::monthly_settlement)?,
+                Some("weekly-settlement") => calculate(file, au_fpa_pack::settlement_weekly_flows)?,
                 Some("collections") => calculate(file, au_fpa_pack::collections)?,
                 Some("collection-profile") => {
                     calculate(file, au_fpa_pack::collection_profile_from_history)?

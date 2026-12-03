@@ -91,21 +91,18 @@ impl Gst {
             return Ok(0.0);
         };
         let purchases = m.wc.purchases.unwrap_or(m.cogs + m.wc.d_inventory);
-        let output = m.revenue * calendar.gst.taxable_sales_pct * calendar.rate;
-        let input =
-            (purchases + m.opex + capex) * calendar.gst.creditable_purchases_pct * calendar.rate;
-        let net = output - input;
-        self.post(month_start(key)?, net)?;
+        let gst = calendar.accrue(m.revenue, purchases + m.opex + capex)?;
+        self.post(month_start(key)?, gst.net_gst)?;
         let paid = self.due.remove(key).unwrap_or(0.0);
         let ar = m.wc.ar * self.sales_rate;
         let ap = m.wc.ap * self.purchases_rate;
-        let cash = output - (ar - self.ar_tax) - input + (ap - self.ap_tax) - paid;
+        let cash = gst.output_gst - (ar - self.ar_tax) - gst.input_gst + (ap - self.ap_tax) - paid;
         check_gap(
             [
-                output,
+                gst.output_gst,
                 -ar,
                 self.ar_tax,
-                -input,
+                -gst.input_gst,
                 ap,
                 -self.ap_tax,
                 -paid,
@@ -115,7 +112,7 @@ impl Gst {
         )?;
         self.ar_tax = ar;
         self.ap_tax = ap;
-        self.payable_change += net - paid;
+        self.payable_change += gst.net_gst - paid;
         self.cash_change += cash;
         Ok(cash)
     }

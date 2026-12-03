@@ -23,7 +23,7 @@ mod statements;
 pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
-pub use gst::{BasPayment, bas_schedule};
+pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
 pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
@@ -33,7 +33,7 @@ pub use receivables::{
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
 pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};
-pub use settlement::monthly_settlement;
+pub use settlement::{monthly_settlement, settlement_weekly_flows};
 pub use statements::{ThreeWayForecast, three_way_from_config};
 
 use caseless::default_case_fold_str;

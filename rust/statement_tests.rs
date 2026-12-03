@@ -401,6 +401,9 @@ fn commands_emit_complete_json_or_nothing() {
         ("three-way", "rust/statements.yaml"),
         ("bas-schedule", "rust/bas.yaml"),
         ("monthly-settlement", "rust/settlement.yaml"),
+        ("monthly-gst", "rust/monthly-gst.yaml"),
+        ("gst-weekly-flows", "rust/gst-weekly.yaml"),
+        ("weekly-settlement", "rust/weekly-settlement.yaml"),
     ] {
         let output = super::run(&[command, path]);
         assert!(

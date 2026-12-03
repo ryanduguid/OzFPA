@@ -208,6 +208,12 @@ For just the monthly payroll table, run
 `au-fpa-pack monthly-settlement rust/settlement.yaml` or call
 `monthly_settlement` with `start_month`, `horizon_months` and `payroll`.
 
+Run `au-fpa-pack weekly-settlement rust/weekly-settlement.yaml` or call
+`settlement_weekly_flows` with `window_start`, `weeks` and `payroll`.
+The result is a list for `disbursements` in the weekly cash forecast.
+Each cash date goes in its own week. Payments outside the window are
+omitted. When `weeks` is omitted, the window spans 13 weeks.
+
 ### GST and BAS dates
 
 Use `gst: {}` for the bundled rate, fully taxable sales, fully creditable
@@ -216,6 +222,11 @@ purchases and original quarterly dates. Set `taxable_sales_pct` and
 Opening debtors and creditors exclude GST. Opening GST payable joins the
 period containing the month before the forecast. GST needs a model without
 bad debts. Stock purchases, operating expenses and capex enter input GST.
+
+Run `au-fpa-pack monthly-gst rust/monthly-gst.yaml` or call `monthly_gst`
+with `gst` and 2 maps of GST-exclusive amounts named `revenue` and
+`purchases`. The maps must cover the same consecutive months. The result
+gives `output_gst`, `input_gst` and `net_gst` by month without rounding.
 
 Run `au-fpa-pack bas-schedule rust/bas.yaml` or call `bas_schedule` with
 `gst` and consecutive monthly `net_gst` amounts. Positive amounts are
@@ -230,6 +241,14 @@ The package reads the calendar bundled at build time. The current files
 cover BAS period ends through June 2027 and holiday adjustments from
 January 2026 through August 2027. A missing agent date or a required date
 outside the reviewed range stops the calculation.
+
+Run `au-fpa-pack gst-weekly-flows rust/gst-weekly.yaml` or call
+`gst_weekly_flows` with `window_start`, `weeks` and the BAS schedule under
+`schedule`. Put the result's `receipts` and `disbursements` into a
+`cash13` input with the same window. Provide `expected_receipt_on` by
+period label to move a refund to the date you expect the cash. With no
+override the forecast uses the statement's effective due date. Payments
+always use their effective due date. The default window is 13 weeks.
 
 ## Score monthly forecasts
 

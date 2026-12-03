@@ -21,8 +21,8 @@ command name so the 2 installations can share a directory.
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
 | `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
-| `au/payroll_settlement.py` | Monthly obligations, cash and closing balances from dated events |
-| `au/gst.py` | BAS payments and refunds by due date, including holiday adjustments |
+| `au/payroll_settlement.py` | Monthly obligations and balances and weekly cash flows from dated events |
+| `au/gst.py` | Monthly GST, BAS payments and refunds with holiday adjustments, and weekly cash flows using caller-supplied refund dates |
 
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates

@@ -7,6 +7,7 @@ mod model_tests;
 mod monthly_tests;
 mod score_tests;
 mod statement_tests;
+mod tax_flow_tests;
 
 const BASE: &str = include_str!("example.yaml");
 const CASES: &str = include_str!("scenarios.yaml");

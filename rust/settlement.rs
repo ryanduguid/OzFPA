@@ -7,7 +7,7 @@ use yaml_serde::Value;
 use crate::MonthlyTable;
 use crate::capital::check_gap;
 use crate::entity::periods;
-use crate::inputs::{date, magnitude, non_null, parse};
+use crate::inputs::{Flow, date, horizon, magnitude, non_null, parse, window_week};
 use crate::monthly::{month_start, ordinal};
 use crate::schedules::Row;
 use crate::score::sum;
@@ -33,6 +33,21 @@ pub(crate) struct Event {
     #[serde(deserialize_with = "date")]
     cash_date: NaiveDate,
     amount: f64,
+}
+
+impl Event {
+    fn validate(&self) -> Result<usize, String> {
+        let component = COMPONENTS
+            .iter()
+            .position(|&c| c == self.component)
+            .ok_or_else(|| format!("unknown payroll component {}", self.component))?;
+        month_start(&self.source_period)?;
+        magnitude(self.amount, &self.component)?;
+        if self.due_date < self.obligation_date || self.cash_date < self.obligation_date {
+            return Err("payroll cannot fall due or be paid before the obligation".into());
+        }
+        Ok(component)
+    }
 }
 
 #[derive(Default)]
@@ -102,15 +117,7 @@ pub(crate) fn settle(
     entries.resize_with(months.len(), Default::default);
     let mut outstanding: [Vec<f64>; 5] = Default::default();
     for event in events {
-        let k = COMPONENTS
-            .iter()
-            .position(|&c| c == event.component)
-            .ok_or_else(|| format!("unknown payroll component {}", event.component))?;
-        month_start(&event.source_period)?;
-        magnitude(event.amount, &event.component)?;
-        if event.due_date < event.obligation_date || event.cash_date < event.obligation_date {
-            return Err("payroll cannot fall due or be paid before the obligation".into());
-        }
+        let k = event.validate()?;
         // Only events unpaid at the start open a liability. Subtracting
         // two lifetime totals can erase a small amount still owed.
         let accrued = ordinal(event.obligation_date) - first;
@@ -194,4 +201,36 @@ pub fn monthly_settlement(config: &str) -> Result<MonthlyTable, String> {
         .into_iter()
         .zip(pay.iter().map(Payroll::row))
         .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeeklyInput {
+    #[serde(deserialize_with = "date")]
+    window_start: NaiveDate,
+    #[serde(default = "horizon")]
+    weeks: usize,
+    #[serde(deserialize_with = "non_null")]
+    payroll: Vec<Event>,
+}
+
+/// Allocate each payroll payment to the week holding its cash date. Keep the
+/// input order and omit payments outside the window.
+pub fn settlement_weekly_flows(config: &str) -> Result<Vec<Flow>, String> {
+    let input: WeeklyInput = parse(config)?;
+    if input.weeks == 0 {
+        return Err("weeks must be a whole number of weeks, 1 or more".into());
+    }
+    let mut flows = Vec::new();
+    for event in input.payroll {
+        event.validate()?;
+        if let Some(week) = window_week(event.cash_date, input.window_start, input.weeks) {
+            flows.push(Flow::once(
+                format!("{} {}", event.component, event.source_period),
+                event.amount,
+                week,
+            ));
+        }
+    }
+    Ok(flows)
 }

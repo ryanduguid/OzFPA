@@ -79,6 +79,11 @@ pub fn horizon() -> usize {
     13
 }
 
+pub(crate) fn window_week(day: NaiveDate, start: NaiveDate, weeks: usize) -> Option<u64> {
+    let week = u64::try_from((day - start).num_days()).ok()? / 7 + 1;
+    (week <= weeks as u64).then_some(week)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alternatives {
@@ -169,6 +174,17 @@ pub fn name(raw: &str) -> Result<&str, String> {
 }
 
 impl Flow {
+    pub(crate) fn once(label: String, amount: f64, start_week: u64) -> Self {
+        Self {
+            name: label.trim_matches(space).into(),
+            amount,
+            start_week,
+            end_week: None,
+            recurrence: Recurrence::Once,
+            anchor_date: None,
+        }
+    }
+
     fn shifted_anchor(&self, delay: u64) -> Result<NaiveDate, String> {
         let anchor = self.anchor_date.ok_or("missing anchor_date")?;
         let days = delay.checked_mul(7).ok_or("delay too large")?;

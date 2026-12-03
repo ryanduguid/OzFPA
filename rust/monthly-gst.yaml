@@ -1,0 +1,13 @@
+gst:
+  taxable_sales_pct: 0.8
+  creditable_purchases_pct: 0.5
+revenue:
+  2026-10: 1250
+  2026-11: 0
+  2026-12: 500
+  2027-01: 250
+purchases:
+  2026-10: 0
+  2026-11: 1200
+  2026-12: 1800
+  2027-01: 0
