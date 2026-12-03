@@ -1,8 +1,120 @@
-use au_fpa_pack::{cash_floor_bands, cash13, collections};
+use au_fpa_pack::{cash_floor_bands, cash13, collections, risk_week_actions};
 use std::process::Command;
 
 const BASE: &str = include_str!("example.yaml");
 const CASES: &str = include_str!("scenarios.yaml");
+const ACTIONS: &str = include_str!("actions.yaml");
+
+#[test]
+fn each_action_expires_at_the_original_receipt_or_payment_due_week() {
+    let rows = risk_week_actions(ACTIONS).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.week, r.rank, r.amount, r.shortfall))
+            .collect::<Vec<_>>(),
+        [(1, 1, 200., 50.), (1, 2, 100., 50.), (2, 1, 200., 50.)]
+    );
+    assert_eq!(
+        rows[1].detail,
+        "Pay B to West on its due date, 2026-03-09 (week 2), not in week 1"
+    );
+    let on_time = ACTIONS.replace("02-27", "03-02").replace("03-09", "03-08");
+    assert!(risk_week_actions(&on_time).unwrap().is_empty());
+    let unplaced = ACTIONS.replace("02-27, week: 3", "02-27, week: null");
+    assert_eq!(risk_week_actions(&unplaced).unwrap().len(), 1);
+    let buffered = ACTIONS.replace(
+        "weeks: 3",
+        "weeks: 3\n  facility_limit: 100\n  headroom_buffer: 50",
+    );
+    assert!(risk_week_actions(&buffered).unwrap().is_empty());
+    assert_eq!(
+        risk_week_actions(&buffered.replace("buffer: 50", "buffer: 51")).unwrap()[0].shortfall,
+        1.
+    );
+}
+
+#[test]
+fn cap_tied_actions_by_source_and_match_each_posting_once() {
+    let input = "
+forecast:
+  opening_cash: -10
+  window_start: 2026-01-01
+  weeks: 3
+  receipts:
+    - {name: A, amount: 2.675, start_week: 2, recurrence: weekly}
+    - {name: B, amount: 2.675, start_week: 3}
+  disbursements: [{name: X, amount: 2.67, start_week: 1}]
+receivables:
+  - {invoice: 3, customer: C, amount: 2.67, due_on: 2025-12-31, week: 3}
+  - {invoice: 1, customer: C, amount: 2.67, due_on: 2025-12-31, week: 2}
+  - {invoice: 2, customer: C, amount: 2.67, due_on: 2025-12-31, week: 3}
+payables:
+  - {bill: X, payee: West, amount: 2.67, due_on: 2026-02-01, week: 1}";
+    let rows = risk_week_actions(input).unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.week == 1)
+            .map(|r| r.source.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "payables bill X",
+            "receivables invoice 1",
+            "receivables invoice 2"
+        ]
+    );
+    assert!(
+        risk_week_actions(&input.replace("invoice: 3", "invoice: '1'"))
+            .unwrap_err()
+            .contains("duplicate")
+    );
+    let missing = input.replace("name: B, amount: 2.675", "name: B, amount: 12");
+    assert!(
+        risk_week_actions(&missing)
+            .unwrap_err()
+            .contains("no remaining")
+    );
+}
+
+#[test]
+fn refuse_invalid_or_unmatched_rows_even_without_a_shortfall() {
+    let safe = ACTIONS.replace("opening_cash: 50", "opening_cash: 500");
+    for (old, new) in [
+        ("window_start: 2026-03-02", ""),
+        ("weeks: 3", "weeks: 0"),
+        ("opening_cash: 500", "opening_cash: .inf"),
+        ("start_week: 3", "start_week: 0"),
+        ("customer: East", "customer: ' '"),
+        ("invoice: A", "invoice: true"),
+        ("invoice: A", "invoice: 2.5"),
+        ("bill: B", "bill: ''"),
+        ("payee: West", "payee: null"),
+        ("East, amount: 200", "East, amount: 0"),
+        ("East, amount: 200", "East, amount: .inf"),
+        ("East, amount: 200", "East, amount: 201"),
+        ("West, amount: 100", "West, amount: 99"),
+        ("03-09, week: 1", "03-09, week: 0"),
+        ("03-09, week: 1", "03-09, week: null"),
+        ("02-27, week: 3", "02-27, week: 4"),
+        ("02-27", "02-30"),
+        ("receivables:", "unknown: 1\nreceivables:"),
+    ] {
+        assert!(risk_week_actions(&safe.replace(old, new)).is_err(), "{new}");
+    }
+    let large = safe.replace(
+        "opening_cash: 500",
+        "opening_cash: -1e308\n  facility_limit: 0\n  headroom_buffer: 1e308",
+    );
+    assert!(risk_week_actions(&large).unwrap_err().contains("shortfall"));
+    let ok = run(&["risk-week-actions", "rust/actions.yaml"]);
+    assert!(ok.status.success() && ok.stderr.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&ok.stdout).unwrap()[1]["action"],
+        "pay on due date"
+    );
+    let bad = run(&["risk-week-actions", "rust/example.yaml"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty() && !bad.stderr.is_empty());
+}
 
 #[test]
 fn delay_leaves_the_horizon() {

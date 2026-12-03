@@ -174,11 +174,12 @@ impl Flow {
             .ok_or_else(|| "delay outside calendar".into())
     }
 
-    fn add(
+    pub fn post(
         &self,
         window: Option<NaiveDate>,
         change: Option<&Change>,
-        totals: &mut [f64],
+        weeks: usize,
+        mut post: impl FnMut(usize, f64),
     ) -> Result<(), String> {
         name(&self.name)?;
         magnitude(self.amount, "amount")?;
@@ -193,8 +194,8 @@ impl Flow {
             .end_week
             .unwrap_or(u64::MAX)
             .saturating_add(delay)
-            .min(totals.len() as u64);
-        let mut add = |week: u64| totals[week as usize - 1] += amount;
+            .min(weeks as u64);
+        let mut add = |week: u64| post(week as usize - 1, amount);
         match self.recurrence {
             Recurrence::Monthly | Recurrence::Quarterly => {
                 let window = window.ok_or("monthly and quarterly flows need window_start")?;
@@ -269,13 +270,17 @@ pub fn totals(
                 *seen = true;
                 *change
             });
-        flow.add(config.window_start, change, &mut amounts)?;
+        flow.post(config.window_start, change, config.weeks, |i, amount| {
+            amounts[i] += amount
+        })?;
     }
     if let Some((key, _)) = by_name.iter().find(|(_, (_, seen))| !seen) {
         return Err(format!("no matching base flow named {key}"));
     }
     for flow in additions {
-        flow.add(config.window_start, None, &mut amounts)?;
+        flow.post(config.window_start, None, config.weeks, |i, amount| {
+            amounts[i] += amount
+        })?;
     }
     for (&week, &amount) in extras {
         magnitude(amount, "extra amount")?;

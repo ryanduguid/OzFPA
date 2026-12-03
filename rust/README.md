@@ -51,6 +51,40 @@ The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
 
+## Find actions for a week with a shortfall
+
+Run `au-fpa-pack risk-week-actions actions.yaml` or pass the same text to
+`risk_week_actions`. This example closes 50 short in weeks 1 and 2.
+
+```yaml
+forecast:
+  window_start: 2026-03-02
+  opening_cash: 50
+  weeks: 3
+  receipts:
+    - {name: Sale, amount: 200, start_week: 3}
+  disbursements:
+    - {name: Supply, amount: 100, start_week: 1}
+receivables:
+  - {invoice: A, customer: East, amount: 200, due_on: 2026-02-27, week: 3}
+payables:
+  - {bill: B, payee: West, amount: 100, due_on: 2026-03-09, week: 1}
+```
+
+Collecting A earlier could help either week. Paying B on its due date
+could help week 1 only. The command lists up to 3 actions for each week
+below zero, or below the headroom buffer when there is a facility.
+It ranks the largest amount first and breaks ties by source. Count a
+repeated action only once across the forecast.
+
+Supply both lists, using `[]` when empty. Each invoice or bill needs a
+unique text or integer identifier. Quote identifiers with leading zeroes.
+Use the forecast payment week for a bill. For an invoice outside the window,
+omit its week or set it to null. Each placed row must match a separate
+forecast posting to the cent in its week. Check the party yourself because
+the forecast matches amounts. Use the applicable due date for each bill,
+including tax. The command makes no payments and leaves the forecast intact.
+
 ## Simulate late payments
 
 Run `au-fpa-pack cash-floor-bands delays.yaml` with the following example.

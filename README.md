@@ -90,7 +90,8 @@ Read the [assumptions and limits](examples/lumbridge-services/README.md) before 
 ## Package
 
 The [Rust library and command](rust/README.md) run weekly cash projections,
-compare scenarios, simulate payment delays and rank collections. The command returns JSON
+compare scenarios, simulate payment delays and rank collections and actions
+for weeks with a cash shortfall. The command returns JSON
 without Python. Build from this checkout with
 `cargo install --locked --path .`. See [the supported inputs and checks](PORTING.md).
 

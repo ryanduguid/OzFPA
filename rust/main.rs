@@ -7,7 +7,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]\n       au-fpa-pack cash-floor-bands CONFIG.yaml\n       au-fpa-pack collections CONFIG.yaml";
+const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]\n       au-fpa-pack cash-floor-bands CONFIG.yaml\n       au-fpa-pack collections CONFIG.yaml\n       au-fpa-pack risk-week-actions CONFIG.yaml";
 
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
@@ -26,9 +26,15 @@ fn forecast(
     Ok(serde_json::to_string(&result)?)
 }
 
-fn dated(command: &std::ffi::OsStr, config: &Path) -> Result<String, Box<dyn std::error::Error>> {
+fn single_file(
+    command: &std::ffi::OsStr,
+    config: &Path,
+) -> Result<String, Box<dyn std::error::Error>> {
     if command == "collections" {
         let result = au_fpa_pack::collections(&read(config)?)?;
+        Ok(serde_json::to_string(&result)?)
+    } else if command == "risk-week-actions" {
+        let result = au_fpa_pack::risk_week_actions(&read(config)?)?;
         Ok(serde_json::to_string(&result)?)
     } else if command == "cash-floor-bands" {
         let result = au_fpa_pack::cash_floor_bands(&read(config)?)?;
@@ -44,7 +50,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
-        [command, config] => dated(command, config.as_ref())?,
+        [command, config] => single_file(command, config.as_ref())?,
         _ => return Err(USAGE.into()),
     };
     writeln!(io::stdout().lock(), "{output}")?;

@@ -46,6 +46,16 @@ def collection_reference(case):
     return {"debtors": debtors.to_dict("records"), "levers": levers.to_dict("records")}
 
 
+def action_reference(case):
+    from pyfpa.cash13.actions import risk_week_actions
+
+    config = Cash13Config.model_validate(case["forecast"])
+    fields = ["amount", "due_on", "week"]
+    invoices = pd.DataFrame(case["receivables"], columns=["invoice", "customer", *fields])
+    bills = pd.DataFrame(case["payables"], columns=["bill", "payee", *fields])
+    return risk_week_actions(config, invoices, bills).to_dict("records")
+
+
 def as_yaml(value):
     if value is None or isinstance(value, str):
         return value
@@ -53,6 +63,8 @@ def as_yaml(value):
 
 
 def compare(command, config, changes):
+    if command == "risk-week-actions":
+        return {"command": command, "config": as_yaml(config), "expected": action_reference(config)}
     if command == "cash13":
         # JSON object keys are strings. Weekly overrides use integer keys in YAML.
         if isinstance(changes, dict):

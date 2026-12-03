@@ -1,12 +1,14 @@
 //! OzFPA weekly cash forecasts and scenario comparisons.
 #![forbid(unsafe_code)]
 
+mod actions;
 mod bands;
 mod collections;
 mod dated;
 mod inputs;
 mod random;
 
+pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
 
@@ -113,7 +115,6 @@ impl Config {
     }
 
     fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
-        let mut balance = case.opening_cash.unwrap_or(self.opening_cash);
         let receipts = totals(
             self,
             &self.receipts,
@@ -128,6 +129,19 @@ impl Config {
             &case.add_disbursements,
             &case.extra_payments,
         )?;
+        self.path(
+            case.opening_cash.unwrap_or(self.opening_cash),
+            receipts,
+            payments,
+        )
+    }
+
+    fn path(
+        &self,
+        mut balance: f64,
+        receipts: Vec<f64>,
+        payments: Vec<f64>,
+    ) -> Result<Vec<Week>, String> {
         let mut path = Vec::with_capacity(self.weeks);
         for (i, (receipts, disbursements)) in receipts.into_iter().zip(payments).enumerate() {
             // Keep the Python order of operations, including the separate net.

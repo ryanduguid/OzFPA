@@ -1,6 +1,7 @@
 # Rust coverage
 
-The `au-fpa-pack` crate runs weekly projections, comparisons, delay simulations and collections
+The `au-fpa-pack` crate runs weekly projections, comparisons, delay simulations,
+collections and shortfall checks
 without Python. The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
@@ -12,6 +13,12 @@ command name so the 2 installations can share a directory.
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
+| `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
+
+The actions calculation expands each recurring flow once. It uses each posting
+at most once to match an invoice or bill. Only this match rounds the binary
+amount to the nearest cent, with ties to even. The weekly balances retain
+the original amounts. Candidates rank by amount and then source.
 
 The collections calculation ranks debtors using unrounded invoice amounts.
 For cash it rounds individual postings to cents, adjusts the affected dates

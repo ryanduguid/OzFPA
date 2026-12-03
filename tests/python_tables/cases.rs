@@ -175,6 +175,52 @@ fn collections(rows: &mut Vec<Value>) {
     }
 }
 
+fn actions(rows: &mut Vec<Value>) {
+    let mut rng = random::generator(57);
+    let start = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+    for count in 0..32 {
+        let mut cfg = json!({
+            "window_start": start.to_string(), "weeks": 8, "opening_cash": -125.25,
+            "receipts": [], "disbursements": []
+        });
+        if count % 2 == 0 {
+            cfg["facility_limit"] = json!(90);
+            cfg["headroom_buffer"] = json!(50);
+        }
+        let mut invoices = Vec::new();
+        let mut bills = Vec::new();
+        for i in 0..count {
+            let id = format!("item-{i}");
+            let amount = pick(&mut rng, &[0.001, 1.125, 2.675, 32.75, 100.0]);
+            let week = index(&mut rng, 8) + 1;
+            let invoice = index(&mut rng, 2) == 0;
+            let due = start - Days::new(21) + Days::new(index(&mut rng, 92) as u64);
+            let placed = !invoice || index(&mut rng, 5) != 0;
+            let mut row =
+                json!({"amount":amount, "due_on":due.to_string(), "week":placed.then_some(week)});
+            if placed {
+                let side = if invoice { "receipts" } else { "disbursements" };
+                cfg[side]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":id, "amount":amount, "start_week":week}));
+            }
+            if invoice {
+                row["invoice"] = json!(id);
+                row["customer"] = json!("East");
+                invoices.push(row);
+            } else {
+                row["bill"] = json!(id);
+                row["payee"] = json!("West");
+                bills.push(row);
+            }
+        }
+        rows.push(json!(["risk-week-actions", {
+            "forecast":cfg, "receivables":invoices, "payables":bills
+        }, null]));
+    }
+}
+
 pub fn inputs(shared: bool) -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
@@ -191,5 +237,6 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     }
     delays(&mut rows);
     collections(&mut rows);
+    actions(&mut rows);
     rows
 }
