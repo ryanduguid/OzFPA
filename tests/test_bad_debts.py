@@ -56,6 +56,33 @@ def test_bad_debt_allowance_cannot_hide_a_negative_collection():
     assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == pytest.approx(0.0)
 
 
+def test_rounded_debtors_cannot_create_cash_before_collection():
+    profile = [0.0, 0.0, 1.0]
+    cfg = _config({"collection_profile": profile, "opening_ar_collection_profile": profile}, months=2)
+    cfg.channels[0].annual_revenue = 12.0
+    cfg.opening_balances.cash = -0.5
+    cfg.opening_balances.ar = 100.0
+    assert cashflow_from_config(cfg)["ending_cash"].tolist() == [-0.5, -0.5]
+    # At 2**53, adding one dollar rounds away. Reject the first false inflow
+    # even if the forecast stops before the compensating outflow.
+    cfg.opening_balances.ar = float(2**53)
+    for months in (2, 1):
+        cfg.horizon_months = months
+        with pytest.raises(ValueError, match="receipts.*2026-07"):
+            cashflow_from_config(cfg)
+
+
+@pytest.mark.parametrize(("sales", "opening"), [(2**32, -1.1e-6), (2**33, -0.98e-6)])
+def test_check_both_receipts_even_when_they_reconcile(sales, opening):
+    # Only the schedule is below tolerance in the first case. Only the
+    # rounded balance movement implies a receipt below tolerance in the second.
+    cfg = _config({"collection_profile": [0.0, 1.0], "opening_ar_collection_profile": [1.0]}, months=1)
+    cfg.channels[0].annual_revenue = 12.0 * sales
+    cfg.opening_balances.ar = opening
+    with pytest.raises(ValueError, match="negative customer receipts"):
+        cashflow_from_config(cfg)
+
+
 def test_one_sale_is_collected_or_written_off_once():
     revenue, cogs = _frames([100, 0, 0, 0, 0])
     df = working_capital_from_config(_config(BAD_DEBTS), revenue, cogs)

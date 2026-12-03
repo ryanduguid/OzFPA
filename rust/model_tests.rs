@@ -102,6 +102,33 @@ fn allowance_cannot_hide_a_negative_collection() {
 }
 
 #[test]
+fn rounded_debtors_cannot_create_cash_before_collection() {
+    let mut cfg = json!({
+        "name":"Books", "start_month":"2026-07", "horizon_months":2, "tax_rate":0,
+        "channels":[{"name":"Sales","annual_revenue":12,"cogs_pct":0,"seasonality":vec![1; 12]}],
+        "working_capital":{"dpo_days":0,"dio_days":0,
+            "collection_profile":[0,0,1],"opening_ar_collection_profile":[0,0,1]},
+        "opening_balances":{"cash":-0.5,"ar":100}
+    });
+    for row in run(&cfg).values() {
+        assert_eq!(row["ending_cash"].as_f64(), Some(-0.5));
+    }
+    cfg["opening_balances"]["ar"] = json!(1_u64 << 53);
+    reject(&cfg, "2026-07: customer receipts");
+    cfg["horizon_months"] = json!(1);
+    reject(&cfg, "2026-07: customer receipts");
+
+    // Even within reconciliation tolerance, either the schedule or the
+    // rounded balance movement alone can imply a negative receipt.
+    cfg["working_capital"]["opening_ar_collection_profile"] = json!([1]);
+    for (sales, opening) in [(1_u64 << 32, -1.1e-6), (1_u64 << 33, -0.98e-6)] {
+        cfg["channels"][0]["annual_revenue"] = json!(12 * sales);
+        cfg["opening_balances"]["ar"] = json!(opening);
+        reject(&cfg, "negative customer receipts");
+    }
+}
+
+#[test]
 fn stop_before_a_carried_loss_or_income_overflows() {
     let mut cfg = loss_year();
     cfg["opening_balances"]["nol"] = json!(1.65e308);
@@ -110,6 +137,19 @@ fn stop_before_a_carried_loss_or_income_overflows() {
     reject(&cfg, "loss balance");
     cfg["opex"][0]["monthly_amount"] = json!(1e308);
     reject(&cfg, "income to date");
+}
+
+#[test]
+fn stop_when_losses_of_unknown_deductibility_overflow() {
+    let mut cfg = loss_year();
+    cfg["horizon_months"] = json!(25);
+    cfg["opex"][0]["monthly_amount"] = json!(8e306);
+    // Refunds keep cash finite whilst each completed year adds a loss.
+    for i in 6..31 {
+        let month = format!("{}-{:02}", 2026 + i / 12, i % 12 + 1);
+        cfg["income_tax"]["payments"][month] = json!(-8e306);
+    }
+    reject(&cfg, "2028-07: uncertain loss balance");
 }
 
 #[test]

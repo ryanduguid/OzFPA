@@ -5,6 +5,8 @@ use serde::Deserialize;
 use crate::entity::{Opening, finite};
 use crate::inputs::magnitude;
 
+const FLOW_TOLERANCE: f64 = 1e-6;
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Inventory {
@@ -136,11 +138,10 @@ impl Balances {
         }
     }
 
-    fn receivables(&mut self, wc: &WorkingCapital, sales: &[f64]) -> (f64, f64) {
+    fn receivables(&mut self, wc: &WorkingCapital, sales: &[f64]) -> (f64, Option<f64>) {
         let month = sales.len() - 1;
         if let Some(days) = wc.dso_days {
-            let ar = sales[month] * (days / 30.0);
-            return (ar, sales[month] - (ar - self.ar));
+            return (sales[month] * (days / 30.0), None);
         }
         let shares = wc
             .collection_profile
@@ -163,7 +164,10 @@ impl Balances {
             .map_or(0.0, |i| sales[i] * wc.bad_debt_share);
         self.gross_change += sales[month] - cash - write_off;
         self.allowance += sales[month] * wc.bad_debt_share - write_off;
-        (self.opening_ar + self.gross_change - self.allowance, cash)
+        (
+            self.opening_ar + self.gross_change - self.allowance,
+            Some(cash),
+        )
     }
 
     pub fn cash_impact(
@@ -172,7 +176,7 @@ impl Balances {
         sales: &[f64],
         cost: f64,
     ) -> Result<f64, String> {
-        let (ar, receipts) = self.receivables(wc, sales);
+        let (ar, scheduled) = self.receivables(wc, sales);
         let ap = cost * (wc.dpo_days / 30.0);
         let target = cost * (wc.dio_days / 30.0);
         let stock = match wc.inventory_basis {
@@ -180,6 +184,16 @@ impl Balances {
             Inventory::Replenishment => self.stock + (target - self.stock + cost).max(0.0) - cost,
         };
         let (da, dp, di) = (ar - self.ar, ap - self.ap, stock - self.stock);
+        let revenue = sales[sales.len() - 1];
+        let mut receipts = revenue - da;
+        if let Some(cash) = scheduled {
+            receipts -= revenue * wc.bad_debt_share;
+            let gap = receipts - cash;
+            if !gap.is_finite() || gap.abs() > FLOW_TOLERANCE {
+                return Err("customer receipts disagree with the change in net receivables".into());
+            }
+            receipts = receipts.min(cash);
+        }
         let purchases = cost + di;
         for (label, value) in [
             ("customer receipts", receipts),
@@ -187,7 +201,7 @@ impl Balances {
             ("supplier payments", purchases - dp),
         ] {
             finite(value, label)?;
-            if value < -1e-6 {
+            if value < -FLOW_TOLERANCE {
                 return Err(format!(
                     "working capital implies negative {label} of {value}"
                 ));

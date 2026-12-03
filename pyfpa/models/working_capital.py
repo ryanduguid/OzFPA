@@ -10,13 +10,12 @@ from pyfpa.config._snapshot import _validated_snapshot
 from pyfpa.config.schemas import EntityConfig, WorkingCapitalConfig
 
 _DAYS_PER_MONTH = 30.0
-# Dollars. A derived flow this close below zero is floating-point noise from the
-# balance arithmetic, not a real negative receipt or payment.
-_NEGATIVE_FLOW_TOLERANCE = 1e-6
+# Allow this much rounding in dollar flows derived from balance movements.
+_FLOW_TOLERANCE = 1e-6
 
 
 def _refuse_impossible_flows(
-    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame, profile_receipts: pd.Series | None
+    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame, profile: pd.DataFrame | None
 ) -> None:
     """Raise if the balances imply a negative receipt, purchase or payment.
 
@@ -26,7 +25,9 @@ def _refuse_impossible_flows(
     profile can also imply a negative receipt from opening receivables.
     """
     # Net receivables fall for bad debts as well as cash collections.
-    receipts = revenue - balances["d_ar"] if profile_receipts is None else profile_receipts
+    receipts = revenue - balances["d_ar"]
+    if profile is not None:
+        receipts = receipts - profile["bad_debts"]
     flows = pd.DataFrame(
         {
             "customer receipts": receipts,
@@ -35,12 +36,17 @@ def _refuse_impossible_flows(
         index=balances.index,
     )
     flows["supplier payments"] = flows["purchases"] - balances["d_ap"]
-    for period, row in flows.iterrows():
+    for i, (period, row) in enumerate(flows.iterrows()):
         for flow, amount in row.items():
-            if amount < -_NEGATIVE_FLOW_TOLERANCE:
-                reason = "the days-based balance moved by more than the month's flow"
-                if flow == "customer receipts" and profile_receipts is not None:
-                    reason = "check the opening receivables and their collection profile"
+            reason = "the days-based balance moved by more than the month's flow"
+            if flow == "customer receipts" and profile is not None:
+                scheduled = profile["receipts"].iat[i]
+                gap = amount - scheduled
+                if not math.isfinite(gap) or abs(gap) > _FLOW_TOLERANCE:
+                    raise ValueError(f"customer receipts disagree with the change in net receivables in {period}")
+                amount = min(amount, scheduled)
+                reason = "check the opening receivables and their collection profile"
+            if amount < -_FLOW_TOLERANCE:
                 raise ValueError(
                     f"working capital implies negative {flow} of {amount:,.2f} in {period}: {reason}"
                 )
@@ -169,7 +175,8 @@ def working_capital_from_config(
     top stock up to the days target but never below nil, excess stock carries
     forward and the frame adds purchases.
 
-    Raises ValueError when the balances imply negative customer receipts,
+    Raises ValueError when scheduled receipts fail to reconcile with the
+    movement in net receivables or the balances imply negative customer receipts,
     purchases or supplier payments in any month, naming the first such month
     and flow.
     """
@@ -197,8 +204,7 @@ def working_capital_from_config(
         d_ap=df["ap"].diff().fillna(df["ap"] - opening.ap),
         d_inventory=df["inventory"].diff().fillna(df["inventory"] - opening.inventory),
     )
-    receipts = receivables["receipts"] if receivables is not None else None
-    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receipts)
+    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receivables)
     df = df.assign(
         wc_cash_impact=(-df["d_ar"] + df["d_ap"] - df["d_inventory"])
     )

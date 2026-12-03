@@ -138,8 +138,10 @@ The first share arrives in the month of sale. Supply
 `opening_ar_collection_profile` for any opening receivables. If some sales
 will go unpaid, specify `bad_debt_share` and `write_off_after_months`.
 For inventory that carries forward when sales fall, set `inventory_basis`
-to `replenishment`. The model refuses implied negative receipts, purchases
-or supplier payments beyond its floating point tolerance.
+to `replenishment`. The model rejects negative receipts, purchases or
+supplier payments. Scheduled receipts must also match revenue less bad
+debts and the increase in net receivables. Both checks allow $0.000001
+for rounding. At large balances, rounding alone can exceed that tolerance.
 
 The tax rate is an input. The default approximation uses opening losses
 against profitable months and pays the resulting expense each month.
