@@ -67,10 +67,6 @@ def _opening_and_closing(opening: float, closing: pd.Series) -> pd.Series:
     return pd.Series([opening, *closing], index=index, dtype=float)
 
 
-def _movement(closing: pd.Series, opening: float) -> pd.Series:
-    return closing.diff().fillna(closing.iloc[0] - opening)
-
-
 def _payroll_layer(
     payroll: Sequence[SettlementEvent], months: pd.PeriodIndex
 ) -> tuple[pd.DataFrame | None, dict[str, tuple[float, pd.Series]]]:
@@ -122,9 +118,14 @@ def _gst_layer(gst: GstAssumptions, forecast: pd.DataFrame, wc: pd.DataFrame, op
     schedule = bas_schedule(net, gst)
     due = pd.PeriodIndex([pd.Period(day, freq="M") for day in schedule["due_date"]], freq="M")
     bas_paid = schedule["amount"].astype(float).groupby(due).sum().reindex(forecast.index, fill_value=0.0)
-    cash = (accrued["output_gst"] - _movement(wc["ar"] * sales_rate, opening.ar * sales_rate)
-            - accrued["input_gst"] + _movement(wc["ap"] * purchases_rate, opening.ap * purchases_rate)
-            - bas_paid)
+    ar, ap = wc["ar"] * sales_rate, wc["ap"] * purchases_rate
+    prior_ar = ar.shift(1, fill_value=opening.ar * sales_rate)
+    prior_ap = ap.shift(1, fill_value=opening.ap * purchases_rate)
+    output, credit = accrued["output_gst"], accrued["input_gst"]
+    cash = output - (ar - prior_ar) - credit + (ap - prior_ap) - bas_paid
+    # Check the individual balances before a rounded movement can hide a credit.
+    for month, *terms in zip(cash.index, output, -ar, prior_ar, -credit, ap, -prior_ap, -bas_paid, -cash, strict=True):
+        check_gap(terms, f"GST cash in {month}")
     return _GstLayer(sales_rate, purchases_rate, cash, opening.gst_payable + (accrued["net_gst"] - bas_paid).cumsum())
 
 
@@ -178,14 +179,16 @@ def _check_statements(
     equity_gap = cash_gap = 0.0
     for month, row in forecast.iterrows():
         closing, flow, capital = sheet.loc[month], cash.loc[month], wc.loc[month]
-        trading = [row["revenue"], -row["cogs"], -row["opex"], -row.get("bad_debts", 0.0)]
+        gross = [row["revenue"], -row["cogs"]]
+        trading = [*gross, -row["opex"], -row.get("bad_debts", 0.0)]
         cost = row.get("payroll", 0.0)
         paid = row.get("tax_paid", row["tax"])
         profit = row["net_income"]
+        pretax = [*trading, -cost, -row["da"], -row["interest"]]
+        check_gap([*gross, -row["gross_profit"]], f"gross profit in {month}")
         check_gap([*trading, -cost, -row["ebitda"]], f"EBITDA in {month}")
-        profit_gap = check_gap(
-            [*trading, -cost, -row["da"], -row["interest"], -row["tax"], -profit], f"net income in {month}"
-        )
+        check_gap([*pretax, -row["pretax_income"]], f"pretax income in {month}")
+        profit_gap = check_gap([*pretax, -row["tax"], -profit], f"net income in {month}")
         equity_gap = check_gap(
             [previous["equity"], profit, -closing["equity"], equity_gap, profit_gap], f"equity in {month}"
         )

@@ -301,12 +301,46 @@ def test_collection_profile_reconciles_with_cash_payroll_and_tax():
     _assert_statements_hold(result, cfg)
 
 
+def _july(revenue: float, cogs_pct: float = 0, **changes: Any) -> EntityConfig:
+    fields: dict[str, Any] = {
+        "name": "Books", "start_month": "2026-07", "horizon_months": 1, "tax_rate": 0.0,
+        "channels": [Channel(name="Shop", annual_revenue=revenue, seasonality=[0.0] * 6 + [1.0] + [0.0] * 5,
+                             cogs_pct=cogs_pct)],
+        "working_capital": WorkingCapitalConfig(dso_days=0, dpo_days=0, dio_days=0),
+    }
+    return EntityConfig(**(fields | changes))
+
+
+def test_correct_net_income_cannot_excuse_a_lost_dollar_in_a_subtotal():
+    rent = OpexLine(name="Rent", kind="fixed", monthly_amount=3)
+    with pytest.raises(ValueError, match="gross profit in 2026-07"):
+        three_way_from_config(_july(1e16, cogs_pct=1e-16, opex=[rent]))
+    loan = DebtInstrument(name="Loan", kind="loc", opening_balance=100, annual_rate=0.12)
+    with pytest.raises(ValueError, match="pretax income in 2026-07"):
+        three_way_from_config(_july(1e16, tax_rate=3e-16, debt=[loan]))
+
+
+def test_sales_gst_cannot_erase_a_dollar_of_input_credit():
+    rent = OpexLine(name="Rent", kind="fixed", monthly_amount=160)
+    gst = GstAssumptions(gst_rate=0.1, creditable_purchases_pct=0.0625)
+    with pytest.raises(ValueError, match="GST cash in 2026-07"):
+        three_way_from_config(_july(1e17, opex=[rent]), gst=gst)
+
+
+def test_small_opening_liabilities_survive_payment_of_large_wages():
+    june, july, august = (date(2026, m, 20) for m in (6, 7, 8))
+    month = pd.Period(june, freq="M")
+    events = [SettlementEvent("net_wages", month, june, july, july, 1e16),
+              SettlementEvent("payroll_tax", month, june, august, august, 1),
+              SettlementEvent("workers_comp", month, june, august, august, 1)]
+    cfg = _july(0, opening_balances=OpeningBalances(cash=1e16 + 2))
+    sheet = three_way_from_config(cfg, payroll=events).balance_sheet
+    assert sheet["total_liabilities"].tolist() == [1e16 + 2, 2]
+    assert sheet["cash"].iloc[-1] == 2
+
+
 def test_paid_wages_must_reduce_profit_and_cash_even_when_the_statements_balance():
-    cfg = EntityConfig(
-        name="Books", start_month="2026-07", horizon_months=1, tax_rate=0.0,
-        channels=[Channel(name="Shop", annual_revenue=1e16, seasonality=[0.0] * 6 + [1.0] + [0.0] * 5, cogs_pct=0)],
-        working_capital=WorkingCapitalConfig(dso_days=0, dpo_days=0, dio_days=0),
-    )
+    cfg = _july(1e16)
     day = date(2026, 7, 1)
     month = pd.Period(day, freq="M")
     with pytest.raises(ValueError, match="EBITDA in 2026-07"):

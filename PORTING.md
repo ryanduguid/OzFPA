@@ -50,7 +50,7 @@ a small liability when subtracting lifetime totals or reversing the first
 month. Recheck those forecasts if amounts differed greatly in size.
 
 Both implementations check statement movements and reject material
-differences in earnings, cash, debt, fixed assets, income tax movements
+differences in profit subtotals, GST cash, cash flows, debt, fixed assets, income tax movements
 and balance sheet totals. Python 0.9.0 can return a table in some of
 these cases. Rust also checks that channel and expense totals, loan
 payments and debt totals retain the individual amounts within the same

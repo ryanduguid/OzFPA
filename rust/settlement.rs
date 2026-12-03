@@ -48,9 +48,15 @@ pub(crate) struct Payroll {
     closing: Amounts,
 }
 
-pub(crate) fn grouped(a: Amounts) -> Result<[f64; 3], String> {
-    let other = a[0] + a[3] + a[4];
-    check_gap([a[0], a[3], a[4], -other], "other payroll liability")?;
+pub(crate) fn grouped(a: Amounts, opening: bool) -> Result<[f64; 3], String> {
+    // Python sums opening scalars with compensation and adds closing series in order.
+    let parts = [a[0], a[3], a[4]];
+    let other = if opening {
+        sum(parts)
+    } else {
+        parts.into_iter().sum()
+    };
+    check_gap(parts.into_iter().chain([-other]), "other payroll liability")?;
     Ok([a[1], a[2], other])
 }
 
@@ -68,7 +74,7 @@ impl Payroll {
             self.obligations.into_iter().chain([-self.cost()]),
             "total payroll obligations",
         )?;
-        grouped(self.closing)
+        grouped(self.closing, false)
     }
 
     fn row(&self) -> Row {

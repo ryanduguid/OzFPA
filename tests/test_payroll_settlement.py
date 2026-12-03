@@ -167,6 +167,15 @@ def test_payroll_refuses_to_lose_a_liability(amount, earlier, reason):
         monthly_settlement(events, MONTHS)
 
 
+def test_small_payroll_residuals_accumulate_across_months():
+    later = date(2026, 9, 1)
+    events = [SettlementEvent("payg_withholding", pd.Period(day, freq="M"), day, later, later, amount)
+              for day, amount in [(date(2026, 5, 1), 1e16), (date(2026, 6, 1), 7.5e-7), (date(2026, 7, 1), 7.5e-7)]]
+    assert monthly_settlement(events, MONTHS[:1]).iloc[0]["payg_withholding_closing"] == 1e16
+    with pytest.raises(ValueError, match="closing .*2026-07"):
+        monthly_settlement(events, MONTHS[:2])
+
+
 def test_obligations_before_the_first_month_open_the_liability():
     opening = SettlementEvent("payg_withholding", pd.Period("2026-05", freq="M"), date(2026, 5, 29),
                               date(2026, 6, 21), date(2026, 6, 21), 900.0)

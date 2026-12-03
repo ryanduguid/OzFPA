@@ -213,7 +213,7 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
         fixed: opening.fixed_assets,
         ap: opening.ap * (1.0 + gst.purchases_rate),
         gst: opening.gst_payable,
-        payroll: grouped(pay_opening)?,
+        payroll: grouped(pay_opening, true)?,
         tax: opening.income_tax_payable,
         debt: sum(p.cfg.debt.iter().map(|loan| loan.balance)),
     };
@@ -258,17 +258,21 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
         let bad = m.revenue * p.cfg.working_capital.bad_debt_share;
         let trading = [m.revenue, -m.cogs, -m.opex, -bad];
         check_gap(
+            [m.revenue, -m.cogs, -amount(&forecast, "gross_profit")?],
+            "gross profit",
+        )?;
+        check_gap(
             trading
                 .into_iter()
                 .chain([-cost, -amount(&forecast, "ebitda")?]),
             "EBITDA",
         )?;
-        let profit_gap = check_gap(
-            trading
-                .into_iter()
-                .chain([-cost, -da, -m.interest, -provision, -profit]),
-            "net income",
+        let pretax = trading.into_iter().chain([-cost, -da, -m.interest]);
+        check_gap(
+            pretax.clone().chain([-amount(&forecast, "pretax_income")?]),
+            "pretax income",
         )?;
+        let profit_gap = check_gap(pretax.chain([-provision, -profit]), "net income")?;
         let operating_gap = check_gap(
             trading.into_iter().chain([
                 -m.interest,

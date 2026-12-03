@@ -178,20 +178,85 @@ fn refuse_to_lose_a_small_payroll_movement_or_obligation() {
     reject(&doc, "payroll obligations");
 }
 
+fn july(revenue: f64) -> Value {
+    json!({"entity":{
+        "name":"Books","start_month":"2026-07","horizon_months":1,"tax_rate":0,
+        "working_capital":{"dso_days":0,"dpo_days":0,"dio_days":0},
+        "channels":[{"name":"Shop","annual_revenue":revenue,
+            "seasonality":[0,0,0,0,0,0,1,0,0,0,0,0],"cogs_pct":0}]
+    }})
+}
+
+#[test]
+fn correct_net_income_cannot_excuse_a_lost_dollar_in_a_subtotal() {
+    let mut gross = july(1e16);
+    gross["entity"]["channels"][0]["cogs_pct"] = json!(1e-16);
+    gross["entity"]["opex"] = json!([{"name":"Rent","kind":"fixed","monthly_amount":3}]);
+    reject(&gross, "gross profit");
+    let mut pretax = july(1e16);
+    pretax["entity"]["tax_rate"] = json!(3e-16);
+    pretax["entity"]["debt"] =
+        json!([{"name":"Loan","kind":"loc","opening_balance":100,"annual_rate":0.12}]);
+    reject(&pretax, "pretax income");
+}
+
+#[test]
+fn sales_gst_cannot_erase_a_dollar_of_input_credit() {
+    let mut doc = july(1e17);
+    doc["entity"]["opex"] = json!([{"name":"Rent","kind":"fixed","monthly_amount":160}]);
+    doc["gst"] = json!({"gst_rate":0.1,"creditable_purchases_pct":0.0625});
+    reject(&doc, "GST cash");
+}
+
+#[test]
+fn small_opening_liabilities_survive_payment_of_large_wages() {
+    let mut doc = july(0.);
+    doc["entity"]["opening_balances"] = json!({"cash":1e16+2.});
+    let mut wages = example()["payroll"][0].clone();
+    wages["component"] = json!("net_wages");
+    wages["amount"] = json!(1e16);
+    let mut tax = wages.clone();
+    tax["component"] = json!("payroll_tax");
+    tax["amount"] = json!(1);
+    tax["cash_date"] = json!("2026-08-01");
+    let mut comp = tax.clone();
+    comp["component"] = json!("workers_comp");
+    doc["payroll"] = json!([wages, tax, comp]);
+    let sheet = three_way_from_config(&doc.to_string())
+        .unwrap()
+        .balance_sheet;
+    assert_eq!(amount(&sheet, "2026-06", "total_liabilities"), 1e16 + 2.);
+    assert_eq!(amount(&sheet, "2026-07", "total_liabilities"), 2.);
+    assert_eq!(amount(&sheet, "2026-07", "cash"), 2.);
+}
+
+#[test]
+fn small_payroll_residuals_accumulate_across_months() {
+    let events: Vec<_> = [("06", 1e16), ("07", 7.5e-7), ("08", 7.5e-7)]
+        .into_iter()
+        .map(|(month, amount)| {
+            json!({
+                "component":"payg_withholding","source_period":format!("2026-{month}"),
+                "obligation_date":format!("2026-{month}-01"),"amount":amount,
+                "due_date":"2026-09-01","cash_date":"2026-09-01"
+            })
+        })
+        .collect();
+    let mut doc = json!({"start_month":"2026-07","horizon_months":1,"payroll":events});
+    let first = monthly_settlement(&doc.to_string()).unwrap();
+    assert_eq!(amount(&first, "2026-07", "payg_withholding_closing"), 1e16);
+    doc["horizon_months"] = json!(2);
+    let error = monthly_settlement(&doc.to_string()).unwrap_err();
+    assert!(
+        error.contains("2026-08") && error.contains("closing payroll liability"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_paid_wage_must_survive_even_if_the_balance_sheet_balances() {
-    let mut doc = example();
-    doc["gst"] = Value::Null;
-    let entity = &mut doc["entity"];
-    entity["opening_balances"] = json!({});
-    entity["income_tax"] = Value::Null;
-    entity["tax_rate"] = json!(0);
-    entity["da_monthly"] = json!(0);
-    entity["capex_monthly"] = json!(0);
-    entity["working_capital"] = json!({"dso_days":0,"dpo_days":0,"dio_days":0});
-    entity["channels"][0] = json!({"name":"Shop","annual_revenue":1e16,
-        "seasonality":[0,0,0,0,0,0,1,0,0,0,0,0],"cogs_pct":0});
-    doc["payroll"] = json!([doc["payroll"][1]]);
+    let mut doc = july(1e16);
+    doc["payroll"] = json!([example()["payroll"][1]]);
     doc["payroll"][0]["amount"] = json!(1);
     reject(&doc, "EBITDA");
     doc["payroll"][0]["amount"] = json!(2);
