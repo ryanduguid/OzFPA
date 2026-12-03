@@ -251,6 +251,11 @@ fn invoice_identity_across_snapshots_uses_the_printed_label() {
 
 #[test]
 fn reject_partial_or_inconsistent_rolls() {
+    for field in ["net_cash", "headroom"] {
+        let mut input = closing();
+        input["actuals_by_week"]["2026-03-02"][field] = json!(99);
+        assert!(reforecast_from_actuals(&input.to_string()).is_err());
+    }
     for (path, v) in [
         ("/forecast/window_start", Value::Null),
         ("/actuals_by_week", json!({})),

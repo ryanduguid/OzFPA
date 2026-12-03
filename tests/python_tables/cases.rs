@@ -296,6 +296,46 @@ fn receipts(rows: &mut Vec<Value>) {
     }
 }
 
+fn scores(rows: &mut Vec<Value>) {
+    rows.push(json!(["weekly-actuals-score", {
+        "forecast":{"opening_cash":-20,"facility_limit":10,"window_start":"2026-01-01","weeks":2,
+            "receipts":[{"name":"Sale","amount":5,"start_week":2}]},
+        "actuals_by_week":{
+            "2026-01-01":{"receipts":6,"disbursements":2,"ending_cash":-16,"net_cash":4,"headroom":-6},
+            "2026-01-08":{"receipts":2,"disbursements":5,"ending_cash":-19,"net_cash":-3,"headroom":-9}
+        },
+        "score_lines":["net_cash","headroom","ending_cash"],
+        "weights":{"net_cash":2,"headroom":3,"ending_cash":0}
+    },null]));
+    let mut rng = random::generator(108);
+    let start = NaiveDate::from_ymd_opt(2025, 7, 1).unwrap();
+    for count in 1..=52 {
+        let mut receipts = Vec::new();
+        let mut costs = Vec::new();
+        let mut actuals = json!({});
+        let mut balance = -100000.25;
+        for i in 0..count {
+            let day = start + Days::new(7 * i as u64);
+            let sale = (index(&mut rng, 10000) + 1) as f64 / 100.;
+            let paid = (index(&mut rng, 2000) + 1) as f64 / 100.;
+            receipts.push(json!({"name":"Sale", "amount":sale*1.03,"start_week":i+1}));
+            costs.push(json!({"name":"Cost", "amount":paid*0.97,"start_week":i+1}));
+            balance = balance + sale - paid;
+            actuals[day.to_string()] =
+                json!({"receipts":sale, "disbursements":paid, "ending_cash":balance});
+        }
+        let mut input = json!({
+            "forecast":{"opening_cash":-100000.25,"window_start":start.to_string(),"weeks":52,
+                "receipts":receipts,"disbursements":costs},
+            "actuals_by_week":actuals
+        });
+        if count % 2 == 0 {
+            input["weights"] = json!({"receipts":0.7,"disbursements":0.1,"ending_cash":0.3});
+        }
+        rows.push(json!(["weekly-actuals-score", input, null]));
+    }
+}
+
 pub fn inputs(shared: bool) -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
@@ -313,6 +353,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     delays(&mut rows);
     collections(&mut rows);
     actions(&mut rows);
+    scores(&mut rows);
     receipts(&mut rows);
     rows
 }

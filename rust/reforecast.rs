@@ -5,16 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::inputs::{Config, Flow, Recurrence, Scenario, name, non_null, parse, parse_date};
+use crate::actuals::{Actual, reconcile};
+use crate::inputs::{Config, Flow, Recurrence, Scenario, name, non_null, parse};
 use crate::receivables::{Id, Ledger, Prediction};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Actual {
-    receipts: f64,
-    disbursements: f64,
-    ending_cash: f64,
-}
 
 #[derive(Deserialize)]
 struct Input {
@@ -44,38 +37,6 @@ pub struct Reforecast {
     pub config: Config,
     pub receivables: Vec<Prediction>,
     pub changes: Vec<InvoiceChange>,
-}
-
-fn close(
-    cfg: &Config,
-    mut start: NaiveDate,
-    actuals: &BTreeMap<String, Actual>,
-) -> Result<(NaiveDate, f64), String> {
-    if actuals.is_empty() || actuals.len() > cfg.weeks {
-        return Err("supply one or more closed weeks inside the forecast".into());
-    }
-    let mut balance = cfg.opening_cash;
-    for (label, row) in actuals {
-        if parse_date(label)? != start {
-            return Err(format!(
-                "expected consecutive actuals from {start}, got {label}"
-            ));
-        }
-        // Carry the reported close, preserving the Python order of operations.
-        let expected = balance + row.receipts - row.disbursements;
-        if !expected.is_finite()
-            || !row.ending_cash.is_finite()
-            || (row.ending_cash - expected).abs() > 0.005
-        {
-            return Err(format!("actual balance does not reconcile for {label}"));
-        }
-        balance = row.ending_cash;
-        start = start
-            .checked_add_days(Days::new(7))
-            .filter(|d| d.year() <= 9999)
-            .ok_or("rolled window outside calendar")?;
-    }
-    Ok((start, balance))
 }
 
 // Equal scheduled receipts can coexist. Consume the first exact match for
@@ -192,14 +153,17 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
     let input: Input = parse(config)?;
     let mut cfg = input.forecast;
     cfg.validate()?;
-    let start = cfg.window_start.ok_or("reforecast needs window_start")?;
+    let (start, balance) = reconcile(&cfg, input.actuals_by_week.iter())?;
     for flow in cfg.receipts.iter_mut().chain(&mut cfg.disbursements) {
         flow.name = name(&flow.name)?.into();
     }
     cfg.project(&Scenario::default())?;
-    let (next, balance) = close(&cfg, start, &input.actuals_by_week)?;
-    remove_predictions(&mut cfg, &input.predicted, start)?;
     let closed = input.actuals_by_week.len() as u64;
+    let next = start
+        .checked_add_days(Days::new(7 * closed))
+        .filter(|d| d.year() <= 9999)
+        .ok_or("rolled window outside calendar")?;
+    remove_predictions(&mut cfg, &input.predicted, start)?;
     roll(&mut cfg.receipts, closed);
     roll(&mut cfg.disbursements, closed);
     let (receivables, paid) = input.ledger.predict(next, cfg.weeks)?;

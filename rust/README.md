@@ -71,6 +71,27 @@ estimate. Keep all `receivables` for the next forecast. Append the returned
 `receipts` to any scheduled receipts exactly once. The estimate describes
 past behaviour. It cannot guarantee payment.
 
+## Score closed weeks
+
+Run `au-fpa-pack weekly-actuals-score score.yaml` using `rust/score.yaml`
+or call `weekly_actuals_score`. Supply the original `forecast` and the
+`actuals_by_week` entries described below. The score compares the forecast
+as it stood before the actuals arrived.
+
+The default `score_lines` are `ending_cash`, `receipts` and `disbursements`.
+Their relative weights are 0.4, 1 and 1. You can select lines and supply
+your own `weights` mapping. A weight of zero disables a line. To include
+`net_cash` or `headroom`, supply those observations explicitly. Headroom
+also requires a forecast facility.
+
+Each signed error divides forecast less actual by the absolute actual.
+The `fitness` value is the weighted mean of the absolute errors. Lower is
+better. The combined score uses the final ending cash and sums every other
+selected line, including headroom, following the Python scoring convention.
+An active line needs a nonzero actual in each week and in the combined
+period. A missing week, a balance that fails to reconcile or an undefined
+score stops the whole calculation.
+
 ## Roll a forecast forward
 
 Run `au-fpa-pack reforecast roll.yaml` with the packaged `rust/roll.yaml`

@@ -2,6 +2,7 @@ use au_fpa_pack::{cash_floor_bands, cash13, collections, risk_week_actions};
 use std::process::Command;
 
 mod invoice_tests;
+mod score_tests;
 
 const BASE: &str = include_str!("example.yaml");
 const CASES: &str = include_str!("scenarios.yaml");

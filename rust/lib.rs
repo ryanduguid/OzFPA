@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod actuals;
+mod score;
+pub use score::{Score, WeeklyScore, weekly_actuals_score};
 mod bands;
 mod collections;
 mod dated;

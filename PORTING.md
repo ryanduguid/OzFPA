@@ -16,6 +16,7 @@ command name so the 2 installations can share a directory.
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
 | `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
+| `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 
 To place an invoice, Rust sorts settlement times once for each customer and
 once for the pool. Two binary searches suffice to find the eligible samples.

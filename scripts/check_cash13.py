@@ -96,6 +96,13 @@ def as_yaml(value):
 
 
 def compare(command, config, changes):
+    if command == "weekly-actuals-score":
+        from pyfpa.backtest.weekly import weekly_actuals_score
+
+        forecast = Cash13Config.model_validate(config["forecast"])
+        args = {k: v for k, v in config.items() if k != "forecast"}
+        expected = weekly_actuals_score(forecast, **args).model_dump(mode="json")
+        return {"command": command, "config": as_yaml(config), "expected": expected}
     if command in {"predicted-receipts", "reforecast"}:
         source, expected = receipt_reference(config, changes)
         return {"command": command, "config": as_yaml(source), "expected": expected}
