@@ -6,7 +6,7 @@ use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::dated::{Event, cents, dollars};
-use crate::inputs::{date, name, non_null, parse};
+use crate::inputs::{Sum, date, name, non_null, parse};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,23 +59,6 @@ pub struct Collections {
     pub levers: Vec<Collection>,
 }
 
-// Match the compensated group sums in the Python table before ranking.
-// The cash calculation separately rounds each posting to whole cents.
-#[derive(Default)]
-struct Sum {
-    value: f64,
-    error: f64,
-}
-
-impl Sum {
-    fn add(&mut self, amount: f64) {
-        let corrected = amount - self.error;
-        let total = self.value + corrected;
-        self.error = (total - self.value) - corrected;
-        self.value = total;
-    }
-}
-
 struct Invoice {
     expected: NaiveDate,
     due: NaiveDate,
@@ -110,12 +93,12 @@ impl Account {
     }
 
     fn summary(&self, debtor: &str) -> Debtor {
-        let weighted = self.amount_days.value / self.amount.value;
+        let weighted = self.amount_days.total / self.amount.total;
         Debtor {
             debtor: debtor.into(),
             invoices: self.invoices.len(),
-            amount: self.amount.value,
-            late_amount: self.late.value,
+            amount: self.amount.total,
+            late_amount: self.late.total,
             max_days_late: self.max_days,
             weighted_days_late: (weighted * 100.0).round_ties_even() / 100.0,
         }
@@ -175,7 +158,7 @@ impl Input {
                 .add(event, invoice.due_date, amount)?;
         }
         let mut ranked: Vec<_> = by_debtor.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.amount_days.value.total_cmp(&a.1.amount_days.value));
+        ranked.sort_by(|a, b| b.1.amount_days.total.total_cmp(&a.1.amount_days.total));
         Ok((ledger, ranked))
     }
 

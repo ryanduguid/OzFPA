@@ -296,7 +296,7 @@ pub fn totals(
     Ok(amounts)
 }
 
-// Match the compensated additions that pandas uses within each invoice or week.
+// Match the compensated additions that pandas uses within each group.
 #[derive(Clone, Default)]
 pub(crate) struct Sum {
     pub total: f64,

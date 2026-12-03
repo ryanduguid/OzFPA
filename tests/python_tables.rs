@@ -20,7 +20,7 @@ struct Case {
     command: String,
     config: String,
     scenarios: Option<String>,
-    expected: Option<Value>,
+    expected: Value,
 }
 
 fn drain(mut stream: impl Read) -> Vec<u8> {
@@ -59,37 +59,22 @@ fn run(cmd: &mut Command, index: usize) -> Output {
     }
 }
 
-fn compare(dir: &Path, case: Case, index: usize) {
+fn invoke(
+    dir: &Path,
+    command: &str,
+    config: &str,
+    scenarios: Option<&str>,
+    index: usize,
+) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"));
-    cmd.current_dir(dir).arg(&case.command).arg("cash.yaml");
-    fs::write(dir.join("cash.yaml"), &case.config).unwrap();
-    if let Some(changes) = &case.scenarios {
+    cmd.current_dir(dir).arg(command).arg("cash.yaml");
+    fs::write(dir.join("cash.yaml"), config).unwrap();
+    if let Some(changes) = scenarios {
         fs::write(dir.join("scenarios.yaml"), changes).unwrap();
         cmd.args(["--scenarios", "scenarios.yaml"]);
     }
-    let run = run(&mut cmd, index);
-    let error = String::from_utf8_lossy(&run.stderr);
-    if let Some(expected) = case.expected {
-        assert!(
-            run.status.success() && error.is_empty(),
-            "case {index}: {error}"
-        );
-        let actual: Value = serde_json::from_slice(&run.stdout).unwrap();
-        // Serialise both maps in key order, preserving integer types and signed zero.
-        assert_eq!(
-            actual.to_string(),
-            expected.to_string(),
-            "case {index}: {}",
-            case.config
-        );
-    } else {
-        assert_eq!(run.status.code(), Some(2));
-        assert!(run.stdout.is_empty() && !error.is_empty());
-    }
-    for (file, input) in [
-        ("cash.yaml", Some(case.config)),
-        ("scenarios.yaml", case.scenarios),
-    ] {
+    let output = run(&mut cmd, index);
+    for (file, input) in [("cash.yaml", Some(config)), ("scenarios.yaml", scenarios)] {
         if let Some(text) = input {
             let path = dir.join(file);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
@@ -97,6 +82,31 @@ fn compare(dir: &Path, case: Case, index: usize) {
         }
     }
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    output
+}
+
+#[test]
+fn rejects_invalid_scenarios_without_partial_output() {
+    let dir = env::temp_dir().join(format!("au-fpa-pack-invalid-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let config = "opening_cash: 100\nweeks: 1";
+    assert!(invoke(&dir, "cash13", config, None, 0).status.success());
+    for (changes, message) in [
+        (
+            "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
+            "scenarios: unsupported YAML tag",
+        ),
+        (
+            "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
+            "Second: no matching base flow named Missing",
+        ),
+    ] {
+        let output = invoke(&dir, "cash13", config, Some(changes), 1);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), message);
+    }
+    fs::remove_dir(dir).unwrap();
 }
 
 fn python_cases(shared: bool) -> Vec<Case> {
@@ -143,25 +153,33 @@ fn check(shared: bool, label: &str) {
         // checkout, which trims this label. Compare every other field as usual.
         let padded = cases.last_mut().unwrap();
         assert_eq!(padded.command, "reforecast");
-        let name = &mut padded.expected.as_mut().unwrap()["config"]["receipts"][0]["name"];
+        let name = &mut padded.expected["config"]["receipts"][0]["name"];
         assert_eq!(name, " Sale ");
         *name = Value::String("Sale".into());
-    }
-    for changes in [
-        "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
-        "scenarios: [{name: First}, {name: Second, receipts: [{name: Missing}]}]",
-    ] {
-        cases.push(Case {
-            command: "cash13".into(),
-            config: "opening_cash: 100\\nweeks: 1".into(),
-            scenarios: Some(changes.into()),
-            expected: None,
-        });
     }
     let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     for (index, case) in cases.into_iter().enumerate() {
-        compare(&dir, case, index);
+        let output = invoke(
+            &dir,
+            &case.command,
+            &case.config,
+            case.scenarios.as_deref(),
+            index,
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && error.is_empty(),
+            "case {index}: {error}"
+        );
+        let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // Serialise both maps in key order, preserving integer types and signed zero.
+        assert_eq!(
+            actual.to_string(),
+            case.expected.to_string(),
+            "case {index}: {}",
+            case.config
+        );
     }
     fs::remove_dir(dir).unwrap();
 }
