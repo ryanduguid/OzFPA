@@ -27,7 +27,9 @@ pub use gst::{BasPayment, bas_schedule};
 pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
-pub use receivables::{Id, Invoice, Prediction, Predictions, predicted_receipts};
+pub use receivables::{
+    Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
+};
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
 pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};

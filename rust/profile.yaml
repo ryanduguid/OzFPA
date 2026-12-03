@@ -1,0 +1,7 @@
+invoices:
+  - {invoice: '07', issued_on: 2026-12-31, amount: 100}
+  - {invoice: 8, issued_on: 2027-01-01, amount: 300}
+receipts:
+  - {invoice: '07', received_on: 2026-12-31, amount: '25'}
+  - {invoice: 8, received_on: 2027-04-02, amount: 300}
+  - {invoice: '07', received_on: 2027-01-01, amount: '75'}

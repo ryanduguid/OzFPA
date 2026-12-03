@@ -10,6 +10,7 @@ use std::{
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
+       au-fpa-pack collection-profile CONFIG.yaml
        au-fpa-pack risk-week-actions CONFIG.yaml
        au-fpa-pack predicted-receipts CONFIG.yaml
        au-fpa-pack reforecast CONFIG.yaml
@@ -71,6 +72,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
                 Some("monthly-settlement") => calculate(file, au_fpa_pack::monthly_settlement)?,
                 Some("collections") => calculate(file, au_fpa_pack::collections)?,
+                Some("collection-profile") => {
+                    calculate(file, au_fpa_pack::collection_profile_from_history)?
+                }
                 Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
                 Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,
                 Some("weekly-actuals-score") => calculate(file, au_fpa_pack::weekly_actuals_score)?,

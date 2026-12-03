@@ -69,6 +69,13 @@ binary64. Floating columns follow the
 for a contiguous column. Actuals convert each observation before summing.
 Both weekly and monthly scores use the same signed error and weight rules.
 
+To measure a monthly collection profile, Rust groups each receipt by the
+number of calendar months since issue. Both languages now check the signed
+balance of each invoice before accepting its history. Python 0.9.0 could
+miss an overpayment by rounding the receipts before subtracting the invoice.
+Recheck profiles and weekly predictions based on payments of very different
+sizes. Each invoice needs a payment even if its value is below half a cent.
+
 To place an invoice, Rust sorts settlement times once for each customer and
 once for the pool. Two binary searches suffice to find the eligible samples.
 It keeps the earlier middle observation for even samples. The reforecast

@@ -32,11 +32,12 @@ pub(crate) struct WorkingCapital {
 
 // Match math.fsum. Keep each addition's exact residual so large opposing
 // amounts cannot erase small cash flows before the final rounding.
-fn precise_sum(values: impl IntoIterator<Item = f64>, label: &str) -> Result<f64, String> {
-    let mut parts = Vec::<f64>::new();
-    for value in values {
-        let mut high = value;
-        parts.retain_mut(|low| {
+#[derive(Default)]
+pub(crate) struct PreciseSum(Vec<f64>);
+
+impl PreciseSum {
+    pub fn add(&mut self, mut high: f64, label: &str) -> Result<(), String> {
+        self.0.retain_mut(|low| {
             if high.abs() < low.abs() {
                 std::mem::swap(&mut high, low);
             }
@@ -47,28 +48,54 @@ fn precise_sum(values: impl IntoIterator<Item = f64>, label: &str) -> Result<f64
         });
         finite(high, label)?;
         if high != 0.0 {
-            parts.push(high);
+            self.0.push(high);
         }
+        Ok(())
     }
-    let mut total = 0.0;
-    while let Some(part) = parts.pop() {
-        let next = total + part;
-        let tail = part - (next - total);
-        total = next;
-        if tail != 0.0 {
-            // A smaller residual with the same sign breaks an exact halfway tie.
-            let step = 2.0 * tail;
-            if parts
-                .last()
-                .is_some_and(|x| x.is_sign_positive() == tail.is_sign_positive())
-                && (total + step) - total == step
-            {
-                total += step;
+
+    pub fn total(&self) -> f64 {
+        let mut parts = self.0.iter().rev();
+        let mut total = 0.0;
+        while let Some(&part) = parts.next() {
+            let next = total + part;
+            let tail = part - (next - total);
+            total = next;
+            if tail != 0.0 {
+                // A smaller residual with the same sign breaks an exact halfway tie.
+                let step = 2.0 * tail;
+                if parts
+                    .next()
+                    .is_some_and(|x| x.is_sign_positive() == tail.is_sign_positive())
+                    && (total + step) - total == step
+                {
+                    total += step;
+                }
+                break;
             }
-            break;
         }
+        total
     }
-    Ok(total)
+
+    pub fn abs_below(&self, limit: f64, label: &str) -> Result<bool, String> {
+        let rounded = self.total();
+        if rounded.abs() != limit {
+            return Ok(rounded.abs() < limit);
+        }
+        // On the boundary, remove the rounded value to recover which side the sum lies on.
+        let residual = precise_sum(self.0.iter().copied().chain([-rounded]), label)?;
+        Ok(residual * rounded.signum() < 0.0)
+    }
+}
+
+pub(crate) fn precise_sum(
+    values: impl IntoIterator<Item = f64>,
+    label: &str,
+) -> Result<f64, String> {
+    let mut sum = PreciseSum::default();
+    for value in values {
+        sum.add(value, label)?;
+    }
+    Ok(sum.total())
 }
 
 fn profile(shares: &[f64], expected: f64, slack: f64) -> Result<(), String> {

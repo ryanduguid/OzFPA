@@ -1,6 +1,6 @@
 //! Roll dated payroll obligations and payments into monthly liabilities.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use serde::Deserialize;
 use yaml_serde::Value;
 
@@ -8,7 +8,7 @@ use crate::MonthlyTable;
 use crate::capital::check_gap;
 use crate::entity::periods;
 use crate::inputs::{date, magnitude, non_null, parse};
-use crate::monthly::month_start;
+use crate::monthly::{month_start, ordinal};
 use crate::schedules::Row;
 use crate::score::sum;
 
@@ -97,7 +97,6 @@ pub(crate) fn settle(
     events: &[Event],
     months: &[String],
 ) -> Result<(Amounts, Vec<Payroll>), String> {
-    let ordinal = |day: NaiveDate| day.year() * 12 + day.month() as i32;
     let first = ordinal(month_start(&months[0])?);
     let mut entries = Vec::<[Entries; 5]>::new();
     entries.resize_with(months.len(), Default::default);

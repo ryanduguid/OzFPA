@@ -165,6 +165,13 @@ def statement_reference(command, config):
 
 
 def compare(command, config, changes):
+    if command == "collection-profile":
+        from pyfpa.models.working_capital import collection_profile_from_history
+
+        source = as_yaml(config)
+        case = yaml.safe_load(source)
+        profile = collection_profile_from_history(pd.DataFrame(case["invoices"]), pd.DataFrame(case["receipts"]))
+        return {"command": command, "config": source, "expected": profile}
     if command in ("three-way", "bas-schedule", "monthly-settlement"):
         source = as_yaml(config)
         expected = statement_reference(command, yaml.safe_load(source))

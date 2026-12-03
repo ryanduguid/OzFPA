@@ -40,6 +40,10 @@ fn model(months: usize, count: usize) -> Value {
 
 pub(super) fn models(rows: &mut Vec<Value>) {
     for (command, source) in [
+        (
+            "collection-profile",
+            include_str!("../../rust/profile.yaml"),
+        ),
         ("three-way", include_str!("../../rust/statements.yaml")),
         (
             "monthly-settlement",

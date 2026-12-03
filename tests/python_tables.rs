@@ -157,7 +157,7 @@ fn python_cases(shared: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 427 } else { 481 });
+    assert_eq!(inputs.len(), if shared { 428 } else { 482 });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())

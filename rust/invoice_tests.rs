@@ -1,8 +1,99 @@
 use super::run;
-use au_fpa_pack::{cash13, predicted_receipts, reforecast_from_actuals, risk_week_actions};
+use au_fpa_pack::{
+    cash13, collection_profile_from_history, predicted_receipts, reforecast_from_actuals,
+    risk_week_actions,
+};
 use serde_json::{Value, json};
 
 const LEDGER: &str = include_str!("receipts.yaml");
+const PROFILE: &str = include_str!("profile.yaml");
+
+#[test]
+fn instalments_follow_calendar_months_including_empty_months() {
+    assert_eq!(
+        collection_profile_from_history(PROFILE).unwrap(),
+        [0.0625, 0.1875, 0.0, 0.75]
+    );
+    for (old, new) in [
+        ("2027-01-01, amount: '75'", "2026-12-30, amount: '75'"),
+        ("amount: '75'", "amount: '74.99'"),
+        ("'07', received_on", "7, received_on"),
+        ("'07'", "' '"),
+        ("2026-12-31", "31/12/2026"),
+        ("amount: 100", "amount: 0"),
+    ] {
+        assert!(
+            collection_profile_from_history(&PROFILE.replace(old, new)).is_err(),
+            "{new}"
+        );
+    }
+}
+
+#[test]
+fn a_large_payment_cannot_hide_an_overpayment() {
+    let mut doc = json!({
+        "invoices":[{"invoice":1,"issued_on":"2026-01-01","amount":1e16}],
+        "receipts":[{"invoice":1,"received_on":"2026-01-01","amount":1e16},
+                    {"invoice":1,"received_on":"2026-02-01","amount":1.0}]
+    });
+    for _ in 0..2 {
+        assert!(
+            collection_profile_from_history(&doc.to_string())
+                .unwrap_err()
+                .contains("paid to the cent")
+        );
+        doc["receipts"].as_array_mut().unwrap().reverse();
+    }
+    doc["invoices"][0]["amount"] = json!(1e16 + 2.);
+    doc["receipts"][1]["amount"] = json!(2.);
+    let shares = collection_profile_from_history(&doc.to_string()).unwrap();
+    assert_eq!(shares[1], 2. / (1e16 + 2.));
+}
+
+#[test]
+fn a_payment_just_inside_half_a_cent_counts_but_the_boundary_does_not() {
+    let mut doc = json!({
+        "invoices":[{"invoice":1,"issued_on":"2026-01-01","amount":0.01}],
+        "receipts":[{"invoice":1,"received_on":"2026-01-02","amount":0.005},
+                    {"invoice":1,"received_on":"2026-01-02","amount":2e-19}]
+    });
+    assert_eq!(
+        collection_profile_from_history(&doc.to_string()).unwrap(),
+        [1.]
+    );
+    doc["receipts"].as_array_mut().unwrap().pop();
+    assert!(collection_profile_from_history(&doc.to_string()).is_err());
+}
+
+#[test]
+fn monthly_shares_are_independent_of_receipt_order() {
+    let mut invoices = Vec::new();
+    let mut receipts = Vec::new();
+    for (i, amount) in [1e16, 1., 1., 1e16].into_iter().enumerate() {
+        let day = if i == 3 { "2026-02-01" } else { "2026-01-01" };
+        invoices.push(json!({"invoice":i,"issued_on":"2026-01-01","amount":amount}));
+        receipts.push(json!({"invoice":i,"received_on":day,"amount":amount}));
+    }
+    for _ in 0..3 {
+        receipts[..3].rotate_left(1);
+        let doc = json!({"invoices":invoices,"receipts":receipts});
+        assert_eq!(
+            collection_profile_from_history(&doc.to_string()).unwrap(),
+            [(1e16 + 2.) / 2e16, 0.5]
+        );
+    }
+}
+
+#[test]
+fn refuse_overflow_in_the_collection_total() {
+    let doc = json!({
+        "invoices":[{"invoice":1,"issued_on":"2026-01-01","amount":1e308},
+                    {"invoice":2,"issued_on":"2026-01-01","amount":1e308}],
+        "receipts":[{"invoice":1,"received_on":"2026-01-01","amount":1e308},
+                    {"invoice":2,"received_on":"2026-02-01","amount":1e308}]
+    });
+    assert!(collection_profile_from_history(&doc.to_string()).is_err());
+}
 
 #[test]
 fn half_cent_tolerance_does_not_make_a_zero_flow_match() {

@@ -1,4 +1,4 @@
-//! Predict outstanding receipts from the last payment of each settled invoice.
+//! Measure collection timing and predict outstanding receipts from settled invoices.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -8,7 +8,9 @@ use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
 
-use crate::inputs::{Flow, Recurrence, Sum, date, horizon, iso_date, name, non_null, parse, space};
+use crate::capital::{PreciseSum, precise_sum};
+use crate::inputs::{Flow, Recurrence, date, horizon, iso_date, name, non_null, parse, space};
+use crate::monthly::ordinal;
 
 const MIN_SAMPLE: usize = 6;
 
@@ -109,21 +111,95 @@ pub struct Predictions {
     pub receipts: Vec<Flow>,
 }
 
-struct Payments<'a> {
-    invoice: &'a Invoice,
-    received: Sum,
+struct Payments {
+    issued: NaiveDate,
     last: Option<NaiveDate>,
+    balance: PreciseSum,
 }
 
-impl Payments<'_> {
-    fn record(&mut self, receipt: &Receipt) -> Result<(), String> {
-        if receipt.received_on < self.invoice.issued_on {
+fn paid_invoices<'a>(
+    invoices: impl Iterator<Item = (&'a Id, NaiveDate, f64)>,
+    receipts: &[Receipt],
+    mut record: impl FnMut(NaiveDate, &Receipt) -> Result<(), String>,
+) -> Result<BTreeMap<&'a Id, Payments>, String> {
+    let mut payments = BTreeMap::new();
+    for (id, issued, amount) in invoices {
+        if let Id::Text(label) = id {
+            name(label)?;
+        }
+        // Include the invoice in the sum. Rounding receipts first can hide an overpayment.
+        let mut balance = PreciseSum::default();
+        balance.add(-amount, "invoice balance")?;
+        let entry = Payments {
+            issued,
+            last: None,
+            balance,
+        };
+        if payments.insert(id, entry).is_some() {
+            return Err(format!("duplicate paid invoice {id}"));
+        }
+    }
+    if payments.is_empty() || receipts.is_empty() {
+        return Err("supply paid invoices and their receipts".into());
+    }
+    for receipt in receipts {
+        let payment = payments
+            .get_mut(&receipt.invoice)
+            .ok_or_else(|| format!("unknown invoice {}", receipt.invoice))?;
+        if receipt.received_on < payment.issued {
             return Err(format!("receipt predates invoice {}", receipt.invoice));
         }
-        self.received.add(receipt.amount);
-        self.last = self.last.max(Some(receipt.received_on));
-        Ok(())
+        payment.balance.add(receipt.amount, "invoice balance")?;
+        payment.last = payment.last.max(Some(receipt.received_on));
+        record(payment.issued, receipt)?;
     }
+    for (id, payment) in &payments {
+        if payment.last.is_none() {
+            return Err(format!("no payment for invoice {id}"));
+        }
+        if !payment.balance.abs_below(0.005, "invoice balance")? {
+            return Err(format!("invoice {id} was not paid to the cent"));
+        }
+    }
+    Ok(payments)
+}
+
+/// Measure the share collected in each calendar month after issue.
+/// Supply fully paid invoices and their individual receipts, including instalments.
+pub fn collection_profile_from_history(config: &str) -> Result<Vec<f64>, String> {
+    #[derive(Deserialize)]
+    struct Sale {
+        invoice: Id,
+        #[serde(deserialize_with = "date")]
+        issued_on: NaiveDate,
+        #[serde(deserialize_with = "positive")]
+        amount: f64,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        invoices: Vec<Sale>,
+        receipts: Vec<Receipt>,
+    }
+    let input: Input = parse(config)?;
+    let mut months = Vec::<PreciseSum>::new();
+    let invoices = input
+        .invoices
+        .iter()
+        .map(|i| (&i.invoice, i.issued_on, i.amount));
+    paid_invoices(invoices, &input.receipts, |issued, receipt| {
+        let lag = (ordinal(receipt.received_on) - ordinal(issued)) as usize;
+        if lag >= months.len() {
+            months.resize_with(lag + 1, PreciseSum::default);
+        }
+        months[lag].add(receipt.amount, "monthly receipts")
+    })?;
+    let mut shares: Vec<_> = months.iter().map(PreciseSum::total).collect();
+    let total = precise_sum(shares.iter().copied(), "total receipts")?;
+    for share in &mut shares {
+        *share /= total;
+    }
+    Ok(shares)
 }
 
 #[derive(Default)]
@@ -154,44 +230,23 @@ fn check_names(invoices: &[Invoice], open: &[Invoice]) -> Result<(), String> {
 
 impl Ledger {
     fn history(&self) -> Result<History, String> {
-        if self.invoices.is_empty() || self.receipts.is_empty() {
-            return Err("supply paid invoices and their receipts".into());
-        }
-        let mut payments = BTreeMap::new();
+        let invoices = self
+            .invoices
+            .iter()
+            .map(|i| (&i.invoice, i.issued_on, i.amount));
+        let payments = paid_invoices(invoices, &self.receipts, |_, _| Ok(()))?;
         let mut history = History::default();
         for invoice in &self.invoices {
             if !history.paid.insert(invoice.invoice.to_string()) {
                 return Err(format!("duplicate paid invoice {}", invoice.invoice));
             }
-            payments.insert(
-                &invoice.invoice,
-                Payments {
-                    invoice,
-                    received: Sum::default(),
-                    last: None,
-                },
-            );
-        }
-        for receipt in &self.receipts {
-            let payment = payments
-                .get_mut(&receipt.invoice)
-                .ok_or_else(|| format!("unknown invoice {}", receipt.invoice))?;
-            payment.record(receipt)?;
-        }
-        for (id, payment) in payments {
-            let last = payment
-                .last
-                .ok_or_else(|| format!("no payment for invoice {id}"))?;
-            if !payment.received.total.is_finite()
-                || (payment.received.total - payment.invoice.amount).abs() >= 0.005
-            {
-                return Err(format!("invoice {id} was not paid to the cent"));
-            }
-            let days = (last - payment.invoice.issued_on).num_days() as u64;
+            let payment = &payments[&invoice.invoice];
+            let days =
+                (payment.last.expect("checked paid invoice") - payment.issued).num_days() as u64;
             history.all.push(days);
             history
                 .customers
-                .entry(payment.invoice.customer.clone())
+                .entry(invoice.customer.clone())
                 .or_default()
                 .push(days);
         }

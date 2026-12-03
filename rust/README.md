@@ -133,10 +133,20 @@ to move a receipt of 120 from July to September. July closes at 625.625
 and the income statement is unchanged. In Rust call `apply_receipt_delay`
 on the base table. Both months must fall within the forecast.
 
+Run `au-fpa-pack collection-profile rust/profile.yaml` to measure the
+share collected in each calendar month after issue. The library function
+is `collection_profile_from_history`. Supply paid invoices with their ID,
+issue date and amount, and each receipt with its invoice ID, date and
+amount. Use the same ID type on both sides. The example returns
+`[0.0625, 0.1875, 0.0, 0.75]`. Each instalment counts when it arrives.
+Choose an issue period old enough for every invoice to have settled.
+Omitting invoices still open can make collections look faster.
+
 For collections by lag, replace `dso_days` with `collection_profile`.
 The first share arrives in the month of sale. Supply
 `opening_ar_collection_profile` for any opening receivables. If some sales
-will go unpaid, specify `bad_debt_share` and `write_off_after_months`.
+will go unpaid, multiply the measured shares by `1 - bad_debt_share`
+and specify `bad_debt_share` and `write_off_after_months`.
 For inventory that carries forward when sales fall, set `inventory_basis`
 to `replenishment`. The model checks the order and closing stock against
 the target and reconciles each purchase with cost of sales plus the

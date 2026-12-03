@@ -136,11 +136,24 @@ def collection_profile_from_history(invoices: pd.DataFrame, receipts: pd.DataFra
     (YYYY-MM-DD), because pandas reads '01/08/2026' as 8 January.
     """
     paid = _paid_history(invoices, receipts)
-    lags = (paid["received"].dt.to_period("M") - paid["issued"].dt.to_period("M")).map(lambda offset: offset.n)
-    by_lag = paid["amount"].groupby(lags.to_numpy()).sum()
+    lags = paid["received"].dt.to_period("M").astype("int64") - paid["issued"].dt.to_period("M").astype("int64")
     # Over the money received, which matches the invoices to the cent, so the shares add up to 1.
-    total = math.fsum(by_lag)
+    try:
+        by_lag = paid["amount"].groupby(lags).agg(math.fsum)
+        total = math.fsum(by_lag)
+    except OverflowError as exc:
+        raise ValueError("total receipts must be finite") from exc
     return [float(by_lag.get(lag, 0.0)) / total for lag in range(int(by_lag.index.max()) + 1)]
+
+
+def _paid_to_cent(terms: list[float]) -> bool:
+    if len(terms) == 1:
+        return False
+    balance = math.fsum(terms)
+    if abs(balance) != 0.005:
+        return abs(balance) < 0.005
+    # On the boundary the residual decides whether the balance is strictly inside.
+    return math.fsum([*terms, -balance]) * math.copysign(1.0, balance) < 0.0
 
 
 def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFrame:
@@ -151,6 +164,8 @@ def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFram
         missing = {"invoice", date_column, "amount"} - set(frame.columns)
         if missing:
             raise ValueError(f"{name} needs columns invoice, {date_column} and amount; missing {sorted(missing)}")
+        if frame["invoice"].isna().any():
+            raise ValueError(f"every {name} row needs an invoice ID")
         amounts = pd.to_numeric(frame["amount"], errors="coerce")
         if frame.empty or amounts.isna().any() or not (np.isfinite(amounts) & (amounts > 0)).all():
             raise ValueError(f"{name} must have rows, and each amount must be a finite number above 0")
@@ -167,10 +182,14 @@ def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFram
     issued_for_receipt = issued.loc[receipts["invoice"]].to_numpy()
     if (received.to_numpy() < issued_for_receipt).any():
         raise ValueError("a receipt is dated before its invoice was issued")
-    # The converted numbers: summing text amounts would join '50' and '50' into '5050'.
-    paid = amount_of["receipts"].groupby(receipts["invoice"]).sum().reindex(invoices["invoice"], fill_value=0.0)
-    unpaid = [invoice for invoice, owed, got in zip(invoices["invoice"], amount_of["invoices"], paid, strict=True)
-              if abs(owed - got) >= 0.005]
+    # Include the invoice in the sum. Rounding receipts first can hide an overpayment.
+    balances = {key: [-amount] for key, amount in zip(invoices["invoice"], amount_of["invoices"], strict=True)}
+    for key, amount in zip(receipts["invoice"], amount_of["receipts"], strict=True):
+        balances[key].append(amount)
+    try:
+        unpaid = [key for key, terms in balances.items() if not _paid_to_cent(terms)]
+    except OverflowError as exc:
+        raise ValueError("invoice balance must be finite") from exc
     if unpaid:
         raise ValueError(f"invoices not paid to the cent: {unpaid}; leave out invoices still open")
     return pd.DataFrame({"invoice": receipts["invoice"].to_numpy(), "issued": issued_for_receipt,

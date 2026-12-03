@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Months;
+use chrono::{Datelike, Months, NaiveDate};
 use serde::Deserialize;
 use yaml_serde::{Mapping, Value};
 
@@ -31,7 +31,11 @@ fn default_lines() -> Vec<String> {
         .into()
 }
 
-pub(crate) fn month_start(key: &str) -> Result<chrono::NaiveDate, String> {
+pub(crate) fn ordinal(day: NaiveDate) -> i32 {
+    day.year() * 12 + day.month() as i32
+}
+
+pub(crate) fn month_start(key: &str) -> Result<NaiveDate, String> {
     parse_date(&format!("{key}-01")).map_err(|_| format!("expected a YYYY-MM month, got {key}"))
 }
 
