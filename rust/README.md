@@ -96,7 +96,8 @@ The library entry point is `cash13_config_from_exports`.
 totals and tracking totals as JSON. The default reads the first period in a
 report-style export. For a standard P&L exported with an amount column per
 tracking option, use `--tracking-comparison`. Flat CSVs take their options
-from the `Tracking Option` column.
+from the `Tracking Option` column. Quote amounts containing thousands
+commas and include an account on every populated posting line.
 
 ```powershell
 au-fpa-pack xero-report .\profit-and-loss.csv --tracking-comparison

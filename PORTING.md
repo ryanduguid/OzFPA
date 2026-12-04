@@ -33,7 +33,10 @@ comparisons require the explicit flag for report-style P&L exports. The
 budget takes a saved single-budget response and chart of accounts and refuses
 duplicate response keys, ambiguous amount fields and inconsistent months.
 Re-import reports compare supplied account codes and metadata and leave
-their files and registries untouched.
+their files and registries untouched. The new report reader refuses populated
+fields beyond the header and amounts without an account. Its totals retain
+small postings across large opposing balances. The weekly import keeps its
+existing report layout contract.
 
 The native MCP server advertises the same two tools and protocol versions as
 the Python checkout. Tool schemas, reply data, derived YAML and workbook

@@ -627,7 +627,7 @@ pub(crate) fn from_exports(
             xero_csv::file_error(balance_sheet, error)
         }
     })?;
-    let report = xero_report::parse(balance_sheet, &text, false)?.rows;
+    let report = xero_report::cash_intake_rows(balance_sheet, &text)?;
     let opening_cash = amount(
         &balance(&report, bank_accounts, "bank account")?,
         "opening cash",

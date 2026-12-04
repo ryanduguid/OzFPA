@@ -227,6 +227,26 @@ fn xero_reimport_compares_export_identity_and_provenance() {
     metadata["current"]["source"]["currency"] = json!("USD");
     fs::write(&config, metadata.to_string()).unwrap();
     refusal(&args, "re-import currency differs");
+    let mut positional = metadata.clone();
+    positional["previous"]["source"] = json!([
+        "xero",
+        "local_file",
+        "old.csv",
+        "Warehouse",
+        "AUD",
+        ["2026-08"],
+        "CSV export"
+    ]);
+    let mut positional_rules = metadata.clone();
+    positional_rules["mappings"] = json!([["xero", "0200", "sales"]]);
+    for malformed in [
+        json!([metadata["previous"], metadata["current"]]),
+        positional,
+        positional_rules,
+    ] {
+        fs::write(&config, malformed.to_string()).unwrap();
+        refusal(&args, "expected a JSON object");
+    }
     assert_eq!(fs::read_to_string(old).unwrap(), previous);
     assert_eq!(fs::read_to_string(new).unwrap(), current);
 }
@@ -263,4 +283,47 @@ fn xero_report_refuses_nonfinite_aggregates_and_ambiguous_identities() {
             .unwrap_err()
             .contains("ambiguous account name")
     );
+}
+
+#[test]
+fn xero_saved_reports_refuse_rows_that_can_drop_amounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.csv");
+    let header = "Profit and Loss\nAccount,Jul 2026\nIncome,\n";
+    let args = ["xero-report", path.to_str().unwrap()];
+    for (row, failure) in [
+        ("Sales (0200),1,234\n", "extra fields in Xero report row"),
+        (",100\n", "missing account in Xero report row"),
+    ] {
+        let csv = format!("{header}{row}");
+        fs::write(&path, &csv).unwrap();
+        refusal(&args, failure);
+        assert_eq!(fs::read_to_string(&path).unwrap(), csv);
+    }
+    let balance = "Balance Sheet\n,Account,30 June 2026\nCurrent Assets,,\n,Cash (090),40\nTotal Current Assets,,40\nNet Assets,,40\n";
+    fs::write(&path, balance).unwrap();
+    assert_eq!(success(&args)["by_account"], json!({"Cash": 40.0}));
+    fs::write(
+        &path,
+        balance.replace("Current Assets,,\n", "Current Assets,,100\n"),
+    )
+    .unwrap();
+    refusal(&args, "missing account in Xero report row");
+}
+
+#[test]
+fn xero_totals_keep_the_small_posting_between_opposing_balances() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "report.csv",
+        concat!(
+            "Code,Account,Amount,Tracking Option\n",
+            "0200,Sales,1e16,East\n0200,Sales,9.99,East\n0200,Sales,-1e16,East\n",
+        ),
+    );
+    let result = success(&["xero-report", path.to_str().unwrap()]);
+    assert_eq!(result["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(result["by_account"]["Sales"], 9.99);
+    assert_eq!(result["by_tracking"]["East"]["Sales"], 9.99);
 }

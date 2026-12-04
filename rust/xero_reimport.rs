@@ -2,11 +2,15 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fmt, fs,
+    marker::PhantomData,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
+};
 
 use crate::{
     MappingRule, SourceRecord, XeroAccountIdentity, inputs::space,
@@ -208,7 +212,7 @@ pub fn compare_xero_reimport(
 #[serde(deny_unknown_fields)]
 struct Export {
     report: PathBuf,
-    source: SourceRecord,
+    source: JsonObject<SourceRecord>,
     #[serde(default)]
     tracking_comparison: bool,
 }
@@ -216,11 +220,31 @@ struct Export {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Comparison {
-    previous: Export,
-    current: Export,
+    previous: JsonObject<Export>,
+    current: JsonObject<Export>,
     #[serde(default)]
-    mappings: Vec<MappingRule>,
-    previous_mappings: Option<Vec<MappingRule>>,
+    mappings: Vec<JsonObject<MappingRule>>,
+    previous_mappings: Option<Vec<JsonObject<MappingRule>>>,
+}
+
+struct JsonObject<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = JsonObject<T>;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(JsonObject)
+            }
+        }
+        source.deserialize_map(ObjectVisitor(PhantomData))
+    }
 }
 
 /// Read a JSON comparison file and its two named exports.
@@ -231,24 +255,26 @@ struct Comparison {
 /// Returns an error for unreadable files or invalid comparison inputs.
 pub fn xero_reimport_from_file(path: &Path) -> Result<XeroReimportComparison, String> {
     let contents = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
-    let input: Comparison =
+    let JsonObject(input): JsonObject<Comparison> =
         serde_json::from_str(contents.strip_prefix('\u{feff}').unwrap_or(&contents))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     let folder = path.parent().unwrap_or_else(|| Path::new("."));
-    let previous = read_xero_report(
-        &folder.join(input.previous.report),
-        input.previous.tracking_comparison,
-    )?;
-    let current = read_xero_report(
-        &folder.join(input.current.report),
-        input.current.tracking_comparison,
-    )?;
+    let JsonObject(old) = input.previous;
+    let JsonObject(new) = input.current;
+    let previous = read_xero_report(&folder.join(&old.report), old.tracking_comparison)?;
+    let current = read_xero_report(&folder.join(&new.report), new.tracking_comparison)?;
+    let rules = |rows: Vec<JsonObject<MappingRule>>| {
+        rows.into_iter()
+            .map(|JsonObject(rule)| rule)
+            .collect::<Vec<_>>()
+    };
+    let prior = input.previous_mappings.map(rules);
     compare_xero_reimport(
         &previous.account_identities()?,
         &current.account_identities()?,
-        &input.previous.source,
-        &input.current.source,
-        &input.mappings,
-        input.previous_mappings.as_deref(),
+        &old.source.0,
+        &new.source.0,
+        &rules(input.mappings),
+        prior.as_deref(),
     )
 }

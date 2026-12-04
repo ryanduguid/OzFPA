@@ -14,6 +14,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    capital::PreciseSum,
     inputs::space,
     python_text::decimal_digit,
     score,
@@ -54,7 +55,7 @@ impl XeroReport {
         for row in &self.rows {
             accumulate(&mut totals, row)?;
         }
-        Ok(totals)
+        finish_totals(totals)
     }
 
     /// Sum all postings by tracking option and account, in first-seen order.
@@ -72,7 +73,10 @@ impl XeroReport {
             };
             accumulate(splits.entry(option).or_default(), row)?;
         }
-        Ok(splits)
+        splits
+            .into_iter()
+            .map(|(option, totals)| Ok((option, finish_totals(totals)?)))
+            .collect()
     }
 
     /// Return the names and sorted tracking options for each exact account code.
@@ -134,14 +138,29 @@ impl XeroReport {
     }
 }
 
-fn accumulate<'a>(totals: &mut IndexMap<&'a str, f64>, row: &'a XeroRow) -> Result<(), String> {
-    let total = totals.entry(&row.account).or_default();
-    *total += row.amount;
-    if total.is_finite() {
-        Ok(())
-    } else {
-        Err(format!("non-finite total for {}", quoted(&row.account)))
-    }
+fn accumulate<'a>(
+    totals: &mut IndexMap<&'a str, PreciseSum>,
+    row: &'a XeroRow,
+) -> Result<(), String> {
+    totals
+        .entry(&row.account)
+        .or_default()
+        .add(row.amount, "Xero account total")
+        .map_err(|_| format!("non-finite total for {}", quoted(&row.account)))
+}
+
+fn finish_totals(totals: IndexMap<&str, PreciseSum>) -> Result<IndexMap<&str, f64>, String> {
+    totals
+        .into_iter()
+        .map(|(name, sum)| {
+            let total = sum.total();
+            if total.is_finite() {
+                Ok((name, total))
+            } else {
+                Err(format!("non-finite total for {}", quoted(name)))
+            }
+        })
+        .collect()
 }
 
 fn income_code(code: &str) -> bool {
@@ -166,14 +185,26 @@ pub fn read_xero_report(path: &Path, tracking_comparison: bool) -> Result<XeroRe
             xero_csv::file_error(path, error)
         }
     })?;
-    parse(path, &text, tracking_comparison)
+    let mode = if tracking_comparison {
+        Mode::TrackingComparison
+    } else {
+        Mode::SinglePeriod
+    };
+    parse(path, &text, mode)
 }
 
-pub(crate) fn parse(
-    path: &Path,
-    text: &str,
-    tracking_comparison: bool,
-) -> Result<XeroReport, String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    CashIntake,
+    SinglePeriod,
+    TrackingComparison,
+}
+
+pub(crate) fn cash_intake_rows(path: &Path, text: &str) -> Result<Vec<XeroRow>, String> {
+    parse(path, text, Mode::CashIntake).map(|report| report.rows)
+}
+
+fn parse(path: &Path, text: &str, mode: Mode) -> Result<XeroReport, String> {
     let rows: Vec<_> = xero_csv::parse(path, text, false)?
         .into_iter()
         .filter(|row| {
@@ -190,11 +221,11 @@ pub(crate) fn parse(
         .map(|cell| cell.trim_matches(space))
         .collect();
     let rows = match (column(&fields, "Account"), column(&fields, "Amount")) {
-        (Some(_), Some(_)) if tracking_comparison => {
+        (Some(_), Some(_)) if mode == Mode::TrackingComparison => {
             return Err("tracking_comparison requires the standard P&L report layout".into());
         }
         (Some(account), Some(amount)) => flat(&rows[1..], &fields, account, amount, path)?,
-        _ => report(&rows, &fields, path, tracking_comparison)?,
+        _ => report(&rows, &fields, path, mode)?,
     };
     if rows.is_empty() {
         Err(empty())
@@ -326,12 +357,7 @@ fn split_code(label: &str) -> (&str, &str) {
     }
 }
 
-fn report(
-    rows: &[Row],
-    first: &[&str],
-    path: &Path,
-    tracking: bool,
-) -> Result<Vec<XeroRow>, String> {
+fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<XeroRow>, String> {
     let (start, name) = rows.iter().enumerate().find_map(|(row, entry)| {
         entry.cells.iter().position(|cell| cell.trim_matches(space) == "Account").map(|column| (row, column))
     }).ok_or_else(|| format!(
@@ -339,6 +365,8 @@ fn report(
         quoted_list(first.iter().copied()), path.display(),
     ))?;
     let value = name + 1;
+    let tracking = mode == Mode::TrackingComparison;
+    let width = rows[start].cells.len();
     let columns: Vec<_> = rows[start]
         .cells
         .iter()
@@ -401,7 +429,24 @@ fn report(
             "" if name != 0 => cell(0),
             label => label,
         };
-        if label.is_empty() || DERIVED.contains(&label.to_lowercase().as_str()) {
+        let blank = row
+            .cells
+            .iter()
+            .skip(value)
+            .all(|cell| cell.trim_matches(space).is_empty());
+        if mode == Mode::SinglePeriod
+            && row
+                .cells
+                .iter()
+                .skip(width)
+                .any(|cell| !cell.trim_matches(space).is_empty())
+        {
+            return Err(format!(
+                "extra fields in Xero report row {}; quote any amount that contains a comma",
+                row.line,
+            ));
+        }
+        if DERIVED.contains(&label.to_lowercase().as_str()) {
             continue;
         }
         if let Some(total) = label.strip_prefix("Total ") {
@@ -415,16 +460,21 @@ fn report(
             }
             continue;
         }
-        let blank = row
-            .cells
-            .iter()
-            .skip(value)
-            .all(|cell| cell.trim_matches(space).is_empty());
+        if mode != Mode::CashIntake && cell(name).is_empty() && !blank {
+            return Err(format!(
+                "missing account in Xero report row {} in {}",
+                row.line,
+                path.display()
+            ));
+        }
+        if label.is_empty() {
+            continue;
+        }
         let folded = default_case_fold_str(label);
         let section = folded.strip_prefix("less ").unwrap_or(&folded);
         let section_row = blank && SECTIONS.contains(&section);
         if tracking && !section_row {
-            if row.cells.len() != rows[start].cells.len() {
+            if row.cells.len() != width {
                 return Err(format!(
                     "tracking row {} has the wrong number of columns in {}",
                     quoted(label),
