@@ -146,7 +146,7 @@ class Workspace:
 
     @contextmanager
     def registry_transaction(self) -> Iterator[Directory]:
-        """Hold company memory and serialise a lineage read, update and write."""
+        """Hold company memory and serialise a workspace read, update and write."""
         with self.open_memory() as memory, memory.transaction():
             yield memory
 

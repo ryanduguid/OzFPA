@@ -11,10 +11,7 @@ use std::{
 
 pub(crate) use crate::python_text::quote as quoted;
 
-use crate::{
-    inputs::space,
-    role_payments::{decimal_digit, decimal_spelling},
-};
+use crate::{inputs::space, python_text::decimal_digit, role_payments::decimal_spelling};
 
 const FIELD_LIMIT: usize = 131_072;
 

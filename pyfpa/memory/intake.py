@@ -156,7 +156,15 @@ def load_intake(path: str | Path) -> Intake:
     if not path.exists():
         raise FileNotFoundError(f"intake not found: {path}")
     try:
-        frontmatter, notes = _split_frontmatter(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"invalid intake {path}: {exc}") from exc
+    return _parse_intake(text, path)
+
+
+def _parse_intake(text: str, path: Path) -> Intake:
+    try:
+        frontmatter, notes = _split_frontmatter(text.replace("\r\n", "\n").replace("\r", "\n"))
     except (ValueError, yaml.YAMLError) as exc:
         raise ValueError(f"invalid intake {path}: {exc}") from exc
     return Intake.model_validate({**frontmatter, "notes": notes})

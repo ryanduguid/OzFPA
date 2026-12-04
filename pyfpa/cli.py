@@ -50,13 +50,15 @@ from pyfpa.memory.entrypoints import (
 )
 from pyfpa.memory.inspection import inspect_data_files
 from pyfpa.memory.intake import (
-    load_intake,
+    Intake,
+    _intake_text,
+    _parse_intake,
     next_intake_questions,
     record_intake_fact,
-    save_intake,
 )
 from pyfpa.memory.lineage import MappingRegistry, SourceKind, SourceRegistry
 from pyfpa.memory.workspace import WORKSPACE_DIRS, Workspace, _initialize
+from pyfpa.memory.workspace_writes import Directory
 from pyfpa.research.registry import load_model_registry
 
 
@@ -68,18 +70,30 @@ def _workspace_counts(workspace: Path) -> dict[str, int]:
     }
 
 
+def _read_workspace_intake(memory: Directory, path: Path) -> Intake:
+    try:
+        contents = memory.read(path.name)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"invalid intake {path}: {exc}") from exc
+    if contents is None:
+        raise FileNotFoundError(f"intake not found: {path}")
+    return _parse_intake(contents, path)
+
+
 def command_init(args: Any) -> int:
     opened = Workspace.open(args.path)
     root = opened.root
     business_name = args.business_name or root.name or "Company"
     workspace, created = _initialize(opened, business_name)
+    with opened.open_memory() as memory:
+        intake = _read_workspace_intake(memory, opened.intake_path)
     return _success(
         "init",
         root,
         {
             "workspace": str(workspace),
             "created": created,
-            "business_name": load_intake(workspace / "intake.md").business_name,
+            "business_name": intake.business_name,
             "next_command": f"python3 -m pyfpa.cli inspect-data {json.dumps(str(root))}",
         },
     )
@@ -121,12 +135,10 @@ def command_status(args: Any) -> int:
         )
     try:
         from pyfpa.memory.connectors import load_connector_manifests
-        intake = load_intake(opened.intake_path)
-        registry = load_model_registry(workspace / "models" / "registry.yaml")
-        entrypoints = load_entrypoint_registry(
-            opened.entrypoint_registry_path
-        )
         with opened.open_memory() as memory:
+            intake = _read_workspace_intake(memory, opened.intake_path)
+            registry = load_model_registry(workspace / "models" / "registry.yaml")
+            entrypoints = load_entrypoint_registry(opened.entrypoint_registry_path)
             sources = _read_registry(memory, opened.source_registry_path, SourceRegistry)
             mappings = _read_registry(memory, opened.mapping_registry_path, MappingRegistry)
         connectors = load_connector_manifests(root)
@@ -141,7 +153,7 @@ def command_status(args: Any) -> int:
             "initialized": True,
             "workspace": str(workspace),
             "business_name": intake.business_name,
-            "intake_ready": opened.is_ready(),
+            "intake_ready": not questions,
             "fact_count": len(intake.facts),
             "facts_by_status": facts_by_status,
             "next_question_count": len(questions),
@@ -171,7 +183,8 @@ def command_intake_next(args: Any) -> int:
     if (failure := _require_initialized("intake-next", args, "requesting intake questions")) is not None:
         return failure
     try:
-        intake = load_intake(intake_path)
+        with workspace.open_memory() as memory:
+            intake = _read_workspace_intake(memory, intake_path)
         questions = next_intake_questions(intake, limit=args.limit)
     except Exception as exc:
         return _failure("intake-next", root, "invalid_intake", str(exc))
@@ -180,7 +193,7 @@ def command_intake_next(args: Any) -> int:
         root,
         {
             "business_name": intake.business_name,
-            "intake_ready": workspace.is_ready(),
+            "intake_ready": not questions,
             "questions": [question.model_dump() for question in questions],
             "question_count": len(questions),
             "writes_performed": False,
@@ -195,20 +208,20 @@ def command_intake_record(args: Any) -> int:
     if (failure := _require_initialized("intake-record", args, "recording intake facts")) is not None:
         return failure
     try:
-        intake = load_intake(intake_path)
-        intake = record_intake_fact(
-            intake,
-            key=args.key,
-            answer=args.answer,
-            source_type=args.source_type,
-            sources=args.source,
-            confidence=args.confidence,
-            topic=args.topic,
-            question=args.question,
-        )
-        save_intake(intake, intake_path)
-        fact = next(item for item in intake.facts if item.key == args.key)
-        questions = next_intake_questions(intake)
+        with workspace.registry_transaction() as memory:
+            intake = record_intake_fact(
+                _read_workspace_intake(memory, intake_path),
+                key=args.key,
+                answer=args.answer,
+                source_type=args.source_type,
+                sources=args.source,
+                confidence=args.confidence,
+                topic=args.topic,
+                question=args.question,
+            )
+            fact = intake.facts[-1]
+            questions = next_intake_questions(intake)
+            memory.write(intake_path.name, _intake_text(intake), replace=True)
     except Exception as exc:
         return _failure("intake-record", root, "invalid_intake_fact", str(exc))
     return _success(
@@ -216,7 +229,7 @@ def command_intake_record(args: Any) -> int:
         root,
         {
             "fact": fact.model_dump(),
-            "intake_ready": workspace.is_ready(),
+            "intake_ready": not questions,
             "next_question_count": len(questions),
             "next_question_topic": questions[0].topic if questions else None,
             "intake_path": str(intake_path),

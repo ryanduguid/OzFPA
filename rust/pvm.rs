@@ -9,7 +9,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 use serde::{Deserialize, Serialize, Serializer};
 use yaml_serde::{Mapping, Value};
 
-use crate::{inputs::parse, role_payments::decimal_digit};
+use crate::{inputs::parse, python_text::decimal_digit};
 
 const FIELDS: [&str; 4] = [
     "prior_units",

@@ -18,8 +18,8 @@ use crate::{
     Config, Flow,
     gst::{Channel, Cycle, activity_statement_nominal},
     inputs::{horizon, space, window_week},
+    python_text::decimal_digit,
     python_text::{float_text, printable},
-    role_payments::decimal_digit,
     tax_dates::next_business_day,
     xero_balance::{self, Account},
     xero_csv::{self, quoted},
@@ -201,7 +201,7 @@ pub(crate) fn yaml_label(text: &str) -> String {
 }
 
 // PyYAML's implicit float resolver needs a decimal point in exponent notation.
-fn yaml_float(value: f64) -> String {
+pub(crate) fn yaml_float(value: f64) -> String {
     let mut text = float_text(value);
     if let Some(exponent) = text.find('e')
         && !text[..exponent].contains('.')

@@ -3,20 +3,21 @@ use std::{
     error::Error,
     ffi::OsString,
     io::{self, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
 use au_fpa_pack::{
-    AccountColumns, CompanyWorkspace, MappingRule, ReconciliationControls, SourceRecord,
-    flat_actuals_table, reconcile_account_table,
+    AccountColumns, CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT, IntakeRecord, MappingRule,
+    ReconciliationControls, SourceRecord, flat_actuals_table, reconcile_account_table,
 };
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     cash13_export_cli::receipt_path,
-    python_text::quote,
+    python_text::{numeric_text, quote},
     workspace_cli::{expand_user, reply, reply_with_failure_data, resolved, usage},
 };
 
@@ -31,6 +32,8 @@ const SOURCE_REQUIRED: &[&str] = &[
 const SOURCE_EXTRA: &[&str] = &["--period", "--refreshed-at", "--notes", "--overwrite"];
 const MAPPING_REQUIRED: &[&str] = &["--source-id", "--source-value"];
 const MAPPING_EXTRA: &[&str] = &["--target", "--status", "--rationale", "--overwrite"];
+const INTAKE_REQUIRED: &[&str] = &["--key", "--answer", "--source-type"];
+const INTAKE_EXTRA: &[&str] = &["--source", "--confidence", "--topic", "--question"];
 const RECONCILE: &str = "reconcile-source";
 const RECONCILE_EXTRA: &[&str] = &[
     "--file",
@@ -48,6 +51,8 @@ pub(super) fn supports(command: &str) -> bool {
         command,
         "init"
             | "status"
+            | "intake-next"
+            | "intake-record"
             | "source-register"
             | "source-list"
             | "mapping-register"
@@ -58,8 +63,10 @@ pub(super) fn supports(command: &str) -> bool {
 
 struct Arguments {
     root: PathBuf,
-    periods: Vec<String>,
+    repeated_values: Vec<String>,
     flags: BTreeMap<&'static str, String>,
+    limit: NonZeroUsize,
+    confidence: Option<f64>,
 }
 
 impl Arguments {
@@ -72,6 +79,8 @@ fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) 
     match command {
         "init" => (&[], &["--business-name"]),
         "status" => (&[], &[]),
+        "intake-next" => (&[], &["--limit"]),
+        "intake-record" => (INTAKE_REQUIRED, INTAKE_EXTRA),
         "source-register" => (SOURCE_REQUIRED, SOURCE_EXTRA),
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
@@ -85,11 +94,33 @@ fn is_switch(flag: &str) -> bool {
     matches!(flag, "--overwrite" | "--allow-unmapped")
 }
 
+fn intake_limit(value: &str) -> Result<Option<NonZeroUsize>, String> {
+    let invalid = || format!("argument --limit: invalid int value: {}", quote(value));
+    let number = numeric_text(value).ok_or_else(invalid)?;
+    let digits = number.strip_prefix(['+', '-']).unwrap_or(&number);
+    if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    if number.starts_with('-') || digits.bytes().all(|digit| digit == b'0') {
+        return Ok(None);
+    }
+    // A question round cannot contain more than the question bank.
+    Ok(Some(number.parse().unwrap_or(NonZeroUsize::MAX)))
+}
+
+fn float_argument(value: &str, flag: &str) -> Result<f64, String> {
+    numeric_text(value)
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| format!("argument {flag}: invalid float value: {}", quote(value)))
+}
+
 fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     let (required, extra) = options(command);
     let mut root = None;
-    let mut periods = Vec::new();
+    let mut repeated_values = Vec::new();
     let mut flags = BTreeMap::new();
+    let mut limit = Some(DEFAULT_INTAKE_QUESTION_LIMIT);
+    let mut confidence = None;
     let mut positional = false;
     let mut items = items.iter();
     while let Some(arg) = items.next() {
@@ -141,6 +172,7 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
             let choices = match flag {
                 "--kind" => SourceRecord::KINDS,
                 "--status" => MappingRule::STATUSES,
+                "--source-type" => IntakeRecord::SOURCE_TYPES,
                 _ => &[],
             };
             if !choices.is_empty() && !choices.contains(&value) {
@@ -154,10 +186,13 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                     quote(value)
                 ));
             }
-            if flag == "--period" {
-                periods.push(value.into());
-            } else {
-                flags.insert(flag, value.into());
+            match flag {
+                "--period" | "--source" => repeated_values.push(value.into()),
+                "--limit" => limit = intake_limit(value)?,
+                "--confidence" => confidence = Some(float_argument(value, flag)?),
+                _ => {
+                    flags.insert(flag, value.into());
+                }
             }
         } else if root.is_none()
             && (positional || !arg.as_encoded_bytes().starts_with(b"-") || arg == "-")
@@ -180,7 +215,9 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     }
     Ok(Arguments {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
-        periods,
+        repeated_values,
+        limit: limit.ok_or("--limit must be at least 1")?,
+        confidence,
         flags,
     })
 }
@@ -206,6 +243,30 @@ fn transact(
             data["workspace"] = json!(memory);
             data
         }).map_err(|error| ("invalid_workspace", error)),
+        "intake-next" => workspace.intake().map(|intake| {
+            let questions = intake.next_questions(args.limit);
+            json!({
+                "business_name": intake.business_name, "intake_ready": questions.is_empty(),
+                "questions": questions, "question_count": questions.len(), "writes_performed": false,
+            })
+        }).map_err(|error| ("invalid_intake", error)),
+        "intake-record" => {
+            let input = IntakeRecord {
+                key: args.take("--key"), answer: args.take("--answer"),
+                source_type: args.take("--source-type"), sources: args.repeated_values,
+                confidence: args.confidence, topic: args.flags.remove("--topic"),
+                question: args.flags.remove("--question"),
+            };
+            workspace.record_intake(input).map(|intake| {
+                let questions = intake.next_questions(DEFAULT_INTAKE_QUESTION_LIMIT);
+                json!({
+                    "fact": intake.facts.last().expect("recorded intake fact is last"),
+                    "intake_ready": questions.is_empty(), "next_question_count": questions.len(),
+                    "next_question_topic": questions.first().map(|question| question.topic),
+                    "intake_path": memory.join("intake.md"),
+                })
+            }).map_err(|error| ("invalid_intake_fact", error))
+        }
         "source-list" => workspace.sources().map(|mut sources| {
             if let Some(kind) = args.flags.get("--kind") {
                 sources.retain(|source| source.kind == *kind);
@@ -222,7 +283,7 @@ fn transact(
                 source_id: args.take("--source-id"), kind: args.take("--kind"), location: args.take("--location"),
                 entity: args.take("--entity"), currency: args.take("--currency"),
                 extraction_method: args.take("--extraction-method"), refreshed_at: args.take("--refreshed-at"),
-                notes: args.take("--notes"), periods: args.periods,
+                notes: args.take("--notes"), periods: args.repeated_values,
             };
             workspace.register_source(source, args.flags.contains_key("--overwrite")).map(|(source, count)| {
                 json!({"source": source, "source_count": count, "registry_path": source_path(memory)})
@@ -293,10 +354,7 @@ fn tolerances(args: &Arguments) -> Result<ReconciliationControls<'static>, Strin
         ("--abs-tolerance", &mut controls.abs_tolerance),
     ] {
         if let Some(value) = args.flags.get(flag) {
-            *destination = value
-                .trim()
-                .parse()
-                .map_err(|_| format!("argument {flag}: invalid float value: {}", quote(value)))?;
+            *destination = float_argument(value, flag)?;
             if *destination < 0.0 {
                 return Err(format!("{flag} must be non-negative"));
             }
@@ -469,6 +527,8 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 "source-list" => "listing sources",
                 "mapping-register" => "registering mappings",
                 "mapping-list" => "listing mappings",
+                "intake-next" => "requesting intake questions",
+                "intake-record" => "recording intake facts",
                 RECONCILE => "reconciling sources",
                 _ => unreachable!("validated workspace command"),
             };

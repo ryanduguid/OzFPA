@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
 use crate::{
-    depreciation_json::quote, entity::finite, inputs::parse, role_payments::decimal_digit,
-    score::sum,
+    depreciation_json::quote, entity::finite, inputs::parse, python_text::decimal_digit, score::sum,
 };
 
 #[derive(Debug, Serialize)]

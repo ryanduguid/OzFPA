@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    path::Path,
 };
 
 use cap_std::fs::Dir;
@@ -10,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     inputs::space,
     lineage_registry::{check_source_id, parse_optional, version_one},
-    workspace_admin::{CompanyWorkspace, DIRECTORIES, MEMORY, print_error},
+    workspace_admin::{CompanyWorkspace, DIRECTORIES, print_error},
     workspace_storage::{self as storage},
 };
 
@@ -35,103 +34,6 @@ pub struct WorkspaceStatus {
     pub connector_count: usize,
     pub connectors: Vec<String>,
     pub artifact_counts: BTreeMap<&'static str, usize>,
-}
-
-fn company() -> String {
-    "Company".into()
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Intake {
-    #[serde(default = "company")]
-    pub(crate) business_name: String,
-    #[serde(default)]
-    facts: Vec<Fact>,
-    #[serde(default = "version_one", rename = "schema_version")]
-    _version: i64,
-}
-
-impl Default for Intake {
-    fn default() -> Self {
-        Self {
-            business_name: company(),
-            facts: Vec::new(),
-            _version: 1,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct Fact {
-    key: String,
-    status: String,
-    confidence: f64,
-    #[serde(rename = "topic")]
-    _topic: String,
-    #[serde(rename = "question")]
-    _question: String,
-    #[serde(rename = "answer")]
-    _answer: String,
-    source_type: String,
-    #[serde(default, rename = "sources")]
-    _sources: Vec<String>,
-    #[serde(default, rename = "alternatives")]
-    _alternatives: Vec<String>,
-}
-
-const QUESTION_TOPICS: &[(&str, &[&str])] = &[
-    (
-        "business",
-        &["business_model", "revenue_model", "customer_channels"],
-    ),
-    (
-        "cash_cycle",
-        &["collections", "supplier_payments", "seasonality"],
-    ),
-    (
-        "finance_structure",
-        &["entities", "financing", "data_sources"],
-    ),
-    ("planning", &["planning_cadence", "cfo_priorities"]),
-];
-
-pub(crate) fn intake(root: &Path, memory: &Dir) -> Result<Intake, String> {
-    let path = root.join(MEMORY).join("intake.md");
-    let contents = storage::read(memory, &[], "intake.md")
-        .map_err(print_error)?
-        .ok_or_else(|| format!("intake not found: {}", path.display()))?;
-    let mut lines = contents.lines();
-    if lines
-        .next()
-        .is_none_or(|line| line.trim_end_matches(space) != "---")
-    {
-        return Ok(Intake::default());
-    }
-    let mut yaml = String::new();
-    for line in lines {
-        if line.trim_end_matches(space) == "---" {
-            let intake = parse_optional::<Intake>(&yaml)
-                .map_err(|error| format!("invalid intake {}: {error}", path.display()))?;
-            for fact in &intake.facts {
-                if !matches!(fact.status.as_str(), "confirmed" | "inferred" | "conflict")
-                    || !(0.0..=1.0).contains(&fact.confidence)
-                    || !matches!(
-                        fact.source_type.as_str(),
-                        "user" | "local_file" | "external" | "inference"
-                    )
-                {
-                    return Err(format!("invalid intake fact: {}", fact.key));
-                }
-            }
-            return Ok(intake);
-        }
-        yaml.push_str(line);
-        yaml.push('\n');
-    }
-    Err(format!(
-        "invalid intake {}: missing closing frontmatter delimiter",
-        path.display()
-    ))
 }
 
 #[derive(Default, Deserialize)]
@@ -304,9 +206,9 @@ fn artifact_counts(memory: &Dir) -> io::Result<BTreeMap<&'static str, usize>> {
 }
 
 pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, String> {
-    let (root, storage) = workspace.paths();
+    let storage = workspace.storage();
     let memory = &storage.memory;
-    let intake = intake(root, memory)?;
+    let intake = workspace.intake()?;
     let models = storage::read(memory, &["models"], "registry.yaml").map_err(print_error)?;
     let models = parse_optional::<Models>(models.as_deref().unwrap_or(""))?;
     let mut ids = BTreeSet::new();
@@ -349,23 +251,7 @@ pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, St
     let source_count = workspace.sources()?.len();
     let mapping_count = workspace.mappings()?.len();
     let connectors = list_connectors(&storage.root)?;
-    let facts: BTreeMap<_, _> = intake
-        .facts
-        .iter()
-        .map(|fact| (fact.key.as_str(), fact))
-        .collect();
-    let next = QUESTION_TOPICS.iter().find_map(|(topic, keys)| {
-        let pending = keys
-            .iter()
-            .filter(|&&key| {
-                !facts.get(key).is_some_and(|fact| {
-                    fact.status != "conflict"
-                        && (fact.status == "confirmed" || fact.confidence >= 0.7)
-                })
-            })
-            .count();
-        (pending > 0).then_some((*topic, pending))
-    });
+    let next = intake.round_summary();
     let mut facts_by_status = BTreeMap::new();
     for fact in &intake.facts {
         *facts_by_status.entry(fact.status.clone()).or_default() += 1;

@@ -8,7 +8,7 @@ use serde_json::value::RawValue;
 
 use crate::depreciation_amount::Decimal;
 use crate::depreciation_json as json;
-use crate::role_payments::decimal_digit;
+use crate::python_text::decimal_digit;
 
 static FIGURES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d(?:[\d,.]*\d)?").expect("valid figure regex"));

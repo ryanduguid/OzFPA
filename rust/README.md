@@ -135,6 +135,8 @@ untouched. The Rust library entry points are `inspect_data_files` and
 ```text
 au-fpa-pack init WORKSPACE --business-name "Example Company"
 au-fpa-pack status WORKSPACE
+au-fpa-pack intake-next WORKSPACE --limit 2
+au-fpa-pack intake-record WORKSPACE --key business_model --answer "Bookkeeping services" --source-type user --source "Intake call"
 au-fpa-pack source-register WORKSPACE --source-id ledger --kind local_file --location accounts.csv --entity Example --currency AUD --extraction-method "Manual export"
 au-fpa-pack mapping-register WORKSPACE --source-id ledger --source-value Sales --target revenue
 au-fpa-pack source-list WORKSPACE
@@ -142,15 +144,20 @@ au-fpa-pack mapping-list WORKSPACE --source-id ledger
 ```
 
 Initialisation fills missing workspace files and retains existing ones.
+`intake-next` lists unresolved questions in the next topic. `intake-record`
+stores the answer and its sources in `.fpa/intake.md` and retains any Markdown
+notes. A user answer confirms the fact. Conflicting evidence stays in the file
+for the next confirmation round.
+
 Registration saves provenance and exact mapping rules. Source locations
 are metadata. Registration requires `--overwrite` to replace a record.
 A mapping marked `ignored` requires a rationale.
 
-The Rust commands and updated Python commands share the workspace registry
-lock and publish complete files. Keep `.fpa/.registry.lock` in place while
-the workspace is in use. Use older Python releases to read the registries
-or schedule their writes separately. On Unix, seeding requires hard-link
-support. Python on Windows can time out waiting for a busy registry lock.
+The Rust commands and updated Python commands share `.fpa/.registry.lock`
+for complete intake and registry writes. Keep the lock file in place whilst
+the workspace is in use. Schedule writes by older Python releases separately.
+On Unix, seeding requires hard-link support. Python on Windows can time out
+waiting for a busy workspace lock.
 The library entry point is `CompanyWorkspace`.
 
 ## Reconcile a registered source

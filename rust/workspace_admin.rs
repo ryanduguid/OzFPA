@@ -1,4 +1,4 @@
-//! Initialise and maintain the source and mapping records of an OzFPA company.
+//! Initialise and maintain the workspace records of an OzFPA company.
 
 use std::{
     io,
@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::{
     lineage_registry::{MappingRegistry, MappingRule, SourceRecord, SourceRegistry, scalar},
+    workspace_intake::{INTAKE_FILE, Intake, IntakeRecord},
     workspace_status::{self, WorkspaceStatus},
     workspace_storage::{self as storage, WorkspaceStorage},
 };
@@ -107,7 +108,7 @@ impl CompanyWorkspace {
         }
         for (file, contents) in [
             (
-                "intake.md",
+                INTAKE_FILE,
                 format!(
                     "---\nschema_version: 1\nbusiness_name: {}\nfacts: []\n---\n",
                     scalar(name)
@@ -126,8 +127,43 @@ impl CompanyWorkspace {
         }
         Ok(InitResult {
             created,
-            business_name: workspace_status::intake(root, memory)?.business_name,
+            business_name: workspace.intake()?.business_name,
         })
+    }
+
+    /// Read the current intake and its Markdown notes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an absent, unreadable or invalid intake document.
+    pub fn intake(&self) -> Result<Intake, String> {
+        let path = self.root.join(MEMORY).join(INTAKE_FILE);
+        let contents = storage::read(&self.storage.memory, &[], INTAKE_FILE)
+            .map_err(print_error)?
+            .ok_or_else(|| format!("intake not found: {}", path.display()))?;
+        Intake::from_markdown(&contents)
+            .map_err(|error| format!("invalid intake {}: {error}", path.display()))
+    }
+
+    /// Record one intake fact and return the saved snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid input or an intake that cannot be safely updated.
+    pub fn record_intake(&self, input: IntakeRecord) -> Result<Intake, String> {
+        let _lock = self.storage.lock().map_err(print_error)?;
+        let mut intake = self.intake()?;
+        intake.record(input)?;
+        storage::write(
+            &self.storage.memory,
+            &self.root.join(MEMORY),
+            &[],
+            INTAKE_FILE,
+            &intake.to_markdown(),
+            true,
+        )
+        .map_err(print_error)?;
+        Ok(intake)
     }
 
     /// Read the saved source records in registry order.
@@ -217,8 +253,8 @@ impl CompanyWorkspace {
         workspace_status::status(self)
     }
 
-    pub(crate) fn paths(&self) -> (&Path, &WorkspaceStorage) {
-        (&self.root, &self.storage)
+    pub(crate) fn storage(&self) -> &WorkspaceStorage {
+        &self.storage
     }
 
     fn source_registry(&self) -> Result<SourceRegistry, String> {

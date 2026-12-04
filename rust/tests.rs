@@ -343,6 +343,78 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
+    use serde_json::{Value, json};
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    let call = |command, flags: &[&str]| {
+        let mut args = vec![command, root];
+        args.extend_from_slice(flags);
+        let output = run(&args);
+        assert!(output.status.success(), "{:?}", output);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"].clone()
+    };
+    call("init", &["--business-name", "Weather Accounting"]);
+    let file = folder.path().join(".fpa/intake.md");
+    let before = b"---\rbusiness_name: Weather Accounting\r---\r# Notes\r\rKeep --- here.\r";
+    std::fs::write(&file, before).unwrap();
+    let record = |answer, confidence, source| {
+        call(
+            "intake-record",
+            &[
+                "--key",
+                "business_model",
+                "--answer",
+                answer,
+                "--source-type",
+                "external",
+                "--confidence",
+                confidence,
+                "--source",
+                source,
+            ],
+        )
+    };
+
+    assert_eq!(call("intake-next", &["--limit", "１"])["question_count"], 1);
+    let rejected = run(&[
+        "intake-record",
+        root,
+        "--key",
+        "business_model",
+        "--answer",
+        "Sample",
+        "--source-type",
+        "inference",
+        "--confidence",
+        "bad",
+        "--confidence",
+        "0.8",
+    ]);
+    assert_eq!(rejected.status.code(), Some(2));
+    let failure: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(
+        failure["error"]["message"],
+        "argument --confidence: invalid float value: 'bad'"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(
+        record("Straße tariffs", "1e-9", "yes")["fact"]["confidence"],
+        1e-9
+    );
+    let pending = call("intake-next", &["--limit", "1"]);
+    assert_eq!(pending["questions"][0]["reason"], "confirm");
+    let receipt = record("STRASSE TARIFFS", "０.７_０", "quote: [B]");
+    assert_eq!(receipt["fact"]["answer"], "Straße tariffs");
+    assert_eq!(receipt["fact"]["sources"], json!(["yes", "quote: [B]"]));
+    assert_eq!(receipt["next_question_count"], 2);
+    assert_eq!(call("status", &[])["next_question_count"], 2);
+    let saved = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+    assert!(saved.ends_with("# Notes\n\nKeep --- here.\n"));
+}
+
+#[test]
 fn reconcile_source_returns_control_evidence_on_both_sides_of_the_half_cent_boundary() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().to_str().unwrap();
