@@ -329,7 +329,11 @@ def tax_reference(command, config):
 
 
 def payment_plan_reference(command, config):
-    from pyfpa.au.payment_plan import PaymentPlanEstimate, payment_plan_estimate, payment_plan_weekly_flows
+    from pyfpa.au.payment_plan import (
+        PaymentPlanEstimate,
+        payment_plan_estimate,
+        payment_plan_weekly_flows,
+    )
 
     if command == "payment-plan-weekly-flows":
         plan = PaymentPlanEstimate(payment_frame(config["schedule"], "period_label"), 0.0, 0.0, "")

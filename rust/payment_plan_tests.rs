@@ -73,6 +73,39 @@ fn rounding_handles_ties_carries_and_leap_years() {
     .unwrap();
     let day = "2028-02-29".parse().unwrap();
     assert_eq!(dollars(table.rate(day).unwrap(), SCALE), 0.0002);
+    let earlier = "2027-12-31".parse().unwrap();
+    assert_eq!(
+        table.rate(earlier).unwrap_err(),
+        "no rate effective on 2027-12-31"
+    );
+}
+
+#[test]
+fn reject_invalid_rates_and_handle_fortnightly_dates() {
+    for (rate, error) in [
+        ("-0.01", "invalid GIC rate"),
+        ("1.0e-41", "exceeds decimal scale"),
+    ] {
+        let entry = format!("from: 2026-01-01\nrate: {rate}");
+        assert!(
+            yaml_serde::from_str::<GicRate>(&entry)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(error)
+        );
+    }
+    let first = "2026-12-18".parse().unwrap();
+    let next = "2027-01-01".parse::<NaiveDate>().unwrap();
+    assert_eq!(
+        Frequency::Fortnightly.instalment_on(first, 1).unwrap(),
+        next
+    );
+    let last = "9999-12-31".parse().unwrap();
+    assert_eq!(
+        Frequency::Fortnightly.instalment_on(last, 1).unwrap_err(),
+        "instalment date outside calendar"
+    );
 }
 
 #[test]
@@ -94,6 +127,8 @@ fn protects_the_first_payment_and_money_inputs() {
             "whole cents",
         ),
         ("10000.00", "0", "positive"),
+        ("10000.00", "true", "whole cents"),
+        ("10000.00", "'12e25'", "decimal cent precision"),
         ("2000.00", "10000", "whole amount"),
         (
             "due_date: 2026-09-21",
@@ -106,4 +141,26 @@ fn protects_the_first_payment_and_money_inputs() {
         let error = payment_plan_estimate(&EXAMPLE.replace(old, new)).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn weekly_flows_use_only_finite_disbursements_inside_the_window() {
+    let input = "
+window_start: 2026-09-22
+weeks: 2
+schedule:
+  - {period_label: upfront, due_date: 2026-09-21, amount: 2000, gic_accrued: 2.51, closing_balance: 8002.51}
+  - {period_label: next, due_date: 2026-09-29, amount: 123.45, gic_accrued: 0, closing_balance: 7879.06}
+  - {period_label: correction, due_date: 2026-09-29, amount: -10, gic_accrued: 0, closing_balance: 7889.06}
+  - {period_label: later, due_date: 2026-10-06, amount: 123.45, gic_accrued: 0, closing_balance: 7765.61}
+";
+    let flows = payment_plan_weekly_flows(input).unwrap();
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0].name, format!("{FLOW_NAME} next"));
+    assert_eq!(flows[0].start_week, 2);
+    assert_eq!(flows[0].amount, 123.45);
+    assert_eq!(
+        payment_plan_weekly_flows(&input.replace("amount: -10", "amount: .inf")).unwrap_err(),
+        "payment plan amount must be finite"
+    );
 }

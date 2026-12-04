@@ -342,6 +342,20 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn payment_plan_commands_read_their_inputs() {
+    let estimate = run(&["payment-plan-estimate", "rust/payment-plan.yaml"]);
+    assert!(estimate.status.success(), "{estimate:?}");
+    assert!(estimate.stderr.is_empty());
+    let estimate: serde_json::Value = serde_json::from_slice(&estimate.stdout).unwrap();
+    assert_eq!(estimate["estimated_gic"], 145.91);
+
+    let flows = run(&["payment-plan-weekly-flows", "rust/payment-plan.yaml"]);
+    assert_eq!(flows.status.code(), Some(2));
+    assert!(flows.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&flows.stderr).contains("unknown field"));
+}
+
+#[test]
 fn command_reads_both_files_and_reports_errors_without_partial_json() {
     for flag in ["--help", "-h", "--version"] {
         let result = run(&[flag]);
