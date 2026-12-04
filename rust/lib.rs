@@ -15,6 +15,7 @@ mod inputs;
 mod model;
 mod monthly;
 mod payg_instalments;
+mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
 mod random;
@@ -32,12 +33,17 @@ pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
+pub use gst::Channel as LodgmentChannel;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
 pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
 pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
+pub use payroll_due::{
+    PaygDueRule, PaygWithholder, PayrollBusinessCalendar, PayrollDueRules, PayrollHolidayCalendar,
+    payroll_tax_due_date, super_guarantee_due_date,
+};
 pub use payroll_events::{
     PayrollMonth, Withholding, settlement_events, settlement_events_from_config,
 };

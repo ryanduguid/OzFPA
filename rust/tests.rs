@@ -1,6 +1,7 @@
 use au_fpa_pack::{cash13, risk_week_actions};
 use std::process::Command;
 
+mod payroll_due_tests;
 mod payroll_events_tests;
 mod payroll_forecast_tests;
 

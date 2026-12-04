@@ -21,9 +21,10 @@ pub(crate) enum Cycle {
     Quarterly,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+/// The original, online or registered-agent activity statement channel.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Channel {
+pub enum Channel {
     #[default]
     Original,
     Online,

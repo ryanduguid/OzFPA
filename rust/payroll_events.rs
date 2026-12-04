@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 use crate::inputs::{date, magnitude, non_null, parse, parse_date};
 use crate::monthly::month_start;
+use crate::payroll_due::PayrollDueRules;
 use crate::role_payments::{RolePayment, RolePayments, by_payday, reconcile};
 use crate::settlement::{COMPONENTS, PayrollEvent};
 
@@ -277,6 +278,8 @@ struct Input {
     role_withholding: Option<Vec<RolePayment>>,
     #[serde(default, deserialize_with = "non_null")]
     due_dates: Vec<DueDate>,
+    #[serde(default)]
+    due_rules: PayrollDueRules,
     #[serde(default, deserialize_with = "non_null")]
     pay_days_before_due: BTreeMap<String, u64>,
 }
@@ -288,10 +291,11 @@ fn decode_paydays<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<NaiveDate>,
         .collect()
 }
 
-/// Generate forecast events using supplied due dates for each component and
-/// obligation date. Tax withholding amounts are supplied by the caller.
+/// Generate forecast events using supplied dates and optional due-date rules.
+/// A supplied due date takes precedence for its component and obligation date.
 pub fn settlement_events_from_config(config: &str) -> Result<Vec<PayrollEvent>, String> {
     let input: Input = parse(config)?;
+    let policies = &input.due_rules;
     let withholding = match (
         input.payg_withholding_rate_assumption,
         input.role_withholding.as_deref(),
@@ -314,13 +318,20 @@ pub fn settlement_events_from_config(config: &str) -> Result<Vec<PayrollEvent>, 
             ));
         }
     }
+    for component in policies.components() {
+        dates.entry(component.into()).or_default();
+    }
     let mut rules = dates
         .iter()
         .map(|(component, days)| {
             let rule = move |day| {
-                days.get(&day)
-                    .copied()
-                    .ok_or_else(|| format!("missing due date for {component} on {day}"))
+                if let Some(&due) = days.get(&day) {
+                    Ok(due)
+                } else {
+                    policies
+                        .due_date(component, day)?
+                        .ok_or_else(|| format!("missing due date for {component} on {day}"))
+                }
             };
             (component.clone(), rule)
         })

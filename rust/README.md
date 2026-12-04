@@ -235,12 +235,24 @@ decimal digits. Role totals must agree with the month's gross wages
 within half a cent per payment. Keep the withholding calculation evidence
 with the role records.
 
-Supply a `due_dates` row for each payable cost and obligation date. Wages
-fall due on payday. Super follows the paydays, and payroll tax and workers
-comp accrue at month end. The example dates are illustrative. Use
-`pay_days_before_due` to bring forward a component's cash date. Library
-callers can pass functions for the due dates to `settlement_events`. Use
-the returned events as `payroll` in the monthly, weekly and tax reports.
+Wages fall due on payday. Super follows the paydays, and payroll tax and
+workers comp accrue at month end. Give each payable component an explicit
+`due_dates` row for its obligation date or configure a `due_rules` policy.
+An explicit date takes precedence over a policy for the same date and component.
+
+Run `au-fpa-pack settlement-events rust/payroll-due-rules.yaml` to combine
+policies with a supplied workers comp date. Set the PAYG withholder category,
+deferred BAS status and any eligible lodgment channel. Use payroll tax costs
+for one jurisdiction per settlement run. For super, supply the reviewed date
+range and the whole-of-state or territory holidays for that calendar. Use
+`holidays: []` for a reviewed span with zero applicable holidays.
+Use explicit dates for other arrangements, including large withholders and
+workers comp. The example uses fabricated costs and an illustrative calendar.
+
+Use `pay_days_before_due` to bring forward a component's cash date. Library
+callers can pass functions to `settlement_events` and can use
+`PaygDueRule`, `payroll_tax_due_date` and `super_guarantee_due_date`.
+Use the returned events as `payroll` in the monthly, weekly and tax reports.
 
 For just the monthly payroll table, run
 `au-fpa-pack monthly-settlement rust/settlement.yaml` or call

@@ -443,6 +443,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     tax::schedules(&mut rows);
     payroll::forecasts(&mut rows);
     payroll::events(&mut rows);
+    payroll::dates(&mut rows);
     receipts(&mut rows);
     rows
 }

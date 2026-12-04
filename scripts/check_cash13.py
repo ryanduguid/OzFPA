@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import yaml
@@ -151,6 +151,47 @@ def payroll_events(rows):
     return events
 
 
+class PayrollReferenceCalendar:
+    def __init__(self, reviewed_from, reviewed_until, holidays=()):
+        self.reviewed_from = date.fromisoformat(str(reviewed_from))
+        self.reviewed_until = date.fromisoformat(str(reviewed_until))
+        self.holidays = {date.fromisoformat(str(item)) for item in holidays}
+
+    def add_business_days(self, day, count):
+        while count:
+            day += timedelta(days=1)
+            if problem := self.check_horizon(day):
+                raise ValueError(problem)
+            if day.weekday() < 5 and day not in self.holidays:
+                count -= 1
+        return day
+
+    def check_horizon(self, day):
+        if not self.reviewed_from <= day <= self.reviewed_until:
+            return f"{day} falls outside the reviewed super calendar"
+        return None
+
+
+def payroll_due_rules(config, due_dates):
+    from pyfpa.au.paygw import paygw_due_rule
+    from pyfpa.au.payroll_tax import payroll_tax_due_rule
+    from pyfpa.au.super_guarantee import super_due_rule
+
+    def overlay(explicit, policy):
+        return lambda day: explicit[day] if day in explicit else policy(day)
+
+    rules = {}
+    if (payg := config.get("payg_withholding")) is not None:
+        rules["payg_withholding"] = lambda day: paygw_due_rule(**payg)(day)
+    if (calendar := config.get("super_guarantee")) is not None:
+        rules["super_guarantee"] = super_due_rule(PayrollReferenceCalendar(**calendar))
+    if (jurisdiction := config.get("payroll_tax")) is not None:
+        rules["payroll_tax"] = lambda day: payroll_tax_due_rule(jurisdiction)(day)
+    for component, dates in due_dates.items():
+        rules[component] = overlay(dates, rules[component]) if component in rules else dates.__getitem__
+    return rules
+
+
 def settlement_reference(config):
     from decimal import Decimal
 
@@ -176,7 +217,7 @@ def settlement_reference(config):
     events = settlement_events(
         frame, [date.fromisoformat(str(day)) for day in config["paydays"]],
         payg_withholding_rate_assumption=config.get("payg_withholding_rate_assumption"),
-        due_rules={component: dates.__getitem__ for component, dates in due_dates.items()},
+        due_rules=payroll_due_rules(config.get("due_rules", {}), due_dates),
         pay_days_before_due=config.get("pay_days_before_due"), role_withholding=results,
     )
     return [
