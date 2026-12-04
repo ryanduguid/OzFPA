@@ -1,3 +1,5 @@
+from sys import float_info
+
 import pytest
 
 from pyfpa.analysis.segments import (
@@ -93,3 +95,20 @@ def test_segment_large_finite_values_are_preserved():
     assert total["net_sales"] == pytest.approx(1e308)
     assert total["adjusted_ebitda"] == pytest.approx(2.5e306)
     assert total["ebitda_margin"] == pytest.approx(0.025)
+
+
+def test_segment_rollup_retains_small_amounts_when_gains_and_losses_cancel():
+    margins = [1e16, 0.125, -1e16, 0.75] * 2
+    segments = [Segment(name=f"Synthetic {i}", net_sales=1, ebitda_margin=margin)
+                for i, margin in enumerate(margins)]
+    total = roll_up_segments(segments)
+    assert total["adjusted_ebitda"] == 1.75
+    assert total["ebitda_margin"] == 0.21875
+
+
+def test_segment_rollup_refuses_an_overflowing_derived_margin():
+    sales = (1.5176469844453527e-05, 2.3345608348301634e-07)
+    segments = [Segment(name=f"Synthetic {i}", net_sales=amount, ebitda_margin=float_info.max)
+                for i, amount in enumerate(sales)]
+    with pytest.raises(ValueError, match="ebitda_margin must be finite"):
+        roll_up_segments(segments)

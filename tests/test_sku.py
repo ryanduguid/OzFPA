@@ -35,6 +35,13 @@ def test_sku_pareto_cumulative():
     assert round(df["cumulative_revenue_pct"].iloc[-1], 4) == 1.0
 
 
+def test_profitability_keeps_input_order_with_many_tied_revenues():
+    skus = [Sku(name=f"Synthetic {i}", units=1, price=i % 3, unit_cost=i % 7)
+            for i in range(30)]
+    frame = sku_profitability(skus)
+    assert frame.index.tolist() == [sku.name for sku in sorted(skus, key=lambda sku: -sku.price)]
+
+
 def test_pareto_breakpoint():
     df = sku_profitability(_skus())
     # 2 SKUs (A,B) reach >=80% of revenue
