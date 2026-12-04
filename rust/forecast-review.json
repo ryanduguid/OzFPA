@@ -1,0 +1,15 @@
+{
+  "start_month": "2026-01",
+  "horizon_months": 1,
+  "opening_cash": 100.0,
+  "forecast": {
+    "monthly_index": true,
+    "index": ["2026-01"],
+    "columns": [
+      "revenue", "cogs", "gross_profit", "opex", "ebitda", "da", "interest", "pretax_income",
+      "tax", "net_income", "wc_cash_impact", "operating_cash_flow", "capex", "free_cash_flow",
+      "principal", "change_in_cash", "ending_cash"
+    ],
+    "rows": [[100.0, 40.0, 60.0, 10.0, 50.0, 5.0, 5.0, 40.0, 10.0, 30.0, -4.0, 31.0, 1.0, 30.0, 8.0, 22.0, 122.0]]
+  }
+}

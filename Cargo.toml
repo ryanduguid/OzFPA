@@ -9,7 +9,7 @@ repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
 publish = ["crates-io"]
 include = [
-    "/rust/*.rs", "/rust/*.yaml", "/LICENSE", "/NOTICE", "/PORTING.md",
+    "/rust/*.rs", "/rust/*.yaml", "/rust/forecast-review.json", "/LICENSE", "/NOTICE", "/PORTING.md",
     "/pyfpa/au/data/gst_bas.yaml", "/pyfpa/au/data/public_holidays.yaml", "/pyfpa/au/data/gic.yaml",
     "/pyfpa/au/data/fbt.yaml", "/pyfpa/au/data/company_tax.yaml",
     "/pyfpa/au/data/individual_trust_tax.yaml",

@@ -401,6 +401,21 @@ Enter `opening`, `additions`, `depreciation` and `closing` as quoted,
 finite decimal strings for an asset movement. The optional `tolerance` defaults to
 `0.01`. Native arithmetic uses a 28-digit context with ties to even.
 
+## Review a saved forecast
+
+Run `au-fpa-pack forecast-review rust/forecast-review.json`. The JSON file
+carries the configured first month, forecast length and opening cash. Supply
+the saved table in column and row order and give each row its index value.
+Set `forecast.monthly_index` to true for monthly periods.
+
+Set `income_tax` when the forecast uses an income-year provision and
+`bad_debts` when it expenses bad debts. These flags require the corresponding
+columns. Findings identify the failed or unavailable control and the affected
+period. A clean forecast returns an empty list. Inputs and check results
+must fit in finite binary64. JSON integers retain exact arithmetic until a
+float participates or a result is compared. This includes integer opening
+cash, monthly changes and actual closing cash in the roll-forward.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

@@ -32,6 +32,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack income-tax-payment CONFIG.yaml
        au-fpa-pack payment-plan-estimate CONFIG.yaml
        au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
+       au-fpa-pack forecast-review CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
        au-fpa-pack asset-movement CONFIG.yaml
        au-fpa-pack depreciation-evidence EVIDENCE.json
@@ -111,6 +112,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some("payment-plan-weekly-flows") => {
                     calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
                 }
+                Some("forecast-review") => calculate(file, au_fpa_pack::review_forecast)?,
                 Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
                 Some("asset-movement") => calculate(file, au_fpa_pack::asset_movement)?,
                 Some("depreciation-evidence") => {
