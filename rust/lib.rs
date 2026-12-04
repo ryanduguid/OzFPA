@@ -19,6 +19,7 @@ mod payment_plan;
 mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
+mod pvm;
 mod random;
 mod receivables;
 mod reforecast;
@@ -55,6 +56,7 @@ pub use payroll_forecast::{
     PayrollAssumptions, PayrollForecast, PayrollForecastRow, PayrollRateTable, PayrollRole,
     PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
 };
+pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};
 pub use receivables::{
     Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
 };

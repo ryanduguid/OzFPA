@@ -420,6 +420,26 @@ fn monthly(rows: &mut Vec<Value>) {
     }
 }
 
+fn revenue_bridges(rows: &mut Vec<Value>) {
+    rows.push(json!([
+        "price-volume-mix",
+        include_str!("../../rust/price-volume-mix.yaml"),
+        null
+    ]));
+    for fields in [
+        ["2", "3", "0.5025", "0.5025"],
+        ["0.0001", "1.75000", "3.40", "3.96"],
+        ["123.40", "0", "20.50", "1"],
+        ["١٢.٣", "１.２", "12345678912345678912345678901.01", "4.50"],
+    ] {
+        rows.push(json!(["price-volume-mix", {"lines": [{
+            "line": "Assembly",
+            "prior_units": fields[0], "current_units": fields[1],
+            "prior_price": fields[2], "current_price": fields[3]
+        }]}, null]));
+    }
+}
+
 pub fn inputs(shared: bool) -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
@@ -445,6 +465,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     payroll::forecasts(&mut rows);
     payroll::events(&mut rows);
     payroll::dates(&mut rows);
+    revenue_bridges(&mut rows);
     receipts(&mut rows);
     rows
 }

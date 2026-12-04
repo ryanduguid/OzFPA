@@ -356,6 +356,16 @@ fn payment_plan_commands_read_their_inputs() {
 }
 
 #[test]
+fn revenue_bridge_reads_the_packaged_sample() {
+    let result = run(&["price-volume-mix", "rust/price-volume-mix.yaml"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stderr.is_empty());
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["total"], "-480.00");
+    assert_eq!(json["lines"][0]["line"], "Assembly");
+}
+
+#[test]
 fn command_reads_both_files_and_reports_errors_without_partial_json() {
     for flag in ["--help", "-h", "--version"] {
         let result = run(&[flag]);

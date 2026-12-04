@@ -6,6 +6,9 @@ The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
 
+The revenue bridge uses the crate's Unicode decimal digit table, including
+U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
@@ -16,6 +19,7 @@ command name so the 2 installations can share a directory.
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
 | `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
+| `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |

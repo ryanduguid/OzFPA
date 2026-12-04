@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import asdict
 from datetime import date, timedelta
 
 import pandas as pd
@@ -394,6 +395,13 @@ def compare(command, config, changes):
     if command in TAX_SCHEDULES:
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": tax_reference(command, yaml.safe_load(source))}
+    if command == "price-volume-mix":
+        from pyfpa.analysis.pvm import price_volume_mix
+
+        source = config if isinstance(config, str) else as_yaml(config)
+        bridge = price_volume_mix(yaml.safe_load(source)["lines"])
+        expected = json.loads(json.dumps(asdict(bridge), default=str))
+        return {"command": command, "config": source, "expected": expected}
     if command in ("payment-plan-estimate", "payment-plan-weekly-flows"):
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": payment_plan_reference(command, yaml.safe_load(source))}

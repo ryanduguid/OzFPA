@@ -360,6 +360,21 @@ Pass the returned `schedule`, a `window_start` date and optional `weeks` to
 Use the resulting disbursements in place of the original tax flow in the
 scenario. Keep the statutory date in the base forecast.
 
+## Split revenue by price, volume and mix
+
+Run `au-fpa-pack price-volume-mix rust/price-volume-mix.yaml` for the sample
+bridge. Give each line a unique name and use comparable units across lines.
+Quote fractional amounts as plain decimals such as `'0.125'`. Quote integers
+larger than the input format's integer range. Use `0` for zero.
+Prior units must sum above zero. For a new line, enter zero prior units
+and its stated prior price.
+
+Each of the four revenue stages rounds from the exact amount to cents. The
+effects reconcile to current less prior revenue for every line and in total.
+The Rust result exposes signed integer cents. JSON amounts are strings with
+two decimal places. The bridge ports Ryan Duguid's Apache-2.0 Python
+`price_volume_mix` implementation.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

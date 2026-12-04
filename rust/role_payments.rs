@@ -58,7 +58,7 @@ fn decimal_spelling(text: &str) -> Cow<'_, str> {
     )
 }
 
-fn decimal_digit(ch: char) -> char {
+pub(crate) fn decimal_digit(ch: char) -> char {
     let code = u32::from(ch);
     let index = DECIMAL_ZEROES.partition_point(|&zero| zero <= code);
     if index != 0 && code - DECIMAL_ZEROES[index - 1] < 10 {
