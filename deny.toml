@@ -8,10 +8,12 @@ allow = [
     "Apache-2.0",
     "MIT",
 ]
-# These dependencies also carry the Unicode data licence.
 exceptions = [
+    # These dependencies also carry the Unicode data licence.
     { name = "unicode-ident", allow = ["Unicode-3.0"] },
     { name = "unicode-normalization", allow = ["Unicode-3.0"] },
+    # The Excel writer uses zip's Rust DEFLATE backend.
+    { name = "zlib-rs", allow = ["Zlib"] },
 ]
 
 [licenses.private]

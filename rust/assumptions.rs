@@ -193,11 +193,16 @@ fn insert_rows(fields: Map<String, Value>, raw: Option<&Yaml>, parent: &str, row
     }
 }
 
-fn parse(config: &str) -> Result<(Inputs, Methods), String> {
+pub(crate) fn model_yaml(config: &str) -> Result<Yaml, String> {
     let mut supplied: Yaml = yaml_serde::from_str(config).map_err(|error| error.to_string())?;
     if merge_config(&mut supplied)? {
         check_merge_keys(config)?;
     }
+    Ok(supplied)
+}
+
+fn parse(config: &str) -> Result<(Inputs, Methods), String> {
+    let supplied = model_yaml(config)?;
     let mut model = Entity::deserialize(&supplied).map_err(|error| error.to_string())?;
     model.check_assumptions()?;
     let Value::Object(effective) =

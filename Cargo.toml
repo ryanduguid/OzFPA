@@ -3,7 +3,7 @@ name = "au-fpa-pack"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Weekly and monthly cash forecasts, collections, shortfall actions, forecast scoring, asset depreciation and report checks from OzFPA"
+description = "Weekly and monthly cash forecasts, live Excel models, collections, forecast scoring, depreciation and report checks from OzFPA"
 license = "Apache-2.0 AND MIT"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
@@ -33,19 +33,23 @@ path = "rust/tests.rs"
 [dependencies]
 bigdecimal = "0.4"
 caseless = "0.2.2"
-chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde", "clock"] }
 indexmap = { version = "2", features = ["serde"] }
 num-bigint = "0.5.1"
 rand_mt = { version = "6.1", default-features = false }
 regex = "1.13.2"
 rust_decimal = { version = "1.43", default-features = false }
+rust_xlsxwriter = { version = "0.105", default-features = false }
 ryu = "1"
+same-file = "1.0.6"
 saphyr-parser = "0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+tempfile = "3.27"
 unicode-general-category = "1.1"
 yaml_serde = "0.10.7"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 # Compare Python and command output without rounding either JSON input.

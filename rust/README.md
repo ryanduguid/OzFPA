@@ -450,6 +450,28 @@ values. An explicit field wins over an inherited one, and an earlier
 mapping wins over a later one. Literal `<<` keys are rejected. The report
 validates assumptions without calculating the forecast.
 
+## Export an editable forecast workbook
+
+```text
+au-fpa-pack model-export rust/model.yaml forecast.xlsx
+```
+
+The Assumptions tab holds named blue inputs and the configuration file's
+local modification date. Model calculates each month from those inputs.
+Checks names the first failed control and shows the same status on all 3
+tabs. Open the workbook in an application that recalculates Excel formulas.
+
+The command runs the cash forecast before saving. It supports 1 to 120
+months with days-based receivables and inventory and the monthly tax
+approximation. It uses the native YAML scalar types and merge rules described
+above. A verified file replaces the destination atomically. The output
+cannot link to the configuration. The receipt records both paths as UTF-8.
+Expand home-directory shortcuts in your shell. Excel limits the debt checks
+to 255 instruments and each formula to 8,192 characters.
+
+Call `model_export` for a configuration file or `model_to_excel` for YAML
+already in memory and an optional input date.
+
 ## Reconcile model and actual amounts
 
 ```text

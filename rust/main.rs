@@ -35,6 +35,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack forecast-review CONFIG.json
        au-fpa-pack figure-ties CONFIG.json
        au-fpa-pack model-assumptions CONFIG.yaml [--previous PREVIOUS.yaml]
+       au-fpa-pack model-export CONFIG.yaml OUTPUT.xlsx
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
@@ -91,6 +92,10 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
             let report =
                 au_fpa_pack::model_assumptions(&read(config.as_ref())?, previous.as_deref())?;
+            serde_json::to_string(&report)?
+        }
+        [command, config, output] if command == "model-export" => {
+            let report = au_fpa_pack::model_export(Path::new(config), Path::new(output))?;
             serde_json::to_string(&report)?
         }
         [command, config, flag, from, to, value] if command == "cashflow" && flag == "--delay" => {

@@ -137,6 +137,17 @@ pub(crate) fn check_gap(terms: impl IntoIterator<Item = f64>, label: &str) -> Re
 }
 
 impl WorkingCapital {
+    pub(crate) fn workbook_days(&self) -> Result<[f64; 3], String> {
+        if self.collection_profile.is_some() {
+            return Err("the Excel export does not support collection_profile; its receivables are days-based".into());
+        }
+        if !matches!(self.inventory_basis, Inventory::Days) {
+            return Err("the Excel export does not support inventory_basis replenishment; its inventory is days-based".into());
+        }
+        let dso = self.dso_days.ok_or("the Excel export needs dso_days")?;
+        Ok([dso, self.dio_days, self.dpo_days])
+    }
+
     pub fn validate(&self, opening_ar: f64) -> Result<(), String> {
         magnitude(self.dpo_days, "dpo_days")?;
         magnitude(self.dio_days, "dio_days")?;

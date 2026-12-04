@@ -41,6 +41,8 @@ mod sku;
 mod statements;
 mod tax_dates;
 mod tax_report;
+mod workbook;
+mod workbook_output;
 
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
@@ -100,6 +102,7 @@ pub use sku::{
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
+pub use workbook_output::{ModelExport, model_export, model_to_excel};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};

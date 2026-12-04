@@ -14,8 +14,7 @@ use crate::score::sum;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entity {
-    #[serde(rename = "name")]
-    _name: String,
+    pub name: String,
     start_month: String,
     #[serde(default = "year")]
     pub horizon_months: usize,
@@ -190,9 +189,8 @@ impl Entity {
         self.check(Channel::normalise)
     }
 
-    pub(crate) fn check_assumptions(&mut self) -> Result<(), String> {
+    pub(crate) fn check_assumptions(&mut self) -> Result<(usize, Vec<String>), String> {
         self.check(|channel| channel.seasonality_total().map(|_| ()))
-            .map(|_| ())
     }
 
     fn check(

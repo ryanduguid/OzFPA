@@ -23,6 +23,7 @@ U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
 | `analysis/forecast_review.py` | Ordered controls for a saved forecast's months, inputs, profit and cash identities and closing cash |
 | `analysis/figures.py` | Source checks for captured figures in generated prose, with a separate finding for each untied number |
 | `analysis/assumptions.py` | Effective inputs, their supplied or default origins, comparison changes and exact input hashes |
+| `excel/model_workbook.py` | Named seasonal and other inputs, live monthly formulas, cash and schedule checks and atomic XLSX export |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
 | `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
