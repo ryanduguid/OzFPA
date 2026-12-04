@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use au_fpa_pack::{
-    PayrollEvent, PayrollMonth, Withholding, monthly_settlement, settlement_events,
+    PayrollEvent, PayrollMonth, RolePayment, Withholding, monthly_settlement, settlement_events,
     settlement_events_from_config, settlement_weekly_flows,
 };
 use chrono::{Days, NaiveDate};
@@ -198,6 +198,11 @@ fn reject_ambiguous_paydays_and_due_rules() {
         ),
         (
             "2026-07-10, 2026-07-03",
+            "2026-7-10, 2026-07-03",
+            "expected YYYY-MM-DD",
+        ),
+        (
+            "2026-07-10, 2026-07-03",
             "2026-07-03, 2026-07-03",
             "paydays are repeated",
         ),
@@ -275,22 +280,47 @@ fn library_calls_the_caller_supplied_due_rule_for_month_end() {
     })]);
     let early = BTreeMap::from([("payroll_tax".into(), 2)]);
     let events = settlement_events(
-        &[month],
+        std::slice::from_ref(&month),
         &[],
         Withholding::AverageRate(0.0),
         &mut rules,
         &early,
     )
     .unwrap();
-    drop(rules);
-    assert_eq!(obligations, [day("2028-02-29")]);
     assert_eq!(events[0].due_date, day("2028-03-12"));
     assert_eq!(events[0].cash_date, day("2028-03-10"));
+
+    let due = rules.remove("payroll_tax").unwrap();
+    rules.insert("payg_withholding".into(), due);
+    let payday = day("2028-02-18");
+    let role = RolePayment {
+        role_name: "Clerk".into(),
+        payday,
+        earnings: "100".into(),
+        withholding: "20".into(),
+    };
+    let wages = PayrollMonth {
+        gross_wages: 100.0,
+        payroll_tax: 0.0,
+        ..month
+    };
+    let events = settlement_events(
+        &[wages],
+        &[payday],
+        Withholding::Roles(&[role]),
+        &mut rules,
+        &early,
+    )
+    .unwrap();
+    drop(rules);
+    assert_eq!(obligations, [day("2028-02-29"), payday]);
+    assert_eq!(events[0].amount, 80.0);
+    assert_eq!(events[1].due_date, day("2028-03-01"));
 }
 
 #[test]
 fn library_dates_must_fit_the_iso_calendar() {
-    let payroll = [PayrollMonth {
+    let mut payroll = [PayrollMonth {
         source_period: "9999-12".into(),
         gross_wages: 0.0,
         bonuses: 0.0,
@@ -320,4 +350,22 @@ fn library_dates_must_fit_the_iso_calendar() {
             .unwrap_err()
             .contains("due date is outside")
     );
+    payroll[0].gross_wages = 1.0;
+    payroll[0].payroll_tax = 0.0;
+    let payday = day("9999-12-31");
+    let role = RolePayment {
+        role_name: "Clerk".into(),
+        payday,
+        earnings: "1".into(),
+        withholding: "0".into(),
+    };
+    let events = settlement_events(
+        &payroll,
+        &[payday],
+        Withholding::Roles(&[role]),
+        &mut rules,
+        &early,
+    )
+    .unwrap();
+    assert_eq!(events[0].cash_date, payday);
 }
