@@ -221,7 +221,7 @@ impl Serialize for Receipt<'_> {
     }
 }
 
-fn write_receipt(mut stream: impl Write, value: &Value) -> Result<(), Box<dyn Error>> {
+pub(super) fn write_receipt(mut stream: impl Write, value: &Value) -> Result<(), Box<dyn Error>> {
     let text = serde_json::to_string_pretty(&Receipt(value))?;
     let mut ascii = String::with_capacity(text.len());
     for ch in text.chars() {

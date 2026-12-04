@@ -27,6 +27,20 @@ impl Workspace {
         Ok(Self { root, dir })
     }
 
+    pub(crate) fn directory(&self) -> &Dir {
+        &self.dir
+    }
+
+    pub(crate) fn linked_metadata(&self, path: &Path) -> io::Result<Metadata> {
+        let mut resolved = PathBuf::new();
+        self.resolve(&mut resolved, path, &mut 40)?;
+        self.dir.metadata(if resolved.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            &resolved
+        })
+    }
+
     pub(crate) fn path(&self, value: Option<&RawValue>, label: &str) -> Result<PathBuf, String> {
         let value = string(value)
             .filter(|text| !text.is_empty())

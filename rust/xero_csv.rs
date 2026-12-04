@@ -1,4 +1,4 @@
-//! The comma and double-quote dialect used by the Python Xero readers.
+//! Delimited text for Xero exports and workspace table profiles.
 //!
 //! Adapted from the reader in accounting-review-pipeline's
 //! xero-trial-balance-export, with strict quote checks and line numbers.
@@ -41,6 +41,18 @@ pub(crate) fn parse(path: &Path, text: &str, strict: bool) -> Result<Vec<Row>, S
         .to_string_lossy();
     Reader::new(text, strict)
         .map(|result| result.map_err(|(line, reason)| format!("{name} line {line}: {reason}")))
+        .collect()
+}
+
+pub(crate) fn table_rows(text: &str, delimiter: char) -> Result<Vec<Row>, String> {
+    let mut reader = Reader::new(text, false);
+    reader.table_delimiter = Some(delimiter);
+    reader
+        .map(|result| {
+            result.map_err(|(line, _)| {
+                format!("Error tokenizing data. C error: EOF inside string starting at row {line}")
+            })
+        })
         .collect()
 }
 
@@ -100,6 +112,7 @@ struct Reader<'a> {
     rest: &'a str,
     line: usize,
     strict: bool,
+    table_delimiter: Option<char>,
 }
 
 impl<'a> Reader<'a> {
@@ -108,6 +121,7 @@ impl<'a> Reader<'a> {
             rest: text.strip_prefix('\u{feff}').unwrap_or(text),
             line: 0,
             strict,
+            table_delimiter: None,
         }
     }
 
@@ -138,8 +152,20 @@ impl Iterator for Reader<'_> {
             field: String::new(),
             field_len: 0,
             state: State::StartRecord,
+            delimiter: self.table_delimiter.unwrap_or(','),
+            field_limit: self.table_delimiter.map_or(FIELD_LIMIT, |_| usize::MAX),
         };
+        let mut first_line = None;
         while let Some(line) = self.next_line() {
+            if let Some(separator) = self.table_delimiter
+                && record.state == State::StartRecord
+                && line
+                    .chars()
+                    .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n') && ch != separator)
+            {
+                continue;
+            }
+            first_line.get_or_insert(self.line);
             for ch in line.chars().map(Some).chain(std::iter::once(None)) {
                 if let Err(reason) = record.step(ch, self.strict) {
                     self.rest = "";
@@ -154,6 +180,9 @@ impl Iterator for Reader<'_> {
             }
         }
         if record.state == State::InQuotedField {
+            if self.table_delimiter.is_some() {
+                return Some(Err((first_line.unwrap_or(1) - 1, "unexpected end of data")));
+            }
             if self.strict {
                 return Some(Err((self.line, "unexpected end of data")));
             }
@@ -172,6 +201,8 @@ struct Record {
     field: String,
     field_len: usize,
     state: State,
+    delimiter: char,
+    field_limit: usize,
 }
 
 impl Record {
@@ -181,7 +212,7 @@ impl Record {
     }
 
     fn add_char(&mut self, ch: char) -> Result<(), &'static str> {
-        if self.field_len == FIELD_LIMIT {
+        if self.field_len == self.field_limit {
             return Err("field larger than field limit (131072)");
         }
         self.field.push(ch);
@@ -236,7 +267,7 @@ impl Record {
         match ch {
             None | Some('\r' | '\n') => self.end_line(ch),
             Some('"') if self.state == State::StartField => self.state = State::InQuotedField,
-            Some(',') => {
+            Some(ch) if ch == self.delimiter => {
                 self.save_field();
                 self.state = State::StartField;
             }
@@ -254,7 +285,8 @@ impl Record {
                 self.state = State::InQuotedField;
                 self.add_char('"')
             }
-            Some(',') | None | Some('\r' | '\n') => self.unquoted(ch),
+            Some(ch) if ch == self.delimiter => self.unquoted(Some(ch)),
+            None | Some('\r' | '\n') => self.unquoted(ch),
             Some(_) if strict => Err("',' expected after '\"'"),
             Some(ch) => {
                 self.state = State::InField;

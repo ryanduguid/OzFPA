@@ -32,6 +32,7 @@ path = "rust/tests.rs"
 
 [dependencies]
 bigdecimal = "0.4"
+calamine = { version = "0.39", features = ["chrono"] }
 cap-std = "4.0.3"
 caseless = "0.2.2"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde", "clock"] }

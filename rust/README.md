@@ -115,6 +115,21 @@ a filesystem that supports hard links for exclusive publication.
 On Windows, staged files inherit the destination directory's permissions.
 The request limit is 8 MiB per line.
 
+## Inspect workspace data
+
+Run `au-fpa-pack inspect-data WORKSPACE --max-files 500` to list likely
+financial and operating data. The inventory describes regular file sizes and
+classifies candidates by filename. It visits files before sorted
+subdirectories, skips hidden paths and skips links that leave the selected
+directory. The response says when the file limit has truncated the list.
+
+Run `au-fpa-pack source-profile WORKSPACE --file FILE` for column names,
+row counts, missing values and duplicate rows from CSV, TSV, XLS, XLSM or
+XLSX. The command accepts absolute file paths and uses the first worksheet
+in an Excel workbook. Both commands report JSON and leave the data files
+untouched. The Rust library entry points are `inspect_data_files` and
+`profile_table`.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged

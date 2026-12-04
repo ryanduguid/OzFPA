@@ -45,10 +45,12 @@ mod segments;
 mod settlement;
 mod sku;
 mod statements;
+mod table_profile;
 mod tax_dates;
 mod tax_report;
 mod workbook;
 mod workbook_output;
+mod workspace_inspection;
 mod xero_balance;
 mod xero_csv;
 
@@ -114,9 +116,11 @@ pub use sku::{
     sku_profitability_from_config,
 };
 pub use statements::{ThreeWayForecast, three_way_from_config};
+pub use table_profile::{TableProfile, profile_table};
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
 pub use workbook_output::{ModelExport, model_export, model_to_excel};
+pub use workspace_inspection::{DataFile, DataInspection, inspect_data_files};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};

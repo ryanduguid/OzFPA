@@ -18,6 +18,8 @@ exceptions = [
     { name = "zlib-rs", allow = ["Zlib"] },
     # The workspace capability library uses this Windows adapter.
     { name = "winx", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # Calamine uses encoding_rs's WHATWG tables for legacy workbook text.
+    { name = "encoding_rs", version = "=0.8.44", allow = ["BSD-3-Clause"] },
 ]
 
 [licenses.private]

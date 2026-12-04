@@ -2,6 +2,7 @@
 
 mod cash13_export_cli;
 mod python_text;
+mod workspace_cli;
 
 use std::{
     env,
@@ -16,6 +17,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
        au-fpa-pack mcp-serve [ROOT]
+       au-fpa-pack inspect-data [ROOT] [--max-files COUNT]
+       au-fpa-pack source-profile [ROOT] --file FILE
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml
@@ -137,6 +140,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             return cash13_export_cli::run(rest);
         }
         [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),
+        [command, rest @ ..] if command == "inspect-data" || command == "source-profile" => {
+            return workspace_cli::run(command == "inspect-data", rest);
+        }
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {
                 [] => None,
