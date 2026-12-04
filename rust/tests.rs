@@ -385,13 +385,71 @@ fn entrypoint_cli_keeps_command_arguments_and_file_lists_separate() {
     assert_eq!(saved["command"], json!(["python", "forecast.py"]));
     assert_eq!(saved["inputs"], json!(["weekly.yaml"]));
     assert_eq!(saved["outputs"], json!(["weekly.xlsx", "weekly.csv"]));
+    let bytes = std::fs::read(&registry).unwrap();
     assert_eq!(run(&request).status.code(), Some(1));
+    assert_eq!(std::fs::read(&registry).unwrap(), bytes);
     let output = run(&["entrypoint-list", root, "--kind", "forecast"]);
     assert!(output.status.success(), "{:?}", output);
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["entrypoints"][0],
         *saved
     );
+    let mut replacement = request.to_vec();
+    replacement.extend(["--kind", "report", "--overwrite"]);
+    let updated = run(&replacement);
+    assert!(updated.status.success(), "{:?}", updated);
+    let data = serde_json::from_slice::<Value>(&updated.stdout).unwrap();
+    assert_eq!(data["data"]["entrypoint_count"], 2);
+    assert_eq!(data["data"]["entrypoint"]["kind"], "report");
+    let output = run(&["entrypoint-list", root, "--kind", "forecast"]);
+    let data = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    assert_eq!(data["data"]["entrypoint_count"], 0);
+}
+
+#[test]
+fn entrypoint_cli_refuses_invalid_metadata_before_writing() {
+    use serde_json::Value;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let file = folder.path().join(".fpa/models/entrypoints.yaml");
+    let before = std::fs::read(&file).unwrap();
+    for (flag, value, message) in [
+        (
+            "--command-json",
+            "[1]",
+            "must be a non-empty JSON array of strings",
+        ),
+        (
+            "--command-json",
+            r#"["python", "  "]"#,
+            "command arguments must not be empty",
+        ),
+        ("--description", "  ", "description must not be empty"),
+        ("--input", "  ", "path must be a non-empty relative path"),
+        ("--name", "Invalid name", "name must match"),
+    ] {
+        let result = run(&[
+            "entrypoint-register",
+            root,
+            "--name",
+            "weekly",
+            "--kind",
+            "forecast",
+            "--description",
+            "Build a weekly report",
+            "--command-json",
+            r#"["python", "report.py"]"#,
+            flag,
+            value,
+        ]);
+        assert_eq!(result.status.code(), Some(1));
+        let error = &serde_json::from_slice::<Value>(&result.stdout).unwrap()["error"];
+        assert_eq!(error["type"], "invalid_entrypoint");
+        assert!(error["message"].as_str().unwrap().contains(message));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
 }
 
 #[test]
@@ -411,7 +469,7 @@ fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
     let file = folder.path().join(".fpa/intake.md");
     let before = b"---\rschema_version: '1.0'\rbusiness_name: Weather Accounting\r---\r# Notes\r\rKeep --- here.\r";
     std::fs::write(&file, before).unwrap();
-    let record = |answer, confidence, source| {
+    let record = |answer, confidence, source_type, source| {
         call(
             "intake-record",
             &[
@@ -420,7 +478,7 @@ fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
                 "--answer",
                 answer,
                 "--source-type",
-                "external",
+                source_type,
                 "--confidence",
                 confidence,
                 "--source",
@@ -452,18 +510,59 @@ fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
     );
     assert_eq!(std::fs::read(&file).unwrap(), before);
     assert_eq!(
-        record("Straße tariffs", "1e-9", "yes")["fact"]["confidence"],
+        record("Straße tariffs", "1e-9", "external", "yes")["fact"]["confidence"],
         1e-9
     );
     let pending = call("intake-next", &["--limit", "1"]);
     assert_eq!(pending["questions"][0]["reason"], "confirm");
-    let receipt = record("STRASSE TARIFFS", "０.７_０", "quote: [B]");
+    let receipt = record("STRASSE TARIFFS", "０.７_０", "external", "quote: [B]");
     assert_eq!(receipt["fact"]["answer"], "Straße tariffs");
     assert_eq!(receipt["fact"]["sources"], json!(["yes", "quote: [B]"]));
     assert_eq!(receipt["next_question_count"], 2);
+    let conflict = record("Forecasts", "0.6", "inference", "second survey");
+    assert_eq!(conflict["fact"]["answer"], "Straße tariffs");
+    assert_eq!(conflict["fact"]["alternatives"], json!(["Forecasts"]));
+    let pending = call("intake-next", &["--limit", "1"]);
+    assert_eq!(pending["questions"][0]["reason"], "conflict");
+    let confirmed = record("Advisory", "nan", "user", "interview");
+    assert_eq!(confirmed["fact"]["status"], "confirmed");
+    assert_eq!(confirmed["fact"]["confidence"], 1.0);
+    assert_eq!(confirmed["fact"]["alternatives"], json!([]));
     assert_eq!(call("status", &[])["next_question_count"], 2);
     let saved = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
     assert!(saved.ends_with("# Notes\n\nKeep --- here.\n"));
+}
+
+#[test]
+fn intake_cli_refuses_to_replace_unreadable_frontmatter() {
+    use serde_json::Value;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let file = folder.path().join(".fpa/intake.md");
+    let before = b"---\nbusiness_name: Weather Accounting\n# Missing separator\n";
+    std::fs::write(&file, before).unwrap();
+    let failed = run(&[
+        "intake-record",
+        root,
+        "--key",
+        "business_model",
+        "--answer",
+        "Advisory",
+        "--source-type",
+        "user",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let data = serde_json::from_slice::<Value>(&failed.stdout).unwrap();
+    assert_eq!(data["error"]["type"], "invalid_intake_fact");
+    assert!(
+        data["error"]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("missing closing frontmatter delimiter")
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
 #[test]

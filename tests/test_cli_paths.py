@@ -160,9 +160,22 @@ def test_status_reports_an_unreadable_workspace(tmp_path, run_cli):
     assert "missing closing frontmatter delimiter" in payload["error"]["message"]  # nosec B101: pytest outcome assertion
 
 
-def test_intake_next_reports_an_unreadable_intake(tmp_path, run_cli):
+@pytest.mark.parametrize(
+    "contents, message",
+    [
+        (UNCLOSED_INTAKE.encode(), "missing closing frontmatter delimiter"),
+        (b"---\nbusiness_name: \xff\n---\n", "utf-8"),
+        (None, "intake not found"),
+    ],
+    ids=["frontmatter", "encoding", "missing"],
+)
+def test_intake_next_reports_an_unreadable_intake(tmp_path, run_cli, contents, message):
     assert run_cli("init", str(tmp_path)).returncode == 0  # nosec B101: pytest outcome assertion
-    (tmp_path / ".fpa" / "intake.md").write_text(UNCLOSED_INTAKE)
+    path = tmp_path / ".fpa" / "intake.md"
+    if contents is None:
+        path.unlink()
+    else:
+        path.write_bytes(contents)
 
     result = run_cli("intake-next", str(tmp_path))
 
@@ -170,7 +183,8 @@ def test_intake_next_reports_an_unreadable_intake(tmp_path, run_cli):
     payload = output_json(result)
     assert payload["command"] == "intake-next"  # nosec B101: pytest outcome assertion
     assert payload["error"]["type"] == "invalid_intake"  # nosec B101: pytest outcome assertion
-    assert "missing closing frontmatter delimiter" in payload["error"]["message"]  # nosec B101: pytest outcome assertion
+    assert message in payload["error"]["message"]  # nosec B101: pytest outcome assertion
+    assert str(path) in payload["error"]["message"]  # nosec B101: pytest outcome assertion
 
 
 def test_intake_record_rejects_a_blank_answer(tmp_path, run_cli):
