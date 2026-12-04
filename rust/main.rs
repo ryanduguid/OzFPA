@@ -30,6 +30,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack company-tax-schedule CONFIG.yaml
        au-fpa-pack individual-trust-tax-schedule CONFIG.yaml
        au-fpa-pack income-tax-payment CONFIG.yaml
+       au-fpa-pack payment-plan-estimate CONFIG.yaml
+       au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
        au-fpa-pack payments-by-month CONFIG.yaml
        au-fpa-pack tax-report CONFIG.yaml
        au-fpa-pack three-way CONFIG.yaml
@@ -94,6 +96,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     calculate(file, au_fpa_pack::individual_trust_tax_schedule)?
                 }
                 Some("income-tax-payment") => calculate(file, au_fpa_pack::income_tax_payment)?,
+                Some("payment-plan-estimate") => {
+                    calculate(file, au_fpa_pack::payment_plan_estimate)?
+                }
+                Some("payment-plan-weekly-flows") => {
+                    calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
+                }
                 Some("payments-by-month") => calculate(file, au_fpa_pack::payments_by_month)?,
                 Some("tax-report") => calculate(file, au_fpa_pack::tax_report)?,
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,

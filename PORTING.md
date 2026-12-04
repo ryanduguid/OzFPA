@@ -29,6 +29,7 @@ command name so the 2 installations can share a directory.
 | `au/fbt.py` | Annual settlements and weekly cash flows using caller-supplied refund receipt dates |
 | `au/company_tax.py` and `au/individual_trust_tax.py` | Recorded payment dates and the caller's tax amount, with the individual and trust notice and staggered-date rules |
 | `au/tax_report.py` | Dated schedules with grouped payroll taxes and super |
+| `au/payment_plan.py` | Estimated ATO instalments, daily interest and weekly scenario disbursements |
 
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates

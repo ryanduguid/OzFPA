@@ -15,6 +15,7 @@ mod inputs;
 mod model;
 mod monthly;
 mod payg_instalments;
+mod payment_plan;
 mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
@@ -40,6 +41,9 @@ pub use inputs::{Config, Flow, Recurrence};
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
+pub use payment_plan::{
+    PaymentPlanEstimate, PlanPayment, payment_plan_estimate, payment_plan_weekly_flows,
+};
 pub use payroll_due::{
     PaygDueRule, PaygWithholder, PayrollBusinessCalendar, PayrollDueRules, PayrollHolidayCalendar,
     payroll_tax_due_date, super_guarantee_due_date,

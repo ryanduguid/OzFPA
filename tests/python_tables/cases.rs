@@ -441,6 +441,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
     monthly(&mut rows);
     models::models(&mut rows);
     tax::schedules(&mut rows);
+    tax::payment_plans(&mut rows);
     payroll::forecasts(&mut rows);
     payroll::events(&mut rows);
     payroll::dates(&mut rows);

@@ -118,3 +118,50 @@ pub(super) fn schedules(rows: &mut Vec<Value>) {
     rows.push(json!(["payments-by-month", {"schedule":extreme}, null]));
     assert_eq!(rows.len() - start, 46);
 }
+
+pub(super) fn payment_plans(rows: &mut Vec<Value>) {
+    rows.push(json!([
+        "payment-plan-estimate",
+        include_str!("../../rust/payment-plan.yaml"),
+        null
+    ]));
+    for (terms, due, first, frequency) in [
+        ([4000, 350, 4000], "2026-01-05", "2026-01-06", "weekly"),
+        ([10000, 2000, 3000], "2026-01-05", "2026-01-31", "monthly"),
+        ([10000, 2000, 9000], "2026-12-30", "2027-01-01", "monthly"),
+        ([10000, 2000, 3000], "2026-09-21", "2026-09-29", "weekly"),
+        (
+            [10000, 2000, 3000],
+            "2026-09-21",
+            "2026-09-29",
+            "fortnightly",
+        ),
+    ] {
+        let [amount_owed, upfront, instalment] = terms;
+        rows.push(json!([
+            "payment-plan-estimate",
+            {"amount_owed":amount_owed,"due_date":due,"upfront":upfront,"upfront_on":due,
+             "instalment":instalment,"first_instalment_on":first,"frequency":frequency},
+            null
+        ]));
+    }
+    rows.push(json!([
+        "payment-plan-estimate",
+        {"amount_owed":"1e25","due_date":"2026-09-21","upfront":1,"upfront_on":"2026-09-21",
+         "instalment":"8e25","first_instalment_on":"2026-10-03"},
+        null
+    ]));
+    let schedule = json!([
+        {"period_label":"upfront","due_date":"2026-09-21","amount":2000.0,"gic_accrued":2.51,"closing_balance":8002.51},
+        {"period_label":"instalment 1","due_date":"2026-10-21","amount":3000.0,"gic_accrued":74.94,"closing_balance":5077.45},
+        {"period_label":"instalment 2","due_date":"2026-11-21","amount":3000.0,"gic_accrued":48.93,"closing_balance":2126.38},
+        {"period_label":"instalment 3","due_date":"2026-12-21","amount":2145.91,"gic_accrued":19.53,"closing_balance":0.0}
+    ]);
+    for weeks in [0, 4] {
+        rows.push(json!([
+            "payment-plan-weekly-flows",
+            {"window_start":"2026-09-28","weeks":weeks,"schedule":schedule},
+            null
+        ]));
+    }
+}

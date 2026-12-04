@@ -67,7 +67,7 @@ fn decimal_digit(ch: char) -> char {
     ch
 }
 
-fn decimal(text: &str) -> Option<(BigUint, i64)> {
+pub(crate) fn decimal(text: &str) -> Option<(BigUint, i64)> {
     let text = decimal_spelling(text);
     let (number, exponent) = match text.split_once(['e', 'E']) {
         Some((number, exponent)) => (number, exponent.parse::<i64>().ok()?),

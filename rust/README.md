@@ -341,6 +341,25 @@ events. It groups PAYG withholding, super and payroll tax by component and
 due date. Each schedule's nominal date, when supplied, is kept. The result
 is sorted by due date, obligation and period.
 
+### Proposed payment plans
+
+Run `au-fpa-pack payment-plan-estimate rust/payment-plan.yaml` for a
+fabricated instalment scenario. Supply the effective due date, the upfront
+payment and date, the instalment amount and the first instalment date.
+Use `frequency` to choose weekly, fortnightly or monthly payments. Monthly
+payments keep the first instalment's day when the calendar allows it.
+Use a quoted decimal such as `amount_owed: '12345.67'` to preserve exact
+cents in YAML, including large amounts.
+
+Each row shows the payment and the general interest charge and balance at
+the end of that day. The payment that clears the balance accrues no interest
+on its day. The bundled rates cover accrual only through their reviewed date.
+
+Pass the returned `schedule`, a `window_start` date and optional `weeks` to
+`au-fpa-pack payment-plan-weekly-flows`. The command defaults to 13 weeks.
+Use the resulting disbursements in place of the original tax flow in the
+scenario. Keep the statutory date in the base forecast.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

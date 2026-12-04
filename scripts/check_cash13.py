@@ -328,6 +328,20 @@ def tax_reference(command, config):
     }[command](**config))
 
 
+def payment_plan_reference(command, config):
+    from pyfpa.au.payment_plan import PaymentPlanEstimate, payment_plan_estimate, payment_plan_weekly_flows
+
+    if command == "payment-plan-weekly-flows":
+        plan = PaymentPlanEstimate(payment_frame(config["schedule"], "period_label"), 0.0, 0.0, "")
+        flows = payment_plan_weekly_flows(plan, config["window_start"], config.get("weeks", 13))
+        return [flow.model_dump(mode="json") for flow in flows]
+    terms = dict(config)
+    for key in ("due_date", "upfront_on", "first_instalment_on"):
+        terms[key] = date.fromisoformat(str(terms[key]))
+    plan = payment_plan_estimate(**terms)
+    return plan._asdict() | {"schedule": records(plan.schedule)}
+
+
 def payroll_forecast_reference(config):
     from pyfpa.au.payroll import PayrollAssumptions, Role, payroll_forecast
     from pyfpa.au.rates import PayrollTaxEntry, RateEntry, Schedule
@@ -376,6 +390,9 @@ def compare(command, config, changes):
     if command in TAX_SCHEDULES:
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": tax_reference(command, yaml.safe_load(source))}
+    if command in ("payment-plan-estimate", "payment-plan-weekly-flows"):
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": payment_plan_reference(command, yaml.safe_load(source))}
     if command == "schedules":
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": schedules_reference(yaml.safe_load(source))}
