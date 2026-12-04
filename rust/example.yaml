@@ -1,0 +1,8 @@
+opening_cash: 800
+weeks: 3
+facility_limit: 250
+headroom_buffer: 100
+receipts:
+  - {name: Sales, amount: 600, start_week: 2}
+disbursements:
+  - {name: Rent, amount: 400, start_week: 1, recurrence: weekly}

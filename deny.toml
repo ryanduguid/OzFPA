@@ -8,6 +8,11 @@ allow = [
     "Apache-2.0",
     "MIT",
 ]
+# These dependencies also carry the Unicode data licence.
+exceptions = [
+    { name = "unicode-ident", allow = ["Unicode-3.0"] },
+    { name = "unicode-normalization", allow = ["Unicode-3.0"] },
+]
 
 [licenses.private]
 ignore = true

@@ -1,0 +1,40 @@
+[package]
+name = "au-fpa-pack"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Weekly cash forecasts, facility headroom, payment timing, collections and shortfall actions from OzFPA"
+license = "Apache-2.0 AND MIT"
+repository = "https://github.com/ryanduguid/OzFPA"
+readme = "rust/README.md"
+publish = ["crates-io"]
+include = ["/rust/*.rs", "/rust/*.yaml", "/LICENSE", "/NOTICE", "/PORTING.md"]
+
+[lib]
+path = "rust/lib.rs"
+
+[[bin]]
+name = "au-fpa-pack"
+path = "rust/main.rs"
+
+[[test]]
+name = "cash13"
+path = "rust/tests.rs"
+
+[dependencies]
+caseless = "0.2.2"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+rand_mt = { version = "6.1", default-features = false }
+rust_decimal = { version = "1.43", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10.7"
+
+[dev-dependencies]
+# Compare Python and command output without rounding either JSON input.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

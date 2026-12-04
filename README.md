@@ -89,6 +89,13 @@ Read the [assumptions and limits](examples/lumbridge-services/README.md) before 
 
 ## Package
 
+The [Rust library and command](rust/README.md) project weekly cash, estimate
+invoice receipt dates and roll forecasts forward as actuals arrive. They also
+compare scenarios, simulate delays and rank actions for weeks with a cash
+shortfall. The command returns JSON
+without Python. Build from this checkout with
+`cargo install --locked --path .`. See [the supported inputs and checks](PORTING.md).
+
 **Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.9.0 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
 
 On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install the PyPI distribution named `pyfpa`: it is an unrelated project that also installs a top-level `pyfpa` package.

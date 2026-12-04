@@ -1,0 +1,21 @@
+window_start: 2026-03-02
+weeks: 3
+invoices:
+  - {invoice: P1, customer: East, issued_on: 2026-01-01, amount: 10}
+  - {invoice: P2, customer: East, issued_on: 2026-01-01, amount: 10}
+  - {invoice: P3, customer: East, issued_on: 2026-01-01, amount: 10}
+  - {invoice: P4, customer: East, issued_on: 2026-01-01, amount: 10}
+  - {invoice: P5, customer: East, issued_on: 2026-01-01, amount: 10}
+  - {invoice: P6, customer: East, issued_on: 2026-01-01, amount: 10}
+receipts:
+  - {invoice: P1, received_on: 2026-01-08, amount: 10}
+  - {invoice: P2, received_on: 2026-01-11, amount: 10}
+  - {invoice: P3, received_on: 2026-01-15, amount: 6}
+  - {invoice: P3, received_on: 2026-01-02, amount: 4}
+  - {invoice: P4, received_on: 2026-01-19, amount: 10}
+  - {invoice: P5, received_on: 2026-01-21, amount: 10}
+  - {invoice: P6, received_on: 2026-01-31, amount: 10}
+open_invoices:
+  - {invoice: A, customer: East, issued_on: 2026-02-23, amount: 200, due_on: 2026-03-01}
+  - {invoice: B, customer: West, issued_on: 2026-03-02, amount: 80, due_on: 2026-03-20}
+  - {invoice: C, customer: East, issued_on: 2026-02-22, amount: 60, due_on: 2026-02-28}

@@ -1,0 +1,203 @@
+//! OzFPA weekly cash forecasts, payment estimates, shortfall actions and reforecasts.
+#![forbid(unsafe_code)]
+
+mod actions;
+mod actuals;
+mod score;
+pub use score::{Score, WeeklyScore, weekly_actuals_score};
+mod bands;
+mod collections;
+mod dated;
+mod inputs;
+mod random;
+mod receivables;
+mod reforecast;
+
+pub use actions::{Action, risk_week_actions};
+pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
+pub use collections::{Collection, Collections, Debtor, collections};
+pub use inputs::{Config, Flow, Recurrence};
+pub use receivables::{Id, Invoice, Prediction, Predictions, predicted_receipts};
+pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
+
+use caseless::default_case_fold_str;
+use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};
+use serde::Serialize;
+
+/// The base weekly path and one summary for each case, base first.
+#[derive(Debug, Serialize)]
+pub struct Forecast {
+    pub weekly: Vec<Week>,
+    pub scenarios: Vec<Summary>,
+}
+
+/// A week numbered from 1. Facility capacity never changes the cash balance.
+#[derive(Debug, Serialize)]
+pub struct Week {
+    pub week: usize,
+    pub receipts: f64,
+    pub disbursements: f64,
+    pub net_cash: f64,
+    pub ending_cash: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headroom: Option<f64>,
+}
+
+/// The earliest trough wins a tie. A zero balance is not a negative week.
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    pub scenario: String,
+    pub min_cash: f64,
+    pub min_week: usize,
+    pub first_negative_week: Option<usize>,
+    pub negative_weeks: Vec<usize>,
+    #[serde(flatten)]
+    pub facility: Option<Facility>,
+    pub ending_cash: f64,
+}
+
+/// Weeks strictly below the specified headroom buffer.
+#[derive(Debug, Serialize)]
+pub struct Facility {
+    pub min_headroom: f64,
+    pub first_headroom_breach_week: Option<usize>,
+    pub headroom_breach_weeks: Vec<usize>,
+}
+
+/// Read the same typed YAML files as the OzFPA weekly cash model.
+///
+/// Returns an error for invalid inputs or non-finite projections.
+/// No result is returned unless every scenario succeeds.
+///
+/// ```
+/// let result = au_fpa_pack::cash13("opening_cash: 500", None)?;
+/// assert_eq!(result.weekly.len(), 13);
+/// assert_eq!(result.scenarios[0].ending_cash, 500.0);
+/// # Ok::<(), String>(())
+/// ```
+pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String> {
+    let cfg: Config = parse(config).map_err(|e| format!("forecast: {e}"))?;
+    cfg.validate()?;
+    let alternatives = match scenarios {
+        Some(text) => {
+            parse::<Alternatives>(text)
+                .map_err(|e| format!("scenarios: {e}"))?
+                .scenarios
+        }
+        None => Vec::new(),
+    };
+    if alternatives.len() > 3 {
+        return Err("at most 3 scenarios besides the base".into());
+    }
+    let mut names = vec![String::from("base")];
+    let weekly = cfg.project(&Scenario::default())?;
+    let mut summaries = vec![cfg.summary("base", &weekly)];
+    for case in alternatives {
+        let label = name(&case.name)?;
+        let folded = default_case_fold_str(label);
+        if names.contains(&folded) {
+            return Err("scenario names must be unique and must not be 'base'".into());
+        }
+        names.push(folded);
+        let path = cfg.project(&case).map_err(|e| format!("{label}: {e}"))?;
+        summaries.push(cfg.summary(label, &path));
+    }
+    Ok(Forecast {
+        weekly,
+        scenarios: summaries,
+    })
+}
+
+impl Config {
+    fn validate(&self) -> Result<(), String> {
+        if !(1..=52).contains(&self.weeks) {
+            return Err("weeks must be between 1 and 52".into());
+        }
+        magnitude(self.headroom_buffer, "headroom_buffer")?;
+        if let Some(limit) = self.facility_limit {
+            magnitude(limit, "facility_limit")?;
+        } else if self.headroom_buffer > 0.0 {
+            return Err("headroom_buffer needs a facility_limit".into());
+        }
+        Ok(())
+    }
+
+    fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
+        let receipts = totals(
+            self,
+            &self.receipts,
+            &case.receipts,
+            &case.add_receipts,
+            &case.extra_receipts,
+        )?;
+        let payments = totals(
+            self,
+            &self.disbursements,
+            &case.disbursements,
+            &case.add_disbursements,
+            &case.extra_payments,
+        )?;
+        self.path(
+            case.opening_cash.unwrap_or(self.opening_cash),
+            receipts,
+            payments,
+        )
+    }
+
+    fn path(
+        &self,
+        mut balance: f64,
+        receipts: Vec<f64>,
+        payments: Vec<f64>,
+    ) -> Result<Vec<Week>, String> {
+        let mut path = Vec::with_capacity(self.weeks);
+        for (i, (receipts, disbursements)) in receipts.into_iter().zip(payments).enumerate() {
+            // Keep the Python order of operations, including the separate net.
+            let net_cash = receipts - disbursements;
+            balance += net_cash;
+            let headroom = self.facility_limit.map(|limit| balance + limit);
+            if !balance.is_finite() || headroom.is_some_and(|h| !h.is_finite()) {
+                return Err(format!("non-finite projection in week {}", i + 1));
+            }
+            path.push(Week {
+                week: i + 1,
+                receipts,
+                disbursements,
+                net_cash,
+                ending_cash: balance,
+                headroom,
+            });
+        }
+        Ok(path)
+    }
+
+    fn summary(&self, scenario: &str, path: &[Week]) -> Summary {
+        let mut low = &path[0];
+        let mut negative_weeks = Vec::new();
+        let mut breaches = Vec::new();
+        for row in path {
+            if row.ending_cash < low.ending_cash {
+                low = row;
+            }
+            if row.ending_cash < 0.0 {
+                negative_weeks.push(row.week);
+            }
+            if row.headroom.is_some_and(|h| h < self.headroom_buffer) {
+                breaches.push(row.week);
+            }
+        }
+        Summary {
+            scenario: scenario.into(),
+            min_cash: low.ending_cash,
+            min_week: low.week,
+            first_negative_week: negative_weeks.first().copied(),
+            negative_weeks,
+            facility: low.headroom.map(|min_headroom| Facility {
+                min_headroom,
+                first_headroom_breach_week: breaches.first().copied(),
+                headroom_breach_weeks: breaches,
+            }),
+            ending_cash: path[self.weeks - 1].ending_cash,
+        }
+    }
+}

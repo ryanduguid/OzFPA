@@ -1,0 +1,8 @@
+disbursements:
+- &id001
+  amount: 5000000000000000.0
+  name: Rent
+  start_week: 1
+opening_cash: 0
+receipts:
+- *id001

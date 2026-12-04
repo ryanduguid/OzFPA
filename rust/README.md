@@ -1,0 +1,236 @@
+# OzFPA weekly cash forecasts
+
+Use `au-fpa-pack` to find the lowest cash balance, the first week below
+zero and every week below a facility buffer. Compare up to 3 alternatives
+with the base forecast. The Rust library and command run offline without
+Python. The wider OzFPA workbench, including Excel output, remains available
+through the Python package.
+
+Run `au-fpa-pack cash13 cash13.yaml --scenarios scenarios.yaml`. Omit
+`--scenarios` for the base case alone. The command writes JSON to standard
+output. The `weekly` rows describe the base forecast. The `scenarios` rows
+give the closing balance, trough and breach weeks for each case.
+
+For example, save this as `cash13.yaml`.
+
+```yaml
+opening_cash: 800
+weeks: 3
+facility_limit: 250
+headroom_buffer: 100
+receipts:
+  - {name: Sales, amount: 600, start_week: 2}
+disbursements:
+  - {name: Rent, amount: 400, start_week: 1, recurrence: weekly}
+```
+
+Save the change as `scenarios.yaml`.
+
+```yaml
+scenarios:
+  - name: Late payment
+    receipts:
+      - {name: Sales, delay_weeks: 2}
+```
+
+The base closes at 200. The delayed receipt falls outside the forecast.
+That case closes at −400 and first breaches the buffer in week 3.
+
+Weeks start at 1. The default horizon is 13 weeks and the range is 1 to 52.
+Amounts are non-negative magnitudes on the appropriate side. Use `once`
+(the default), `weekly`, `biweekly`, `monthly` or `quarterly`. For calendar
+flows set `window_start` on the forecast and `anchor_date` on the flow, both
+as YYYY-MM-DD. A short month clips the day for that occurrence only.
+`end_week` is inclusive.
+
+A scenario may override `opening_cash`, change a named flow by
+`amount_factor` or `delay_weeks`, supply new flows in `add_receipts` or
+`add_disbursements`, or map week numbers to `extra_receipts` or
+`extra_payments`. Changes apply to every matching base flow on that side.
+The facility adds capacity without changing cash. Breaches use a strict
+less-than comparison. Projections follow the Python model's floating point
+arithmetic without rounding each week to cents.
+
+## Estimate when customers will pay
+
+Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged
+`rust/receipts.yaml` example. The library function is `predicted_receipts`.
+Supply the window start, its length in weeks, paid invoices, their receipts
+and open invoices. Each invoice needs an ID, customer, issue date and amount.
+Use the amount still owed for open invoices. Each historical receipt needs
+its invoice ID, payment date and amount.
+
+Only fully paid invoices belong in the history. The last instalment sets
+the payment date. For each open invoice the model considers payments that
+took at least as long as its current age. It needs 6 observations. It uses
+the customer's history first, then the history across all customers.
+With fewer than 6 it leaves the expected date and week empty.
+
+The example places A in week 2 and B in week 3. C stays open without an
+estimate. Keep all `receivables` for the next forecast. Append the returned
+`receipts` to any scheduled receipts exactly once. The estimate describes
+past behaviour. It cannot guarantee payment.
+
+## Score closed weeks
+
+Run `au-fpa-pack weekly-actuals-score score.yaml` using `rust/score.yaml`
+or call `weekly_actuals_score`. Supply the original `forecast` and the
+`actuals_by_week` entries described below. The score compares the forecast
+as it stood before the actuals arrived.
+
+The default `score_lines` are `ending_cash`, `receipts` and `disbursements`.
+Their relative weights are 0.4, 1 and 1. You can select lines and supply
+your own `weights` mapping. A weight of zero disables a line. To include
+`net_cash` or `headroom`, supply those observations explicitly. Headroom
+also requires a forecast facility.
+
+Each signed error divides forecast less actual by the absolute actual.
+The `fitness` value is the weighted mean of the absolute errors. Lower is
+better. The combined score uses the final ending cash and sums every other
+selected line, including headroom, following the Python scoring convention.
+An active line needs a nonzero actual in each week and in the combined
+period. A missing week, a balance that fails to reconcile or an undefined
+score stops the whole calculation.
+
+Write whole amounts as integers when the source gives integers. After the
+first close, reconciliation keeps integer additions and subtractions exact
+until a decimal operand enters the calculation. The opening forecast balance
+and the scores use floating point. When all active weights are integers, the
+score divides them by their exact total before rounding. Use a consistent
+numeric type for weights. Mixing large integers with decimals can change
+the last bit between Windows and Linux, as it does in Python 3.14.
+
+## Roll a forecast forward
+
+Run `au-fpa-pack reforecast roll.yaml` with the packaged `rust/roll.yaml`
+example or call `reforecast_from_actuals`.
+Build the input from the previous run and the updated ledger.
+
+| Field | What to supply |
+| --- | --- |
+| `forecast` | The previous weekly configuration, including its predicted flows |
+| `predicted` | The complete previous `receivables` list, including unplaced invoices |
+| `actuals_by_week` | Consecutive closed weeks from the start, keyed by ISO start date. Give receipts, disbursements and ending_cash for each. |
+| `invoices`, `receipts`, `open_invoices` | The updated paid history, payments and outstanding balances |
+
+For example, a week starting 2 March with opening cash of 50, receipts of
+200 and payments of 100 has the following entry.
+
+```yaml
+actuals_by_week:
+  2026-03-02: {receipts: 200, disbursements: 100, ending_cash: 150}
+```
+
+The next window starts on 9 March with 150. The fortnightly rent is next
+due in week 2. Invoice B stays open because the example has just one paid
+invoice. Use the returned `config`
+directly for `cash13`. It already includes the new receipts. The
+`changes` rows identify paid, new, changed and unchanged invoices. A change
+means the amount or expected date moved. Keep a consistent spelling for
+each invoice ID. The number 17 and the text '17' identify the same invoice
+across forecasts. Quote leading zeroes when they matter.
+
+## Find actions for a week with a shortfall
+
+Run `au-fpa-pack risk-week-actions actions.yaml` or pass the same text to
+`risk_week_actions`. This example closes 50 short in weeks 1 and 2.
+
+```yaml
+forecast:
+  window_start: 2026-03-02
+  opening_cash: 50
+  weeks: 3
+  receipts:
+    - {name: Sale, amount: 200, start_week: 3}
+  disbursements:
+    - {name: Supply, amount: 100, start_week: 1}
+receivables:
+  - {invoice: A, customer: East, amount: 200, due_on: 2026-02-27, week: 3}
+payables:
+  - {bill: B, payee: West, amount: 100, due_on: 2026-03-09, week: 1}
+```
+
+Collecting A earlier could help either week. Paying B on its due date
+could help week 1 only. The command lists up to 3 actions for each week
+below zero, or below the headroom buffer when there is a facility.
+It ranks the largest amount first and breaks ties by source. Count a
+repeated action only once across the forecast.
+
+Supply both lists, using `[]` when empty. Each invoice or bill needs a
+unique text or integer identifier. Quote identifiers with leading zeroes.
+Use the forecast payment week for a bill. For an invoice outside the window,
+omit its week or set it to null. Each placed row must match a separate
+forecast posting to the cent in its week. Check the party yourself because
+the forecast matches amounts. Use the applicable due date for each bill,
+including tax. The command makes no payments and leaves the forecast intact.
+You can use the predicted `receivables` directly when the original open
+invoices included `due_on`.
+
+## Simulate late payments
+
+Run `au-fpa-pack cash-floor-bands delays.yaml` with the following example.
+The library function `cash_floor_bands` takes the same YAML as a string.
+
+```yaml
+opening_cash: 100
+window_start: 2026-10-01
+window_end: 2026-10-10
+seed: 7
+runs: 200
+events:
+  - {id: invoice, date: 2026-10-01, receipts: 100, payments: 0}
+  - {id: bill, date: 2026-10-04, receipts: 0, payments: 150}
+delays:
+  - {ids: [invoice], low_days: 0, high_days: 9, basis: Example payment window}
+```
+
+In 107 of these 200 runs the invoice arrives after the bill falls due.
+Cash then drops to −50. Each of the P10, P50 and P90 columns follows the
+first run that reached that ranked minimum. Each row shows that run’s
+lowest closing balance for the week. The final week can be shorter.
+
+Each delayed event draws independently from its inclusive range of 0 to
+366 days. Keep event order and the seed fixed to reproduce the draws.
+Payments beyond the end date fall outside the calculation. The ranges are
+assumptions. The counts describe these runs only.
+
+Use unique, non-empty text IDs, a seed from 0 to 2^63 − 1 and 1 to 100,000 runs
+(default 1,000). Set `buffer` to count runs that drop strictly below a
+chosen balance. It defaults to zero. Each amount must be finite and
+smaller than 2^53 in magnitude. Only opening cash may be negative.
+The simulation rounds each amount separately to cents, with half cents
+rounded away from zero.
+
+## Compare collections
+
+Run `au-fpa-pack collections collections.yaml` or pass the same text to the
+library function `collections`. Start with the following schedule.
+
+```yaml
+opening_cash: 50
+window_start: 2026-10-01
+window_end: 2026-10-14
+events:
+  - {id: invoice-a, date: 2026-10-10, receipts: 100, payments: 0}
+  - {id: invoice-b, date: 2026-10-05, receipts: 50, payments: 0}
+  - {id: rent, date: 2026-10-03, receipts: 0, payments: 120}
+receivables:
+  - {id: invoice-a, debtor: A, due_date: 2026-10-01}
+  - {id: invoice-b, debtor: B, due_date: 2026-10-05}
+days_sooner: [7, 14]
+```
+
+The lowest closing balance is −70 after rent. Moving A’s receipt forward
+7 days puts it on the rent date and raises the low to 30. Moving B’s
+receipt has no effect because its expected date is already its due date.
+
+The `debtors` rows rank debtors by the sum of each invoice amount times
+its days late. Debtor names break ties.
+The `levers` rows test one debtor at a time. For each entry in `days_sooner`,
+the largest gain comes first. Give distinct whole numbers from 1 to 366.
+
+Each receivable names a receipt by its unique, non-empty ID and supplies
+its due date. The revised date is the latest of the shifted date, the due
+date and the first day. This can move an early receipt later and reduce cash. Receipts outside the window
+count towards the ranking but affect cash only on dates inside it. These
+calculations do not predict when debtors will pay.

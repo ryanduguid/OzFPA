@@ -1,0 +1,313 @@
+use std::{collections::BTreeMap, ops::RangeInclusive};
+
+use chrono::{Datelike, Days, Months, NaiveDate};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
+use yaml_serde::Value;
+
+// Deserialising a tagged week key can erase the tag and overwrite a payment.
+fn tagged(value: &Value) -> bool {
+    match value {
+        Value::Tagged(_) => true,
+        Value::Sequence(items) => items.iter().any(tagged),
+        Value::Mapping(entries) => entries
+            .iter()
+            .any(|(key, value)| tagged(key) || tagged(value)),
+        _ => false,
+    }
+}
+
+pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    // Resolve scalar types and reject duplicate mapping keys before deserialising.
+    let value: Value = yaml_serde::from_str(text).map_err(|e| e.to_string())?;
+    if !value.is_mapping() {
+        return Err("expected a YAML mapping".into());
+    }
+    if tagged(&value) {
+        return Err("unsupported YAML tag".into());
+    }
+    yaml_serde::from_value(value).map_err(|e| e.to_string())
+}
+
+// YAML treats null as an empty collection. Only an omitted field may default.
+pub fn non_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Result<T, D::Error> {
+    Option::deserialize(input)?.ok_or_else(|| D::Error::custom("expected a collection, found null"))
+}
+
+pub fn date<'de, D: Deserializer<'de>>(input: D) -> Result<NaiveDate, D::Error> {
+    let text = String::deserialize(input)?;
+    parse_date(&text).map_err(D::Error::custom)
+}
+
+pub fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
+    Option::<String>::deserialize(input)?
+        .as_deref()
+        .map(parse_date)
+        .transpose()
+        .map_err(D::Error::custom)
+}
+
+pub fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
+    let invalid = "expected YYYY-MM-DD in years 1 to 9999";
+    let day: NaiveDate = text.parse().map_err(|_| invalid)?;
+    if day.year() < 1 || day.year() > 9999 || day.to_string() != text {
+        return Err(invalid);
+    }
+    Ok(day)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub opening_cash: f64,
+    #[serde(default = "horizon")]
+    pub weeks: usize,
+    #[serde(default, deserialize_with = "non_null")]
+    pub receipts: Vec<Flow>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub disbursements: Vec<Flow>,
+    pub facility_limit: Option<f64>,
+    #[serde(default)]
+    pub headroom_buffer: f64,
+    #[serde(default, deserialize_with = "iso_date")]
+    pub window_start: Option<NaiveDate>,
+}
+
+pub fn horizon() -> usize {
+    13
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alternatives {
+    #[serde(deserialize_with = "non_null")]
+    pub scenarios: Vec<Scenario>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub name: String,
+    pub opening_cash: Option<f64>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub receipts: Vec<Change>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub disbursements: Vec<Change>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub add_receipts: Vec<Flow>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub add_disbursements: Vec<Flow>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub extra_receipts: BTreeMap<usize, f64>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub extra_payments: BTreeMap<usize, f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    name: String,
+    #[serde(default = "one")]
+    amount_factor: f64,
+    #[serde(default)]
+    delay_weeks: u64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub name: String,
+    pub amount: f64,
+    pub start_week: u64,
+    pub end_week: Option<u64>,
+    #[serde(default)]
+    pub recurrence: Recurrence,
+    #[serde(default, deserialize_with = "iso_date")]
+    pub anchor_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Recurrence {
+    #[default]
+    Once,
+    Weekly,
+    Biweekly,
+    Monthly,
+    Quarterly,
+}
+
+pub fn magnitude(value: f64, label: &str) -> Result<(), String> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        Err(format!("{label} must be finite and non-negative"))
+    }
+}
+
+// Python str.strip also treats the four ASCII separators as whitespace.
+pub fn space(ch: char) -> bool {
+    ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
+}
+
+fn trim_name(raw: &str) -> &str {
+    raw.trim_matches(space)
+}
+
+pub fn name(raw: &str) -> Result<&str, String> {
+    let clean = trim_name(raw);
+    if clean.is_empty() {
+        return Err("a name cannot be blank".into());
+    }
+    Ok(clean)
+}
+
+impl Flow {
+    fn shifted_anchor(&self, delay: u64) -> Result<NaiveDate, String> {
+        let anchor = self.anchor_date.ok_or("missing anchor_date")?;
+        let days = delay.checked_mul(7).ok_or("delay too large")?;
+        anchor
+            .checked_add_days(Days::new(days))
+            .filter(|day| day.year() <= 9999)
+            .ok_or_else(|| "delay outside calendar".into())
+    }
+
+    pub fn post(
+        &self,
+        window: Option<NaiveDate>,
+        change: Option<&Change>,
+        weeks: usize,
+        mut post: impl FnMut(usize, f64),
+    ) -> Result<(), String> {
+        name(&self.name)?;
+        magnitude(self.amount, "amount")?;
+        let delay = change.map_or(0, |c| c.delay_weeks);
+        let amount = self.amount * change.map_or(1.0, |c| c.amount_factor);
+        magnitude(amount, "scaled amount")?;
+        if self.start_week == 0 || self.end_week.is_some_and(|end| end < self.start_week) {
+            return Err("require 1 <= start_week <= end_week".into());
+        }
+        let start = self.start_week.saturating_add(delay);
+        let end = self
+            .end_week
+            .unwrap_or(u64::MAX)
+            .saturating_add(delay)
+            .min(weeks as u64);
+        let mut add = |week: u64| post(week as usize - 1, amount);
+        match self.recurrence {
+            Recurrence::Monthly | Recurrence::Quarterly => {
+                let window = window.ok_or("monthly and quarterly flows need window_start")?;
+                let shifted = self.shifted_anchor(delay)?;
+                let step = if matches!(self.recurrence, Recurrence::Monthly) {
+                    1
+                } else {
+                    3
+                };
+                calendar_weeks(window, shifted, step, start..=end, add);
+            }
+            _ if self.anchor_date.is_some() => {
+                return Err("only monthly and quarterly flows take anchor_date".into());
+            }
+            Recurrence::Once => {
+                if start <= end {
+                    add(start);
+                }
+            }
+            Recurrence::Weekly => (start..=end).for_each(add),
+            Recurrence::Biweekly => (start..=end).step_by(2).for_each(add),
+        }
+        Ok(())
+    }
+}
+
+fn calendar_weeks(
+    window: NaiveDate,
+    anchor: NaiveDate,
+    step: u32,
+    weeks: RangeInclusive<u64>,
+    mut add: impl FnMut(u64),
+) {
+    // Always offset the original day. February must not reset a 31st anchor.
+    let month = |day: NaiveDate| day.year() as u32 * 12 + day.month0();
+    let elapsed = month(window).saturating_sub(month(anchor));
+    let mut offset = elapsed / step * step;
+    while let Some(day) = anchor.checked_add_months(Months::new(offset)) {
+        let week = (day - window).num_days().div_euclid(7) + 1;
+        if day.year() > 9999 || week > *weeks.end() as i64 {
+            break;
+        }
+        if let Ok(week) = u64::try_from(week)
+            && weeks.contains(&week)
+        {
+            add(week);
+        }
+        offset += step;
+    }
+}
+
+pub fn totals(
+    config: &Config,
+    base: &[Flow],
+    changes: &[Change],
+    additions: &[Flow],
+    extras: &BTreeMap<usize, f64>,
+) -> Result<Vec<f64>, String> {
+    let mut amounts = vec![0.0; config.weeks];
+    let mut by_name = BTreeMap::new();
+    for change in changes {
+        magnitude(change.amount_factor, "amount_factor")?;
+        let key = name(&change.name)?;
+        if by_name.insert(key, (change, false)).is_some() {
+            return Err(format!("duplicate change for {key}"));
+        }
+    }
+    for flow in base {
+        let change = by_name
+            .get_mut(trim_name(&flow.name))
+            .map(|(change, seen)| {
+                *seen = true;
+                *change
+            });
+        flow.post(config.window_start, change, config.weeks, |i, amount| {
+            amounts[i] += amount
+        })?;
+    }
+    if let Some((key, _)) = by_name.iter().find(|(_, (_, seen))| !seen) {
+        return Err(format!("no matching base flow named {key}"));
+    }
+    for flow in additions {
+        flow.post(config.window_start, None, config.weeks, |i, amount| {
+            amounts[i] += amount
+        })?;
+    }
+    for (&week, &amount) in extras {
+        magnitude(amount, "extra amount")?;
+        if !(1..=config.weeks).contains(&week) {
+            return Err(format!("extra week {week} outside forecast"));
+        }
+        amounts[week - 1] += amount;
+    }
+    Ok(amounts)
+}
+
+// Match the compensated additions that pandas uses within each group.
+#[derive(Clone, Default)]
+pub(crate) struct Sum {
+    pub total: f64,
+    correction: f64,
+}
+
+impl Sum {
+    pub fn add(&mut self, amount: f64) {
+        let next = amount - self.correction;
+        let total = self.total + next;
+        self.correction = (total - self.total) - next;
+        self.total = total;
+    }
+}

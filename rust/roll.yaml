@@ -1,0 +1,15 @@
+forecast:
+  window_start: 2026-03-02
+  weeks: 3
+  opening_cash: 50
+  disbursements:
+    - {name: Rent, amount: 100, start_week: 1, recurrence: biweekly}
+predicted: []
+actuals_by_week:
+  2026-03-02: {receipts: 200, disbursements: 100, ending_cash: 150}
+invoices:
+  - {invoice: A, customer: East, issued_on: 2026-02-23, amount: 200}
+receipts:
+  - {invoice: A, received_on: 2026-03-05, amount: 200}
+open_invoices:
+  - {invoice: B, customer: East, issued_on: 2026-03-09, amount: 80, due_on: 2026-03-20}
