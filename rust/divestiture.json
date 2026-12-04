@@ -1,0 +1,21 @@
+{
+  "forecast": {
+    "monthly_index": true,
+    "index": ["2035-01", "2035-02", "2035-03"],
+    "columns": [
+      "revenue", "cogs", "gross_profit", "opex", "ebitda", "da", "interest",
+      "pretax_income", "tax", "net_income", "wc_cash_impact", "operating_cash_flow",
+      "capex", "principal", "free_cash_flow", "change_in_cash", "ending_cash"
+    ],
+    "rows": [
+      [80, 40, 40, 10, 30, 2, 3, 25, 6.25, 18.75, -1, 19.75, 4, 2, 15.75, 13.75, 113.75],
+      [80, 40, 40, 10, 30, 2, 3, 25, 6.25, 18.75, -1, 19.75, 4, 2, 15.75, 13.75, 127.5],
+      [80, 40, 40, 10, 30, 2, 3, 25, 6.25, 18.75, -1, 19.75, 4, 2, 15.75, 13.75, 141.25]
+    ]
+  },
+  "carve_out": {"revenue": 20, "gross_profit": 12, "opex": 4, "da": 1, "capex": 2},
+  "sale_month": 1,
+  "proceeds": 24,
+  "annual_rate": 0.5,
+  "tax_rate": 0.25
+}

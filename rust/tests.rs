@@ -400,6 +400,48 @@ fn analysis_commands_read_the_packaged_samples() {
 }
 
 #[test]
+fn divestiture_commands_read_the_packaged_samples() {
+    let sale = run(&["divest", "rust/divestiture.json"]);
+    assert!(sale.status.success(), "{sale:?}");
+    assert!(sale.stderr.is_empty());
+    let sale: serde_json::Value = serde_json::from_slice(&sale.stdout).unwrap();
+    assert_eq!(sale["index"][0], "2035-01");
+    assert_eq!(sale["rows"][0][0], 80.0);
+    assert_eq!(sale["rows"][1][0], 60.0);
+    assert_eq!(sale["rows"][1][6], 2.0);
+    assert_eq!(sale["rows"][1][16], 124.0);
+    assert_eq!(sale["rows"][2][16], 134.25);
+
+    let result = run(&["net-debt-to-ebitda", "rust/leverage.json"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stderr.is_empty());
+    assert_eq!(serde_json::from_slice::<f64>(&result.stdout).unwrap(), 0.35);
+}
+
+#[test]
+fn leverage_rejects_ambiguous_forecast_cells() {
+    let malformed = r#"{"forecast":{"monthly_index":true,"index":["2035-01"],"columns":["ebitda"],"rows":[[1,2]]},"debt_balance":6}"#;
+    assert!(
+        au_fpa_pack::net_debt_to_ebitda(malformed)
+            .unwrap_err()
+            .contains("one value per column")
+    );
+    let duplicate = r#"{"forecast":{"monthly_index":true,"index":["2035-01"],"columns":["ebitda","ebitda"],"rows":[[1,2]]},"debt_balance":6}"#;
+    assert!(
+        au_fpa_pack::net_debt_to_ebitda(duplicate)
+            .unwrap_err()
+            .contains("duplicate column")
+    );
+}
+
+#[test]
+fn divestiture_rejects_misspelled_carve_out_fields() {
+    let config = include_str!("divestiture.json").replace("\"capex\": 2", "\"capeX\": 2");
+    let error = au_fpa_pack::divest(&config).unwrap_err();
+    assert!(error.contains("unknown field") && error.contains("capeX"));
+}
+
+#[test]
 fn analysis_rejects_ambiguous_or_missing_input() {
     use au_fpa_pack::{
         reconcile_from_config, segment_channels_from_config, segment_pnl_from_config,

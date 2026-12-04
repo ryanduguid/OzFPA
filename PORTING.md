@@ -25,6 +25,7 @@ U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
 | `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
 | `analysis/sku.py` | Product profitability, stable revenue ranking and cumulative shares with a configurable Pareto breakpoint |
+| `analysis/divestiture.py` | A transformed saved forecast, exact cash roll-forward and net debt over annualised EBITDA |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |

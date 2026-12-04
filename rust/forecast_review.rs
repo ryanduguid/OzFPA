@@ -79,12 +79,12 @@ struct ReviewConfig<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Frame<'a> {
-    monthly_index: bool,
-    index: Vec<String>,
-    columns: Vec<String>,
+pub(super) struct Frame<'a> {
+    pub monthly_index: bool,
+    pub index: Vec<String>,
+    pub columns: Vec<String>,
     #[serde(borrow)]
-    rows: Vec<Vec<&'a RawValue>>,
+    pub rows: Vec<Vec<&'a RawValue>>,
 }
 
 /// Whether a control failed or its inputs made the control unavailable.
@@ -149,13 +149,13 @@ impl ForecastFinding {
 }
 
 #[derive(Clone)]
-enum Number {
+pub(super) enum Number {
     Integer(BigInt),
     Float(f64),
 }
 
 impl Number {
-    fn parse(raw: &RawValue) -> Option<Self> {
+    pub(super) fn parse(raw: &RawValue) -> Option<Self> {
         let number = match json::kind(Some(raw)) {
             "int" => Self::Integer(raw.get().parse().ok()?),
             "float" => Self::Float(raw.get().parse().ok()?),
@@ -164,7 +164,7 @@ impl Number {
         number.finite().map(|_| number)
     }
 
-    fn finite(&self) -> Option<f64> {
+    pub(super) fn finite(&self) -> Option<f64> {
         let number = match self {
             Self::Integer(value) => value.to_f64()?,
             Self::Float(value) => *value,

@@ -454,6 +454,26 @@ order. The Pareto breakpoint counts rows through the first one that reaches
 `threshold`, which defaults to 0.8. If the threshold is unreachable, the
 count is the number of rows.
 
+## Model a unit sale and calculate leverage
+
+```text
+au-fpa-pack divest rust/divestiture.json
+au-fpa-pack net-debt-to-ebitda rust/leverage.json
+```
+
+Both commands use the saved forecast review's ordered JSON table. For a
+sale, `sale_month` counts the full months that retain the unit. Supply its
+monthly `carve_out`, the sale proceeds, the annual interest rate and the
+tax rate applied to positive monthly pretax income. The report recomputes
+profit and cash flows after the sale. Forecasts carrying `tax_paid` require
+a separate income-year tax calculation and are refused. The opening balance
+comes from the exact difference between the first close and first movement.
+Each closing balance rounds once after accumulating the full cash movements.
+
+For leverage, supply EBITDA by month and `debt_balance`. Optional `cash`
+defaults to zero. The output is net debt divided by annualised EBITDA.
+An empty forecast or exact-zero EBITDA returns JSON `null`.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

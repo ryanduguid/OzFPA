@@ -33,6 +33,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack payment-plan-estimate CONFIG.yaml
        au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
        au-fpa-pack forecast-review CONFIG.json
+       au-fpa-pack divest CONFIG.json
+       au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
        au-fpa-pack reconcile CONFIG.yaml
        au-fpa-pack variance-summary CONFIG.yaml
@@ -119,6 +121,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
                 }
                 Some("forecast-review") => calculate(file, au_fpa_pack::review_forecast)?,
+                Some("divest") => {
+                    let input = read(file)?;
+                    serde_json::to_string(&au_fpa_pack::divest(&input)?)?
+                }
+                Some("net-debt-to-ebitda") => calculate(file, au_fpa_pack::net_debt_to_ebitda)?,
                 Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
                 Some("reconcile") => calculate(file, au_fpa_pack::reconcile_from_config)?,
                 Some("variance-summary") => {

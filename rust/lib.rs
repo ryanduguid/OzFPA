@@ -10,6 +10,8 @@ mod dated;
 mod depreciation;
 mod depreciation_amount;
 mod depreciation_json;
+mod divestiture;
+mod divestiture_amount;
 mod entity;
 mod fbt;
 mod forecast_review;
@@ -45,6 +47,7 @@ pub use depreciation::{
     DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
     load_depreciation_evidence,
 };
+pub use divestiture::{DivestedForecast, ForecastCell, divest, net_debt_to_ebitda};
 pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
