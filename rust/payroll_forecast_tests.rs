@@ -80,6 +80,10 @@ fn applies_custom_rows_at_month_start_in_the_requested_order() {
     );
     let rows = payroll_forecast_from_config(&first_july).unwrap();
     assert_eq!(rows[2].payroll.super_guarantee, 2000.0);
+
+    let flat = CUSTOM.replace("annual_rate_ramp_width: 12000", "annual_rate_ramp_width: 0");
+    let rows = payroll_forecast_from_config(&flat).unwrap();
+    assert_eq!(rows[1].payroll.payroll_tax, 440.0);
 }
 
 #[test]

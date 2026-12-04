@@ -318,8 +318,8 @@ def compare(command, config, changes):
             source, settings = config, yaml.safe_load(config)
         else:
             source, settings = json.dumps(config, allow_nan=False), config
-        reference = payroll_forecast_reference if command == "payroll-forecast" else settlement_reference
-        return {"command": command, "config": source, "expected": reference(settings)}
+        payroll_reference = payroll_forecast_reference if command == "payroll-forecast" else settlement_reference
+        return {"command": command, "config": source, "expected": payroll_reference(settings)}
     if command == "collection-profile":
         from pyfpa.models.working_capital import collection_profile_from_history
 
