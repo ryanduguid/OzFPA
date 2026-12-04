@@ -4,14 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Weekly and monthly cash forecasts, live Excel models, collections, forecast scoring, depreciation and report checks from OzFPA"
-license = "Apache-2.0 AND MIT"
+license = "Apache-2.0 AND MIT AND Python-2.0"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
 publish = ["crates-io"]
 include = [
     "/rust/*.rs", "/rust/*.yaml", "/rust/forecast-review.json", "/rust/divestiture.json", "/rust/leverage.json",
     "/rust/figure-ties.json",
-    "/LICENSE", "/NOTICE", "/PORTING.md",
+    "/LICENSE", "/NOTICE", "/PORTING.md", "/rust/NOTICE", "/rust/Python-LICENSE.txt",
     "/pyfpa/au/data/gst_bas.yaml", "/pyfpa/au/data/public_holidays.yaml", "/pyfpa/au/data/gic.yaml",
     "/pyfpa/au/data/fbt.yaml", "/pyfpa/au/data/company_tax.yaml",
     "/pyfpa/au/data/individual_trust_tax.yaml",

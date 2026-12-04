@@ -9,6 +9,8 @@ allow = [
     "MIT",
 ]
 exceptions = [
+    # The Xero CSV reader adapts CPython's parser.
+    { name = "au-fpa-pack", allow = ["Python-2.0"] },
     # These dependencies also carry the Unicode data licence.
     { name = "unicode-ident", allow = ["Unicode-3.0"] },
     { name = "unicode-normalization", allow = ["Unicode-3.0"] },
