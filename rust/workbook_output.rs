@@ -1,21 +1,23 @@
-//! Save formula workbooks atomically and protect the source configuration.
+//! Verify staged workbooks and protect their source files before replacement.
 
 use std::{
     error::Error,
     fs::{self, File},
     io::{self, BufReader, Read, Seek},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::SystemTime,
 };
 
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use rust_xlsxwriter::Workbook;
 use same_file::Handle;
 use serde::Serialize;
 use zip::ZipArchive;
 
 use crate::workbook::{SHEETS, build};
 
-type ExportResult<T> = Result<T, Box<dyn Error>>;
+pub(crate) type ExportResult<T> = Result<T, Box<dyn Error>>;
+const SYMLINK_LIMIT: usize = 40;
 
 /// The workbook's resolved location, tabs and input provenance.
 #[derive(Debug, Serialize)]
@@ -39,12 +41,7 @@ pub fn model_to_excel(
 ) -> Result<(), String> {
     let (mut workbook, _) = build(config, inputs_updated)?;
     let destination = destination(path.as_ref()).map_err(|error| error.to_string())?;
-    replace(
-        &destination,
-        None,
-        |file| Ok(workbook.save_to_writer(file)?),
-    )
-    .map_err(|error| error.to_string())
+    save_workbook(&mut workbook, &destination, &[]).map_err(|error| error.to_string())
 }
 
 /// Export an entity configuration file to an `.xlsx` destination.
@@ -75,11 +72,13 @@ fn from_file(config: &Path, path: &Path) -> ExportResult<ModelExport> {
     }
     let inputs_updated = local_date(file.metadata()?.modified()?)?;
     let input = Handle::from_file(file)?;
-    existing_output(&destination, Some(&input))?;
+    let sources = [(
+        &input,
+        "model export must not overwrite the source configuration",
+    )];
+    existing_output(&destination, &sources)?;
     let (mut workbook, entity) = build(&yaml, Some(inputs_updated))?;
-    replace(&destination, Some(&input), |file| {
-        Ok(workbook.save_to_writer(file)?)
-    })?;
+    save_workbook(&mut workbook, &destination, &sources)?;
     Ok(ModelExport {
         workbook_path: destination,
         sheets: SHEETS,
@@ -106,7 +105,7 @@ fn local_date(time: SystemTime) -> ExportResult<NaiveDate> {
 
 fn destination(path: &Path) -> io::Result<PathBuf> {
     let mut path = std::path::absolute(path)?;
-    for _ in 0..40 {
+    for _ in 0..SYMLINK_LIMIT {
         match fs::canonicalize(&path) {
             Ok(resolved) => return Ok(resolved),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -131,24 +130,91 @@ fn destination(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-fn existing_output(path: &Path, input: Option<&Handle>) -> ExportResult<Option<fs::Metadata>> {
+pub(crate) fn destination_with_missing_parents(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    match fs::canonicalize(&path) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut links = SYMLINK_LIMIT;
+            resolve_components(PathBuf::new(), &path, &mut links)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn resolve_components(
+    mut resolved: PathBuf,
+    path: &Path,
+    links: &mut usize,
+) -> io::Result<PathBuf> {
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => resolved.push(part.as_os_str()),
+            Component::Normal(name) => {
+                let candidate = resolved.join(name);
+                match fs::canonicalize(&candidate) {
+                    Ok(found) => resolved = found,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        match fs::symlink_metadata(&candidate) {
+                            Ok(meta) if meta.is_symlink() => {
+                                *links = links.checked_sub(1).ok_or_else(|| {
+                                    io::Error::new(
+                                        io::ErrorKind::InvalidInput,
+                                        "too many output symlinks",
+                                    )
+                                })?;
+                                let target = fs::read_link(&candidate)?;
+                                resolved = resolve_components(resolved, &target, links)?;
+                            }
+                            Ok(_) => resolved = candidate,
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                                resolved = candidate;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn existing_output(
+    path: &Path,
+    inputs: &[(&Handle, &str)],
+) -> ExportResult<Option<fs::Metadata>> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if let Some(input) = input
-        && Handle::from_path(path)? == *input
-    {
-        return Err("model export must not overwrite the source configuration".into());
-    }
     if !metadata.is_file() {
         return Err("model export requires a regular destination file".into());
+    }
+    if !inputs.is_empty() {
+        #[cfg(unix)]
+        let matches = {
+            use std::os::unix::fs::MetadataExt;
+            |input: &Handle| (metadata.dev(), metadata.ino()) == (input.dev(), input.ino())
+        };
+        #[cfg(not(unix))]
+        let destination = Handle::from_path(path)?;
+        #[cfg(not(unix))]
+        let matches = |input: &Handle| destination == *input;
+        if let Some((_, message)) = inputs.iter().find(|(input, _)| matches(input)) {
+            return Err((*message).into());
+        }
     }
     Ok(Some(metadata))
 }
 
-fn check_archive(file: &mut File) -> ExportResult<()> {
+fn check_archive(file: &mut File, sheet_count: usize) -> ExportResult<()> {
     file.rewind()?;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
     for part in [
@@ -157,11 +223,11 @@ fn check_archive(file: &mut File) -> ExportResult<()> {
         "xl/workbook.xml",
         "xl/_rels/workbook.xml.rels",
         "xl/styles.xml",
-        "xl/worksheets/sheet1.xml",
-        "xl/worksheets/sheet2.xml",
-        "xl/worksheets/sheet3.xml",
     ] {
         archive.by_name(part)?;
+    }
+    for sheet in 1..=sheet_count {
+        archive.by_name(&format!("xl/worksheets/sheet{sheet}.xml"))?;
     }
     for index in 0..archive.len() {
         io::copy(&mut archive.by_index(index)?, &mut io::sink())?;
@@ -169,9 +235,21 @@ fn check_archive(file: &mut File) -> ExportResult<()> {
     Ok(())
 }
 
+pub(crate) fn save_workbook(
+    workbook: &mut Workbook,
+    destination: &Path,
+    inputs: &[(&Handle, &str)],
+) -> ExportResult<()> {
+    let sheets = workbook.worksheets().len();
+    replace(destination, inputs, sheets, |file| {
+        Ok(workbook.save_to_writer(file)?)
+    })
+}
+
 fn replace(
     destination: &Path,
-    input: Option<&Handle>,
+    inputs: &[(&Handle, &str)],
+    sheets: usize,
     write: impl FnOnce(&mut File) -> ExportResult<()>,
 ) -> ExportResult<()> {
     let mut builder = tempfile::Builder::new();
@@ -192,13 +270,13 @@ fn replace(
         .create_new(true)
         .open(&staged)?;
     write(&mut file)?;
-    check_archive(&mut file)?;
+    check_archive(&mut file, sheets)?;
     #[cfg(unix)]
-    if let Some(metadata) = existing_output(destination, input)? {
+    if let Some(metadata) = existing_output(destination, inputs)? {
         file.set_permissions(metadata.permissions())?;
     }
     #[cfg(not(unix))]
-    existing_output(destination, input)?;
+    existing_output(destination, inputs)?;
     drop(file);
     fs::rename(staged, destination)?;
     Ok(())
@@ -218,7 +296,7 @@ mod tests {
         fs::hard_link(&target, &hardlink).unwrap();
         let prior = fs::metadata(&target).unwrap().permissions();
         for fail_writer in [false, true] {
-            let result = replace(&target, None, |file| {
+            let result = replace(&target, &[], 3, |file| {
                 file.write_all(b"partial output")?;
                 if fail_writer {
                     return Err(io::Error::other("final write failed").into());
@@ -231,6 +309,72 @@ mod tests {
             assert!(same_file::is_same_file(&target, &hardlink).unwrap());
             assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
         }
+    }
+
+    #[test]
+    fn missing_worksheet_keeps_previous_workbook() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("forecast.xlsx");
+        fs::write(&target, b"prior workbook").unwrap();
+        let mut workbook = Workbook::new();
+        workbook.add_worksheet();
+
+        let result = replace(&target, &[], 2, |file| Ok(workbook.save_to_writer(file)?));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"prior workbook");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaces_unreadable_regular_workbook_and_preserves_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("forecast.xlsx");
+        let config = directory.path().join("config.yaml");
+        fs::write(&target, b"prior workbook").unwrap();
+        fs::write(&config, b"opening_cash: 500").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0)).unwrap();
+        let input = Handle::from_path(config).unwrap();
+        let mut workbook = Workbook::new();
+        workbook.add_worksheet();
+
+        save_workbook(&mut workbook, &target, &[(&input, "would replace config")]).unwrap();
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0
+        );
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(ZipArchive::new(File::open(target).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn replacement_rechecks_scenario_identity_after_staging() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("forecast.xlsx");
+        let config = directory.path().join("config.yaml");
+        let scenarios = directory.path().join("scenarios.yaml");
+        fs::write(&config, b"opening_cash: 500").unwrap();
+        fs::write(&scenarios, b"scenarios: []").unwrap();
+        let config_handle = Handle::from_path(&config).unwrap();
+        let scenarios_handle = Handle::from_path(&scenarios).unwrap();
+        let inputs = [
+            (&config_handle, "would replace config"),
+            (&scenarios_handle, "would replace scenarios"),
+        ];
+        let mut workbook = Workbook::new();
+        workbook.add_worksheet();
+
+        let result = replace(&target, &inputs, 1, |file| {
+            workbook.save_to_writer(file)?;
+            fs::hard_link(&scenarios, &target)?;
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().to_string(), "would replace scenarios");
+        assert!(same_file::is_same_file(&target, &scenarios).unwrap());
+        assert_eq!(fs::read(&scenarios).unwrap(), b"scenarios: []");
+        assert_eq!(fs::read(&config).unwrap(), b"opening_cash: 500");
     }
 
     #[test]

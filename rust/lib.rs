@@ -6,6 +6,7 @@ mod actuals;
 mod assumptions;
 mod bands;
 mod capital;
+mod cash13_workbook;
 mod collections;
 mod dated;
 mod depreciation;
@@ -47,6 +48,7 @@ mod workbook_output;
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
+pub use cash13_workbook::{Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use depreciation::{
     DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
@@ -141,7 +143,7 @@ pub struct Summary {
 }
 
 /// Weeks strictly below the specified headroom buffer.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Facility {
     pub min_headroom: f64,
     pub first_headroom_breach_week: Option<usize>,

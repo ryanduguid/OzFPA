@@ -3,8 +3,7 @@
 Use `au-fpa-pack` to find the lowest cash balance, the first week below
 zero and every week below a facility buffer. Compare up to 3 alternatives
 with the base forecast. The Rust library and command run offline without
-Python. The wider OzFPA workbench, including Excel output, remains available
-through the Python package.
+Python. The Python package also provides the wider OzFPA workbench.
 
 Run `au-fpa-pack cash13 cash13.yaml --scenarios scenarios.yaml`. Omit
 `--scenarios` for the base case alone. The command writes JSON to standard
@@ -50,6 +49,23 @@ A scenario may override `opening_cash`, change a named flow by
 The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
+
+## Export the weekly forecast
+
+```text
+au-fpa-pack cash13-workbook cash13.yaml cash13.xlsx --scenarios scenarios.yaml
+```
+
+The workbook always includes Forecast. Supplying a scenarios file adds
+Scenarios, even when the file contains only an empty list. Scenario labels
+are text, missing breach weeks are blank and week lists appear in order.
+The JSON receipt gives the saved path, closing cash, runway and any requested
+scenarios. It records the resolved output path as UTF-8.
+
+The exporter validates both inputs before creating output directories.
+It checks the completed workbook before replacing the destination and
+rejects output paths that identify either input file. Use
+`cash13_workbook` for file inputs and `cash13_to_excel` for YAML in memory.
 
 ## Estimate when customers will pay
 

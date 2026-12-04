@@ -60,18 +60,19 @@ def test_forecast_to_excel_roundtrip(tmp_path):
     assert "ending_cash" in back.columns
 
 
-def test_scenario_labels_are_text_cells(tmp_path):
+@pytest.mark.parametrize("name", ["=1+1", "#N/A"])
+def test_scenario_labels_are_text_cells(tmp_path, name):
     forecast = pd.DataFrame({"ending_cash": [5]}, index=pd.Index([1], name="week"))
     scenarios = pd.DataFrame(
         {"ending_cash": [5, 7]},
-        index=pd.Index(["base", "=1+1"], name="scenario"),
+        index=pd.Index(["base", name], name="scenario"),
     )
     path = tmp_path / "forecast.xlsx"
     forecast_to_excel(forecast, path, scenarios)
     workbook = load_workbook(path)
     try:
         label = workbook["Scenarios"]["A3"]
-        assert label.value == "=1+1"
+        assert label.value == name
         assert label.data_type == "s"
         assert workbook["Scenarios"]["B3"].value == 7
     finally:

@@ -139,8 +139,8 @@ def forecast_to_excel(
                     comparison.map(
                         lambda cell: ", ".join(map(str, cell)) if isinstance(cell, list) else cell
                     ).to_excel(writer, sheet_name="Scenarios")
-                    # Scenario labels are input data, including labels that start with '='.
+                    # Scenario labels are text, including formula and error spellings.
                     for row in writer.sheets["Scenarios"].iter_rows(max_col=comparison.index.nlevels):
                         for cell in row:
-                            if cell.data_type == "f":
+                            if cell.data_type in {"f", "e"}:
                                 cell.data_type = "s"

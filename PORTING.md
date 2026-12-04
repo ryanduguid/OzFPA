@@ -9,11 +9,18 @@ command name so the 2 installations can share a directory.
 The revenue bridge uses the crate's Unicode decimal digit table, including
 U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
 
+The weekly workbook port compares each Forecast and Scenarios cell and the JSON
+receipt with the signed Python source on the same YAML inputs. The ZIP encoders
+write different package metadata. Scenario labels are literal text in both
+builds after the Python writer fix. The published 0.9.0 wheel supplies the
+Forecast-only workbook reference.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
 | `forecast.py` | Base weekly receipts, disbursements, net cash, closing balance and any headroom |
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
+| `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |

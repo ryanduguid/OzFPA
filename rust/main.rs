@@ -8,6 +8,7 @@ use std::{
 };
 
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
+       au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml
@@ -84,6 +85,16 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
+        [command, config, output, rest @ ..] if command == "cash13-workbook" => {
+            let scenarios = match rest {
+                [] => None,
+                [flag, file] if flag == "--scenarios" => Some(Path::new(file)),
+                _ => return Err(USAGE.into()),
+            };
+            let report =
+                au_fpa_pack::cash13_workbook(Path::new(config), Path::new(output), scenarios)?;
+            serde_json::to_string(&report)?
+        }
         [command, config, rest @ ..] if command == "model-assumptions" => {
             let previous = match rest {
                 [] => None,
