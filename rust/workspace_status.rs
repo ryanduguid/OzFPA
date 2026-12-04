@@ -7,10 +7,8 @@ use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inputs::space,
-    lineage_registry::{check_source_id, parse_optional, version_one},
+    lineage_registry::{parse_optional, saved_version, version_one},
     workspace_admin::{CompanyWorkspace, DIRECTORIES, print_error},
-    workspace_entrypoints::relative,
     workspace_storage::{self as storage},
 };
 
@@ -38,12 +36,16 @@ pub struct WorkspaceStatus {
 }
 
 #[derive(Default, Deserialize)]
-struct Models {
-    #[serde(default = "version_one", rename = "schema_version")]
+pub(crate) struct Models {
+    #[serde(
+        default = "version_one",
+        deserialize_with = "saved_version",
+        rename = "schema_version"
+    )]
     _version: i64,
-    champion: Option<Model>,
+    pub(crate) champion: Option<Model>,
     #[serde(default)]
-    challengers: Vec<Model>,
+    pub(crate) challengers: Vec<Model>,
     #[serde(default)]
     retired: Vec<Model>,
     #[serde(default)]
@@ -51,8 +53,8 @@ struct Models {
 }
 
 #[derive(Deserialize)]
-struct Model {
-    model_id: String,
+pub(crate) struct Model {
+    pub(crate) model_id: String,
     #[serde(rename = "created")]
     _created: String,
     #[serde(rename = "artifact")]
@@ -77,82 +79,6 @@ struct Promotion {
     _approved_at: String,
     #[serde(default, rename = "notes")]
     _notes: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Connector {
-    #[serde(default = "connector_version")]
-    schema_version: i64,
-    name: String,
-    source_id: String,
-    description: String,
-    auth_method: String,
-    source_account_column: String,
-    source_amount_column: String,
-    fixture_path: String,
-    fixture_adapter: Option<String>,
-    expected_totals: BTreeMap<String, f64>,
-}
-
-const fn connector_version() -> i64 {
-    2
-}
-
-fn blank(text: &str) -> bool {
-    text.trim_matches(space).is_empty()
-}
-
-fn list_connectors(root: &Dir) -> Result<Vec<String>, String> {
-    let folder = match storage::folder(root, &["connectors", "generated"], false) {
-        Ok(folder) => folder,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(print_error(error)),
-    };
-    let mut names = Vec::new();
-    for entry in folder.entries().map_err(print_error)? {
-        let entry = entry.map_err(print_error)?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| "connector name must be UTF-8")?;
-        if name.starts_with('.') || !entry.file_type().map_err(print_error)?.is_dir() {
-            continue;
-        }
-        let contents = storage::read(&folder, &[&name], "connector.yaml")
-            .map_err(print_error)?
-            .ok_or_else(|| format!("connector manifest not found: {name}/connector.yaml"))?;
-        let item: Connector = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
-        if item.schema_version != 2
-            || item.name != name
-            || check_source_id(&item.name).is_err()
-            || check_source_id(&item.source_id).is_err()
-            || blank(&item.description)
-            || blank(&item.source_account_column)
-            || blank(&item.source_amount_column)
-            || item.source_amount_column.trim_matches(space)
-                == item.source_account_column.trim_matches(space)
-            || !matches!(
-                item.auth_method.as_str(),
-                "none" | "host_environment" | "mcp"
-            )
-            || !relative(&item.fixture_path)
-            || item
-                .fixture_adapter
-                .as_deref()
-                .is_some_and(|value| value != "account-amount-csv")
-            || item.expected_totals.is_empty()
-            || item
-                .expected_totals
-                .iter()
-                .any(|(key, amount)| blank(key) || !amount.is_finite())
-        {
-            return Err(format!("invalid connector manifest: {name}/connector.yaml"));
-        }
-        names.push(name);
-    }
-    names.sort();
-    Ok(names)
 }
 
 fn artifact_counts(memory: &Dir) -> io::Result<BTreeMap<&'static str, usize>> {
@@ -180,10 +106,7 @@ fn artifact_counts(memory: &Dir) -> io::Result<BTreeMap<&'static str, usize>> {
     Ok(counts)
 }
 
-pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, String> {
-    let storage = workspace.storage();
-    let memory = &storage.memory;
-    let intake = workspace.intake()?;
+pub(crate) fn models(memory: &Dir) -> Result<Models, String> {
     let models = storage::read(memory, &["models"], "registry.yaml").map_err(print_error)?;
     let models = parse_optional::<Models>(models.as_deref().unwrap_or(""))?;
     let mut ids = BTreeSet::new();
@@ -197,6 +120,14 @@ pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, St
             return Err(format!("model ids must be unique: {}", model.model_id));
         }
     }
+    Ok(models)
+}
+
+pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, String> {
+    let storage = workspace.storage();
+    let memory = &storage.memory;
+    let intake = workspace.intake()?;
+    let models = models(memory)?;
     let names: Vec<_> = workspace
         .entrypoints()?
         .into_iter()
@@ -204,7 +135,11 @@ pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, St
         .collect();
     let source_count = workspace.sources()?.len();
     let mapping_count = workspace.mappings()?.len();
-    let connectors = list_connectors(&storage.root)?;
+    let connectors: Vec<_> = workspace
+        .connectors()?
+        .into_iter()
+        .map(|manifest| manifest.name)
+        .collect();
     let next = intake.round_summary();
     let mut facts_by_status = BTreeMap::new();
     for fact in &intake.facts {

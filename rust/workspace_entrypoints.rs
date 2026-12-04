@@ -43,7 +43,7 @@ pub(crate) fn relative(text: &str) -> bool {
     !text.is_empty() && !text.starts_with('/') && !text.split('/').any(|part| part == "..")
 }
 
-fn normalise_path(text: &str) -> Result<String, String> {
+pub(crate) fn normalise_path(text: &str) -> Result<String, String> {
     if !relative(text) {
         return Err("path must be a non-empty relative path without '..'".into());
     }

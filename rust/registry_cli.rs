@@ -9,9 +9,10 @@ use std::{
 };
 
 use au_fpa_pack::{
-    AccountColumns, CompanyEntrypoint, CompanyWorkspace, Correction, CorrectionOverride,
-    DEFAULT_INTAKE_QUESTION_LIMIT, Experiment, IntakeRecord, MappingRule, ReconciliationControls,
-    SourceRecord, flat_actuals_table, reconcile_account_table,
+    AccountColumns, ArchitectureProposal, CompanyEntrypoint, CompanyWorkspace, ConnectorManifest,
+    ConnectorScaffold, Correction, CorrectionOverride, DEFAULT_INTAKE_QUESTION_LIMIT, Experiment,
+    IntakeRecord, MappingRule, ReconciliationControls, SourceRecord, diagnose_workspace,
+    flat_actuals_table, reconcile_account_table,
 };
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Value, json, value::RawValue};
@@ -39,6 +40,16 @@ const ENTRYPOINT_REQUIRED: &[&str] = &["--name", "--kind", "--description", "--c
 const ENTRYPOINT_EXTRA: &[&str] = &["--working-directory", "--input", "--output", "--overwrite"];
 const CORRECTION_REQUIRED: &[&str] = &["--slug", "--type", "--target", "--date"];
 const CORRECTION_EXTRA: &[&str] = &["--status", "--notes", "--override-path", "--override-value"];
+const CONNECTOR_SCAFFOLD: &str = "connector-scaffold";
+const CONNECTOR_VALIDATE: &str = "connector-validate";
+const ONBOARDING_EXTRA: &[&str] = &[
+    "--overwrite",
+    "--connector",
+    "--model-component",
+    "--generated-skill",
+    "--risk",
+    "--validation-check",
+];
 const RECONCILE: &str = "reconcile-source";
 const RECONCILE_EXTRA: &[&str] = &[
     "--file",
@@ -65,6 +76,11 @@ pub(super) fn supports(command: &str) -> bool {
             | "experiment-list"
             | "scorecard-render"
             | "context-pack"
+            | "doctor"
+            | "onboarding-render"
+            | "connector-list"
+            | CONNECTOR_SCAFFOLD
+            | CONNECTOR_VALIDATE
             | "source-register"
             | "source-list"
             | "mapping-register"
@@ -95,7 +111,7 @@ impl Arguments {
 fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match command {
         "init" => (&[], &["--business-name"]),
-        "status" => (&[], &[]),
+        "status" | "doctor" => (&[], &[]),
         "intake-next" => (&[], &["--limit"]),
         "intake-record" => (INTAKE_REQUIRED, INTAKE_EXTRA),
         "entrypoint-register" => (ENTRYPOINT_REQUIRED, ENTRYPOINT_EXTRA),
@@ -104,6 +120,19 @@ fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) 
         "correction-list" | "experiment-list" => (&[], &["--status"]),
         "scorecard-render" => (&[], &[]),
         "context-pack" => (&["--task"], &["--category", "--limit"]),
+        CONNECTOR_SCAFFOLD => (
+            &[
+                "--name",
+                "--source-id",
+                "--description",
+                "--auth-method",
+                "--fixture",
+            ],
+            &["--account-column", "--amount-column", "--overwrite"],
+        ),
+        CONNECTOR_VALIDATE => (&["--name"], &[]),
+        "connector-list" => (&[], &["--source-id"]),
+        "onboarding-render" => (&["--proposal-summary"], ONBOARDING_EXTRA),
         "source-register" => (SOURCE_REQUIRED, SOURCE_EXTRA),
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
@@ -209,6 +238,7 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 "--status" => MappingRule::STATUSES,
                 "--source-type" => IntakeRecord::SOURCE_TYPES,
                 "--type" => Correction::TYPES,
+                "--auth-method" => ConnectorManifest::AUTH_METHODS,
                 _ => &[],
             };
             if !choices.is_empty() && !choices.contains(&value) {
@@ -223,7 +253,8 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 ));
             }
             match flag {
-                "--period" | "--source" | "--input" | "--output" | "--category" => {
+                "--period" | "--source" | "--input" | "--output" | "--category" | "--connector"
+                | "--model-component" | "--generated-skill" | "--risk" | "--validation-check" => {
                     repeated_values.entry(flag).or_default().push(value.into());
                 }
                 "--limit" => limit = intake_limit(value)?,
@@ -374,6 +405,30 @@ fn transact(
             let categories = args.take_many("--category");
             workspace.context_pack(&task, &categories, args.limit)
                 .map(|pack| json!(pack)).map_err(|error| ("context_pack_failed", error))
+        }
+        "connector-list" => workspace.connectors().map(|mut connectors| {
+            if let Some(source) = args.flags.get("--source-id") {
+                connectors.retain(|manifest| manifest.source_id == *source);
+            }
+            json!({"connectors": connectors, "connector_count": connectors.len(), "writes_performed": false})
+        }).map_err(|error| ("invalid_connector_manifest", error)),
+        CONNECTOR_SCAFFOLD => scaffold_connector(workspace, memory, &args)
+            .map_err(|error| ("connector_scaffold_failed", error)),
+        "onboarding-render" => {
+            let proposal = ArchitectureProposal {
+                summary: args.take("--proposal-summary"),
+                connectors: args.take_many("--connector"),
+                model_components: args.take_many("--model-component"),
+                generated_skills: args.take_many("--generated-skill"),
+                validation_checks: args.take_many("--validation-check"),
+                risks: args.take_many("--risk"),
+            };
+            workspace.render_onboarding(&proposal, args.flags.contains_key("--overwrite"))
+                .map(|_| json!({
+                    "profile_path": memory.join("business-profile.md"),
+                    "proposal_path": memory.join("decisions").join("initial-model-architecture.md"),
+                }))
+                .map_err(|error| ("onboarding_render_failed", error))
         }
         "source-list" => workspace.sources().map(|mut sources| {
             if let Some(kind) = args.flags.get("--kind") {
@@ -598,6 +653,72 @@ fn next_command(command: &str, root: &str) -> String {
     format!("au-fpa-pack {command} '{escaped}'")
 }
 
+fn scaffold_connector(
+    workspace: &CompanyWorkspace,
+    memory: &Path,
+    args: &Arguments,
+) -> Result<Value, String> {
+    let root = memory.parent().expect("workspace root");
+    let fixture = expand_user(Path::new(&args.flags["--fixture"]));
+    let path = resolved(&root.join(&fixture)).map_err(|error| error.to_string())?;
+    let display = receipt_path(&path, &fixture)?;
+    let defaults = AccountColumns::default();
+    let name = &args.flags["--name"];
+    let result = workspace.scaffold_connector(ConnectorScaffold {
+        name,
+        source_id: &args.flags["--source-id"],
+        description: &args.flags["--description"],
+        auth_method: &args.flags["--auth-method"],
+        fixture: &path,
+        columns: AccountColumns {
+            account: args
+                .flags
+                .get("--account-column")
+                .map_or(defaults.account, String::as_str),
+            amount: args
+                .flags
+                .get("--amount-column")
+                .map_or(defaults.amount, String::as_str),
+        },
+        overwrite: args.flags.contains_key("--overwrite"),
+    })?;
+    let mut data = serde_json::to_value(result).map_err(|error| error.to_string())?;
+    data["bundle_path"] = json!(root.join("connectors").join("generated").join(name));
+    data["fixture_reconciliation"]["path"] = json!(display);
+    data["next_command"] = json!(format!(
+        "{} --name {name}",
+        next_command(CONNECTOR_VALIDATE, &root.to_string_lossy())
+    ));
+    Ok(data)
+}
+
+fn validate_connector(
+    workspace: &CompanyWorkspace,
+    root: &str,
+    name: &str,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let failure = |error| ("connector_validation_failed", error);
+    let result = workspace.validate_connector(name).and_then(|result| {
+        let passed = result.passed;
+        let path = receipt_path(&result.reconciliation.path, Path::new(root))?;
+        let mut data = serde_json::to_value(result).map_err(|error| error.to_string())?;
+        data["reconciliation"]["path"] = json!(path);
+        Ok((passed, data))
+    });
+    match result {
+        Ok((true, data)) => reply(CONNECTOR_VALIDATE, root, Ok(data)),
+        Ok((false, data)) => reply_with_failure_data(
+            CONNECTOR_VALIDATE,
+            root,
+            Err(failure(
+                "connector fixture output failed reconciliation".into(),
+            )),
+            Some(data),
+        ),
+        Err(error) => reply(CONNECTOR_VALIDATE, root, Err(failure(error))),
+    }
+}
+
 pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
     if items
         .iter()
@@ -634,6 +755,23 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
     let root = resolved(&expand_user(&args.root))?;
     let root_text = receipt_path(&root, &args.root)?;
     let memory = PathBuf::from(&root_text).join(".fpa");
+    if command == "doctor" {
+        let report = diagnose_workspace(Path::new(&root_text));
+        let data = json!(report);
+        return if report.healthy {
+            reply(command, &root_text, Ok(data))
+        } else {
+            reply_with_failure_data(
+                command,
+                &root_text,
+                Err((
+                    "diagnostic_failure",
+                    format!("{} diagnostic check(s) failed", report.error_count),
+                )),
+                Some(data),
+            )
+        };
+    }
     if command == "init" {
         let name = args.take("--business-name");
         let name = if name.is_empty() {
@@ -649,10 +787,21 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
         })).map_err(|error| ("unexpected_error", error));
         return reply(command, &root_text, result);
     }
-    let result = match CompanyWorkspace::open(&root) {
+    let workspace_path = if matches!(
+        command,
+        "onboarding-render" | "connector-list" | CONNECTOR_SCAFFOLD | CONNECTOR_VALIDATE
+    ) {
+        Path::new(&root_text)
+    } else {
+        &root
+    };
+    let result = match CompanyWorkspace::open(workspace_path) {
         Err(error) => Err(("invalid_workspace", error.to_string())),
         Ok(Some(workspace)) if command == RECONCILE => {
             return reconcile_source(&root, &root_text, &workspace, args, controls);
+        }
+        Ok(Some(workspace)) if command == CONNECTOR_VALIDATE => {
+            return validate_connector(&workspace, &root_text, &args.flags["--name"]);
         }
         Ok(Some(workspace)) => transact(command, &workspace, &memory, args),
         Ok(None) if command == "status" => Ok(json!({
@@ -674,6 +823,10 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 "experiment-list" => "listing experiments",
                 "scorecard-render" => "rendering scorecard",
                 "context-pack" => "building a context pack",
+                "connector-list" => "listing connectors",
+                CONNECTOR_SCAFFOLD => "scaffolding connectors",
+                CONNECTOR_VALIDATE => "validating connectors",
+                "onboarding-render" => "rendering onboarding outputs",
                 RECONCILE => "reconciling sources",
                 _ => unreachable!("validated workspace command"),
             };

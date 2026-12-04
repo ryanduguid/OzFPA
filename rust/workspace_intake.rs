@@ -47,7 +47,7 @@ fn saved_confidence<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error
 }
 
 impl IntakeFact {
-    fn known(&self) -> bool {
+    pub(crate) fn known(&self) -> bool {
         self.status == "confirmed"
             || (self.status == "inferred" && self.confidence >= KNOWN_CONFIDENCE)
     }

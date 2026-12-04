@@ -45,6 +45,19 @@ Native file and schema diagnostics identify the affected record. The Rust
 commands stay within the opened workspace and refuse linked file destinations.
 The existing Python distribution continues to serve its own CLI and API.
 
+The company workspace port covers `connector-scaffold`, `connector-list`,
+`connector-validate`, `onboarding-render` and `doctor`. Both Python
+references supply the schema 2 bundle, fixture totals, Markdown and ordered
+diagnostic checks. The native scaffold returns an `au-fpa-pack` validation
+command and retains the existing companion Python files. Fixture-mode
+validation reads the saved CSV through the opened bundle and runs the
+built-in reconciliation. Native connector readers share the workspace lock
+with scaffolders. The native connector paths refuse linked files and
+non-portable fixture paths. Onboarding stages both documents and restores
+the profile if proposal publication fails. A missing model registry is the
+empty registry, as in Python. Compare status, receipt and changed file bytes
+on both hosts. Native diagnostics retain the same error type and check names.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
@@ -58,6 +71,8 @@ The existing Python distribution continues to serve its own CLI and API.
 | `memory/workspace.py` and the workspace status command | Initialisation that fills missing seed files and status of intake, models, sources, mappings and generated connectors |
 | `memory/intake.py` | Questions by topic, confirmed answers and conflicting evidence in the existing Markdown file, with Python and Rust sharing the workspace lock |
 | `memory/entrypoints.py` | Named company commands, declared inputs and outputs, listing by kind and explicit replacement through the shared workspace lock |
+| `memory/connectors.py` | Schema 2 manifests, staged bundle scaffolding, ordered listing and built-in CSV fixture reconciliation |
+| `memory/onboarding.py` and `memory/diagnostics.py` | Cited business profiles, proposals for human approval and ordered workspace contract checks |
 | `memory/lineage.py` source and mapping registries | Ordered updates, duplicate refusal and overwrite through a shared Python and Rust workspace lock |
 | `memory/lineage.py` reconciliation and flat actuals | Exact account mappings, control variance with a half-cent default, monthly series and refusal of non-finite totals |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |

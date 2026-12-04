@@ -14,6 +14,7 @@ mod score_tests;
 mod statement_tests;
 mod tax_flow_tests;
 mod tax_schedule_tests;
+mod workspace_contract_tests;
 
 const BASE: &str = include_str!("example.yaml");
 const CASES: &str = include_str!("scenarios.yaml");

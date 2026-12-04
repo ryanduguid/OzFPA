@@ -101,15 +101,15 @@ impl Correction {
         let mut text = format!(
             "---\ntype: {}\ntarget: {}\nstatus: {}\ndate: {}\n",
             self.kind,
-            correction_scalar(&self.target, 8, "  "),
+            yaml_scalar(&self.target, 8, "  "),
             self.status,
-            correction_scalar(&self.date, 6, "  "),
+            yaml_scalar(&self.date, 6, "  "),
         );
         if let Some(change) = &self.change {
             writeln!(
                 text,
                 "override:\n  path: {}\n  value: {}",
-                correction_scalar(&change.path, 8, "    "),
+                yaml_scalar(&change.path, 8, "    "),
                 yaml_float(change.value),
             )
             .expect("write to String");
@@ -148,7 +148,15 @@ impl Correction {
     }
 }
 
-fn correction_scalar(text: &str, column: usize, indent: &str) -> String {
+pub(crate) fn yaml_scalar(text: &str, column: usize, indent: &str) -> String {
+    yaml_string(text, column, indent, true)
+}
+
+pub(crate) fn yaml_key(text: &str) -> String {
+    yaml_string(text, 0, "", false)
+}
+
+fn yaml_string(text: &str, column: usize, indent: &str, wrap: bool) -> String {
     // The Python writer uses single quotes for printable strings that need
     // quoting and hexadecimal escapes for non-ASCII text.
     if text
@@ -157,7 +165,7 @@ fn correction_scalar(text: &str, column: usize, indent: &str) -> String {
         || text.contains(" \n")
         || text.contains("\n ")
     {
-        return double_quoted_scalar(text, column, indent);
+        return double_quoted_scalar(text, column, indent, wrap);
     }
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let legacy_integer = digits.starts_with(|c: char| c.is_ascii_digit())
@@ -175,10 +183,10 @@ fn correction_scalar(text: &str, column: usize, indent: &str) -> String {
             })
             .as_deref()
             == Some(text);
-    fold_scalar(text, column, indent, !plain)
+    fold_scalar(text, column, indent, !plain, wrap)
 }
 
-fn fold_scalar(text: &str, mut column: usize, indent: &str, quoted: bool) -> String {
+fn fold_scalar(text: &str, mut column: usize, indent: &str, quoted: bool, wrap: bool) -> String {
     let mut out = String::new();
     if quoted {
         out.push('\'');
@@ -205,7 +213,7 @@ fn fold_scalar(text: &str, mut column: usize, indent: &str, quoted: bool) -> Str
                     out.push(' ');
                 }
                 let spaces = out.len() - start;
-                if !first && chars.peek().is_some() && spaces == 1 && column > 80 {
+                if wrap && !first && chars.peek().is_some() && spaces == 1 && column > 80 {
                     out.pop();
                     out.push('\n');
                     out.push_str(indent);
@@ -231,7 +239,7 @@ fn fold_scalar(text: &str, mut column: usize, indent: &str, quoted: bool) -> Str
     out
 }
 
-fn double_quoted_scalar(text: &str, column: usize, indent: &str) -> String {
+fn double_quoted_scalar(text: &str, column: usize, indent: &str, wrap: bool) -> String {
     // Double-quoted continuations keep the newline out of the value and
     // escape any initial space after the continuation.
     let continuation = |out: &mut String, leading_space| {
@@ -250,7 +258,7 @@ fn double_quoted_scalar(text: &str, column: usize, indent: &str) -> String {
         let interior = index != 0 && chars.peek().is_some();
         let escape = !matches!(ch, ' '..='~') || matches!(ch, '"' | '\\');
         if !escape {
-            if interior && (ch == ' ' || previous_escape) && column > 80 {
+            if wrap && interior && (ch == ' ' || previous_escape) && column > 80 {
                 column = continuation(&mut out, ch == ' ');
             }
             out.push(ch);
@@ -268,7 +276,7 @@ fn double_quoted_scalar(text: &str, column: usize, indent: &str) -> String {
                 }
             }
             column += out.len() - start;
-            if interior && column > 81 {
+            if wrap && interior && column > 81 {
                 column = continuation(&mut out, chars.peek().is_some_and(|&(_, ch)| ch == ' '));
             }
         }
@@ -401,7 +409,7 @@ impl Experiment {
 #[serde(transparent)]
 struct Finite(#[serde(deserialize_with = "finite_float")] f64);
 
-fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
+pub(crate) fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
     let value = Value::deserialize(input)?;
     numeric_scalar(&value)
         .or_else(|| numeric_string(value.as_str()?)?.parse().ok())
@@ -490,34 +498,22 @@ pub(crate) fn scorecard(memory: &Dir, path: &Path) -> Result<Scorecard, (&'stati
     let mut text = String::from(
         "# Forecast Scorecard\n\n| Period | Fitness (lower=better) | Per-line error |\n|---|--:|---|\n",
     );
-    let records =
-        read_records(memory, "forecasts", ".yaml").map_err(|error| ("invalid_snapshot", error))?;
-    let snapshot_count = records.len();
-    let mut scored_count = 0;
-    let mut errors = Vec::new();
-    for (name, contents) in records {
-        match contents.and_then(|contents| saved_record::<SavedSnapshot>(&contents)) {
-            Ok(SavedSnapshot {
-                label,
-                score: Some(score),
-                ..
-            }) => {
-                let errors = score
-                    .per_line
-                    .iter()
-                    .map(|(name, error)| format!("{name} {:+.1}%", error.0 * 100.))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                writeln!(text, "| {label} | {:.4} | {errors} |", score.fitness.0)
-                    .expect("write to String");
-                scored_count += 1;
-            }
-            Ok(_) => {}
-            Err(error) => errors.push(format!("{name}: {error}")),
-        }
-    }
+    let (snapshots, errors) = snapshots(memory).map_err(|error| ("invalid_snapshot", error))?;
     if !errors.is_empty() {
         return Err(("invalid_snapshot", errors.join("; ")));
+    }
+    let snapshot_count = snapshots.len();
+    let mut scored_count = 0;
+    for SavedSnapshot { label, score, .. } in snapshots {
+        let Some(score) = score else { continue };
+        let errors = score
+            .per_line
+            .iter()
+            .map(|(name, error)| format!("{name} {:+.1}%", error.0 * 100.))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(text, "| {label} | {:.4} | {errors} |", score.fitness.0).expect("write to String");
+        scored_count += 1;
     }
     storage::write(memory, path, &[], "scorecard.md", &text, true)
         .map_err(|error| ("render_failed", print_error(error)))?;
@@ -528,7 +524,32 @@ pub(crate) fn scorecard(memory: &Dir, path: &Path) -> Result<Scorecard, (&'stati
     })
 }
 
-fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
+fn snapshots(memory: &Dir) -> Result<(Vec<SavedSnapshot>, Vec<String>), String> {
+    let mut snapshots = Vec::new();
+    let mut errors = Vec::new();
+    for (name, contents) in read_records(memory, "forecasts", ".yaml")? {
+        match contents.and_then(|contents| saved_record(&contents)) {
+            Ok(snapshot) => snapshots.push(snapshot),
+            Err(error) => errors.push(format!("{name}: {error}")),
+        }
+    }
+    Ok((snapshots, errors))
+}
+
+pub(crate) fn snapshot_check(memory: &Dir) -> Result<String, String> {
+    let (snapshots, errors) = snapshots(memory)?;
+    if errors.is_empty() {
+        Ok(format!("{} snapshots", snapshots.len()))
+    } else {
+        Err(format!(
+            "{} ok; errors: {}",
+            snapshots.len(),
+            errors.join("; ")
+        ))
+    }
+}
+
+pub(crate) fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
     let contents = saved_yaml(contents)?;
     let mut value: Value = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
     value.apply_merge().map_err(|error| error.to_string())?;

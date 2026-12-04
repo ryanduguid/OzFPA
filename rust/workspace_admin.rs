@@ -14,6 +14,7 @@ use crate::{
     workspace_entrypoints::{CompanyEntrypoint, ENTRYPOINTS_FILE, EntrypointRegistry},
     workspace_intake::{INTAKE_FILE, Intake, IntakeRecord},
     workspace_learning::{self, Correction, Experiment, Scorecard},
+    workspace_onboarding::render_profile,
     workspace_status::{self, WorkspaceStatus},
     workspace_storage::{self as storage, WorkspaceStorage},
 };
@@ -36,7 +37,6 @@ const OBJECTIVE: &str = "metrics:\n- name: ending_cash_error\n  weight: 0.4\n  d
 const MODELS: &str =
     "schema_version: 1\nchampion: null\nchallengers: []\nretired: []\npromotions: []\n";
 const ENTRYPOINTS: &str = "schema_version: 1\nentrypoints: []\n";
-const PROFILE: &str = "\n\n> Generated from `.fpa/intake.md`. Update the intake when facts change.\n\n## Business Model And Revenue\n\n- Not yet known.\n\n## Cash Cycle And Seasonality\n\n- Not yet known.\n\n## Entity, Financing, And Data Structure\n\n- Not yet known.\n\n## Planning Cadence And CFO Priorities\n\n- Not yet known.\n";
 const INDEX: &str = "\n\n- `intake.md`: onboarding facts, evidence, confidence, and open questions
 - `business-profile.md`: durable business context derived from intake
 - `sources/`: source inventory and data provenance
@@ -118,10 +118,7 @@ impl CompanyWorkspace {
                     scalar(name)
                 ),
             ),
-            (
-                "business-profile.md",
-                format!("# {name} Business Profile{PROFILE}"),
-            ),
+            ("business-profile.md", render_profile(name, &[])),
             ("scorecard.md", "# Forecast Scorecard\n".into()),
             ("learnings.md", "# Learnings\n".into()),
             ("MEMORY.md", format!("# {name} FP&A Memory{INDEX}")),
@@ -344,6 +341,10 @@ impl CompanyWorkspace {
 
     pub(crate) fn storage(&self) -> &WorkspaceStorage {
         &self.storage
+    }
+
+    pub(crate) fn root_path(&self) -> &Path {
+        &self.root
     }
 
     fn source_registry(&self) -> Result<SourceRegistry, String> {

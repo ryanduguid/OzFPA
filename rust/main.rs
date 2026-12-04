@@ -35,6 +35,11 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack experiment-list [ROOT] [--status STATUS]
        au-fpa-pack scorecard-render [ROOT]
        au-fpa-pack context-pack [ROOT] --task TASK [--category CATEGORY] [--limit COUNT]
+       au-fpa-pack doctor [ROOT]
+       au-fpa-pack onboarding-render [ROOT] --proposal-summary TEXT [OPTIONS]
+       au-fpa-pack connector-scaffold [ROOT] --name NAME --source-id ID --description TEXT --auth-method METHOD --fixture CSV [OPTIONS]
+       au-fpa-pack connector-list [ROOT] [--source-id ID]
+       au-fpa-pack connector-validate [ROOT] --name NAME
        au-fpa-pack reconcile-source [ROOT] --source-id ID [--file PATH] [OPTIONS]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml

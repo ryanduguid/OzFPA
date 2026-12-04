@@ -58,6 +58,34 @@ impl WorkspaceStorage {
         file.lock()?;
         Ok(file)
     }
+
+    fn read_lock(&self) -> io::Result<Option<File>> {
+        match open_regular(&self.memory, LOCK_FILE, false) {
+            Ok(file) => {
+                file.lock_shared()?;
+                Ok(Some(file))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn read_consistent<T>(
+        &self,
+        read: impl Fn() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if let Some(_lock) = self.read_lock().map_err(|error| error.to_string())? {
+            return read();
+        }
+        let result = read();
+        // A copied workspace may have no lock until its first native write.
+        // If that writer appeared while we read, discard the unlocked result.
+        if let Some(_lock) = self.read_lock().map_err(|error| error.to_string())? {
+            read()
+        } else {
+            result
+        }
+    }
 }
 
 pub(crate) fn check_plain(meta: &Metadata, name: &str) -> io::Result<()> {
@@ -153,6 +181,12 @@ pub(crate) fn read(root: &Dir, dirs: &[&str], name: &str) -> io::Result<Option<S
     }
 }
 
+pub(crate) fn require_writable(parent: &Dir, name: &str) -> io::Result<()> {
+    let options = &mut OpenOptions::new();
+    options.write(true).follow(FollowSymlinks::No);
+    require_regular(&parent.open_with(name, options)?.metadata()?, name)
+}
+
 pub(crate) fn write(
     root: &Dir,
     root_path: &Path,
@@ -207,8 +241,23 @@ fn write_file(
         let directory = dirs
             .iter()
             .fold(_root_path.to_owned(), |path, part| path.join(part));
-        return publication_result(publish_new_windows(&parent, &directory, name, text), mode);
+        let text = text.replace('\n', "\r\n");
+        return publication_result(
+            publish_new_windows(&parent, &directory, name.as_ref(), &mut text.as_bytes())
+                .map(|_| ()),
+            mode,
+        );
     }
+    let staged = stage_text(parent, name, text)?;
+    if mode == WriteMode::Replace {
+        staged.check_inputs(&[])?;
+        staged.replace()
+    } else {
+        publication_result(staged.publish_new(), mode)
+    }
+}
+
+pub(crate) fn stage_text(parent: Dir, name: &str, text: &str) -> io::Result<Staged> {
     let staged = Staged::new(parent, name.into())?;
     let mut output = staged.open()?;
     if cfg!(windows) {
@@ -217,13 +266,17 @@ fn write_file(
         output.write_all(text.as_bytes())?;
     }
     output.sync_all()?;
-    drop(output);
-    if mode == WriteMode::Replace {
-        staged.check_inputs(&[])?;
-        staged.replace()
-    } else {
-        publication_result(staged.publish_new(), mode)
-    }
+    Ok(staged)
+}
+
+pub(crate) fn stage_previous(parent: &Dir, name: &str) -> io::Result<Staged> {
+    let mut previous = open_regular(parent, name, false)?;
+    let staged = Staged::new(parent.try_clone()?, name.into())?;
+    let mut output = staged.open()?;
+    io::copy(&mut previous, &mut output)?;
+    output.set_permissions(previous.metadata()?.permissions())?;
+    output.sync_all()?;
+    Ok(staged)
 }
 
 fn publication_result(result: io::Result<()>, mode: WriteMode) -> io::Result<()> {
@@ -236,7 +289,12 @@ fn publication_result(result: io::Result<()>, mode: WriteMode) -> io::Result<()>
 }
 
 #[cfg(windows)]
-fn publish_new_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -> io::Result<()> {
+pub(crate) fn publish_new_windows(
+    parent: &Dir,
+    directory: &Path,
+    name: &std::ffi::OsStr,
+    content: &mut impl Read,
+) -> io::Result<same_file::Handle> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     use same_file::Handle;
@@ -264,12 +322,13 @@ fn publish_new_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -
     let mut staged = tempfile::Builder::new()
         .prefix(".registry-")
         .tempfile_in(directory)?;
-    staged.write_all(text.replace("\n", "\r\n").as_bytes())?;
+    io::copy(content, &mut staged)?;
     staged.as_file().sync_all()?;
+    let handle = Handle::from_file(staged.as_file().try_clone()?)?;
     staged
         .persist_noclobber(directory.join(name))
-        .map(|_| ())
-        .map_err(|error| error.error)
+        .map_err(|error| error.error)?;
+    Ok(handle)
 }
 
 pub(crate) fn has_file(root: &Dir, dirs: &[&str], name: &str) -> io::Result<bool> {
@@ -277,5 +336,32 @@ pub(crate) fn has_file(root: &Dir, dirs: &[&str], name: &str) -> io::Result<bool
         Ok(parent) => existing_file(&parent, name),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_read_retries_if_a_copied_workspace_gains_its_first_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let (workspace, _) = WorkspaceStorage::create(root.path()).unwrap();
+        assert!(!root.path().join(MEMORY).join(LOCK_FILE).exists());
+        assert_eq!(
+            workspace.read_consistent(|| Ok("before")).unwrap(),
+            "before"
+        );
+        assert!(!root.path().join(MEMORY).join(LOCK_FILE).exists());
+        let first = Cell::new(true);
+        let evidence = workspace.read_consistent(|| {
+            if first.replace(false) {
+                drop(workspace.lock().unwrap());
+                return Err("bundle in transit".into());
+            }
+            Ok("published")
+        });
+        assert_eq!(evidence.unwrap(), "published");
     }
 }

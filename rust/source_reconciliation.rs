@@ -1,6 +1,7 @@
 //! Account mapping and control evidence for registered CSV sources.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
@@ -152,6 +153,7 @@ fn month_number(value: &str, line: usize) -> Result<u32, String> {
 
 fn account_rows(
     path: &Path,
+    contents: Option<&str>,
     columns: AccountColumns<'_>,
     period: Option<&str>,
 ) -> Result<Vec<AccountRow>, String> {
@@ -161,7 +163,10 @@ fn account_rows(
     {
         return Err("reconcile-source currently supports CSV files".into());
     }
-    let text = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
+    let text = match contents {
+        Some(text) => Cow::Borrowed(text),
+        None => Cow::Owned(fs::read_to_string(path).map_err(|error| file_error(path, error))?),
+    };
     let mut rows = records(path, &text, false);
     let headers = rows
         .next()
@@ -330,13 +335,25 @@ pub fn reconcile_account_table(
     columns: AccountColumns<'_>,
     controls: ReconciliationControls<'_>,
 ) -> Result<AccountReconciliation, String> {
+    reconcile_account_csv(path, None, source_id, mappings, columns, controls)
+        .map(|(reconciliation, _)| reconciliation)
+}
+
+pub(crate) fn reconcile_account_csv(
+    path: &Path,
+    contents: Option<&str>,
+    source_id: &str,
+    mappings: &[MappingRule],
+    columns: AccountColumns<'_>,
+    controls: ReconciliationControls<'_>,
+) -> Result<(AccountReconciliation, Vec<String>), String> {
     controls.validate_tolerances()?;
     let empty = BTreeMap::new();
     let expected = controls.expected.unwrap_or(&empty);
     for (target, &value) in expected {
         finite(value, &format!("expected total for {}", quoted(target)))?;
     }
-    let rows = account_rows(path, columns, None)?;
+    let rows = account_rows(path, contents, columns, None)?;
     let source_total = score::sum(rows.iter().map(|row| row.amount));
     finite(source_total, "source total")?;
     let rules = source_rules(source_id, mappings);
@@ -378,7 +395,8 @@ pub fn reconcile_account_table(
     let passed = coverage.duplicates.is_empty()
         && coverage.unmapped.is_empty()
         && (!expected_provided || variances.values().all(|line| line.within_tolerance));
-    Ok(AccountReconciliation {
+    let target_order = mapped.keys().map(|&target| target.to_owned()).collect();
+    let reconciliation = AccountReconciliation {
         source_id: source_id.into(),
         path: path.into(),
         row_count: rows.len(),
@@ -392,7 +410,8 @@ pub fn reconcile_account_table(
         expected_provided,
         variances,
         passed,
-    })
+    };
+    Ok((reconciliation, target_order))
 }
 
 /// Build the zero-filled monthly series for each mapped target in a CSV.
@@ -403,7 +422,7 @@ pub fn flat_actuals_table(
     columns: AccountColumns<'_>,
     period_column: &str,
 ) -> Result<FlatActuals, String> {
-    let rows = account_rows(path, columns, Some(period_column))?;
+    let rows = account_rows(path, None, columns, Some(period_column))?;
     let seen: BTreeSet<_> = rows.iter().filter_map(|row| row.month).collect();
     let first = *seen.first().ok_or("source CSV has no account rows")?;
     let last = *seen.last().ok_or("source CSV has no account rows")?;

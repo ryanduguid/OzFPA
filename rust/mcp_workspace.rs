@@ -6,6 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
     fs::{Dir, DirBuilder, Metadata, OpenOptions},
@@ -217,7 +218,7 @@ fn ordinary_windows_path(path: &Path) -> PathBuf {
     }
 }
 
-fn staging_directory(parent: &Dir) -> io::Result<Dir> {
+pub(crate) fn staging_directory(parent: &Dir) -> io::Result<(String, Dir)> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
     let name = format!(".fpa-mcp-{:032x}", u128::from_le_bytes(bytes));
@@ -230,8 +231,8 @@ fn staging_directory(parent: &Dir) -> io::Result<Dir> {
         builder
     };
     parent.create_dir_with(&name, &builder)?;
-    match parent.open_dir(&name) {
-        Ok(dir) => Ok(dir),
+    match parent.open_dir_nofollow(&name) {
+        Ok(dir) => Ok((name, dir)),
         Err(error) => {
             let _ = parent.remove_dir(&name);
             Err(error)
@@ -251,6 +252,7 @@ fn regular_file() -> io::Error {
 
 pub(crate) struct Staged {
     temporary: Option<Dir>,
+    directory_name: String,
     parent: Dir,
     name: OsString,
 }
@@ -259,9 +261,10 @@ const PAYLOAD: &str = "output";
 
 impl Staged {
     pub(crate) fn new(parent: Dir, name: OsString) -> io::Result<Self> {
-        let temporary = staging_directory(&parent)?;
+        let (directory_name, temporary) = staging_directory(&parent)?;
         Ok(Self {
             temporary: Some(temporary),
+            directory_name,
             parent,
             name,
         })
@@ -320,12 +323,77 @@ impl Staged {
     }
 
     pub(crate) fn replace(self) -> io::Result<()> {
-        self.temporary().rename(PAYLOAD, &self.parent, &self.name)
+        self.publish(true)
     }
 
     pub(crate) fn publish_new(&self) -> io::Result<()> {
         self.temporary()
             .hard_link(PAYLOAD, &self.parent, &self.name)
+    }
+
+    pub(crate) fn publish(&self, replace: bool) -> io::Result<()> {
+        if replace {
+            self.target()?;
+            self.temporary().rename(PAYLOAD, &self.parent, &self.name)
+        } else {
+            self.publish_new()
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn keep_ordinary_permissions(&self) -> io::Result<()> {
+        use cap_std::fs::PermissionsExt;
+
+        let mut permissions = self.temporary().symlink_metadata(PAYLOAD)?.permissions();
+        permissions.set_mode(permissions.mode() & 0o777);
+        self.temporary().set_permissions(PAYLOAD, permissions)
+    }
+
+    pub(crate) fn publish_pair(
+        &self,
+        previous: Option<Self>,
+        next: &Self,
+        replace_next: bool,
+        directory: &Path,
+        next_directory: &Path,
+    ) -> io::Result<()> {
+        let ours = self.publish_at(directory, previous.is_some())?;
+        if let Err(error) = next.publish_at(next_directory, replace_next) {
+            if let Some(mut backup) = previous {
+                if let Err(rollback) = self
+                    .check_installed(&ours)
+                    .and_then(|()| backup.publish(true))
+                {
+                    drop(backup.temporary.take());
+                    return Err(io::Error::other(format!(
+                        "{error}. Could not restore the previous profile: {rollback}. It remains in {}/{PAYLOAD}",
+                        backup.directory_name
+                    )));
+                }
+            } else if let Err(rollback) = self.remove_own_file(&ours) {
+                return Err(io::Error::other(format!(
+                    "{error}. Could not remove the newly published profile: {rollback}"
+                )));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn publish_at(&self, _directory: &Path, replace: bool) -> io::Result<Handle> {
+        let staged = self.temporary().open(PAYLOAD)?;
+        #[cfg(windows)]
+        if !replace {
+            return crate::workspace_storage::publish_new_windows(
+                &self.parent,
+                _directory,
+                &self.name,
+                &mut staged.into_std(),
+            );
+        }
+        let handle = Handle::from_file(staged.into_std())?;
+        self.publish(replace)?;
+        Ok(handle)
     }
 
     pub(crate) fn install_new(
@@ -353,12 +421,20 @@ impl Staged {
         if self.target()?.is_none() {
             return Ok(());
         }
-        let current = Handle::from_file(self.parent.open(&self.name)?.into_std())?;
-        if &current != ours {
-            return Err(io::Error::other("the config changed during publication"));
-        }
-        drop(current);
+        self.check_installed(ours)?;
         self.parent.remove_file(&self.name)
+    }
+
+    fn check_installed(&self, ours: &Handle) -> io::Result<()> {
+        let file = self.parent.open_with(
+            &self.name,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        let current = Handle::from_file(file.into_std())?;
+        if &current != ours {
+            return Err(io::Error::other("the output changed during publication"));
+        }
+        Ok(())
     }
 }
 

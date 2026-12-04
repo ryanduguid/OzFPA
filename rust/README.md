@@ -197,6 +197,32 @@ each mapped target a value for each month and reports repeated account months
 and gaps in the date range. Both modes report unmapped and deliberately ignored
 accounts. Reconciliation reads the workspace and CSV without changing them.
 
+## Scaffold and validate a connector
+
+```sh
+au-fpa-pack connector-scaffold WORKSPACE --name ledger --source-id ledger --description "Monthly actuals" --auth-method none --fixture redacted.csv
+au-fpa-pack connector-list WORKSPACE --source-id ledger
+au-fpa-pack connector-validate WORKSPACE --name ledger
+```
+
+Register a source and its mappings first. Scaffolding saves the redacted CSV,
+its expected mapped totals and the editable companion files. Use
+`--overwrite` to replace an existing bundle. Validation uses the built-in CSV
+adapter and reports changes against the saved totals.
+
+## Render onboarding documents and inspect workspace health
+
+```sh
+au-fpa-pack doctor WORKSPACE
+au-fpa-pack onboarding-render WORKSPACE --proposal-summary "Review the monthly warehouse forecast" --validation-check "Tie to the ledger"
+```
+
+Doctor reads the saved workspace contracts and returns each check in the
+receipt. Onboarding requires completed intake. The first render can replace
+the seeded business profile. An existing proposal or edited profile requires
+`--overwrite`. The architecture proposal records the approval decision for
+the next stage.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged
