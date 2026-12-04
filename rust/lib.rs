@@ -6,6 +6,7 @@ mod actuals;
 mod assumptions;
 mod bands;
 mod capital;
+mod cash13_exports;
 mod cash13_workbook;
 mod collections;
 mod dated;
@@ -29,6 +30,7 @@ mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
 mod pvm;
+mod python_text;
 mod random;
 mod receivables;
 mod reconcile;
@@ -44,10 +46,16 @@ mod tax_dates;
 mod tax_report;
 mod workbook;
 mod workbook_output;
+mod xero_balance;
+mod xero_csv;
 
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
+pub use cash13_exports::{
+    Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTotal,
+    cash13_config_from_exports,
+};
 pub use cash13_workbook::{Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use depreciation::{

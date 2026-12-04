@@ -342,6 +342,69 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
+    let folder = tempfile::tempdir().unwrap();
+    let metadata = folder.path().join("metadata");
+    std::fs::create_dir(&metadata).unwrap();
+    std::fs::write(
+        folder.path().join("balance.csv"),
+        "Code,Account,Amount\n090,Bank,25\n",
+    )
+    .unwrap();
+    let invoke = |root: &std::path::Path, out: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"))
+            .current_dir(folder.path())
+            .arg("cash13-from-export")
+            .arg(root)
+            .args([
+                "--balance-sheet=balance.csv",
+                "--bank-account",
+                "090",
+                "--window-start",
+                "2026W404",
+                "--out",
+            ])
+            .arg(out)
+            .output()
+            .unwrap()
+    };
+    let regular = || invoke("metadata".as_ref(), "cash.yaml".as_ref());
+    let result = regular();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stderr.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["data"]["opening_cash"], 25.0);
+    assert_eq!(receipt["data"]["window_start"], "2026-10-01");
+    let path = folder.path().join("cash.yaml");
+    let original = std::fs::read(&path).unwrap();
+    let refused = regular();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stderr.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(error["error"]["type"], "invalid_export");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read_dir(metadata).unwrap().count(), 0);
+
+    #[cfg(windows)]
+    {
+        let extended_root = std::fs::canonicalize(folder.path())
+            .unwrap()
+            .join("archive.");
+        std::fs::create_dir(&extended_root).unwrap();
+        let extended_file = extended_root.join("cash.yaml");
+        let result = invoke(&extended_root, &extended_file);
+        assert!(result.status.success(), "{result:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(receipt["root"], extended_root.to_str().unwrap());
+        assert_eq!(
+            receipt["data"]["config_path"],
+            extended_file.to_str().unwrap()
+        );
+        assert_eq!(std::fs::read(extended_file).unwrap(), original);
+    }
+}
+
+#[test]
 fn payment_plan_commands_read_their_inputs() {
     let estimate = run(&["payment-plan-estimate", "rust/payment-plan.yaml"]);
     assert!(estimate.status.success(), "{estimate:?}");

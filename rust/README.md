@@ -67,6 +67,29 @@ It checks the completed workbook before replacing the destination and
 rejects output paths that identify either input file. Use
 `cash13_workbook` for file inputs and `cash13_to_excel` for YAML in memory.
 
+## Derive a weekly forecast from Xero exports
+
+```text
+au-fpa-pack cash13-from-export --balance-sheet balance.csv --bank-account 090 --window-start 2026-10-01 --receivables aged-receivables.csv --payables aged-payables.csv --bas-account 820 --out cash13.yaml
+au-fpa-pack cash13-workbook cash13.yaml cash13.xlsx
+```
+
+Supply a flat or report-style Xero balance sheet for the day before
+`--window-start`. Repeat `--bank-account` and `--bas-account` to select
+accounts by code or name. Aged receivables and payables are optional.
+Overdue items fall in week 1. Items after the 13-week window are listed
+in the assumptions and left out of the forecast. Use `--weeks` to set a
+different window of 1 to 52 weeks.
+
+With BAS accounts, use a quarter-end balance sheet. The reviewed original
+quarterly due date determines the week. A refund is a receipt.
+
+The command writes a new YAML file and returns a JSON receipt with the
+opening cash, totals and assumptions. It requires an existing parent and
+refuses to overwrite a file. Relative paths use the current directory.
+The optional `ROOT` identifies the workspace in the receipt.
+The library entry point is `cash13_config_from_exports`.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged

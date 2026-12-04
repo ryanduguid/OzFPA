@@ -164,10 +164,11 @@ fn forecast_sheet(sheet: &mut Worksheet, forecast: &Forecast) -> Result<(), Xlsx
                 week.disbursements,
                 week.net_cash,
                 week.ending_cash,
-            ],
+            ]
+            .map(workbook_number),
         )?;
         if let Some(headroom) = week.headroom {
-            sheet.write_number(row, 5, headroom)?;
+            sheet.write_number(row, 5, workbook_number(headroom))?;
         }
     }
     Ok(())
@@ -204,22 +205,30 @@ fn scenarios_sheet(sheet: &mut Worksheet, scenarios: &[Summary]) -> Result<(), X
     for (index, scenario) in scenarios.iter().enumerate() {
         let row = index as u32 + 1;
         sheet.write_string(row, 0, &scenario.scenario)?;
-        sheet.write_number(row, 1, scenario.min_cash)?;
+        sheet.write_number(row, 1, workbook_number(scenario.min_cash))?;
         sheet.write_number(row, 2, scenario.min_week as u32)?;
         if let Some(week) = scenario.first_negative_week {
             sheet.write_number(row, 3, week as u32)?;
         }
         write_weeks(sheet, row, 4, &scenario.negative_weeks)?;
         if let Some(facility) = &scenario.facility {
-            sheet.write_number(row, 5, facility.min_headroom)?;
+            sheet.write_number(row, 5, workbook_number(facility.min_headroom))?;
             if let Some(week) = facility.first_headroom_breach_week {
                 sheet.write_number(row, 6, week as u32)?;
             }
             write_weeks(sheet, row, 7, &facility.headroom_breach_weeks)?;
         }
-        sheet.write_number(row, ending, scenario.ending_cash)?;
+        sheet.write_number(row, ending, workbook_number(scenario.ending_cash))?;
     }
     Ok(())
+}
+
+// The Python workbook writer emits 16 significant digits for numeric cells.
+fn workbook_number(value: f64) -> f64 {
+    let rounded = format!("{value:.15e}")
+        .parse::<f64>()
+        .expect("formatted workbook number");
+    if rounded.is_finite() { rounded } else { value }
 }
 
 fn write_weeks(
@@ -251,5 +260,12 @@ mod tests {
         let file = File::open(target).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
         assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
+    }
+
+    #[test]
+    fn workbook_cells_use_the_python_writers_precision() {
+        assert_eq!(workbook_number(183914.22999999998), 183914.23);
+        assert_eq!(workbook_number(0.000010100000000000001), 0.0000101);
+        assert_eq!(workbook_number(f64::MAX), f64::MAX);
     }
 }

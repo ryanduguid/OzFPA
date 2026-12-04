@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod cash13_export_cli;
+mod python_text;
+
 use std::{
     env, fs,
     io::{self, Write},
@@ -9,6 +12,7 @@ use std::{
 
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
+       au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml
@@ -85,6 +89,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
+        [command, rest @ ..] if command == "cash13-from-export" => {
+            return cash13_export_cli::run(rest);
+        }
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {
                 [] => None,
