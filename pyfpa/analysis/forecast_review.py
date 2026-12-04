@@ -165,7 +165,11 @@ def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview
             # On Python numbers, integer arithmetic is exact instead of wrapping at
             # 64 bits, and float overflow gives inf, which is reported below.
             operands = pd.Series({name: _python_number(row[name]) for name in (column, *inputs)}, dtype=object)
-            observed, expected = float(row[column]), _finite_float(expected_of(operands))
+            observed = float(row[column])
+            try:
+                expected = _finite_float(expected_of(operands))
+            except OverflowError:  # a later float operand can overflow an exact integer subtotal
+                expected = None
             if expected is None:
                 findings.append(Finding(_code(column), Status.NOT_RUN, str(period), None, None,
                                         f"{column} cannot be checked in {period}; its inputs' arithmetic overflows"))
