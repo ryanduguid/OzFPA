@@ -130,6 +130,29 @@ in an Excel workbook. Both commands report JSON and leave the data files
 untouched. The Rust library entry points are `inspect_data_files` and
 `profile_table`.
 
+## Initialise a workspace and register data
+
+```text
+au-fpa-pack init WORKSPACE --business-name "Example Company"
+au-fpa-pack status WORKSPACE
+au-fpa-pack source-register WORKSPACE --source-id ledger --kind local_file --location accounts.csv --entity Example --currency AUD --extraction-method "Manual export"
+au-fpa-pack mapping-register WORKSPACE --source-id ledger --source-value Sales --target revenue
+au-fpa-pack source-list WORKSPACE
+au-fpa-pack mapping-list WORKSPACE --source-id ledger
+```
+
+Initialisation fills missing workspace files and retains existing ones.
+Registration saves provenance and exact mapping rules. Source locations
+are metadata. Registration requires `--overwrite` to replace a record.
+A mapping marked `ignored` requires a rationale.
+
+The Rust commands and updated Python commands share the workspace registry
+lock and publish complete files. Keep `.fpa/.registry.lock` in place while
+the workspace is in use. Use older Python releases to read the registries
+or schedule their writes separately. On Unix, seeding requires hard-link
+support. Python on Windows can time out waiting for a busy registry lock.
+The library entry point is `CompanyWorkspace`.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged

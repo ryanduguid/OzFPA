@@ -2,6 +2,7 @@
 
 mod cash13_export_cli;
 mod python_text;
+mod registry_cli;
 mod workspace_cli;
 
 use std::{
@@ -19,6 +20,12 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack mcp-serve [ROOT]
        au-fpa-pack inspect-data [ROOT] [--max-files COUNT]
        au-fpa-pack source-profile [ROOT] --file FILE
+       au-fpa-pack init [ROOT] [--business-name NAME]
+       au-fpa-pack status [ROOT]
+       au-fpa-pack source-register [ROOT] --source-id ID --kind KIND --location PATH --entity NAME --currency CODE --extraction-method METHOD [OPTIONS]
+       au-fpa-pack source-list [ROOT] [--kind KIND]
+       au-fpa-pack mapping-register [ROOT] --source-id ID --source-value VALUE [OPTIONS]
+       au-fpa-pack mapping-list [ROOT] [--source-id ID] [--status STATUS]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml
@@ -142,6 +149,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),
         [command, rest @ ..] if command == "inspect-data" || command == "source-profile" => {
             return workspace_cli::run(command == "inspect-data", rest);
+        }
+        [command, rest @ ..] if command.to_str().is_some_and(registry_cli::supports) => {
+            return registry_cli::run(command.to_str().expect("supported command is UTF-8"), rest);
         }
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {

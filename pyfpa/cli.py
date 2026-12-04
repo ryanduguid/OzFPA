@@ -16,6 +16,7 @@ from pyfpa.cli_commands.learning import (
     command_scorecard_render,
 )
 from pyfpa.cli_commands.lineage import (
+    _read_registry,
     command_connector_list,
     command_connector_scaffold,
     command_connector_validate,
@@ -54,8 +55,8 @@ from pyfpa.memory.intake import (
     record_intake_fact,
     save_intake,
 )
-from pyfpa.memory.lineage import SourceKind
-from pyfpa.memory.workspace import WORKSPACE_DIRS, Workspace, initialize_workspace
+from pyfpa.memory.lineage import MappingRegistry, SourceKind, SourceRegistry
+from pyfpa.memory.workspace import WORKSPACE_DIRS, Workspace, _initialize
 from pyfpa.research.registry import load_model_registry
 
 
@@ -70,16 +71,14 @@ def _workspace_counts(workspace: Path) -> dict[str, int]:
 def command_init(args: Any) -> int:
     opened = Workspace.open(args.path)
     root = opened.root
-    root.mkdir(parents=True, exist_ok=True)
-    existed = opened.memory.exists()
     business_name = args.business_name or root.name or "Company"
-    workspace = initialize_workspace(root, business_name=business_name)
+    workspace, created = _initialize(opened, business_name)
     return _success(
         "init",
         root,
         {
             "workspace": str(workspace),
-            "created": not existed,
+            "created": created,
             "business_name": load_intake(workspace / "intake.md").business_name,
             "next_command": f"python3 -m pyfpa.cli inspect-data {json.dumps(str(root))}",
         },
@@ -122,15 +121,14 @@ def command_status(args: Any) -> int:
         )
     try:
         from pyfpa.memory.connectors import load_connector_manifests
-        from pyfpa.memory.lineage import load_mapping_registry, load_source_registry
-
         intake = load_intake(opened.intake_path)
         registry = load_model_registry(workspace / "models" / "registry.yaml")
         entrypoints = load_entrypoint_registry(
             opened.entrypoint_registry_path
         )
-        sources = load_source_registry(opened.source_registry_path)
-        mappings = load_mapping_registry(opened.mapping_registry_path)
+        with opened.open_memory() as memory:
+            sources = _read_registry(memory, opened.source_registry_path, SourceRegistry)
+            mappings = _read_registry(memory, opened.mapping_registry_path, MappingRegistry)
         connectors = load_connector_manifests(root)
     except Exception as exc:
         return _failure("status", root, "invalid_workspace", str(exc))

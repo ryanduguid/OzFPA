@@ -163,12 +163,7 @@ impl Workspace {
         };
         self.dir.create_dir_all(parent)?;
         let parent = self.dir.open_dir(parent)?;
-        let temporary = staging_directory(&parent)?;
-        Ok(Staged {
-            temporary: Some(temporary),
-            parent,
-            name: name.to_owned(),
-        })
+        Staged::new(parent, name.to_owned())
     }
 
     #[cfg(not(windows))]
@@ -263,6 +258,15 @@ pub(crate) struct Staged {
 const PAYLOAD: &str = "output";
 
 impl Staged {
+    pub(crate) fn new(parent: Dir, name: OsString) -> io::Result<Self> {
+        let temporary = staging_directory(&parent)?;
+        Ok(Self {
+            temporary: Some(temporary),
+            parent,
+            name,
+        })
+    }
+
     fn temporary(&self) -> &Dir {
         self.temporary
             .as_ref()
@@ -319,13 +323,17 @@ impl Staged {
         self.temporary().rename(PAYLOAD, &self.parent, &self.name)
     }
 
+    pub(crate) fn publish_new(&self) -> io::Result<()> {
+        self.temporary()
+            .hard_link(PAYLOAD, &self.parent, &self.name)
+    }
+
     pub(crate) fn install_new(
         &self,
         replace_workbook: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let ours = Handle::from_file(self.temporary().open(PAYLOAD)?.into_std())?;
-        self.temporary()
-            .hard_link(PAYLOAD, &self.parent, &self.name)?;
+        self.publish_new()?;
         if let Err(error) = replace_workbook() {
             // Concurrent tool calls can create YAML, but only a new .xlsx name
             // can replace a file. Inspect the published file before removing it.

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pyfpa.memory.intake import Intake, save_intake
+import yaml
+
+from pyfpa.memory.intake import Intake, _intake_text
+from pyfpa.memory.workspace_writes import Directory, open_directory
 
 if TYPE_CHECKING:
     from pyfpa.memory.diagnostics import WorkspaceReport
@@ -134,27 +138,38 @@ class Workspace:
 
         return _validate_workspace(self)
 
+    @contextmanager
+    def open_memory(self) -> Iterator[Directory]:
+        """Hold the company memory directory for file access."""
+        with open_directory(self.root) as company, company.directory(self.memory.name) as memory:
+            yield memory
 
-def _seed_source_registry(target: Path, business_name: str) -> None:
-    from pyfpa.memory.lineage import SourceRegistry, save_source_registry
-
-    save_source_registry(SourceRegistry(), target)
-
-
-def _seed_mapping_registry(target: Path, business_name: str) -> None:
-    from pyfpa.memory.lineage import MappingRegistry, save_mapping_registry
-
-    save_mapping_registry(MappingRegistry(), target)
+    @contextmanager
+    def registry_transaction(self) -> Iterator[Directory]:
+        """Hold company memory and serialise a lineage read, update and write."""
+        with self.open_memory() as memory, memory.transaction():
+            yield memory
 
 
-def _seed_research_objective(target: Path, business_name: str) -> None:
+def _seed_source_registry(business_name: str) -> str:
+    from pyfpa.memory.lineage import SourceRegistry
+
+    return yaml.safe_dump(SourceRegistry().model_dump(), sort_keys=False)
+
+
+def _seed_mapping_registry(business_name: str) -> str:
+    from pyfpa.memory.lineage import MappingRegistry
+
+    return yaml.safe_dump(MappingRegistry().model_dump(), sort_keys=False)
+
+
+def _seed_research_objective(business_name: str) -> str:
     from pyfpa.research.objective import (
         MetricObjective,
         ResearchObjective,
-        save_research_objective,
     )
 
-    save_research_objective(
+    return yaml.safe_dump(
         ResearchObjective(
             metrics=[
                 MetricObjective(name="ending_cash_error", weight=0.4),
@@ -169,46 +184,43 @@ def _seed_research_objective(target: Path, business_name: str) -> None:
             ],
             min_improvement=0.02,
             complexity_penalty=0.01,
-        ),
-        target,
+        ).model_dump(),
+        sort_keys=False,
     )
 
 
-def _seed_model_registry(target: Path, business_name: str) -> None:
-    from pyfpa.research.registry import ModelRegistry, save_model_registry
+def _seed_model_registry(business_name: str) -> str:
+    from pyfpa.research.registry import ModelRegistry
 
-    save_model_registry(ModelRegistry(), target)
-
-
-def _seed_entrypoints(target: Path, business_name: str) -> None:
-    from pyfpa.memory.entrypoints import (
-        EntrypointRegistry,
-        save_entrypoint_registry,
-    )
-
-    save_entrypoint_registry(EntrypointRegistry(), target)
+    return yaml.safe_dump(ModelRegistry().model_dump(), sort_keys=False)
 
 
-def _seed_intake(target: Path, business_name: str) -> None:
-    save_intake(Intake(business_name=business_name), target)
+def _seed_entrypoints(business_name: str) -> str:
+    from pyfpa.memory.entrypoints import EntrypointRegistry
+
+    return yaml.safe_dump(EntrypointRegistry().model_dump(), sort_keys=False)
 
 
-def _seed_profile(target: Path, business_name: str) -> None:
+def _seed_intake(business_name: str) -> str:
+    return _intake_text(Intake(business_name=business_name))
+
+
+def _seed_profile(business_name: str) -> str:
     from pyfpa.memory.onboarding import render_business_profile
 
-    target.write_text(render_business_profile(Intake(business_name=business_name)), encoding="utf-8")
+    return render_business_profile(Intake(business_name=business_name))
 
 
-def _seed_scorecard(target: Path, business_name: str) -> None:
-    target.write_text("# Forecast Scorecard\n", encoding="utf-8")
+def _seed_scorecard(business_name: str) -> str:
+    return "# Forecast Scorecard\n"
 
 
-def _seed_learnings(target: Path, business_name: str) -> None:
-    target.write_text("# Learnings\n", encoding="utf-8")
+def _seed_learnings(business_name: str) -> str:
+    return "# Learnings\n"
 
 
-def _seed_memory_index(target: Path, business_name: str) -> None:
-    target.write_text(
+def _seed_memory_index(business_name: str) -> str:
+    return (
         f"# {business_name} FP&A Memory\n\n"
         "- `intake.md`: onboarding facts, evidence, confidence, and open questions\n"
         "- `business-profile.md`: durable business context derived from intake\n"
@@ -223,12 +235,11 @@ def _seed_memory_index(target: Path, business_name: str) -> None:
         "- `models/`: champion/challenger history and generated entrypoints\n"
         "- `research/`: immutable autonomous research epochs\n"
         "- `../connectors/generated/`: fixture-tested company data access\n"
-    , encoding="utf-8")
+    )
 
 
-# Files seeded on first run, in creation order. Each writer receives the target
-# path and the business name; registry writers ignore the name.
-_SEED_FILES: tuple[tuple[str, Callable[[Path, str], None]], ...] = (
+# Files seeded on first run, in creation order.
+_SEED_FILES: tuple[tuple[str, Callable[[str], str]], ...] = (
     ("sources/registry.yaml", _seed_source_registry),
     ("mappings/registry.yaml", _seed_mapping_registry),
     ("research/objective.yaml", _seed_research_objective),
@@ -248,25 +259,26 @@ def initialize_workspace(
     business_name: str = "Company",
 ) -> Path:
     """Create a company `.fpa` workspace without overwriting existing memory."""
-    opened = Workspace.open(company_root)
-    workspace = opened.memory
-    # mkdir(exist_ok=True) and the seed writes follow an existing symlink or reparse
-    # point, so an attacker-placed .fpa or subdirectory would put workspace files
-    # outside company_root. Check the chain before every directory and every write.
-    opened.assert_safe_existing_chain(workspace)
-    workspace.mkdir(parents=True, exist_ok=True)
-    for directory in WORKSPACE_DIRS:
-        target = workspace / directory
-        opened.assert_safe_existing_chain(target)
-        target.mkdir(exist_ok=True)
-    for namespace in _GENERATED_NAMESPACES:
-        target = opened.generated_path(namespace)
-        opened.assert_safe_existing_chain(target)
-        target.mkdir(parents=True, exist_ok=True)
+    return _initialize(Workspace.open(company_root), business_name)[0]
 
-    for relative, seed in _SEED_FILES:
-        target = workspace / relative
-        opened.assert_safe_existing_chain(target)
-        if not target.exists():
-            seed(target, business_name)
-    return workspace
+
+def _initialize(opened: Workspace, business_name: str) -> tuple[Path, bool]:
+    opened.root.mkdir(parents=True, exist_ok=True)
+    with open_directory(opened.root) as company:
+        created = company.mkdir(opened.memory.name)
+        with company.directory(opened.memory.name) as memory, memory.transaction():
+            for name in WORKSPACE_DIRS:
+                with memory.directory(name, create=True):
+                    pass
+            for namespace in _GENERATED_NAMESPACES:
+                with company.directory(namespace, create=True) as generated:
+                    with generated.directory("generated", create=True):
+                        pass
+            for relative, seed in _SEED_FILES:
+                folder, _, leaf = relative.rpartition("/")
+                if folder:
+                    with memory.directory(folder) as parent:
+                        parent.write(leaf, seed(business_name))
+                else:
+                    memory.write(leaf, seed(business_name))
+    return opened.memory, created

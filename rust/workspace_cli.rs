@@ -81,14 +81,14 @@ fn positive_limit(value: Option<&OsStr>) -> Result<NonZeroUsize, String> {
         .map_err(|_| format!("argument --max-files: invalid int value: {}", quote(&text)))
 }
 
-fn expand_user(path: &Path) -> PathBuf {
+pub(super) fn expand_user(path: &Path) -> PathBuf {
     path.strip_prefix("~")
         .ok()
         .and_then(|rest| env::home_dir().map(|home| home.join(rest)))
         .unwrap_or_else(|| path.to_owned())
 }
 
-fn resolved(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn resolved(path: &Path) -> io::Result<PathBuf> {
     if let Ok(canonical) = fs::canonicalize(path) {
         return Ok(canonical);
     }
@@ -103,7 +103,7 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
     Ok(absolute)
 }
 
-fn usage(message: &str) -> Result<ExitCode, Box<dyn Error>> {
+pub(super) fn usage(message: &str) -> Result<ExitCode, Box<dyn Error>> {
     write_receipt(
         io::stderr().lock(),
         &json!({
@@ -114,7 +114,7 @@ fn usage(message: &str) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::from(2))
 }
 
-fn reply(
+pub(super) fn reply(
     command: &str,
     root: &str,
     result: Result<Value, (&str, String)>,
@@ -122,8 +122,7 @@ fn reply(
     let mut body =
         json!({"schema_version": 1, "command": command, "root": root, "ok": result.is_ok()});
     let status = match result {
-        Ok(mut data) => {
-            data["writes_performed"] = json!(false);
+        Ok(data) => {
             body["data"] = data;
             ExitCode::SUCCESS
         }
@@ -183,7 +182,7 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
             )),
             Err(error) => Err(("unexpected_error", error.to_string())),
         };
-        return reply(command, &root_text, result);
+        return reply(command, &root_text, result.map(read_result));
     }
     let file = expand_user(Path::new(value.as_deref().expect("--file was checked")));
     let path = resolved(&Path::new(&root_text).join(&file))?;
@@ -196,5 +195,10 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
         }
         Err(message) => Err(("profile_failed", message)),
     };
-    reply(command, &root_text, result)
+    reply(command, &root_text, result.map(read_result))
+}
+
+fn read_result(mut data: Value) -> Value {
+    data["writes_performed"] = json!(false);
+    data
 }

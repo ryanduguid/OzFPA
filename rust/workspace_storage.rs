@@ -1,0 +1,239 @@
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::Path,
+};
+
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, Metadata, OpenOptions},
+};
+
+use crate::{mcp_workspace::Staged, workspace_admin::MEMORY};
+const LOCK_FILE: &str = ".registry.lock";
+
+pub(crate) struct WorkspaceStorage {
+    pub(crate) root: Dir,
+    pub(crate) memory: Dir,
+}
+
+impl WorkspaceStorage {
+    pub(crate) fn open(root: &Path) -> io::Result<Option<Self>> {
+        let root = match Dir::open_ambient_dir(root, ambient_authority()) {
+            Ok(root) => root,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let meta = match root.symlink_metadata(MEMORY) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        check_plain(&meta, MEMORY)?;
+        if !meta.is_dir() {
+            return Ok(None);
+        }
+        let memory = open_directory(&root, MEMORY)?;
+        Ok(Some(Self { root, memory }))
+    }
+
+    pub(crate) fn create(root: &Path) -> io::Result<(Self, bool)> {
+        fs::create_dir_all(root)?;
+        let root = Dir::open_ambient_dir(root, ambient_authority())?;
+        let created = make_directory(&root, MEMORY)?;
+        let memory = open_directory(&root, MEMORY)?;
+        Ok((Self { root, memory }, created))
+    }
+
+    pub(crate) fn lock(&self) -> io::Result<File> {
+        let file = open_regular(&self.memory, LOCK_FILE, true)?;
+        file.lock()?;
+        Ok(file)
+    }
+}
+
+fn check_plain(meta: &Metadata, name: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    let reparse = {
+        use cap_std::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    if meta.is_symlink() || reparse {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("workspace paths must not contain symlinks or reparse points: {name}"),
+        ));
+    }
+    Ok(())
+}
+
+fn make_directory(parent: &Dir, name: &str) -> io::Result<bool> {
+    match parent.create_dir(name) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_directory(parent: &Dir, name: &str) -> io::Result<Dir> {
+    check_plain(&parent.symlink_metadata(name)?, name)?;
+    let opened = parent.open_dir_nofollow(name)?;
+    check_plain(&opened.dir_metadata()?, name)?;
+    Ok(opened)
+}
+
+pub(crate) fn folder(root: &Dir, components: &[&str], create: bool) -> io::Result<Dir> {
+    let mut current = root.try_clone()?;
+    for name in components {
+        if create {
+            make_directory(&current, name)?;
+        }
+        current = open_directory(&current, name)?;
+    }
+    Ok(current)
+}
+
+fn require_regular(meta: &Metadata, name: &str) -> io::Result<()> {
+    check_plain(meta, name)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("workspace path is not a regular file: {name}"),
+        ));
+    }
+    Ok(())
+}
+
+fn existing_file(parent: &Dir, name: &str) -> io::Result<bool> {
+    match parent.symlink_metadata(name) {
+        Ok(meta) => {
+            require_regular(&meta, name)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_regular(parent: &Dir, name: &str, create: bool) -> io::Result<File> {
+    if !existing_file(parent, name)? && !create {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(create)
+        .create(create)
+        .follow(FollowSymlinks::No);
+    let file = parent.open_with(name, &options)?;
+    require_regular(&file.metadata()?, name)?;
+    Ok(file.into_std())
+}
+
+pub(crate) fn read(root: &Dir, dirs: &[&str], name: &str) -> io::Result<Option<String>> {
+    let file = folder(root, dirs, false).and_then(|parent| open_regular(&parent, name, false));
+    match file {
+        Ok(mut file) => {
+            let mut text = String::new();
+            file.read_to_string(&mut text)?;
+            Ok(Some(text))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn write(
+    root: &Dir,
+    _root_path: &Path,
+    dirs: &[&str],
+    name: &str,
+    text: &str,
+    replace: bool,
+) -> io::Result<()> {
+    let parent = folder(root, dirs, true)?;
+    if existing_file(&parent, name)? && !replace {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if !replace {
+        let directory = dirs
+            .iter()
+            .fold(_root_path.to_owned(), |path, part| path.join(part));
+        return seed_windows(&parent, &directory, name, text);
+    }
+    let staged = Staged::new(parent, name.into())?;
+    let mut output = staged.open()?;
+    if cfg!(windows) {
+        output.write_all(text.replace("\n", "\r\n").as_bytes())?;
+    } else {
+        output.write_all(text.as_bytes())?;
+    }
+    output.sync_all()?;
+    drop(output);
+    if replace {
+        staged.check_inputs(&[])?;
+        staged.replace()
+    } else {
+        match staged.publish_new() {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            result => result,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn seed_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -> io::Result<()> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    use same_file::Handle;
+
+    const SHARE_READ_WRITE: u32 = 3;
+    const OPEN_DIRECTORY_NOFOLLOW: u32 = 0x0220_0000;
+    const REPARSE_POINT: u32 = 0x400;
+    // Pin the directory's name while tempfile uses it for an exclusive
+    // rename. A hard link whose original name was removed can block a later
+    // replacement on Windows.
+    let pin = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ_WRITE)
+        .custom_flags(OPEN_DIRECTORY_NOFOLLOW)
+        .open(directory)?;
+    if pin.metadata()?.file_attributes() & REPARSE_POINT != 0
+        || Handle::from_file(pin.try_clone()?)?
+            != Handle::from_file(parent.try_clone()?.into_std_file())?
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "workspace directory changed",
+        ));
+    }
+    let mut staged = tempfile::Builder::new()
+        .prefix(".registry-")
+        .tempfile_in(directory)?;
+    staged.write_all(text.replace("\n", "\r\n").as_bytes())?;
+    staged.as_file().sync_all()?;
+    match staged.persist_noclobber(directory.join(name)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.error),
+    }
+}
+
+pub(crate) fn has_file(root: &Dir, dirs: &[&str], name: &str) -> io::Result<bool> {
+    match folder(root, dirs, false) {
+        Ok(parent) => existing_file(&parent, name),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}

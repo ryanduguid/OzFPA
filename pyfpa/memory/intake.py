@@ -134,16 +134,20 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return data, "\n".join(lines[close + 1:]).strip()
 
 
-def save_intake(intake: Intake, path: str | Path) -> None:
-    """Save intake as YAML frontmatter plus human-readable markdown notes."""
+def _intake_text(intake: Intake) -> str:
     data = Intake.model_validate(intake.model_dump()).model_dump()
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     notes = data.pop("notes", "")
     text = "---\n" + yaml.safe_dump(data, sort_keys=False) + "---\n"
     if notes:
         text += notes.rstrip() + "\n"
-    path.write_text(text, encoding="utf-8")
+    return text
+
+
+def save_intake(intake: Intake, path: str | Path) -> None:
+    """Save intake as YAML frontmatter plus human-readable markdown notes."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_intake_text(intake), encoding="utf-8")
 
 
 def load_intake(path: str | Path) -> Intake:

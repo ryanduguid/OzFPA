@@ -54,7 +54,10 @@ class SourceRecord(BaseModel):
     @field_validator("currency")
     @classmethod
     def normalize_currency(cls, value: str) -> str:
-        return value.upper()
+        currency = value.upper()
+        if len(currency) != 3:
+            raise ValueError("currency must contain exactly 3 characters after uppercasing")
+        return currency
 
     @field_validator("periods")
     @classmethod

@@ -65,6 +65,13 @@ def test_registry_updates_require_explicit_overwrite():
         )
 
 
+def test_source_rejects_currency_that_expands_when_uppercased():
+    data = source().model_dump()
+    data["currency"] = "ßAA"
+    with pytest.raises(ValueError, match="currency must contain exactly 3 characters"):
+        SourceRecord.model_validate(data)
+
+
 def test_registries_reject_duplicate_keys():
     with pytest.raises(ValueError, match="duplicate source IDs"):
         SourceRegistry(sources=[source(), source()])

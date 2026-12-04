@@ -178,7 +178,7 @@ impl Cash13Export {
     }
 }
 
-fn yaml_label(text: &str) -> String {
+pub(crate) fn yaml_label(text: &str) -> String {
     let encoded = serde_json::to_string(text).expect("serialize a string");
     let mut yaml = String::with_capacity(encoded.len());
     for ch in encoded.chars() {

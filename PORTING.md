@@ -42,6 +42,8 @@ uses native diagnostics. File access stays relative to the opened workspace.
 | `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `memory/inspection.py` | Bounded file inventory and filename signals. File links must resolve inside the selected directory. |
 | `memory/lineage.py::profile_table` | Column names, row counts, missing values and duplicate rows from delimited text or the first Excel worksheet |
+| `memory/workspace.py` and the workspace status command | Initialisation that fills missing seed files and status of intake, models, sources, mappings and generated connectors |
+| `memory/lineage.py` source and mapping registries | Ordered updates, duplicate refusal and overwrite through a shared Python and Rust workspace lock |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |

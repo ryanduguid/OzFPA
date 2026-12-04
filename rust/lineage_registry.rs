@@ -1,0 +1,369 @@
+use std::{collections::BTreeSet, fmt::Write};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::{cash13_exports::yaml_label, inputs::space, xero_csv::quoted_list};
+
+pub(crate) const SOURCE_KINDS: &[&str] = &[
+    "local_file",
+    "shared_folder",
+    "accounting_system",
+    "operating_system",
+    "api",
+    "public_filing",
+    "manual",
+];
+pub(crate) const MAPPING_STATUSES: &[&str] = &["mapped", "ignored"];
+
+pub(crate) const fn version_one() -> i64 {
+    1
+}
+
+fn default_mapping_status() -> String {
+    "mapped".into()
+}
+
+/// The provenance and accounting periods of a source used by a workspace.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SourceRecord {
+    pub source_id: String,
+    pub kind: String,
+    pub location: String,
+    pub entity: String,
+    pub currency: String,
+    #[serde(default)]
+    pub periods: Vec<String>,
+    pub extraction_method: String,
+    #[serde(default)]
+    pub refreshed_at: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl SourceRecord {
+    /// Supported provenance kinds.
+    pub const KINDS: &'static [&'static str] = SOURCE_KINDS;
+
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        check_source_id(&self.source_id)?;
+        if !SOURCE_KINDS.contains(&self.kind.as_str()) {
+            return Err(format!("unknown source kind: {}", self.kind));
+        }
+        for (name, field) in [
+            ("location", &mut self.location),
+            ("entity", &mut self.entity),
+            ("extraction_method", &mut self.extraction_method),
+        ] {
+            *field = field.trim_matches(space).to_owned();
+            if field.is_empty() {
+                return Err(format!("{name} must not be empty"));
+            }
+        }
+        let currency = self.currency.to_uppercase();
+        if self.currency.chars().count() != 3 || currency.chars().count() != 3 {
+            return Err("currency must contain exactly 3 characters after uppercasing".into());
+        }
+        self.currency = currency;
+        let mut seen = BTreeSet::new();
+        for period in &mut self.periods {
+            *period = period.trim_matches(space).to_owned();
+            if period.is_empty() {
+                return Err("periods must not contain empty values".into());
+            }
+        }
+        self.periods.retain(|period| seen.insert(period.clone()));
+        Ok(())
+    }
+}
+
+/// An exact mapping to a model target or an explicitly ignored source value.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MappingRule {
+    pub source_id: String,
+    pub source_value: String,
+    pub target: String,
+    #[serde(default = "default_mapping_status")]
+    pub status: String,
+    #[serde(default)]
+    pub rationale: String,
+}
+
+impl MappingRule {
+    /// Supported mapping statuses.
+    pub const STATUSES: &'static [&'static str] = MAPPING_STATUSES;
+
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        check_source_id(&self.source_id)?;
+        for value in [
+            &mut self.source_value,
+            &mut self.target,
+            &mut self.rationale,
+        ] {
+            *value = value.trim_matches(space).to_owned();
+        }
+        if self.source_value.is_empty() {
+            return Err("source_value must not be empty".into());
+        }
+        match self.status.as_str() {
+            "mapped" if self.target.is_empty() => Err("mapped rules require a target".into()),
+            "ignored" if self.rationale.is_empty() => {
+                Err("ignored rules require a rationale".into())
+            }
+            "mapped" | "ignored" => Ok(()),
+            status => Err(format!("unknown mapping status: {status}")),
+        }
+    }
+
+    fn key(&self) -> (&str, &str) {
+        (&self.source_id, &self.source_value)
+    }
+}
+
+pub(crate) fn check_source_id(id: &str) -> Result<(), String> {
+    let mut bytes = id.bytes();
+    if bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Ok(());
+    }
+    Err("source_id must start with a lowercase ASCII letter and contain only lowercase letters, digits or hyphens".into())
+}
+
+fn duplicates<T: Copy + Ord>(keys: impl Iterator<Item = T>) -> BTreeSet<T> {
+    let mut seen = BTreeSet::new();
+    keys.filter(|key| !seen.insert(*key)).collect()
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct SourceRegistry {
+    #[serde(default = "version_one")]
+    schema_version: i64,
+    #[serde(default)]
+    pub(crate) sources: Vec<SourceRecord>,
+}
+
+impl Default for SourceRegistry {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            sources: Vec::new(),
+        }
+    }
+}
+
+impl SourceRegistry {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let mut registry = parse_optional::<Self>(text)?;
+        for source in &mut registry.sources {
+            source.validate()?;
+        }
+        let repeated = duplicates(
+            registry
+                .sources
+                .iter()
+                .map(|source| source.source_id.as_str()),
+        );
+        if !repeated.is_empty() {
+            return Err(format!("duplicate source IDs: {}", quoted_list(repeated)));
+        }
+        Ok(registry)
+    }
+
+    pub(crate) fn yaml(&self) -> String {
+        let mut yaml = registry_header(self.schema_version, "sources", self.sources.is_empty());
+        for source in &self.sources {
+            writeln!(yaml, "- source_id: {}", scalar(&source.source_id)).expect("write to String");
+            for (key, value) in [
+                ("kind", &source.kind),
+                ("location", &source.location),
+                ("entity", &source.entity),
+                ("currency", &source.currency),
+            ] {
+                field(&mut yaml, key, value);
+            }
+            if source.periods.is_empty() {
+                yaml.push_str("  periods: []\n");
+            } else {
+                yaml.push_str("  periods:\n");
+                for period in &source.periods {
+                    writeln!(yaml, "  - {}", scalar(period)).expect("write to String");
+                }
+            }
+            for (key, value) in [
+                ("extraction_method", &source.extraction_method),
+                ("refreshed_at", &source.refreshed_at),
+                ("notes", &source.notes),
+            ] {
+                field(&mut yaml, key, value);
+            }
+        }
+        yaml
+    }
+
+    pub(crate) fn register(
+        &mut self,
+        mut source: SourceRecord,
+        overwrite: bool,
+    ) -> Result<SourceRecord, String> {
+        source.validate()?;
+        if let Some(index) = self
+            .sources
+            .iter()
+            .position(|item| item.source_id == source.source_id)
+        {
+            if !overwrite {
+                return Err(format!("source already registered: {}", source.source_id));
+            }
+            self.sources[index] = source.clone();
+        } else {
+            self.sources.push(source.clone());
+        }
+        self.sources.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+        Ok(source)
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct MappingRegistry {
+    #[serde(default = "version_one")]
+    schema_version: i64,
+    #[serde(default)]
+    pub(crate) mappings: Vec<MappingRule>,
+}
+
+impl Default for MappingRegistry {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            mappings: Vec::new(),
+        }
+    }
+}
+
+impl MappingRegistry {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let mut registry = parse_optional::<Self>(text)?;
+        for mapping in &mut registry.mappings {
+            mapping.validate()?;
+        }
+        let repeated = duplicates(registry.mappings.iter().map(MappingRule::key));
+        if !repeated.is_empty() {
+            let repeated: Vec<_> = repeated
+                .into_iter()
+                .map(|(source, value)| format!("{source}:{value}"))
+                .collect();
+            return Err(format!(
+                "duplicate mapping keys: {}",
+                quoted_list(repeated.iter().map(String::as_str))
+            ));
+        }
+        Ok(registry)
+    }
+
+    pub(crate) fn yaml(&self) -> String {
+        let mut yaml = registry_header(self.schema_version, "mappings", self.mappings.is_empty());
+        for mapping in &self.mappings {
+            writeln!(yaml, "- source_id: {}", scalar(&mapping.source_id)).expect("write to String");
+            for (key, value) in [
+                ("source_value", &mapping.source_value),
+                ("target", &mapping.target),
+                ("status", &mapping.status),
+                ("rationale", &mapping.rationale),
+            ] {
+                field(&mut yaml, key, value);
+            }
+        }
+        yaml
+    }
+
+    pub(crate) fn register(
+        &mut self,
+        mut rule: MappingRule,
+        overwrite: bool,
+    ) -> Result<MappingRule, String> {
+        rule.validate()?;
+        if let Some(index) = self
+            .mappings
+            .iter()
+            .position(|item| item.key() == rule.key())
+        {
+            if !overwrite {
+                return Err(format!(
+                    "mapping already registered: {}:{}",
+                    rule.source_id, rule.source_value
+                ));
+            }
+            self.mappings[index] = rule.clone();
+        } else {
+            self.mappings.push(rule.clone());
+        }
+        self.mappings.sort_by(|a, b| a.key().cmp(&b.key()));
+        Ok(rule)
+    }
+}
+
+pub(crate) fn parse_optional<T: DeserializeOwned + Default>(text: &str) -> Result<T, String> {
+    let mut data: yaml_serde::Value =
+        yaml_serde::from_str(text).map_err(|error| error.to_string())?;
+    if data.is_null() {
+        return Ok(T::default());
+    }
+    data.apply_merge().map_err(|error| error.to_string())?;
+    yaml_serde::from_value(data).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_merges_yaml_defaults_and_validates_the_resolved_scalar_types() {
+        let yaml = "shared: &defaults\n  kind: manual\n  entity: Example\n  currency: aud\n  extraction_method: receipt\nsources:\n- <<: *defaults\n  source_id: account\n  location: sample.csv\n";
+        assert_eq!(
+            SourceRegistry::parse(yaml).unwrap().sources[0].currency,
+            "AUD"
+        );
+        assert!(SourceRegistry::parse(&yaml.replace("sample.csv", "true")).is_err());
+        assert!(
+            MappingRegistry::parse(
+                "mappings:\n- source_id: ledger\n  source_value: Sales\n  target: 100\n"
+            )
+            .is_err()
+        );
+    }
+}
+
+fn registry_header(version: i64, key: &str, empty: bool) -> String {
+    let tail = if empty { " []" } else { "" };
+    format!("schema_version: {version}\n{key}:{tail}\n")
+}
+
+fn field(out: &mut String, key: &str, value: &str) {
+    writeln!(out, "  {key}: {}", scalar(value)).expect("write to String");
+}
+
+pub(crate) fn scalar(text: &str) -> String {
+    if text.is_empty() {
+        return "''".into();
+    }
+    let period = text.len() == 7
+        && text.as_bytes()[4] == b'-'
+        && text
+            .bytes()
+            .enumerate()
+            .all(|(i, byte)| i == 4 || byte.is_ascii_digit());
+    if (period || text.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+        && !text.ends_with(' ')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b" _-./@()".contains(&byte))
+        && !matches!(
+            text.to_ascii_lowercase().as_str(),
+            "y" | "n" | "yes" | "no" | "on" | "off" | "true" | "false" | "null"
+        )
+    {
+        text.into()
+    } else {
+        yaml_label(text)
+    }
+}
