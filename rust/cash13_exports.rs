@@ -117,6 +117,12 @@ impl Cash13Export {
         if destination.to_str().is_none() {
             return Err("the config receipt needs a UTF-8 output path".into());
         }
+        save_new(&destination, self.yaml()?.as_bytes())
+            .map_err(|error| xero_csv::file_error(path, error))?;
+        Ok(destination)
+    }
+
+    pub(crate) fn yaml(&self) -> Result<String, String> {
         let mut text = String::from("# Derived from accounting exports. Assumptions:\n");
         for assumption in &self.receipt.assumptions {
             text.push_str("# - ");
@@ -128,9 +134,7 @@ impl Cash13Export {
             text.push('\n');
         }
         text.push_str(&self.config_yaml()?);
-        save_new(&destination, text.as_bytes())
-            .map_err(|error| xero_csv::file_error(path, error))?;
-        Ok(destination)
+        Ok(text)
     }
 
     fn config_yaml(&self) -> Result<String, String> {
@@ -402,6 +406,7 @@ fn aged_flows(
     weeks: usize,
     kind: &str,
     verb: &str,
+    read: &mut impl FnMut(&Path) -> io::Result<String>,
 ) -> Result<(Vec<Flow>, String), String> {
     let mut flows = Vec::new();
     let Some(path) = path else {
@@ -410,7 +415,8 @@ fn aged_flows(
             format!("No aged {kind} export was given, so the config holds none."),
         ));
     };
-    let rows = xero_csv::read(path, true)?;
+    let text = read(path).map_err(|error| xero_csv::file_error(path, error))?;
+    let rows = xero_csv::parse(path, &text, true)?;
     let header = rows
         .first()
         .map(|row| row.cells.as_slice())
@@ -588,6 +594,13 @@ fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
 pub fn cash13_config_from_exports(
     options: Cash13ExportOptions<'_>,
 ) -> Result<Cash13Export, String> {
+    from_exports(options, |path| std::fs::read_to_string(path))
+}
+
+pub(crate) fn from_exports(
+    options: Cash13ExportOptions<'_>,
+    mut read: impl FnMut(&Path) -> io::Result<String>,
+) -> Result<Cash13Export, String> {
     let Cash13ExportOptions {
         balance_sheet,
         bank_accounts,
@@ -607,16 +620,29 @@ pub fn cash13_config_from_exports(
         .pred_opt()
         .filter(|day| day.year() >= 1 && window_start.year() <= 9999)
         .ok_or("window_start must have a prior day in years 1 to 9999")?;
-    let report = xero_balance::read(balance_sheet)?;
+    let text = read(balance_sheet).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            format!("Xero report not found: {}", balance_sheet.display())
+        } else {
+            xero_csv::file_error(balance_sheet, error)
+        }
+    })?;
+    let report = xero_balance::parse(balance_sheet, &text)?;
     let opening_cash = amount(
         &balance(&report, bank_accounts, "bank account")?,
         "opening cash",
     )?;
     let bank_names = bank_accounts.join(", ");
-    let (mut receipts, receipt_assumption) =
-        aged_flows(receivables, window_start, weeks, "receivables", "received")?;
+    let (mut receipts, receipt_assumption) = aged_flows(
+        receivables,
+        window_start,
+        weeks,
+        "receivables",
+        "received",
+        &mut read,
+    )?;
     let (mut disbursements, payment_assumption) =
-        aged_flows(payables, window_start, weeks, "payables", "paid")?;
+        aged_flows(payables, window_start, weeks, "payables", "paid", &mut read)?;
     let (bas, bas_assumption) = if bas_accounts.is_empty() {
         (
             None,

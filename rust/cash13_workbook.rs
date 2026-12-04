@@ -37,6 +37,18 @@ pub struct Cash13Runway {
     pub facility: Option<Facility>,
 }
 
+impl From<&Summary> for Cash13Runway {
+    fn from(base: &Summary) -> Self {
+        Self {
+            min_cash: base.min_cash,
+            min_week: base.min_week,
+            first_negative_week: base.first_negative_week,
+            negative_weeks: base.negative_weeks.clone(),
+            facility: base.facility.clone(),
+        }
+    }
+}
+
 /// Save a weekly cash forecast and, when supplied, its scenario comparison.
 ///
 /// File aliases of either input are refused. The JSON receipt requires a UTF-8
@@ -108,13 +120,7 @@ fn from_files(
         workbook_path: destination,
         weeks: forecast.weekly.len(),
         closing_cash: base.ending_cash,
-        runway: Cash13Runway {
-            min_cash: base.min_cash,
-            min_week: base.min_week,
-            first_negative_week: base.first_negative_week,
-            negative_weeks: base.negative_weeks.clone(),
-            facility: base.facility.clone(),
-        },
+        runway: base.into(),
         scenarios: has_scenarios.then_some(forecast.scenarios),
     })
 }
@@ -125,16 +131,24 @@ fn write(
     destination: &Path,
     inputs: &[(&Handle, &str)],
 ) -> ExportResult<()> {
-    let mut workbook = Workbook::new();
-    forecast_sheet(workbook.add_worksheet(), forecast)?;
-    if has_scenarios {
-        scenarios_sheet(workbook.add_worksheet(), &forecast.scenarios)?;
-    }
+    let mut workbook = build_workbook(forecast, has_scenarios)?;
     let parent = destination
         .parent()
         .ok_or("the workbook needs an output directory")?;
     fs::create_dir_all(parent)?;
     save_workbook(&mut workbook, destination, inputs)
+}
+
+pub(crate) fn build_workbook(
+    forecast: &Forecast,
+    has_scenarios: bool,
+) -> Result<Workbook, XlsxError> {
+    let mut workbook = Workbook::new();
+    forecast_sheet(workbook.add_worksheet(), forecast)?;
+    if has_scenarios {
+        scenarios_sheet(workbook.add_worksheet(), &forecast.scenarios)?;
+    }
+    Ok(workbook)
 }
 
 fn forecast_sheet(sheet: &mut Worksheet, forecast: &Forecast) -> Result<(), XlsxError> {

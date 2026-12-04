@@ -2,7 +2,30 @@
 
 use std::fmt::Write;
 
+use chrono::{Datelike, NaiveDate};
 use unicode_general_category::get_general_category;
+
+pub(crate) fn iso_date(text: &str) -> Option<NaiveDate> {
+    if !text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'W' | b'-'))
+    {
+        return None;
+    }
+    let day = match text.as_bytes() {
+        [_, _, _, _, b'-', b'W', _, _, b'-', _] => NaiveDate::parse_from_str(text, "%G-W%V-%u"),
+        [_, _, _, _, b'-', b'W', _, _] => {
+            NaiveDate::parse_from_str(&format!("{text}-1"), "%G-W%V-%u")
+        }
+        [_, _, _, _, b'W', _, _, _] => NaiveDate::parse_from_str(text, "%GW%V%u"),
+        [_, _, _, _, b'W', _, _] => NaiveDate::parse_from_str(&format!("{text}1"), "%GW%V%u"),
+        [_, _, _, _, b'-', _, _, b'-', _, _] => NaiveDate::parse_from_str(text, "%Y-%m-%d"),
+        [_, _, _, _, _, _, _, _] => NaiveDate::parse_from_str(text, "%Y%m%d"),
+        _ => return None,
+    }
+    .ok()?;
+    (1..=9999).contains(&day.year()).then_some(day)
+}
 
 pub(crate) fn printable(ch: char) -> bool {
     ch == ' '

@@ -7,6 +7,7 @@ mod payroll_forecast_tests;
 
 mod dated_tests;
 mod invoice_tests;
+mod mcp_tests;
 mod model_tests;
 mod monthly_tests;
 mod score_tests;

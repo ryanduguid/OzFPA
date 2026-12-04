@@ -22,6 +22,9 @@ mod forecast_review;
 mod gst;
 mod income_tax;
 mod inputs;
+mod mcp;
+mod mcp_tools;
+mod mcp_workspace;
 mod model;
 mod monthly;
 mod payg_instalments;
@@ -71,6 +74,7 @@ pub use gst::Channel as LodgmentChannel;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
 pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
 pub use inputs::{Config, Flow, Recurrence};
+pub use mcp::McpServer;
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
@@ -171,6 +175,10 @@ pub struct Facility {
 /// ```
 pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String> {
     let cfg: Config = parse(config).map_err(|e| format!("forecast: {e}"))?;
+    cash13_from_config(&cfg, scenarios)
+}
+
+fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forecast, String> {
     cfg.validate()?;
     let alternatives = match scenarios {
         Some(text) => {

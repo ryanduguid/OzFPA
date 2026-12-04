@@ -1,0 +1,296 @@
+//! Run the MCP tools with the same forecast, workbook and variance engines as the CLI.
+
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+use indexmap::IndexMap;
+use same_file::Handle;
+use serde_json::{Value, json, value::RawValue};
+
+use crate::{
+    Cash13Export, Cash13ExportOptions, Cash13Runway, Config,
+    cash13_exports::from_exports,
+    cash13_from_config,
+    cash13_workbook::build_workbook,
+    inputs::parse,
+    mcp::{Fields, integer, object, string},
+    mcp_workspace::Workspace,
+    python_text::{iso_date, quote},
+    variance_summary,
+    workbook_output::check_archive,
+    xero_csv::file_error,
+};
+
+pub(crate) fn run(workspace: &Workspace, tool: &str, args: &Fields<'_>) -> Result<Value, String> {
+    match tool {
+        "cash13_workbook" => workbook(workspace, args),
+        "variance_summary" => variance(args),
+        _ => Err(format!("no handler for tool {}", quote(tool))),
+    }
+}
+
+fn number(value: &RawValue, invalid: impl FnOnce() -> String) -> Result<f64, String> {
+    let amount = value.get().parse::<f64>().map_err(|_| invalid())?;
+    if !amount.is_finite() {
+        return Err("int too large to convert to float".into());
+    }
+    Ok(amount)
+}
+
+fn amounts(args: &Fields<'_>, key: &str) -> Result<IndexMap<String, f64>, String> {
+    let lines = args
+        .get(key)
+        .and_then(|value| object(value))
+        .ok_or_else(|| format!("{key} must be an object of line name to amount"))?;
+    lines
+        .into_iter()
+        .map(|(line, value)| {
+            let amount = number(value, || {
+                format!("{key} line {} must be a number", quote(&line))
+            })?;
+            Ok((line, amount))
+        })
+        .collect()
+}
+
+fn variance(args: &Fields<'_>) -> Result<Value, String> {
+    let invalid = || "tolerance must be a finite number, not negative".to_owned();
+    let tolerance = args
+        .get("tolerance")
+        .map(|value| number(value, invalid))
+        .transpose()?
+        .unwrap_or(0.01);
+    if tolerance < 0.0 {
+        return Err(invalid());
+    }
+    let model = amounts(args, "model")?;
+    let actual = amounts(args, "actual")?;
+    serde_json::to_value(variance_summary(&model, &actual, tolerance)?)
+        .map_err(|error| error.to_string())
+}
+
+type Protected = Vec<(Handle, &'static str)>;
+
+fn read(
+    workspace: &Workspace,
+    path: &Path,
+    protected: &mut Protected,
+    message: &'static str,
+) -> io::Result<String> {
+    let (text, handle) = workspace.read(path)?;
+    protected.push((handle, message));
+    Ok(text)
+}
+
+fn account_names(args: &Fields<'_>, key: &str, required: bool) -> Result<Vec<String>, String> {
+    let names = match args.get(key) {
+        None => Some(Vec::new()),
+        Some(value) => serde_json::from_str::<Vec<String>>(value.get()).ok(),
+    };
+    names
+        .filter(|names| {
+            (!required || !names.is_empty()) && names.iter().all(|name| !name.is_empty())
+        })
+        .ok_or_else(|| format!("export.{key} must be a list of account codes or names"))
+}
+
+fn derive(
+    workspace: &Workspace,
+    config: &Path,
+    out: &Path,
+    export: &RawValue,
+    protected: &mut Protected,
+) -> Result<Cash13Export, String> {
+    let export = object(export).ok_or("export must be an object")?;
+    let mut unknown: Vec<_> = export
+        .keys()
+        .filter(|key| {
+            !matches!(
+                key.as_str(),
+                "balance_sheet"
+                    | "bank_accounts"
+                    | "window_start"
+                    | "receivables"
+                    | "payables"
+                    | "bas_accounts"
+                    | "weeks"
+            )
+        })
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort_unstable();
+        return Err(format!(
+            "export has unknown keys: [{}]",
+            unknown
+                .into_iter()
+                .map(quote)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if workspace
+        .exists(config)
+        .map_err(|error| file_error(config, error))?
+    {
+        return Err(format!(
+            "config already exists: {}",
+            config
+                .file_name()
+                .unwrap_or(config.as_os_str())
+                .to_string_lossy()
+        ));
+    }
+    if !config
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    {
+        return Err("the config must be written to a .yaml or .yml file".into());
+    }
+    let window_start = string(export.get("window_start").copied())
+        .as_deref()
+        .and_then(iso_date)
+        .ok_or("export.window_start must be a YYYY-MM-DD date")?;
+    let weeks = match export.get("weeks") {
+        None => 13,
+        Some(value) if integer(value.get()) => value.get().parse().unwrap_or(0),
+        _ => return Err("export.weeks must be a whole number".into()),
+    };
+    let receivables = export
+        .get("receivables")
+        .map(|value| workspace.path(Some(value), "export.receivables"))
+        .transpose()?;
+    let payables = export
+        .get("payables")
+        .map(|value| workspace.path(Some(value), "export.payables"))
+        .transpose()?;
+    let balance_sheet =
+        workspace.path(export.get("balance_sheet").copied(), "export.balance_sheet")?;
+    let message = "out must not overwrite an export file";
+    if out == balance_sheet
+        || receivables.as_deref() == Some(out)
+        || payables.as_deref() == Some(out)
+    {
+        return Err(message.into());
+    }
+    let bank = account_names(&export, "bank_accounts", true)?;
+    let bas = account_names(&export, "bas_accounts", false)?;
+    let options = Cash13ExportOptions {
+        balance_sheet: &balance_sheet,
+        bank_accounts: &bank.iter().map(String::as_str).collect::<Vec<_>>(),
+        window_start,
+        receivables: receivables.as_deref(),
+        payables: payables.as_deref(),
+        bas_accounts: &bas.iter().map(String::as_str).collect::<Vec<_>>(),
+        weeks,
+    };
+    from_exports(options, |path| read(workspace, path, protected, message))
+}
+
+enum Source {
+    Saved(Config),
+    Derived(Cash13Export),
+}
+
+fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
+    let config_path = workspace.path(args.get("config").copied(), "config")?;
+    let out = workspace.path(args.get("out").copied(), "out")?;
+    if !out
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsx"))
+    {
+        return Err("out must name an .xlsx file".into());
+    }
+    let config_message = "out must not overwrite the configuration";
+    let scenarios_message = "out must not overwrite the scenarios file";
+    if out == config_path {
+        return Err(config_message.into());
+    }
+    let scenarios_path = args
+        .get("scenarios")
+        .map(|value| workspace.path(Some(value), "scenarios"))
+        .transpose()?;
+    if scenarios_path.as_deref() == Some(&out) {
+        return Err(scenarios_message.into());
+    }
+
+    let mut protected = Vec::new();
+    let source = match args.get("export") {
+        Some(value) => Source::Derived(derive(
+            workspace,
+            &config_path,
+            &out,
+            value,
+            &mut protected,
+        )?),
+        None => {
+            let yaml = read(workspace, &config_path, &mut protected, config_message)
+                .map_err(|error| file_error(&config_path, error))?;
+            Source::Saved(parse(&yaml).map_err(|error| format!("forecast: {error}"))?)
+        }
+    };
+    let config = match &source {
+        Source::Saved(config) => config,
+        Source::Derived(export) => export.config(),
+    };
+    let scenarios = scenarios_path
+        .as_deref()
+        .map(|path| {
+            read(workspace, path, &mut protected, scenarios_message)
+                .map_err(|error| file_error(path, error))
+        })
+        .transpose()?;
+    let forecast = cash13_from_config(config, scenarios.as_deref())?;
+    let base = &forecast.scenarios[0];
+    let workbook_path = out
+        .iter()
+        .map(|part| part.to_str().ok_or("out must be a UTF-8 path"))
+        .collect::<Result<Vec<_>, _>>()?
+        .join("/");
+    let mut result = json!({
+        "workbook": workbook_path,
+        "weeks": forecast.weekly.len(),
+        "closing_cash": base.ending_cash,
+        "runway": Cash13Runway::from(base),
+    });
+    if let Source::Derived(export) = &source {
+        result["derived"] =
+            serde_json::to_value(export.receipt()).map_err(|error| error.to_string())?;
+    }
+    if scenarios.is_some() {
+        result["scenarios"] =
+            serde_json::to_value(&forecast.scenarios).map_err(|error| error.to_string())?;
+    }
+
+    let mut xlsx =
+        build_workbook(&forecast, scenarios.is_some()).map_err(|error| error.to_string())?;
+    let stage = workspace
+        .stage(&out)
+        .map_err(|error| file_error(&out, error))?;
+    let mut file = stage.open().map_err(|error| file_error(&out, error))?;
+    xlsx.save_to_writer(&mut file)
+        .map_err(|error| error.to_string())?;
+    check_archive(&mut file, xlsx.worksheets().len()).map_err(|error| error.to_string())?;
+    drop(file);
+    stage
+        .check_inputs(&protected)
+        .map_err(|error| file_error(&out, error))?;
+    if let Source::Derived(export) = source {
+        let yaml = export.yaml()?;
+        let config = workspace
+            .stage(&config_path)
+            .map_err(|error| file_error(&config_path, error))?;
+        config
+            .open()
+            .and_then(|mut file| file.write_all(yaml.as_bytes()))
+            .map_err(|error| file_error(&config_path, error))?;
+        config
+            .install_new(|| stage.replace())
+            .map_err(|error| file_error(&config_path, error))?;
+    } else {
+        stage.replace().map_err(|error| file_error(&out, error))?;
+    }
+    Ok(result)
+}

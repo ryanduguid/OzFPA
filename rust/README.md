@@ -90,6 +90,31 @@ refuses to overwrite a file. Relative paths use the current directory.
 The optional `ROOT` identifies the workspace in the receipt.
 The library entry point is `cash13_config_from_exports`.
 
+## Serve the tools over MCP
+
+```text
+au-fpa-pack mcp-serve WORKSPACE
+```
+
+Point an MCP client at this command. It reads and writes newline-delimited
+JSON-RPC over standard input and output. It supports discovery for the
+2026-07-28 protocol and initialization for the 4 older revisions listed
+by discovery.
+
+`cash13_workbook` reads a weekly YAML file, optionally with scenarios, and
+writes an Excel workbook. Supply `export` to derive a new YAML file from Xero
+exports in the same request. `variance_summary` compares supplied model and
+actual amounts in actuals order.
+Unknown arguments return a tool error before any workbook is written.
+
+Use paths relative to the workspace. The server holds the workspace open
+for the session and checks file identities before replacing a workbook.
+It prepares and verifies the workbook before publishing derived YAML
+and removes that YAML if workbook publication fails. Derived YAML requires
+a filesystem that supports hard links for exclusive publication.
+On Windows, staged files inherit the destination directory's permissions.
+The request limit is 8 MiB per line.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged

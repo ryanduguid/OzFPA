@@ -5,7 +5,7 @@
 
 use std::{
     borrow::Cow,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -34,13 +34,12 @@ pub(crate) struct Row {
     pub cells: Vec<String>,
 }
 
-pub(crate) fn read(path: &Path, strict: bool) -> Result<Vec<Row>, String> {
-    let text = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
+pub(crate) fn parse(path: &Path, text: &str, strict: bool) -> Result<Vec<Row>, String> {
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy();
-    Reader::new(&text, strict)
+    Reader::new(text, strict)
         .map(|result| result.map_err(|(line, reason)| format!("{name} line {line}: {reason}")))
         .collect()
 }

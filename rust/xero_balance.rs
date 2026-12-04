@@ -16,11 +16,8 @@ pub(crate) struct Account {
     pub amount: f64,
 }
 
-pub(crate) fn read(path: &Path) -> Result<Vec<Account>, String> {
-    if !path.exists() {
-        return Err(format!("Xero report not found: {}", path.display()));
-    }
-    let rows: Vec<_> = xero_csv::read(path, false)?
+pub(crate) fn parse(path: &Path, text: &str) -> Result<Vec<Account>, String> {
+    let rows: Vec<_> = xero_csv::parse(path, text, false)?
         .into_iter()
         .filter(|row| {
             row.cells

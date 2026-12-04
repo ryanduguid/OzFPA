@@ -1,0 +1,113 @@
+[
+  {
+    "name": "cash13_workbook",
+    "title": "13-week cash flow workbook",
+    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 3 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        },
+        "out": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        },
+        "export": {
+          "type": "object",
+          "description": "Derive the config from accounting exports before building the workbook.",
+          "properties": {
+            "balance_sheet": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "bank_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "description": "Bank account codes or names to sum."
+            },
+            "window_start": {
+              "type": "string",
+              "format": "date",
+              "description": "First day of week 1; the balance sheet is as at the day before."
+            },
+            "receivables": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "payables": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "bas_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "GST and PAYG liability account codes or names."
+            },
+            "weeks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52,
+              "default": 13
+            }
+          },
+          "required": [
+            "balance_sheet",
+            "bank_accounts",
+            "window_start"
+          ],
+          "additionalProperties": false
+        },
+        "scenarios": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        }
+      },
+      "required": [
+        "config",
+        "out"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "variance_summary",
+    "title": "Variance summary",
+    "description": "Compare modelled and actual amounts line by line: variance is model less actual, its percentage is of the absolute actual, and each line is within tolerance or not. Both objects must name the same lines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "actual": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.01
+        }
+      },
+      "required": [
+        "model",
+        "actual"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

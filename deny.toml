@@ -16,6 +16,8 @@ exceptions = [
     { name = "unicode-normalization", allow = ["Unicode-3.0"] },
     # The Excel writer uses zip's Rust DEFLATE backend.
     { name = "zlib-rs", allow = ["Zlib"] },
+    # The workspace capability library uses this Windows adapter.
+    { name = "winx", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
 [licenses.private]

@@ -214,7 +214,7 @@ pub(crate) fn existing_output(
     Ok(Some(metadata))
 }
 
-fn check_archive(file: &mut File, sheet_count: usize) -> ExportResult<()> {
+pub(crate) fn check_archive(file: &mut File, sheet_count: usize) -> ExportResult<()> {
     file.rewind()?;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
     for part in [

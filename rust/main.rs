@@ -4,7 +4,9 @@ mod cash13_export_cli;
 mod python_text;
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, Write},
     path::Path,
     process::ExitCode,
@@ -13,6 +15,7 @@ use std::{
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
+       au-fpa-pack mcp-serve [ROOT]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml
@@ -83,6 +86,47 @@ fn calculate<T: serde::Serialize>(
     Ok(serde_json::to_string(&result)?)
 }
 
+fn mcp_serve(args: &[OsString]) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let requested = match args {
+        [] => Path::new("."),
+        [help] if help == "--help" || help == "-h" => {
+            writeln!(io::stdout().lock(), "Usage: au-fpa-pack mcp-serve [ROOT]")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        [path] => Path::new(path),
+        _ => return Err("Usage: au-fpa-pack mcp-serve [ROOT]".into()),
+    };
+    let root = match requested.strip_prefix("~") {
+        Ok(relative) => env::home_dir()
+            .ok_or("could not find the home directory")?
+            .join(relative),
+        Err(_) => requested.to_owned(),
+    };
+    match au_fpa_pack::McpServer::open(&root) {
+        Ok(server) => {
+            server.serve(io::stdin().lock(), io::stdout().lock())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(_) => {
+            let resolved = fs::canonicalize(&root).or_else(|_| std::path::absolute(&root))?;
+            let root = cash13_export_cli::receipt_path(&resolved, requested)?;
+            let reply = serde_json::json!({
+                "schema_version": 1,
+                "command": "mcp-serve",
+                "root": root,
+                "ok": false,
+                "error": {"type": "invalid_folder", "message": format!("server folder does not exist: {root}")},
+            });
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                serde_json::to_string_pretty(&reply)?
+            )?;
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
 fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let output = match args.as_slice() {
@@ -92,6 +136,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         [command, rest @ ..] if command == "cash13-from-export" => {
             return cash13_export_cli::run(rest);
         }
+        [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {
                 [] => None,

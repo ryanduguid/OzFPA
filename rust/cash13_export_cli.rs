@@ -11,11 +11,11 @@ use std::{
 };
 
 use au_fpa_pack::{Cash13ExportOptions, cash13_config_from_exports};
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use serde::{Serialize, Serializer, ser::Error as _};
 use serde_json::{Value, json, value::RawValue};
 
-use crate::python_text::{float_text, quote};
+use crate::python_text::{float_text, iso_date, quote};
 
 const COMMAND: &str = "cash13-from-export";
 const HELP: &str = "Usage: au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE
@@ -48,28 +48,6 @@ struct Options {
     bas_accounts: Vec<String>,
     weeks: usize,
     out: PathBuf,
-}
-
-fn iso_date(text: &str) -> Option<NaiveDate> {
-    if !text
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'W' | b'-'))
-    {
-        return None;
-    }
-    let day = match text.as_bytes() {
-        [_, _, _, _, b'-', b'W', _, _, b'-', _] => NaiveDate::parse_from_str(text, "%G-W%V-%u"),
-        [_, _, _, _, b'-', b'W', _, _] => {
-            NaiveDate::parse_from_str(&format!("{text}-1"), "%G-W%V-%u")
-        }
-        [_, _, _, _, b'W', _, _, _] => NaiveDate::parse_from_str(text, "%GW%V%u"),
-        [_, _, _, _, b'W', _, _] => NaiveDate::parse_from_str(&format!("{text}1"), "%GW%V%u"),
-        [_, _, _, _, b'-', _, _, b'-', _, _] => NaiveDate::parse_from_str(text, "%Y-%m-%d"),
-        [_, _, _, _, _, _, _, _] => NaiveDate::parse_from_str(text, "%Y%m%d"),
-        _ => return None,
-    }
-    .ok()?;
-    (1..=9999).contains(&day.year()).then_some(day)
 }
 
 fn option_name(text: &str) -> Result<&'static str, String> {
@@ -176,7 +154,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     })
 }
 
-fn receipt_path(path: &Path, _requested: &Path) -> Result<String, String> {
+pub(super) fn receipt_path(path: &Path, _requested: &Path) -> Result<String, String> {
     let text = path
         .to_str()
         .ok_or("the import receipt needs UTF-8 paths")?;

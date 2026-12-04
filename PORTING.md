@@ -27,6 +27,11 @@ Weekly workbook cells follow the Python writer's 16 significant digits.
 The forecast and JSON receipt retain binary64 precision. If rounding a
 finite cell would overflow, the workbook retains the finite input.
 
+The native MCP server advertises the same two tools and protocol versions as
+the Python checkout. Tool schemas, reply data, derived YAML and workbook
+cells are compared directly. The server identifies its Cargo version and
+uses native diagnostics. File access stays relative to the opened workspace.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
@@ -34,6 +39,7 @@ finite cell would overflow, the workbook retains the finite input.
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
 | `cash13/exports.py` and the Xero balance sheet reader | New weekly YAML from flat and report-style balance sheets and aged CSVs, including the import assumptions and BAS |
+| `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
