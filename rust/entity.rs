@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use caseless::default_case_fold_str;
 use chrono::{Datelike, Months};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::capital::WorkingCapital;
 use crate::inputs::{magnitude, name, non_null};
@@ -39,9 +39,10 @@ fn year() -> usize {
     12
 }
 
-#[derive(Deserialize)]
+/// Revenue and seasonal assumptions for one forecast channel.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Channel {
+pub struct Channel {
     pub name: String,
     pub annual_revenue: f64,
     #[serde(default)]
@@ -138,12 +139,17 @@ fn add_name(seen: &mut BTreeSet<String>, raw: &mut String, group: &str) -> Resul
 }
 
 impl Channel {
-    fn normalise(&mut self) -> Result<(), String> {
+    pub(crate) fn validate_rates(&self) -> Result<(), String> {
         magnitude(self.annual_revenue, "annual_revenue")?;
         fraction(self.cogs_pct, "cogs_pct")?;
         if !self.growth_rate.is_finite() || self.growth_rate <= -1.0 {
             return Err("growth_rate must be finite and greater than -1".into());
         }
+        Ok(())
+    }
+
+    fn normalise(&mut self) -> Result<(), String> {
+        self.validate_rates()?;
         let total = sum(self.seasonality);
         if !total.is_finite() || total <= 0.0 {
             return Err("seasonality needs a finite positive total".into());

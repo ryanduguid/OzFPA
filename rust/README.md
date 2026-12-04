@@ -416,6 +416,44 @@ must fit in finite binary64. JSON integers retain exact arithmetic until a
 float participates or a result is compared. This includes integer opening
 cash, monthly changes and actual closing cash in the roll-forward.
 
+## Reconcile model and actual amounts
+
+```text
+au-fpa-pack reconcile rust/reconciliation.yaml
+au-fpa-pack variance-summary rust/reconciliation.yaml
+```
+
+Give `model` and `actual` the same line names. Rows follow the order of
+`actual`. A percentage divides the variance by the absolute actual, so it
+keeps the sign of the variance on loss lines. Two zero amounts produce a
+zero percentage. A non-zero model against a zero actual produces JSON
+`null`. The default tolerance is 0.01. The summary expects numeric amounts
+and a finite, non-negative tolerance. It returns the lines outside tolerance,
+the first line with the largest absolute variance and the net variance.
+
+## Report segment and product profitability
+
+```text
+au-fpa-pack segment-pnl rust/segments.yaml
+au-fpa-pack segment-rollup rust/segments.yaml
+au-fpa-pack segment-channels rust/segments.yaml
+au-fpa-pack sku-profitability rust/sku.yaml
+```
+
+Give each segment a `name`, `net_sales` and `ebitda_margin`. Optional
+`growth_rate` defaults to zero. The roll-up retains small amounts when large
+gains and losses cancel. It computes the consolidated margin from total
+adjusted EBITDA divided by total net sales. For forecast channels, supply a
+blended `cogs_pct` and a `growth_rate` greater than −1. The channels carry
+12 equal seasonal weights.
+
+Give each SKU a `name`, `units`, `price` and `unit_cost`. The result
+gives revenue, cost of goods sold, gross profit, gross margin, revenue share
+and cumulative revenue share. Rows with equal revenue keep their input
+order. The Pareto breakpoint counts rows through the first one that reaches
+`threshold`, which defaults to 0.8. If the threshold is unreachable, the
+count is the number of rows.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

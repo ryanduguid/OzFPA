@@ -1,0 +1,4 @@
+skus:
+  - {name: Crystal case, units: 5, price: 20, unit_cost: 5}
+  - {name: Case lining, units: 20, price: 5, unit_cost: 3}
+  - {name: Packing sample, units: 0, price: 1, unit_cost: 0.1}

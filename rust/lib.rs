@@ -26,11 +26,14 @@ mod payroll_forecast;
 mod pvm;
 mod random;
 mod receivables;
+mod reconcile;
 mod reforecast;
 mod role_payments;
 mod schedules;
 mod score;
+mod segments;
 mod settlement;
+mod sku;
 mod statements;
 mod tax_dates;
 mod tax_report;
@@ -42,6 +45,7 @@ pub use depreciation::{
     DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
     load_depreciation_evidence,
 };
+pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
 pub use gst::Channel as LodgmentChannel;
@@ -69,11 +73,23 @@ pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};
 pub use receivables::{
     Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
 };
+pub use reconcile::{
+    VarianceLine, VarianceSummary, reconcile, reconcile_from_config, variance_summary,
+    variance_summary_from_config,
+};
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
 pub use role_payments::RolePayment;
 pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};
+pub use segments::{
+    Segment, SegmentLine, SegmentProfit, roll_up_segments, segment_channels_from_config,
+    segment_pnl, segment_pnl_from_config, segment_rollup_from_config, segments_to_channels,
+};
 pub use settlement::{PayrollEvent, monthly_settlement, settlement_weekly_flows};
+pub use sku::{
+    Sku, SkuLine, SkuProfitability, pareto_breakpoint, sku_profitability,
+    sku_profitability_from_config,
+};
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};

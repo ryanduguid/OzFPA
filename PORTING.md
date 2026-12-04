@@ -22,6 +22,9 @@ U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
 | `au/depreciation.py` | Verified calculation evidence, asset movement, whole-cent straight-line schedules and separate cash and profit effects |
 | `analysis/forecast_review.py` | Ordered controls for a saved forecast's months, inputs, profit and cash identities and closing cash |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
+| `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
+| `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
+| `analysis/sku.py` | Product profitability, stable revenue ranking and cumulative shares with a configurable Pareto breakpoint |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |

@@ -366,6 +366,112 @@ fn revenue_bridge_reads_the_packaged_sample() {
 }
 
 #[test]
+fn analysis_commands_read_the_packaged_samples() {
+    let read = |command, path| {
+        let output = run(&[command, path]);
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    let lines = read("reconcile", "rust/reconciliation.yaml");
+    assert_eq!(lines[0]["line"], "Revenue");
+    assert_eq!(lines[1]["variance_pct"], -0.25);
+    assert!(lines[2]["variance_pct"].is_null());
+    let summary = read("variance-summary", "rust/reconciliation.yaml");
+    assert_eq!(summary["largest_variance_line"], "Revenue");
+    assert_eq!(summary["net_variance"], 2.0);
+
+    let pnl = read("segment-pnl", "rust/segments.yaml");
+    assert_eq!(pnl[1]["adjusted_ebitda"], -5.0);
+    let rollup = read("segment-rollup", "rust/segments.yaml");
+    assert_eq!(rollup["ebitda_margin"], 0.1);
+    let channels = read("segment-channels", "rust/segments.yaml");
+    assert_eq!(
+        channels[0]["seasonality"],
+        serde_json::to_value([1.0; 12]).unwrap()
+    );
+    assert_eq!(channels[1]["cogs_pct"], 0.65);
+
+    let profitability = read("sku-profitability", "rust/sku.yaml");
+    assert_eq!(profitability["rows"][0]["sku"], "Crystal case");
+    assert_eq!(profitability["rows"][1]["sku"], "Case lining");
+    assert_eq!(profitability["pareto_breakpoint"], 2);
+}
+
+#[test]
+fn analysis_rejects_ambiguous_or_missing_input() {
+    use au_fpa_pack::{
+        reconcile_from_config, segment_channels_from_config, segment_pnl_from_config,
+        sku_profitability_from_config,
+    };
+    let duplicate = "model: {Revenue: 1, Revenue: 2}\nactual: {Revenue: 1}";
+    assert!(
+        reconcile_from_config(duplicate)
+            .unwrap_err()
+            .contains("duplicate")
+    );
+    let tagged = "model: {Revenue: !amount 2}\nactual: {Revenue: 1}";
+    assert!(
+        reconcile_from_config(tagged)
+            .unwrap_err()
+            .contains("unsupported YAML tag")
+    );
+    assert!(
+        segment_pnl_from_config("segments: null")
+            .unwrap_err()
+            .contains("null")
+    );
+    assert!(
+        segment_channels_from_config("segments: []")
+            .unwrap_err()
+            .contains("cogs_pct")
+    );
+    assert!(
+        sku_profitability_from_config("skus: null")
+            .unwrap_err()
+            .contains("null")
+    );
+}
+
+#[test]
+fn segment_reporting_does_not_need_channel_costs() {
+    let config =
+        "segments: [{name: Service, net_sales: 10, ebitda_margin: 0.25}]\ncogs_pct: pending";
+    let pnl = au_fpa_pack::segment_pnl_from_config(config).unwrap();
+    assert_eq!(pnl[0].profit.adjusted_ebitda, 2.5);
+    let rollup = au_fpa_pack::segment_rollup_from_config(config).unwrap();
+    assert_eq!(rollup.adjusted_ebitda, 2.5);
+    let error = au_fpa_pack::segment_channels_from_config(config).unwrap_err();
+    assert!(error.contains("cogs_pct"));
+}
+
+#[test]
+fn segment_rollup_refuses_an_overflowing_derived_margin() {
+    let segments =
+        [1.5176469844453527e-05, 2.3345608348301634e-07].map(|net_sales| au_fpa_pack::Segment {
+            name: "Synthetic".into(),
+            net_sales,
+            growth_rate: 0.0,
+            ebitda_margin: f64::MAX,
+        });
+    let result = au_fpa_pack::roll_up_segments(&segments);
+    assert_eq!(result.unwrap_err(), "ebitda_margin must be finite");
+}
+
+#[test]
+fn variance_summary_preserves_a_net_amount_between_opposing_variances() {
+    let model = [("First", 1e16), ("Middle", 1.0), ("Last", -1e16)]
+        .map(|(line, amount)| (line.to_owned(), amount));
+    let actual = model.each_ref().map(|(line, _)| (line.clone(), 0.0));
+    let model = indexmap::IndexMap::from(model);
+    let actual = indexmap::IndexMap::from(actual);
+    let result = au_fpa_pack::variance_summary(&model, &actual, 0.01).unwrap();
+    assert_eq!(result.net_variance, 1.0);
+    assert!(au_fpa_pack::variance_summary(&model, &actual, f64::NAN).is_err());
+}
+
+#[test]
 fn command_reads_both_files_and_reports_errors_without_partial_json() {
     for flag in ["--help", "-h", "--version"] {
         let result = run(&[flag]);

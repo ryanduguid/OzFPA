@@ -34,6 +34,12 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
        au-fpa-pack forecast-review CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
+       au-fpa-pack reconcile CONFIG.yaml
+       au-fpa-pack variance-summary CONFIG.yaml
+       au-fpa-pack segment-pnl CONFIG.yaml
+       au-fpa-pack segment-rollup CONFIG.yaml
+       au-fpa-pack segment-channels CONFIG.yaml
+       au-fpa-pack sku-profitability CONFIG.yaml
        au-fpa-pack asset-movement CONFIG.yaml
        au-fpa-pack depreciation-evidence EVIDENCE.json
        au-fpa-pack depreciation-schedule EVIDENCE.json CONFIG.yaml
@@ -114,6 +120,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("forecast-review") => calculate(file, au_fpa_pack::review_forecast)?,
                 Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
+                Some("reconcile") => calculate(file, au_fpa_pack::reconcile_from_config)?,
+                Some("variance-summary") => {
+                    calculate(file, au_fpa_pack::variance_summary_from_config)?
+                }
+                Some("segment-pnl") => calculate(file, au_fpa_pack::segment_pnl_from_config)?,
+                Some("segment-rollup") => calculate(file, au_fpa_pack::segment_rollup_from_config)?,
+                Some("segment-channels") => {
+                    calculate(file, au_fpa_pack::segment_channels_from_config)?
+                }
+                Some("sku-profitability") => {
+                    calculate(file, au_fpa_pack::sku_profitability_from_config)?
+                }
                 Some("asset-movement") => calculate(file, au_fpa_pack::asset_movement)?,
                 Some("depreciation-evidence") => {
                     serde_json::to_string(&au_fpa_pack::load_depreciation_evidence(file)?)?
