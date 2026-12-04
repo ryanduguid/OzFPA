@@ -53,9 +53,11 @@ mod tax_report;
 mod workbook;
 mod workbook_output;
 mod workspace_admin;
+mod workspace_context;
 mod workspace_entrypoints;
 mod workspace_inspection;
 mod workspace_intake;
+mod workspace_learning;
 mod workspace_status;
 mod workspace_storage;
 mod xero_balance;
@@ -133,11 +135,13 @@ pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
 pub use workbook_output::{ModelExport, model_export, model_to_excel};
 pub use workspace_admin::{CompanyWorkspace, InitResult};
+pub use workspace_context::MemoryContext;
 pub use workspace_entrypoints::CompanyEntrypoint;
 pub use workspace_inspection::{DataFile, DataInspection, inspect_data_files};
 pub use workspace_intake::{
     DEFAULT_INTAKE_QUESTION_LIMIT, Intake, IntakeFact, IntakeQuestion, IntakeRecord,
 };
+pub use workspace_learning::{Correction, CorrectionOverride, Experiment, Scorecard};
 pub use workspace_status::WorkspaceStatus;
 
 use caseless::default_case_fold_str;

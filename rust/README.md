@@ -166,6 +166,23 @@ On Unix, seeding requires hard-link support. Python on Windows can time out
 waiting for a busy workspace lock.
 The library entry point is `CompanyWorkspace`.
 
+## Review workspace corrections and experiments
+
+```sh
+au-fpa-pack correction-record WORKSPACE --slug rent --type structural --target rent --date 2026-12-02 --notes "Separate warehouse rent"
+au-fpa-pack correction-list WORKSPACE --status open
+au-fpa-pack experiment-list WORKSPACE --status proposed
+au-fpa-pack scorecard-render WORKSPACE
+au-fpa-pack context-pack WORKSPACE --task "review warehouse rent" --category corrections --limit 4
+```
+
+Recording a correction creates a new Markdown record under `.fpa/corrections`.
+The optional `--override-path` and finite `--override-value` belong together.
+Existing correction files are preserved. Experiment listing keeps the saved
+ratification checks. The scorecard replaces `.fpa/scorecard.md` after validating
+every saved snapshot. Context packs rank matching memory files and return their
+source paths without saving an index.
+
 ## Reconcile a registered source
 
 ```text

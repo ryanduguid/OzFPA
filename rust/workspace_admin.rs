@@ -2,6 +2,7 @@
 
 use std::{
     io,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
@@ -9,8 +10,10 @@ use serde::Serialize;
 
 use crate::{
     lineage_registry::{MappingRegistry, MappingRule, SourceRecord, SourceRegistry, scalar},
+    workspace_context::{self, MemoryContext},
     workspace_entrypoints::{CompanyEntrypoint, ENTRYPOINTS_FILE, EntrypointRegistry},
     workspace_intake::{INTAKE_FILE, Intake, IntakeRecord},
+    workspace_learning::{self, Correction, Experiment, Scorecard},
     workspace_status::{self, WorkspaceStatus},
     workspace_storage::{self as storage, WorkspaceStorage},
 };
@@ -165,6 +168,56 @@ impl CompanyWorkspace {
         )
         .map_err(print_error)?;
         Ok(intake)
+    }
+
+    /// Save a correction as a new file in the open workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid input, an existing record or an unsafe path.
+    pub fn record_correction(&self, correction: &Correction) -> Result<(), String> {
+        correction.save(&self.storage.memory, &self.root.join(MEMORY))
+    }
+
+    /// Read and validate corrections in filename order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unreadable or invalid record.
+    pub fn corrections(&self) -> Result<Vec<Correction>, String> {
+        workspace_learning::corrections(&self.storage.memory)
+    }
+
+    /// Read and validate experiments in filename order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unreadable or invalid record.
+    pub fn experiments(&self) -> Result<Vec<Experiment>, String> {
+        workspace_learning::experiments(&self.storage.memory)
+    }
+
+    /// Render the saved forecasts and replace the derived scorecard.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid snapshots or failure to publish the report.
+    pub fn render_scorecard(&self) -> Result<Scorecard, (&'static str, String)> {
+        workspace_learning::scorecard(&self.storage.memory, &self.root.join(MEMORY))
+    }
+
+    /// Retrieve a bounded context pack from canonical workspace records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the workspace cannot be read.
+    pub fn context_pack(
+        &self,
+        task: &str,
+        categories: &[String],
+        limit: NonZeroUsize,
+    ) -> Result<MemoryContext, String> {
+        workspace_context::context_pack(&self.storage.memory, task, categories, limit)
     }
 
     /// Read the saved source records in registry order.

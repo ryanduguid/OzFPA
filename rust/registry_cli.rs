@@ -9,9 +9,9 @@ use std::{
 };
 
 use au_fpa_pack::{
-    AccountColumns, CompanyEntrypoint, CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT,
-    IntakeRecord, MappingRule, ReconciliationControls, SourceRecord, flat_actuals_table,
-    reconcile_account_table,
+    AccountColumns, CompanyEntrypoint, CompanyWorkspace, Correction, CorrectionOverride,
+    DEFAULT_INTAKE_QUESTION_LIMIT, Experiment, IntakeRecord, MappingRule, ReconciliationControls,
+    SourceRecord, flat_actuals_table, reconcile_account_table,
 };
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Value, json, value::RawValue};
@@ -37,6 +37,8 @@ const INTAKE_REQUIRED: &[&str] = &["--key", "--answer", "--source-type"];
 const INTAKE_EXTRA: &[&str] = &["--source", "--confidence", "--topic", "--question"];
 const ENTRYPOINT_REQUIRED: &[&str] = &["--name", "--kind", "--description", "--command-json"];
 const ENTRYPOINT_EXTRA: &[&str] = &["--working-directory", "--input", "--output", "--overwrite"];
+const CORRECTION_REQUIRED: &[&str] = &["--slug", "--type", "--target", "--date"];
+const CORRECTION_EXTRA: &[&str] = &["--status", "--notes", "--override-path", "--override-value"];
 const RECONCILE: &str = "reconcile-source";
 const RECONCILE_EXTRA: &[&str] = &[
     "--file",
@@ -58,6 +60,11 @@ pub(super) fn supports(command: &str) -> bool {
             | "intake-record"
             | "entrypoint-register"
             | "entrypoint-list"
+            | "correction-record"
+            | "correction-list"
+            | "experiment-list"
+            | "scorecard-render"
+            | "context-pack"
             | "source-register"
             | "source-list"
             | "mapping-register"
@@ -72,6 +79,7 @@ struct Arguments {
     flags: BTreeMap<&'static str, String>,
     limit: NonZeroUsize,
     confidence: Option<f64>,
+    override_value: Option<f64>,
 }
 
 impl Arguments {
@@ -92,6 +100,10 @@ fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) 
         "intake-record" => (INTAKE_REQUIRED, INTAKE_EXTRA),
         "entrypoint-register" => (ENTRYPOINT_REQUIRED, ENTRYPOINT_EXTRA),
         "entrypoint-list" => (&[], &["--kind"]),
+        "correction-record" => (CORRECTION_REQUIRED, CORRECTION_EXTRA),
+        "correction-list" | "experiment-list" => (&[], &["--status"]),
+        "scorecard-render" => (&[], &[]),
+        "context-pack" => (&["--task"], &["--category", "--limit"]),
         "source-register" => (SOURCE_REQUIRED, SOURCE_EXTRA),
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
@@ -130,8 +142,13 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     let mut root = None;
     let mut repeated_values = BTreeMap::<_, Vec<String>>::new();
     let mut flags = BTreeMap::new();
-    let mut limit = Some(DEFAULT_INTAKE_QUESTION_LIMIT);
+    let mut limit = Some(if command == "context-pack" {
+        NonZeroUsize::new(8).expect("default context limit is positive")
+    } else {
+        DEFAULT_INTAKE_QUESTION_LIMIT
+    });
     let mut confidence = None;
+    let mut override_value = None;
     let mut positional = false;
     let mut items = items.iter();
     while let Some(arg) = items.next() {
@@ -185,8 +202,13 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                     CompanyEntrypoint::KINDS
                 }
                 "--kind" => SourceRecord::KINDS,
+                "--status" if matches!(command, "correction-record" | "correction-list") => {
+                    Correction::STATUSES
+                }
+                "--status" if command == "experiment-list" => Experiment::STATUSES,
                 "--status" => MappingRule::STATUSES,
                 "--source-type" => IntakeRecord::SOURCE_TYPES,
+                "--type" => Correction::TYPES,
                 _ => &[],
             };
             if !choices.is_empty() && !choices.contains(&value) {
@@ -201,11 +223,12 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 ));
             }
             match flag {
-                "--period" | "--source" | "--input" | "--output" => {
+                "--period" | "--source" | "--input" | "--output" | "--category" => {
                     repeated_values.entry(flag).or_default().push(value.into());
                 }
                 "--limit" => limit = intake_limit(value)?,
                 "--confidence" => confidence = Some(float_argument(value, flag)?),
+                "--override-value" => override_value = Some(float_argument(value, flag)?),
                 _ => {
                     flags.insert(flag, value.into());
                 }
@@ -234,6 +257,7 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
         repeated_values,
         limit: limit.ok_or("--limit must be at least 1")?,
         confidence,
+        override_value,
         flags,
     })
 }
@@ -319,6 +343,38 @@ fn transact(
                 "registry_path": memory.join("models").join("entrypoints.yaml"),
             })
         }).map_err(|error| ("invalid_entrypoint_registry", error)),
+        "correction-record" => record_correction(workspace, memory, args)
+            .map_err(|error| ("invalid_correction", error)),
+        "correction-list" => workspace.corrections().map(|corrections| {
+            let status = args.flags.get("--status");
+            let corrections: Vec<_> = corrections.into_iter().filter(|correction| {
+                status.is_none_or(|status| correction.status == *status)
+            }).map(|correction| json!({
+                "slug": correction.slug, "type": correction.kind, "target": correction.target, "status": correction.status,
+            })).collect();
+            json!({"corrections": corrections, "correction_count": corrections.len(), "writes_performed": false})
+        }).map_err(|error| ("invalid_correction", error)),
+        "experiment-list" => workspace.experiments().map(|experiments| {
+            let status = args.flags.get("--status");
+            let experiments: Vec<_> = experiments.into_iter().filter(|experiment| {
+                status.is_none_or(|status| experiment.status == *status)
+            }).map(|experiment| json!({
+                "slug": experiment.slug, "status": experiment.status, "hypothesis": experiment.hypothesis,
+                "snapshot": experiment.snapshot, "created": experiment.created,
+            })).collect();
+            json!({"experiments": experiments, "experiment_count": experiments.len(), "writes_performed": false})
+        }).map_err(|error| ("invalid_experiment", error)),
+        "scorecard-render" => workspace.render_scorecard().map(|summary| {
+            let mut data = json!(summary);
+            data["scorecard_path"] = json!(memory.join("scorecard.md"));
+            data
+        }),
+        "context-pack" => {
+            let task = args.take("--task");
+            let categories = args.take_many("--category");
+            workspace.context_pack(&task, &categories, args.limit)
+                .map(|pack| json!(pack)).map_err(|error| ("context_pack_failed", error))
+        }
         "source-list" => workspace.sources().map(|mut sources| {
             if let Some(kind) = args.flags.get("--kind") {
                 sources.retain(|source| source.kind == *kind);
@@ -353,6 +409,36 @@ fn transact(
         }
         _ => unreachable!("validated workspace transaction"),
     }
+}
+
+fn record_correction(
+    workspace: &CompanyWorkspace,
+    memory: &Path,
+    mut args: Arguments,
+) -> Result<Value, String> {
+    let change = match (args.flags.remove("--override-path"), args.override_value) {
+        (Some(path), Some(value)) => Some(CorrectionOverride { path, value }),
+        (None, None) => None,
+        (None, Some(_)) => return Err("override_value requires override_path".into()),
+        (Some(_), None) => return Err("override_path requires override_value".into()),
+    };
+    let correction = Correction {
+        slug: args.take("--slug"),
+        kind: args.take("--type"),
+        target: args.take("--target"),
+        status: args
+            .flags
+            .remove("--status")
+            .unwrap_or_else(|| "open".into()),
+        date: args.take("--date"),
+        change,
+        notes: args.take("--notes"),
+    };
+    workspace.record_correction(&correction)?;
+    Ok(json!({
+        "slug": correction.slug, "type": correction.kind, "target": correction.target, "status": correction.status,
+        "date": correction.date, "override": correction.change, "corrections_dir": memory.join("corrections"),
+    }))
 }
 
 fn expected_totals(input: &str) -> Result<BTreeMap<String, f64>, String> {
@@ -583,6 +669,11 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 "intake-record" => "recording intake facts",
                 "entrypoint-register" => "registering entrypoints",
                 "entrypoint-list" => "listing entrypoints",
+                "correction-record" => "recording corrections",
+                "correction-list" => "listing corrections",
+                "experiment-list" => "listing experiments",
+                "scorecard-render" => "rendering scorecard",
+                "context-pack" => "building a context pack",
                 RECONCILE => "reconciling sources",
                 _ => unreachable!("validated workspace command"),
             };

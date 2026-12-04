@@ -60,7 +60,7 @@ impl WorkspaceStorage {
     }
 }
 
-fn check_plain(meta: &Metadata, name: &str) -> io::Result<()> {
+pub(crate) fn check_plain(meta: &Metadata, name: &str) -> io::Result<()> {
     #[cfg(windows)]
     let reparse = {
         use cap_std::fs::MetadataExt;
@@ -155,22 +155,59 @@ pub(crate) fn read(root: &Dir, dirs: &[&str], name: &str) -> io::Result<Option<S
 
 pub(crate) fn write(
     root: &Dir,
-    _root_path: &Path,
+    root_path: &Path,
     dirs: &[&str],
     name: &str,
     text: &str,
     replace: bool,
 ) -> io::Result<()> {
+    let mode = if replace {
+        WriteMode::Replace
+    } else {
+        WriteMode::Seed
+    };
+    write_file(root, root_path, dirs, name, text, mode)
+}
+
+pub(crate) fn write_new(
+    root: &Dir,
+    root_path: &Path,
+    dirs: &[&str],
+    name: &str,
+    text: &str,
+) -> io::Result<()> {
+    write_file(root, root_path, dirs, name, text, WriteMode::New)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteMode {
+    Seed,
+    New,
+    Replace,
+}
+
+fn write_file(
+    root: &Dir,
+    _root_path: &Path,
+    dirs: &[&str],
+    name: &str,
+    text: &str,
+    mode: WriteMode,
+) -> io::Result<()> {
     let parent = folder(root, dirs, true)?;
-    if existing_file(&parent, name)? && !replace {
-        return Ok(());
+    if existing_file(&parent, name)? {
+        match mode {
+            WriteMode::Seed => return Ok(()),
+            WriteMode::New => return Err(io::ErrorKind::AlreadyExists.into()),
+            WriteMode::Replace => {}
+        }
     }
     #[cfg(windows)]
-    if !replace {
+    if mode != WriteMode::Replace {
         let directory = dirs
             .iter()
             .fold(_root_path.to_owned(), |path, part| path.join(part));
-        return seed_windows(&parent, &directory, name, text);
+        return publication_result(publish_new_windows(&parent, &directory, name, text), mode);
     }
     let staged = Staged::new(parent, name.into())?;
     let mut output = staged.open()?;
@@ -181,19 +218,25 @@ pub(crate) fn write(
     }
     output.sync_all()?;
     drop(output);
-    if replace {
+    if mode == WriteMode::Replace {
         staged.check_inputs(&[])?;
         staged.replace()
     } else {
-        match staged.publish_new() {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            result => result,
+        publication_result(staged.publish_new(), mode)
+    }
+}
+
+fn publication_result(result: io::Result<()>, mode: WriteMode) -> io::Result<()> {
+    match result {
+        Err(error) if mode == WriteMode::Seed && error.kind() == io::ErrorKind::AlreadyExists => {
+            Ok(())
         }
+        result => result,
     }
 }
 
 #[cfg(windows)]
-fn seed_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -> io::Result<()> {
+fn publish_new_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -> io::Result<()> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     use same_file::Handle;
@@ -223,11 +266,10 @@ fn seed_windows(parent: &Dir, directory: &Path, name: &str, text: &str) -> io::R
         .tempfile_in(directory)?;
     staged.write_all(text.replace("\n", "\r\n").as_bytes())?;
     staged.as_file().sync_all()?;
-    match staged.persist_noclobber(directory.join(name)) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.error),
-    }
+    staged
+        .persist_noclobber(directory.join(name))
+        .map(|_| ())
+        .map_err(|error| error.error)
 }
 
 pub(crate) fn has_file(root: &Dir, dirs: &[&str], name: &str) -> io::Result<bool> {

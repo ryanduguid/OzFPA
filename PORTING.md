@@ -32,6 +32,19 @@ the Python checkout. Tool schemas, reply data, derived YAML and workbook
 cells are compared directly. The server identifies its Cargo version and
 uses native diagnostics. File access stays relative to the opened workspace.
 
+The workspace learning port covers `correction-record`, `correction-list`,
+`experiment-list`, `scorecard-render` and `context-pack`. Compare the exit
+status, JSON receipt, standard error and files created or changed with the
+signed Python checkout and the published 0.9.0 wheel. Keep lexical record
+order, correction and experiment schemas, scorecard formatting and context
+ranking. Include invalid saved records, filtered and empty results, legacy
+snapshots and repeated correction writes. Saved records retain the Python YAML rules for legacy
+boolean spellings and distinguish YAML timestamps from quoted text. Failed
+commands preserve existing records and scorecards.
+Native file and schema diagnostics identify the affected record. The Rust
+commands stay within the opened workspace and refuse linked file destinations.
+The existing Python distribution continues to serve its own CLI and API.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
