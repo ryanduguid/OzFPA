@@ -227,22 +227,21 @@ fn tracked_files_carry_no_undocumented_identifier() {
         "no tracked files found under {}",
         root.display()
     );
-    // One thread per file: in a debug build the largest recordings take most of a minute each.
+    // Bound concurrent reads as the repository grows. Join chunks in Git order.
+    let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
+    let screen = |path: &String| {
+        let bytes =
+            std::fs::read(root.join(path)).map_err(|error| format!("{path}: unreadable: {error}"));
+        (path.clone(), bytes.and_then(|bytes| findings(path, &bytes)))
+    };
     let results = std::thread::scope(|scope| {
         let workers: Vec<_> = paths
-            .iter()
-            .map(|path| {
-                let root = &root;
-                scope.spawn(move || {
-                    let bytes = std::fs::read(root.join(path))
-                        .map_err(|error| format!("{path}: unreadable: {error}"));
-                    (path.clone(), bytes.and_then(|bytes| findings(path, &bytes)))
-                })
-            })
+            .chunks(paths.len().div_ceil(parallelism))
+            .map(|chunk| scope.spawn(move || chunk.iter().map(screen).collect::<Vec<_>>()))
             .collect();
         workers
             .into_iter()
-            .map(|w| w.join().expect("screen thread"))
+            .flat_map(|w| w.join().expect("screen thread"))
             .collect()
     });
     let failures = verdict(results, include_str!("synthetic-identifiers.txt"));
