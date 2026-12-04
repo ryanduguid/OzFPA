@@ -21,8 +21,8 @@ use crate::{
     python_text::decimal_digit,
     python_text::{float_text, printable},
     tax_dates::next_business_day,
-    xero_balance::{self, Account},
     xero_csv::{self, quoted},
+    xero_report::{self, XeroRow},
 };
 
 #[cfg(test)]
@@ -250,17 +250,17 @@ fn amount(total: &BigDecimal, label: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{label} must be finite"))
 }
 
-fn balance(rows: &[Account], keys: &[&str], label: &str) -> Result<BigDecimal, String> {
+fn balance(rows: &[XeroRow], keys: &[&str], label: &str) -> Result<BigDecimal, String> {
     let mut total = BigDecimal::zero();
     let mut taken = BTreeSet::new();
     for key in keys {
         let hits: Vec<_> = rows
             .iter()
-            .filter(|row| *key == row.code || *key == row.name)
+            .filter(|row| *key == row.code || *key == row.account)
             .collect();
         let identities: BTreeSet<_> = hits
             .iter()
-            .map(|row| (row.code.as_str(), row.name.as_str()))
+            .map(|row| (row.code.as_str(), row.account.as_str()))
             .collect();
         let Some(identity) = identities.first() else {
             return Err(format!(
@@ -519,7 +519,7 @@ fn aged_flows(
 }
 
 fn bas(
-    rows: &[Account],
+    rows: &[XeroRow],
     keys: &[&str],
     quarter_end: NaiveDate,
     start: NaiveDate,
@@ -627,7 +627,7 @@ pub(crate) fn from_exports(
             xero_csv::file_error(balance_sheet, error)
         }
     })?;
-    let report = xero_balance::parse(balance_sheet, &text)?;
+    let report = xero_report::parse(balance_sheet, &text, false)?.rows;
     let opening_cash = amount(
         &balance(&report, bank_accounts, "bank account")?,
         "opening cash",

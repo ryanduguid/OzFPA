@@ -27,6 +27,14 @@ Weekly workbook cells follow the Python writer's 16 significant digits.
 The forecast and JSON receipt retain binary64 precision. If rounding a
 finite cell would overflow, the workbook retains the finite input.
 
+The saved Xero file port exposes `xero-report`, `xero-budget` and
+`xero-reimport`. The weekly cash import shares the report parser. Tracking
+comparisons require the explicit flag for report-style P&L exports. The
+budget takes a saved single-budget response and chart of accounts and refuses
+duplicate response keys, ambiguous amount fields and inconsistent months.
+Re-import reports compare supplied account codes and metadata and leave
+their files and registries untouched.
+
 The native MCP server advertises the same two tools and protocol versions as
 the Python checkout. Tool schemas, reply data, derived YAML and workbook
 cells are compared directly. The server identifies its Cargo version and
@@ -65,6 +73,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
 | `cash13/exports.py` and the Xero balance sheet reader | New weekly YAML from flat and report-style balance sheets and aged CSVs, including the import assumptions and BAS |
+| `io/xero_au.py`, `io/xero_budget.py` and `memory/reimport.py` | Saved report postings and tracking totals, monthly budget reports with GST controls and read-only account and metadata comparisons |
 | `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `memory/inspection.py` | Bounded file inventory and filename signals. File links must resolve inside the selected directory. |
 | `memory/lineage.py::profile_table` | Column names, row counts, missing values and duplicate rows from delimited text or the first Excel worksheet |

@@ -90,6 +90,61 @@ refuses to overwrite a file. Relative paths use the current directory.
 The optional `ROOT` identifies the workspace in the receipt.
 The library entry point is `cash13_config_from_exports`.
 
+## Read saved Xero reports and budgets
+
+`xero-report` reads a P&L or balance-sheet CSV. It emits posting rows, account
+totals and tracking totals as JSON. The default reads the first period in a
+report-style export. For a standard P&L exported with an amount column per
+tracking option, use `--tracking-comparison`. Flat CSVs take their options
+from the `Tracking Option` column.
+
+```powershell
+au-fpa-pack xero-report .\profit-and-loss.csv --tracking-comparison
+au-fpa-pack xero-budget .\budget.json .\accounts.json --controls .\controls.json
+```
+
+`xero-budget` reads a saved single-budget response and the saved chart of
+accounts. It returns one report per month with expenses in the same sign
+convention as `xero-report`. The optional controls file maps each month to
+its known GST-exclusive revenue, for example `{"2026-08":1000.0}`. The
+receipt's `gst_inclusive` field is `null` when the basis is undetermined.
+If the supplied monthly controls indicate mixed bases, the command returns
+an error.
+
+## Compare two saved Xero exports
+
+`au-fpa-pack xero-reimport .\comparison.json` compares account codes, display
+names, tracking options, mapping rules and source metadata. An account absent
+from the new file may still exist in the chart. The command reads both CSVs
+and the comparison file without updating either export or any registry.
+
+```json
+{
+  "previous": {
+    "report": "before.csv",
+    "source": {
+      "source_id": "xero", "kind": "local_file", "location": "before.csv",
+      "entity": "Warehouse", "currency": "AUD", "extraction_method": "CSV export"
+    }
+  },
+  "current": {
+    "report": "after.csv",
+    "source": {
+      "source_id": "xero", "kind": "local_file", "location": "after.csv",
+      "entity": "Warehouse", "currency": "AUD", "extraction_method": "CSV export"
+    }
+  },
+  "mappings": [
+    {"source_id": "xero", "source_value": "0200", "target": "sales"}
+  ]
+}
+```
+
+Relative report paths resolve beside the comparison file. Each export can
+set `tracking_comparison` to `true` for an explicit P&L tracking export.
+Supply `previous_mappings` to detect mapping changes. By default the
+comparison uses the current mappings for both exports.
+
 ## Serve the tools over MCP
 
 ```text

@@ -64,8 +64,10 @@ mod workspace_learning;
 mod workspace_onboarding;
 mod workspace_status;
 mod workspace_storage;
-mod xero_balance;
+mod xero_budget;
 mod xero_csv;
+mod xero_reimport;
+mod xero_report;
 
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
@@ -152,6 +154,11 @@ pub use workspace_intake::{
 pub use workspace_learning::{Correction, CorrectionOverride, Experiment, Scorecard};
 pub use workspace_onboarding::{ArchitectureProposal, OnboardingOutputs};
 pub use workspace_status::WorkspaceStatus;
+pub use xero_budget::{XeroBudget, read_xero_budget, read_xero_budget_controls};
+pub use xero_reimport::{
+    XeroReimportComparison, XeroSourceValue, compare_xero_reimport, xero_reimport_from_file,
+};
+pub use xero_report::{XeroAccountIdentity, XeroReport, XeroRow, read_xero_report};
 
 use caseless::default_case_fold_str;
 use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};

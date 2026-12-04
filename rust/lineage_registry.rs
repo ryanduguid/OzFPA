@@ -273,10 +273,15 @@ impl Default for MappingRegistry {
 impl MappingRegistry {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut registry = parse_optional::<Self>(text)?;
-        for mapping in &mut registry.mappings {
+        Self::validate_rules(&mut registry.mappings)?;
+        Ok(registry)
+    }
+
+    pub(crate) fn validate_rules(mappings: &mut [MappingRule]) -> Result<(), String> {
+        for mapping in &mut *mappings {
             mapping.validate()?;
         }
-        let repeated = duplicates(registry.mappings.iter().map(MappingRule::key));
+        let repeated = duplicates(mappings.iter().map(MappingRule::key));
         if !repeated.is_empty() {
             let repeated: Vec<_> = repeated
                 .into_iter()
@@ -287,7 +292,7 @@ impl MappingRegistry {
                 quoted_list(repeated.iter().map(String::as_str))
             ));
         }
-        Ok(registry)
+        Ok(())
     }
 
     pub(crate) fn yaml(&self) -> String {
