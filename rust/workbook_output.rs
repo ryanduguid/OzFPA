@@ -335,7 +335,7 @@ mod tests {
         let config = directory.path().join("config.yaml");
         fs::write(&target, b"prior workbook").unwrap();
         fs::write(&config, b"opening_cash: 500").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
         let input = Handle::from_path(config).unwrap();
         let mut workbook = Workbook::new();
         workbook.add_worksheet();
