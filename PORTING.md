@@ -216,13 +216,12 @@ to cents between weeks would change some breach dates. This contract covers
 projections only. Keep exact settlement and tax calculations in their existing
 engines.
 
-The Rust command reads typed YAML with ISO calendar dates and whole week
-numbers. It emits one JSON document. Compare the bytes after serialising both
-sets of records with the same JSON encoder, since pandas returns tables and
-JSON permits several spellings of a number. Reject bad inputs before writing
-any output. File arguments, diagnostics and the JSON envelope belong to the
-new command. It creates no workbook or company files.
+The Rust cash forecast reads typed YAML with ISO calendar dates and whole
+week numbers and emits JSON. Compare both sets of records with the same JSON
+encoder because pandas returns tables and JSON permits several spellings of
+a number. Use `cash13-workbook` for a weekly Excel forecast or `model-export`
+for an editable monthly workbook.
 
-Workbook generation, connectors, company memory and workflows that import
-`pyfpa` still use the Python package. Keep the Python reference available for
-the skills and for comparison whenever either implementation changes.
+Workflows that import `pyfpa` use the Python package. Keep the Python
+reference available for the skills and for comparison when either
+implementation changes.

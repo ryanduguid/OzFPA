@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use au_fpa_pack::{CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT, IntakeRecord};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::run;
 
@@ -165,6 +165,66 @@ fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
 }
 
 #[test]
+fn connector_reads_refuse_malformed_saved_manifests_without_writes() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    source(root);
+    assert!(run(&scaffold(root)).status.success());
+    let workspace = CompanyWorkspace::open(company.path()).unwrap().unwrap();
+    let bundle = company.path().join("connectors/generated/ledger");
+    let manifest = bundle.join("connector.yaml");
+    let valid = serde_json::to_value(&workspace.connectors().unwrap()[0]).unwrap();
+    for (field, value, diagnostic) in [
+        ("description", json!(" "), "must not be empty"),
+        (
+            "source_amount_column",
+            json!("Account"),
+            "columns must differ",
+        ),
+        (
+            "auth_method",
+            json!("unknown"),
+            "invalid connector authentication method",
+        ),
+        ("schema_version", json!(1), "expected a version 2"),
+        (
+            "fixture_path",
+            json!("fixtures/drive:name.csv"),
+            "path must be portable",
+        ),
+        (
+            "expected_totals",
+            json!({}),
+            "expected totals need non-empty names",
+        ),
+        ("name", json!("wrong-name"), "contains manifest for"),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        let saved = serde_json::to_vec(&invalid).unwrap();
+        fs::write(&manifest, &saved).unwrap();
+        for refusal in [
+            workspace.connectors().unwrap_err(),
+            workspace.validate_connector("ledger").unwrap_err(),
+        ] {
+            assert!(refusal.contains(diagnostic), "{field}: {refusal}");
+        }
+        assert_eq!(fs::read(&manifest).unwrap(), saved);
+        assert_eq!(
+            fs::read(bundle.join("fixtures/source.csv")).unwrap(),
+            FIXTURE
+        );
+    }
+    fs::rename(&manifest, bundle.join("invalid-connector.yaml")).unwrap();
+    assert!(
+        workspace
+            .connectors()
+            .unwrap_err()
+            .contains("manifest not found")
+    );
+}
+
+#[test]
 fn connector_listing_waits_for_the_bundle_publication_lock() {
     use std::{
         process::{Command, Stdio},
@@ -274,6 +334,43 @@ fn onboarding_cli_preserves_an_edited_profile_and_doctor_reports_all_failures() 
         ["research_objective", "source_registry", "snapshots"]
     );
     assert_eq!(fs::read(profile).unwrap(), before);
+}
+
+#[test]
+fn doctor_distinguishes_duplicate_metrics_and_hard_checks() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    assert!(
+        run(&["init", root, "--business-name", "Warehouse"])
+            .status
+            .success()
+    );
+    let objective = company.path().join(".fpa/research/objective.yaml");
+    for (contents, expected) in [
+        (
+            "metrics: [{name: cash, weight: 1}, {name: cash, weight: 2}]",
+            "objective metric names must be unique",
+        ),
+        (
+            "metrics: [{name: cash, weight: 1}]\nhard_checks: [reconciled, reconciled]",
+            "hard check names must be unique",
+        ),
+    ] {
+        fs::write(&objective, contents).unwrap();
+        let report = run(&["doctor", root]);
+        assert_eq!(report.status.code(), Some(1));
+        let receipt: Value = serde_json::from_slice(&report.stdout).unwrap();
+        assert_eq!(receipt["data"]["error_count"], 1);
+        let check = receipt["data"]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["name"] == "research_objective")
+            .unwrap();
+        assert_eq!(check["result"], "error");
+        assert_eq!(check["details"], expected);
+        assert_eq!(fs::read_to_string(&objective).unwrap(), contents);
+    }
 }
 
 #[cfg(unix)]
