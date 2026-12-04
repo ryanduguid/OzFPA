@@ -10,6 +10,7 @@ use crate::{
     inputs::space,
     lineage_registry::{check_source_id, parse_optional, version_one},
     workspace_admin::{CompanyWorkspace, DIRECTORIES, print_error},
+    workspace_entrypoints::relative,
     workspace_storage::{self as storage},
 };
 
@@ -78,27 +79,6 @@ struct Promotion {
     _notes: String,
 }
 
-#[derive(Default, Deserialize)]
-struct Entrypoints {
-    #[serde(default = "version_one", rename = "schema_version")]
-    _version: i64,
-    #[serde(default)]
-    entrypoints: Vec<Entrypoint>,
-}
-
-#[derive(Deserialize)]
-struct Entrypoint {
-    name: String,
-    kind: String,
-    description: String,
-    command: Vec<String>,
-    working_directory: Option<String>,
-    #[serde(default)]
-    inputs: Vec<String>,
-    #[serde(default)]
-    outputs: Vec<String>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Connector {
@@ -121,11 +101,6 @@ const fn connector_version() -> i64 {
 
 fn blank(text: &str) -> bool {
     text.trim_matches(space).is_empty()
-}
-
-fn relative(text: &str) -> bool {
-    let text = text.trim_matches(space);
-    !text.is_empty() && !text.starts_with('/') && !text.split('/').any(|part| part == "..")
 }
 
 fn list_connectors(root: &Dir) -> Result<Vec<String>, String> {
@@ -222,32 +197,11 @@ pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, St
             return Err(format!("model ids must be unique: {}", model.model_id));
         }
     }
-    let entrypoints =
-        storage::read(memory, &["models"], "entrypoints.yaml").map_err(print_error)?;
-    let entrypoints = parse_optional::<Entrypoints>(entrypoints.as_deref().unwrap_or(""))?;
-    let mut names = Vec::new();
-    for item in entrypoints.entrypoints {
-        check_source_id(&item.name)?;
-        if !matches!(
-            item.kind.as_str(),
-            "forecast" | "close" | "cash" | "research" | "report" | "connector" | "custom"
-        ) || blank(&item.description)
-            || item.command.is_empty()
-            || item.command.iter().any(|arg| blank(arg))
-            || item
-                .working_directory
-                .as_deref()
-                .is_some_and(|dir| !relative(dir))
-            || item
-                .inputs
-                .iter()
-                .chain(&item.outputs)
-                .any(|path| !relative(path))
-        {
-            return Err(format!("invalid entrypoint: {}", item.name));
-        }
-        names.push(item.name);
-    }
+    let names: Vec<_> = workspace
+        .entrypoints()?
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
     let source_count = workspace.sources()?.len();
     let mapping_count = workspace.mappings()?.len();
     let connectors = list_connectors(&storage.root)?;

@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use crate::{
     cash13_exports::yaml_float,
     inputs::space,
-    lineage_registry::{parse_optional, scalar, version_one},
+    lineage_registry::{parse_optional, saved_version, scalar, version_one},
     python_text::{numeric_text, quote},
 };
 
@@ -86,7 +86,7 @@ fn company() -> String {
 /// The facts and Markdown notes recorded for a workspace.
 #[derive(Debug, Deserialize)]
 pub struct Intake {
-    #[serde(default = "version_one")]
+    #[serde(default = "version_one", deserialize_with = "saved_version")]
     pub schema_version: i64,
     #[serde(default = "company")]
     pub business_name: String,

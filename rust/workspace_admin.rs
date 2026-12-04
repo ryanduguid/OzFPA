@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::{
     lineage_registry::{MappingRegistry, MappingRule, SourceRecord, SourceRegistry, scalar},
+    workspace_entrypoints::{CompanyEntrypoint, ENTRYPOINTS_FILE, EntrypointRegistry},
     workspace_intake::{INTAKE_FILE, Intake, IntakeRecord},
     workspace_status::{self, WorkspaceStatus},
     workspace_storage::{self as storage, WorkspaceStorage},
@@ -175,6 +176,41 @@ impl CompanyWorkspace {
         Ok(self.source_registry()?.sources)
     }
 
+    /// Read the saved company entrypoints in registry order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unreadable or invalid registry contents.
+    pub fn entrypoints(&self) -> Result<Vec<CompanyEntrypoint>, String> {
+        Ok(self.entrypoint_registry()?.entrypoints)
+    }
+
+    /// Add or replace an entrypoint and return the saved record and total.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid input, a duplicate without overwrite or
+    /// a registry that cannot be updated.
+    pub fn register_entrypoint(
+        &self,
+        entrypoint: CompanyEntrypoint,
+        overwrite: bool,
+    ) -> Result<(CompanyEntrypoint, usize), String> {
+        let _lock = self.storage.lock().map_err(print_error)?;
+        let mut registry = self.entrypoint_registry()?;
+        let entrypoint = registry.register(entrypoint, overwrite)?;
+        storage::write(
+            &self.storage.memory,
+            &self.root.join(MEMORY),
+            &["models"],
+            ENTRYPOINTS_FILE,
+            &registry.yaml(),
+            true,
+        )
+        .map_err(print_error)?;
+        Ok((entrypoint, registry.entrypoints.len()))
+    }
+
     /// Read the saved mapping rules in registry order.
     ///
     /// # Errors
@@ -261,6 +297,12 @@ impl CompanyWorkspace {
         let content =
             storage::read(&self.storage.memory, &["sources"], REGISTRY).map_err(print_error)?;
         SourceRegistry::parse(content.as_deref().unwrap_or(""))
+    }
+
+    fn entrypoint_registry(&self) -> Result<EntrypointRegistry, String> {
+        let content = storage::read(&self.storage.memory, &["models"], ENTRYPOINTS_FILE)
+            .map_err(print_error)?;
+        EntrypointRegistry::parse(content.as_deref().unwrap_or(""))
     }
 
     fn mapping_registry(&self) -> Result<MappingRegistry, String> {

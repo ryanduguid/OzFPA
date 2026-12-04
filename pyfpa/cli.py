@@ -16,7 +16,6 @@ from pyfpa.cli_commands.learning import (
     command_scorecard_render,
 )
 from pyfpa.cli_commands.lineage import (
-    _read_registry,
     command_connector_list,
     command_connector_scaffold,
     command_connector_validate,
@@ -37,6 +36,8 @@ from pyfpa.cli_commands.reporting import (
 from pyfpa.cli_helpers import (
     JsonArgumentParser,
     _failure,
+    _parse_registry,
+    _read_registry,
     _require_initialized,
     _root,
     _success,
@@ -44,9 +45,9 @@ from pyfpa.cli_helpers import (
 from pyfpa.memory.entrypoints import (
     CompanyEntrypoint,
     EntrypointKind,
-    load_entrypoint_registry,
+    EntrypointRegistry,
+    _entrypoint_registry_text,
     register_entrypoint,
-    save_entrypoint_registry,
 )
 from pyfpa.memory.inspection import inspect_data_files
 from pyfpa.memory.intake import (
@@ -138,7 +139,7 @@ def command_status(args: Any) -> int:
         with opened.open_memory() as memory:
             intake = _read_workspace_intake(memory, opened.intake_path)
             registry = load_model_registry(workspace / "models" / "registry.yaml")
-            entrypoints = load_entrypoint_registry(opened.entrypoint_registry_path)
+            entrypoints = _read_registry(memory, opened.entrypoint_registry_path, EntrypointRegistry)
             sources = _read_registry(memory, opened.source_registry_path, SourceRegistry)
             mappings = _read_registry(memory, opened.mapping_registry_path, MappingRegistry)
         connectors = load_connector_manifests(root)
@@ -264,12 +265,13 @@ def command_entrypoint_register(args: Any) -> int:
             inputs=args.input,
             outputs=args.output,
         )
-        registry = register_entrypoint(
-            load_entrypoint_registry(registry_path),
-            entrypoint,
-            overwrite=args.overwrite,
-        )
-        save_entrypoint_registry(registry, registry_path)
+        with workspace.registry_transaction() as memory, memory.directory(registry_path.parent.name, create=True) as parent:
+            registry = register_entrypoint(
+                _parse_registry(parent.read(registry_path.name), EntrypointRegistry),
+                entrypoint,
+                overwrite=args.overwrite,
+            )
+            parent.write(registry_path.name, _entrypoint_registry_text(registry), replace=True)
     except Exception as exc:
         return _failure(
             "entrypoint-register",
@@ -295,7 +297,8 @@ def command_entrypoint_list(args: Any) -> int:
     if (failure := _require_initialized("entrypoint-list", args, "listing entrypoints")) is not None:
         return failure
     try:
-        registry = load_entrypoint_registry(registry_path)
+        with workspace.open_memory() as memory:
+            registry = _read_registry(memory, registry_path, EntrypointRegistry)
     except Exception as exc:
         return _failure("entrypoint-list", root, "invalid_entrypoint_registry", str(exc))
     entrypoints = [

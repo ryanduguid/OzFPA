@@ -9,8 +9,9 @@ use std::{
 };
 
 use au_fpa_pack::{
-    AccountColumns, CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT, IntakeRecord, MappingRule,
-    ReconciliationControls, SourceRecord, flat_actuals_table, reconcile_account_table,
+    AccountColumns, CompanyEntrypoint, CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT,
+    IntakeRecord, MappingRule, ReconciliationControls, SourceRecord, flat_actuals_table,
+    reconcile_account_table,
 };
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Value, json, value::RawValue};
@@ -34,6 +35,8 @@ const MAPPING_REQUIRED: &[&str] = &["--source-id", "--source-value"];
 const MAPPING_EXTRA: &[&str] = &["--target", "--status", "--rationale", "--overwrite"];
 const INTAKE_REQUIRED: &[&str] = &["--key", "--answer", "--source-type"];
 const INTAKE_EXTRA: &[&str] = &["--source", "--confidence", "--topic", "--question"];
+const ENTRYPOINT_REQUIRED: &[&str] = &["--name", "--kind", "--description", "--command-json"];
+const ENTRYPOINT_EXTRA: &[&str] = &["--working-directory", "--input", "--output", "--overwrite"];
 const RECONCILE: &str = "reconcile-source";
 const RECONCILE_EXTRA: &[&str] = &[
     "--file",
@@ -53,6 +56,8 @@ pub(super) fn supports(command: &str) -> bool {
             | "status"
             | "intake-next"
             | "intake-record"
+            | "entrypoint-register"
+            | "entrypoint-list"
             | "source-register"
             | "source-list"
             | "mapping-register"
@@ -63,7 +68,7 @@ pub(super) fn supports(command: &str) -> bool {
 
 struct Arguments {
     root: PathBuf,
-    repeated_values: Vec<String>,
+    repeated_values: BTreeMap<&'static str, Vec<String>>,
     flags: BTreeMap<&'static str, String>,
     limit: NonZeroUsize,
     confidence: Option<f64>,
@@ -73,6 +78,10 @@ impl Arguments {
     fn take(&mut self, flag: &str) -> String {
         self.flags.remove(flag).unwrap_or_default()
     }
+
+    fn take_many(&mut self, flag: &str) -> Vec<String> {
+        self.repeated_values.remove(flag).unwrap_or_default()
+    }
 }
 
 fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) {
@@ -81,6 +90,8 @@ fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) 
         "status" => (&[], &[]),
         "intake-next" => (&[], &["--limit"]),
         "intake-record" => (INTAKE_REQUIRED, INTAKE_EXTRA),
+        "entrypoint-register" => (ENTRYPOINT_REQUIRED, ENTRYPOINT_EXTRA),
+        "entrypoint-list" => (&[], &["--kind"]),
         "source-register" => (SOURCE_REQUIRED, SOURCE_EXTRA),
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
@@ -117,7 +128,7 @@ fn float_argument(value: &str, flag: &str) -> Result<f64, String> {
 fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     let (required, extra) = options(command);
     let mut root = None;
-    let mut repeated_values = Vec::new();
+    let mut repeated_values = BTreeMap::<_, Vec<String>>::new();
     let mut flags = BTreeMap::new();
     let mut limit = Some(DEFAULT_INTAKE_QUESTION_LIMIT);
     let mut confidence = None;
@@ -170,6 +181,9 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 })
                 .ok_or_else(|| format!("argument {flag}: expected one argument"))?;
             let choices = match flag {
+                "--kind" if matches!(command, "entrypoint-register" | "entrypoint-list") => {
+                    CompanyEntrypoint::KINDS
+                }
                 "--kind" => SourceRecord::KINDS,
                 "--status" => MappingRule::STATUSES,
                 "--source-type" => IntakeRecord::SOURCE_TYPES,
@@ -187,7 +201,9 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 ));
             }
             match flag {
-                "--period" | "--source" => repeated_values.push(value.into()),
+                "--period" | "--source" | "--input" | "--output" => {
+                    repeated_values.entry(flag).or_default().push(value.into());
+                }
                 "--limit" => limit = intake_limit(value)?,
                 "--confidence" => confidence = Some(float_argument(value, flag)?),
                 _ => {
@@ -230,6 +246,27 @@ fn mapping_path(memory: &std::path::Path) -> PathBuf {
     memory.join("mappings").join("registry.yaml")
 }
 
+fn parse_entrypoint(args: &mut Arguments) -> Result<CompanyEntrypoint, String> {
+    let command: Value =
+        serde_json::from_str(&args.take("--command-json")).map_err(|error| error.to_string())?;
+    let command = serde_json::from_value::<Vec<String>>(command)
+        .ok()
+        .filter(|words| !words.is_empty())
+        .ok_or("--command-json must be a non-empty JSON array of strings")?;
+    Ok(CompanyEntrypoint {
+        name: args.take("--name"),
+        kind: args.take("--kind"),
+        description: args.take("--description"),
+        command,
+        working_directory: args
+            .flags
+            .remove("--working-directory")
+            .unwrap_or_else(|| ".".into()),
+        inputs: args.take_many("--input"),
+        outputs: args.take_many("--output"),
+    })
+}
+
 fn transact(
     command: &str,
     workspace: &CompanyWorkspace,
@@ -253,7 +290,7 @@ fn transact(
         "intake-record" => {
             let input = IntakeRecord {
                 key: args.take("--key"), answer: args.take("--answer"),
-                source_type: args.take("--source-type"), sources: args.repeated_values,
+                source_type: args.take("--source-type"), sources: args.take_many("--source"),
                 confidence: args.confidence, topic: args.flags.remove("--topic"),
                 question: args.flags.remove("--question"),
             };
@@ -267,6 +304,21 @@ fn transact(
                 })
             }).map_err(|error| ("invalid_intake_fact", error))
         }
+        "entrypoint-register" => parse_entrypoint(&mut args)
+            .and_then(|entrypoint| workspace.register_entrypoint(entrypoint, args.flags.contains_key("--overwrite")))
+            .map(|(entrypoint, count)| json!({
+                "entrypoint": entrypoint, "entrypoint_count": count,
+                "registry_path": memory.join("models").join("entrypoints.yaml"),
+            })).map_err(|error| ("invalid_entrypoint", error)),
+        "entrypoint-list" => workspace.entrypoints().map(|mut entrypoints| {
+            if let Some(kind) = args.flags.get("--kind") {
+                entrypoints.retain(|entrypoint| entrypoint.kind == *kind);
+            }
+            json!({
+                "entrypoints": entrypoints, "entrypoint_count": entrypoints.len(), "writes_performed": false,
+                "registry_path": memory.join("models").join("entrypoints.yaml"),
+            })
+        }).map_err(|error| ("invalid_entrypoint_registry", error)),
         "source-list" => workspace.sources().map(|mut sources| {
             if let Some(kind) = args.flags.get("--kind") {
                 sources.retain(|source| source.kind == *kind);
@@ -283,7 +335,7 @@ fn transact(
                 source_id: args.take("--source-id"), kind: args.take("--kind"), location: args.take("--location"),
                 entity: args.take("--entity"), currency: args.take("--currency"),
                 extraction_method: args.take("--extraction-method"), refreshed_at: args.take("--refreshed-at"),
-                notes: args.take("--notes"), periods: args.repeated_values,
+                notes: args.take("--notes"), periods: args.take_many("--period"),
             };
             workspace.register_source(source, args.flags.contains_key("--overwrite")).map(|(source, count)| {
                 json!({"source": source, "source_count": count, "registry_path": source_path(memory)})
@@ -529,6 +581,8 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 "mapping-list" => "listing mappings",
                 "intake-next" => "requesting intake questions",
                 "intake-record" => "recording intake facts",
+                "entrypoint-register" => "registering entrypoints",
+                "entrypoint-list" => "listing entrypoints",
                 RECONCILE => "reconciling sources",
                 _ => unreachable!("validated workspace command"),
             };

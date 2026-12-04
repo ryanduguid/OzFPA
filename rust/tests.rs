@@ -343,6 +343,58 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn entrypoint_cli_keeps_command_arguments_and_file_lists_separate() {
+    use serde_json::{Value, json};
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let registry = folder.path().join(".fpa/models/entrypoints.yaml");
+    std::fs::write(&registry, "schema_version: '1.0'\nentrypoints:\n- {name: saved, kind: report, description: Saved report, command: [python], working_directory: null}\n").unwrap();
+    let legacy = run(&["entrypoint-list", root, "--kind", "report"]);
+    assert!(legacy.status.success(), "{:?}", legacy);
+    let data = serde_json::from_slice::<Value>(&legacy.stdout).unwrap();
+    assert_eq!(data["data"]["entrypoints"][0]["working_directory"], ".");
+    assert!(run(&["status", root]).status.success());
+    let request = [
+        "entrypoint-register",
+        root,
+        "--name",
+        "weather",
+        "--kind",
+        "forecast",
+        "--description",
+        "Weather accounts",
+        "--command-json",
+        r#"["python", " forecast.py "]"#,
+        "--working-directory",
+        "models/./generated",
+        "--input",
+        "./weekly.yaml",
+        "--input",
+        "weekly.yaml",
+        "--output",
+        "./weekly.xlsx",
+        "--output",
+        "weekly.csv",
+    ];
+    let registered = run(&request);
+    assert!(registered.status.success(), "{:?}", registered);
+    let saved = &serde_json::from_slice::<Value>(&registered.stdout).unwrap()["data"]["entrypoint"];
+    assert_eq!(saved["working_directory"], "models/generated");
+    assert_eq!(saved["command"], json!(["python", "forecast.py"]));
+    assert_eq!(saved["inputs"], json!(["weekly.yaml"]));
+    assert_eq!(saved["outputs"], json!(["weekly.xlsx", "weekly.csv"]));
+    assert_eq!(run(&request).status.code(), Some(1));
+    let output = run(&["entrypoint-list", root, "--kind", "forecast"]);
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"]["entrypoints"][0],
+        *saved
+    );
+}
+
+#[test]
 fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
     use serde_json::{Value, json};
 
@@ -357,7 +409,7 @@ fn intake_cli_keeps_notes_and_records_casefolded_evidence() {
     };
     call("init", &["--business-name", "Weather Accounting"]);
     let file = folder.path().join(".fpa/intake.md");
-    let before = b"---\rbusiness_name: Weather Accounting\r---\r# Notes\r\rKeep --- here.\r";
+    let before = b"---\rschema_version: '1.0'\rbusiness_name: Weather Accounting\r---\r# Notes\r\rKeep --- here.\r";
     std::fs::write(&file, before).unwrap();
     let record = |answer, confidence, source| {
         call(

@@ -6,7 +6,25 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn
 
+import yaml
+from pydantic import BaseModel
+
 from pyfpa.memory.workspace import Workspace
+from pyfpa.memory.workspace_writes import Directory
+
+
+def _read_registry[Registry: BaseModel](memory: Directory, path: Path, schema: type[Registry]) -> Registry:
+    try:
+        with memory.directory(path.parent.name) as parent:
+            text = parent.read(path.name)
+    except FileNotFoundError:
+        text = None
+    return _parse_registry(text, schema)
+
+
+def _parse_registry[Registry: BaseModel](text: str | None, schema: type[Registry]) -> Registry:
+    data = yaml.safe_load(text or "")
+    return schema.model_validate({} if data is None else data)
 
 SCHEMA_VERSION = 1
 EXIT_OK = 0

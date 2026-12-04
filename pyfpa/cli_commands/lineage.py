@@ -8,7 +8,13 @@ from typing import Any
 
 import yaml
 
-from pyfpa.cli_helpers import _failure, _require_initialized, _success
+from pyfpa.cli_helpers import (
+    _failure,
+    _parse_registry,
+    _read_registry,
+    _require_initialized,
+    _success,
+)
 from pyfpa.memory.connectors import (
     connector_bundle_path,
     load_connector_manifests,
@@ -30,25 +36,6 @@ from pyfpa.memory.lineage import (
     register_source,
 )
 from pyfpa.memory.workspace import Workspace
-from pyfpa.memory.workspace_writes import Directory
-
-
-def _read_registry[Registry: (SourceRegistry, MappingRegistry)](
-    memory: Directory, path: Path, schema: type[Registry],
-) -> Registry:
-    try:
-        with memory.directory(path.parent.name) as parent:
-            text = parent.read(path.name)
-    except FileNotFoundError:
-        text = None
-    return _parse_registry(text, schema)
-
-
-def _parse_registry[Registry: (SourceRegistry, MappingRegistry)](
-    text: str | None, schema: type[Registry],
-) -> Registry:
-    data = yaml.safe_load(text or "")
-    return schema.model_validate({} if data is None else data)
 
 
 def _expected_from_json(value: str | None) -> dict[str, float] | None:

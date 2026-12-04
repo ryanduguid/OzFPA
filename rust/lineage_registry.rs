@@ -1,8 +1,14 @@
 use std::{collections::BTreeSet, fmt::Write};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use bigdecimal::ToPrimitive;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, DeserializeOwned},
+};
 
-use crate::{cash13_exports::yaml_label, inputs::space, xero_csv::quoted_list};
+use crate::{
+    cash13_exports::yaml_label, inputs::space, python_text::numeric_text, xero_csv::quoted_list,
+};
 
 pub(crate) const SOURCE_KINDS: &[&str] = &[
     "local_file",
@@ -17,6 +23,37 @@ pub(crate) const MAPPING_STATUSES: &[&str] = &["mapped", "ignored"];
 
 pub(crate) const fn version_one() -> i64 {
     1
+}
+
+fn version_text(text: &str) -> Option<i64> {
+    let text = text.trim_matches(space);
+    if !text.is_ascii() {
+        return None;
+    }
+    let text = numeric_text(text)?;
+    match text.split_once('.') {
+        Some((digits, fraction)) if !fraction.is_empty() && fraction.bytes().all(|b| b == b'0') => {
+            digits.parse().ok()
+        }
+        None => text.parse().ok(),
+        _ => None,
+    }
+}
+
+pub(crate) fn saved_version<'de, D: Deserializer<'de>>(input: D) -> Result<i64, D::Error> {
+    use yaml_serde::Value;
+    match Value::deserialize(input)? {
+        Value::Number(value) => value.as_i64().or_else(|| {
+            value
+                .as_f64()
+                .filter(|value| value.fract() == 0.0)
+                .and_then(|value| value.to_i64())
+        }),
+        Value::String(value) => version_text(&value),
+        Value::Bool(value) => Some(i64::from(value)),
+        _ => None,
+    }
+    .ok_or_else(|| de::Error::custom("schema_version must be an integer"))
 }
 
 fn default_mapping_status() -> String {
@@ -181,14 +218,7 @@ impl SourceRegistry {
             ] {
                 field(&mut yaml, key, value);
             }
-            if source.periods.is_empty() {
-                yaml.push_str("  periods: []\n");
-            } else {
-                yaml.push_str("  periods:\n");
-                for period in &source.periods {
-                    writeln!(yaml, "  - {}", scalar(period)).expect("write to String");
-                }
-            }
+            sequence(&mut yaml, "periods", &source.periods);
             for (key, value) in [
                 ("extraction_method", &source.extraction_method),
                 ("refreshed_at", &source.refreshed_at),
@@ -312,13 +342,24 @@ pub(crate) fn parse_optional<T: DeserializeOwned + Default>(text: &str) -> Resul
     yaml_serde::from_value(data).map_err(|error| error.to_string())
 }
 
-fn registry_header(version: i64, key: &str, empty: bool) -> String {
+pub(crate) fn registry_header(version: i64, key: &str, empty: bool) -> String {
     let tail = if empty { " []" } else { "" };
     format!("schema_version: {version}\n{key}:{tail}\n")
 }
 
-fn field(out: &mut String, key: &str, value: &str) {
+pub(crate) fn field(out: &mut String, key: &str, value: &str) {
     writeln!(out, "  {key}: {}", scalar(value)).expect("write to String");
+}
+
+pub(crate) fn sequence(out: &mut String, key: &str, items: &[String]) {
+    if items.is_empty() {
+        writeln!(out, "  {key}: []").expect("write to String");
+    } else {
+        writeln!(out, "  {key}:").expect("write to String");
+        for item in items {
+            writeln!(out, "  - {}", scalar(item)).expect("write to String");
+        }
+    }
 }
 
 pub(crate) fn scalar(text: &str) -> String {

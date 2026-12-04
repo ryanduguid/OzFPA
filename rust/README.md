@@ -137,6 +137,8 @@ au-fpa-pack init WORKSPACE --business-name "Example Company"
 au-fpa-pack status WORKSPACE
 au-fpa-pack intake-next WORKSPACE --limit 2
 au-fpa-pack intake-record WORKSPACE --key business_model --answer "Bookkeeping services" --source-type user --source "Intake call"
+au-fpa-pack entrypoint-register WORKSPACE --name weekly --kind forecast --description "Build weekly cash" --command-json '["au-fpa-pack","cash13","weekly.yaml"]' --input weekly.yaml
+au-fpa-pack entrypoint-list WORKSPACE --kind forecast
 au-fpa-pack source-register WORKSPACE --source-id ledger --kind local_file --location accounts.csv --entity Example --currency AUD --extraction-method "Manual export"
 au-fpa-pack mapping-register WORKSPACE --source-id ledger --source-value Sales --target revenue
 au-fpa-pack source-list WORKSPACE
@@ -152,6 +154,10 @@ for the next confirmation round.
 Registration saves provenance and exact mapping rules. Source locations
 are metadata. Registration requires `--overwrite` to replace a record.
 A mapping marked `ignored` requires a rationale.
+
+`entrypoint-register` records a command and its declared file paths in
+`.fpa/models/entrypoints.yaml`. `entrypoint-list` returns saved commands and
+can filter by kind.
 
 The Rust commands and updated Python commands share `.fpa/.registry.lock`
 for complete intake and registry writes. Keep the lock file in place whilst

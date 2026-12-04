@@ -52,6 +52,11 @@ class CompanyEntrypoint(BaseModel):
             raise ValueError("command arguments must not be empty")
         return command
 
+    @field_validator("working_directory", mode="before")
+    @classmethod
+    def default_working_directory(cls, value: object) -> object:
+        return "." if value is None else value
+
     @field_validator("working_directory")
     @classmethod
     def validate_working_directory(cls, value: str) -> str:
@@ -78,7 +83,11 @@ def load_entrypoint_registry(path: str | Path) -> EntrypointRegistry:
 def save_entrypoint_registry(registry: EntrypointRegistry, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(registry.model_dump(), sort_keys=False), encoding="utf-8")
+    path.write_text(_entrypoint_registry_text(registry), encoding="utf-8")
+
+
+def _entrypoint_registry_text(registry: EntrypointRegistry) -> str:
+    return yaml.safe_dump(registry.model_dump(), sort_keys=False)
 
 
 def register_entrypoint(
