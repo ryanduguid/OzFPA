@@ -174,6 +174,24 @@ impl Decimal {
             .try_into()
             .map_err(|_| CentsError::TooWide)
     }
+
+    pub(crate) fn rounded_cents_half_up(&self) -> Option<i128> {
+        let exponent = adjusted(&self.value);
+        if self.value.is_zero() || exponent < -3 {
+            return Some(0);
+        }
+        if exponent > PRECISION - 3 {
+            return None;
+        }
+        // The figure checker first multiplies by 100 in the 28-digit Decimal
+        // context. Shifting the decimal point preserves significant digits.
+        let (value, _) = round(self.value.clone()).ok()?;
+        let cents = value.value.with_scale_round(2, RoundingMode::HalfUp);
+        if cents.digits() > PRECISION as u64 {
+            return None;
+        }
+        cents.as_bigint_and_exponent().0.try_into().ok()
+    }
 }
 
 fn adjusted(value: &BigDecimal) -> i64 {

@@ -183,11 +183,15 @@ pub(super) fn legacy_constants(source: &str) -> Cow<'_, str> {
 pub(super) fn digest(calculation: &RawValue) -> Result<String, String> {
     let mut bytes = String::new();
     render(calculation, &mut bytes, false)?;
+    Ok(sha256(bytes.as_bytes()))
+}
+
+pub(super) fn sha256(bytes: &[u8]) -> String {
     let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(bytes.as_bytes()).iter() {
+    for byte in Sha256::digest(bytes).iter() {
         write!(digest, "{byte:02x}").expect("write to String");
     }
-    Ok(digest)
+    digest
 }
 
 enum RenderToken<'a> {

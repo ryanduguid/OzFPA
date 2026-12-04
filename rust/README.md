@@ -416,6 +416,40 @@ must fit in finite binary64. JSON integers retain exact arithmetic until a
 float participates or a result is compared. This includes integer opening
 cash, monthly changes and actual closing cash in the roll-forward.
 
+## Tie figures to their sources
+
+Run `au-fpa-pack figure-ties rust/figure-ties.json`. Supply the report text
+and one tie for each statement with figures. Give each tie a regular
+expression and a source value for each capture group in order. String
+sources match literally. Dollar amounts compare in half-up cents after
+decimal context rounding. Other numbers compare as exact decimals.
+
+Patterns use multiline Rust regular expressions with Python-compatible
+word and whitespace classes. The Unicode tables follow the regex crate's
+Unicode version. The command rejects lookaround,
+backreferences, empty full matches and word boundaries where word
+classification differs. The JSON list contains ties with missing, repeated
+or mismatched statements and figures outside every single capture. Exit
+status 0 means the list is empty. Status 1 reports findings and 2 reports
+an invalid request.
+
+## Review model assumptions
+
+```text
+au-fpa-pack model-assumptions rust/model.yaml
+au-fpa-pack model-assumptions current.yaml --previous previous.yaml
+```
+
+The report gives the effective value and origin of each input, with
+original seasonality weights and source file hashes. A comparison aligns
+named lines by their validated names and reports changes to scope,
+methods, values and origins.
+
+Use the native model's YAML scalar types. YAML merge keys inherit supplied
+values. An explicit field wins over an inherited one, and an earlier
+mapping wins over a later one. Literal `<<` keys are rejected. The report
+validates assumptions without calculating the forecast.
+
 ## Reconcile model and actual amounts
 
 ```text

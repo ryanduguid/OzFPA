@@ -1,13 +1,13 @@
 //! Working capital movements for the monthly cash model.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::entity::{Opening, finite};
 use crate::inputs::magnitude;
 
 pub(crate) const FLOW_TOLERANCE: f64 = 1e-6;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Inventory {
     #[default]
@@ -15,7 +15,7 @@ enum Inventory {
     Replenishment,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkingCapital {
     dso_days: Option<f64>,

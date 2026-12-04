@@ -11,7 +11,7 @@ use crate::inputs::{magnitude, name, non_null};
 use crate::monthly::month_start;
 use crate::score::sum;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entity {
     #[serde(rename = "name")]
@@ -51,14 +51,14 @@ pub struct Channel {
     pub cogs_pct: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ExpenseKind {
     Fixed,
     Variable,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Expense {
     pub name: String,
@@ -69,14 +69,14 @@ pub(crate) struct Expense {
     pub pct_of_revenue: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DebtKind {
     TermLoan,
     Loc,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Debt {
     name: String,
@@ -88,7 +88,7 @@ pub(crate) struct Debt {
     pub monthly_principal: f64,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Opening {
     pub cash: f64,
@@ -101,7 +101,7 @@ pub(crate) struct Opening {
     pub gst_payable: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IncomeTax {
     pub forecast_losses_deductible: Option<bool>,
@@ -148,14 +148,21 @@ impl Channel {
         Ok(())
     }
 
-    fn normalise(&mut self) -> Result<(), String> {
+    fn seasonality_total(&self) -> Result<f64, String> {
         self.validate_rates()?;
         let total = sum(self.seasonality);
         if !total.is_finite() || total <= 0.0 {
             return Err("seasonality needs a finite positive total".into());
         }
+        for &weight in &self.seasonality {
+            magnitude(weight, "seasonality")?;
+        }
+        Ok(total)
+    }
+
+    fn normalise(&mut self) -> Result<(), String> {
+        let total = self.seasonality_total()?;
         for weight in &mut self.seasonality {
-            magnitude(*weight, "seasonality")?;
             *weight /= total;
         }
         Ok(())
@@ -180,6 +187,18 @@ pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>),
 
 impl Entity {
     pub fn prepare(&mut self) -> Result<(usize, Vec<String>), String> {
+        self.check(Channel::normalise)
+    }
+
+    pub(crate) fn check_assumptions(&mut self) -> Result<(), String> {
+        self.check(|channel| channel.seasonality_total().map(|_| ()))
+            .map(|_| ())
+    }
+
+    fn check(
+        &mut self,
+        seasonality: impl Fn(&mut Channel) -> Result<(), String>,
+    ) -> Result<(usize, Vec<String>), String> {
         if self.channels.is_empty() {
             return Err("supply at least one channel".into());
         }
@@ -191,7 +210,7 @@ impl Entity {
         let mut seen = BTreeSet::new();
         for channel in &mut self.channels {
             add_name(&mut seen, &mut channel.name, "channel")?;
-            channel.normalise()?;
+            seasonality(channel)?;
         }
         seen.clear();
         for line in &mut self.opex {

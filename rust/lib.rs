@@ -3,6 +3,7 @@
 
 mod actions;
 mod actuals;
+mod assumptions;
 mod bands;
 mod capital;
 mod collections;
@@ -14,6 +15,7 @@ mod divestiture;
 mod divestiture_amount;
 mod entity;
 mod fbt;
+mod figures;
 mod forecast_review;
 mod gst;
 mod income_tax;
@@ -41,6 +43,7 @@ mod tax_dates;
 mod tax_report;
 
 pub use actions::{Action, risk_week_actions};
+pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use depreciation::{
@@ -50,6 +53,7 @@ pub use depreciation::{
 pub use divestiture::{DivestedForecast, ForecastCell, divest, net_debt_to_ebitda};
 pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
+pub use figures::{FigureTie, figure_problems, figure_ties};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
 pub use gst::Channel as LodgmentChannel;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};

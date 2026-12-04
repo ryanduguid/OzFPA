@@ -3,13 +3,14 @@ name = "au-fpa-pack"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Weekly and monthly cash forecasts, collections, shortfall actions, forecast scoring and asset depreciation from OzFPA"
+description = "Weekly and monthly cash forecasts, collections, shortfall actions, forecast scoring, asset depreciation and report checks from OzFPA"
 license = "Apache-2.0 AND MIT"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
 publish = ["crates-io"]
 include = [
     "/rust/*.rs", "/rust/*.yaml", "/rust/forecast-review.json", "/rust/divestiture.json", "/rust/leverage.json",
+    "/rust/figure-ties.json",
     "/LICENSE", "/NOTICE", "/PORTING.md",
     "/pyfpa/au/data/gst_bas.yaml", "/pyfpa/au/data/public_holidays.yaml", "/pyfpa/au/data/gic.yaml",
     "/pyfpa/au/data/fbt.yaml", "/pyfpa/au/data/company_tax.yaml",
@@ -36,8 +37,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "ser
 indexmap = { version = "2", features = ["serde"] }
 num-bigint = "0.5.1"
 rand_mt = { version = "6.1", default-features = false }
+regex = "1.13.2"
 rust_decimal = { version = "1.43", default-features = false }
 ryu = "1"
+saphyr-parser = "0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"

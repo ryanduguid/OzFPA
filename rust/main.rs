@@ -33,6 +33,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack payment-plan-estimate CONFIG.yaml
        au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
        au-fpa-pack forecast-review CONFIG.json
+       au-fpa-pack figure-ties CONFIG.json
+       au-fpa-pack model-assumptions CONFIG.yaml [--previous PREVIOUS.yaml]
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
@@ -75,12 +77,22 @@ fn calculate<T: serde::Serialize>(
     Ok(serde_json::to_string(&result)?)
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let output = match args.as_slice() {
         [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
         [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
+        [command, config, rest @ ..] if command == "model-assumptions" => {
+            let previous = match rest {
+                [] => None,
+                [flag, file] if flag == "--previous" => Some(read(file.as_ref())?),
+                _ => return Err(USAGE.into()),
+            };
+            let report =
+                au_fpa_pack::model_assumptions(&read(config.as_ref())?, previous.as_deref())?;
+            serde_json::to_string(&report)?
+        }
         [command, config, flag, from, to, value] if command == "cashflow" && flag == "--delay" => {
             let rows = au_fpa_pack::cashflow_from_config(&read(config.as_ref())?)?;
             let shifted = au_fpa_pack::apply_receipt_delay(
@@ -121,6 +133,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
                 }
                 Some("forecast-review") => calculate(file, au_fpa_pack::review_forecast)?,
+                Some("figure-ties") => {
+                    let problems = au_fpa_pack::figure_ties(&read(file)?)?;
+                    writeln!(io::stdout().lock(), "{}", serde_json::to_string(&problems)?)?;
+                    return Ok(ExitCode::from(u8::from(!problems.is_empty())));
+                }
                 Some("divest") => {
                     let input = read(file)?;
                     serde_json::to_string(&au_fpa_pack::divest(&input)?)?
@@ -172,12 +189,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err(USAGE.into()),
     };
     writeln!(io::stdout().lock(), "{output}")?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::from(2)
