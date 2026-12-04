@@ -375,6 +375,32 @@ The Rust result exposes signed integer cents. JSON amounts are strings with
 two decimal places. The bridge ports Ryan Duguid's Apache-2.0 Python
 `price_volume_mix` implementation.
 
+## Schedule accounting depreciation
+
+The crate reads locally saved `calculation-evidence/1` and
+`lodgeit-calculation-evidence/1` records. It verifies the recorded SHA-256
+digest of the calculation block and reports the producer's verdict, advisory
+notes and movement gaps. Use evidence from a trusted source.
+
+```text
+au-fpa-pack depreciation-evidence pyfpa/au/fixtures/depreciation-evidence-lumbridge.json
+au-fpa-pack depreciation-schedule pyfpa/au/fixtures/depreciation-evidence-lumbridge.json rust/depreciation.yaml
+au-fpa-pack asset-movement rust/asset-movement.yaml
+```
+
+The packaged Lumbridge example uses fabricated figures. Supply months as
+`YYYY-MM` and optional purchases as pairs of `month` and `amount`.
+The schedule uses the supplied row order, assigning any extra cents to the
+first rows. Purchases outside the forecast months are refused. Each output row
+reports purchases as cash outflow and depreciation as a profit expense.
+Each monthly charge must preserve its cents in both JSON and a display
+rounded to two decimal places. Provider movements require exact arithmetic
+throughout the reconciliation.
+
+Enter `opening`, `additions`, `depreciation` and `closing` as quoted,
+finite decimal strings for an asset movement. The optional `tolerance` defaults to
+`0.01`. Native arithmetic uses a 28-digit context with ties to even.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout

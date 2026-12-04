@@ -3,7 +3,7 @@ name = "au-fpa-pack"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Weekly and monthly cash forecasts, collections, shortfall actions and forecast scoring from OzFPA"
+description = "Weekly and monthly cash forecasts, collections, shortfall actions, forecast scoring and asset depreciation from OzFPA"
 license = "Apache-2.0 AND MIT"
 repository = "https://github.com/ryanduguid/OzFPA"
 readme = "rust/README.md"
@@ -14,6 +14,7 @@ include = [
     "/pyfpa/au/data/fbt.yaml", "/pyfpa/au/data/company_tax.yaml",
     "/pyfpa/au/data/individual_trust_tax.yaml",
     "/pyfpa/au/data/super_guarantee.yaml", "/pyfpa/au/data/payroll_tax.yaml",
+    "/pyfpa/au/fixtures/depreciation-evidence-*.json",
 ]
 
 [lib]
@@ -28,13 +29,18 @@ name = "cash13"
 path = "rust/tests.rs"
 
 [dependencies]
+bigdecimal = "0.4"
 caseless = "0.2.2"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+indexmap = { version = "2", features = ["serde"] }
 num-bigint = "0.5.1"
 rand_mt = { version = "6.1", default-features = false }
 rust_decimal = { version = "1.43", default-features = false }
+ryu = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+unicode-general-category = "1.1"
 yaml_serde = "0.10.7"
 
 [dev-dependencies]

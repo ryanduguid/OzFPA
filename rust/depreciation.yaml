@@ -1,0 +1,5 @@
+# The Lumbridge plant example uses fabricated amounts.
+months: [2026-10, 2026-11, 2026-12]
+purchases:
+  - month: 2026-11
+    amount: 2000.0

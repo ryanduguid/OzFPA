@@ -33,6 +33,9 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack payment-plan-estimate CONFIG.yaml
        au-fpa-pack payment-plan-weekly-flows CONFIG.yaml
        au-fpa-pack price-volume-mix CONFIG.yaml
+       au-fpa-pack asset-movement CONFIG.yaml
+       au-fpa-pack depreciation-evidence EVIDENCE.json
+       au-fpa-pack depreciation-schedule EVIDENCE.json CONFIG.yaml
        au-fpa-pack payments-by-month CONFIG.yaml
        au-fpa-pack tax-report CONFIG.yaml
        au-fpa-pack three-way CONFIG.yaml
@@ -79,6 +82,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             serde_json::to_string(&shifted)?
         }
+        [command, evidence, config] if command == "depreciation-schedule" => {
+            let evidence = au_fpa_pack::load_depreciation_evidence(Path::new(evidence))?;
+            let result = au_fpa_pack::depreciation_schedule(&evidence, &read(Path::new(config))?)?;
+            serde_json::to_string(&result)?
+        }
         [command, config] => {
             let file = Path::new(config);
             match command.to_str() {
@@ -104,6 +112,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
                 }
                 Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
+                Some("asset-movement") => calculate(file, au_fpa_pack::asset_movement)?,
+                Some("depreciation-evidence") => {
+                    serde_json::to_string(&au_fpa_pack::load_depreciation_evidence(file)?)?
+                }
                 Some("payments-by-month") => calculate(file, au_fpa_pack::payments_by_month)?,
                 Some("tax-report") => calculate(file, au_fpa_pack::tax_report)?,
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,

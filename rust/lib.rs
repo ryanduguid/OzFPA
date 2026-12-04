@@ -7,6 +7,9 @@ mod bands;
 mod capital;
 mod collections;
 mod dated;
+mod depreciation;
+mod depreciation_amount;
+mod depreciation_json;
 mod entity;
 mod fbt;
 mod gst;
@@ -34,6 +37,10 @@ mod tax_report;
 pub use actions::{Action, risk_week_actions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use collections::{Collection, Collections, Debtor, collections};
+pub use depreciation::{
+    DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
+    load_depreciation_evidence,
+};
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use gst::Channel as LodgmentChannel;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};

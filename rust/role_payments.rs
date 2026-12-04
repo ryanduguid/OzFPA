@@ -45,7 +45,7 @@ fn decimal_text<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error>
     }
 }
 
-fn decimal_spelling(text: &str) -> Cow<'_, str> {
+pub(crate) fn decimal_spelling(text: &str) -> Cow<'_, str> {
     let text = text.trim_matches(space);
     if text.is_ascii() && !text.contains('_') {
         return Cow::Borrowed(text);

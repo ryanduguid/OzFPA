@@ -19,6 +19,7 @@ U+11DE0 to U+11DE9. Python 3.14's Unicode 16.0 database excludes that range.
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
 | `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
+| `au/depreciation.py` | Verified calculation evidence, asset movement, whole-cent straight-line schedules and separate cash and profit effects |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
