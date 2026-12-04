@@ -159,6 +159,18 @@ def test_cash13_tool_refuses_paths_outside_the_folder_and_bad_files(folder, argu
     assert not list(folder.glob("*.xlsx"))
 
 
+def test_tools_refuse_unknown_arguments_before_writing_a_workbook(folder):
+    rejected = _call(folder, "cash13_workbook", {
+        "config": "cash13.yaml", "out": "cash13.xlsx", "scenarois": "scenarios.yaml",
+    })
+    assert rejected["isError"] is True
+    assert "unknown keys: ['scenarois']" in rejected["content"][0]["text"]
+    assert not (folder / "cash13.xlsx").exists()
+    variance = _call(folder, "variance_summary", {"model": {}, "actual": {}, "tolerence": 1})
+    assert variance["isError"] is True
+    assert "unknown keys: ['tolerence']" in variance["content"][0]["text"]
+
+
 def test_cash13_tool_refuses_to_overwrite_its_config(folder):
     (folder / "c.xlsx").write_bytes((folder / "cash13.yaml").read_bytes())
     result = _call(folder, "cash13_workbook", {"config": "c.xlsx", "out": "c.xlsx"})
