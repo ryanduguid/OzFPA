@@ -153,6 +153,20 @@ or schedule their writes separately. On Unix, seeding requires hard-link
 support. Python on Windows can time out waiting for a busy registry lock.
 The library entry point is `CompanyWorkspace`.
 
+## Reconcile a registered source
+
+```text
+au-fpa-pack reconcile-source WORKSPACE --source-id ledger --expected-json '{"revenue":1750}'
+au-fpa-pack reconcile-source WORKSPACE --source-id ledger --file months.csv --period-column Period
+```
+
+The command reads a CSV from the source registry or from `--file`, applies the
+registered mappings and reports discrepancies. Control totals use `--expected-json`
+and an absolute tolerance of half a cent by default. The monthly command gives
+each mapped target a value for each month and reports repeated account months
+and gaps in the date range. Both modes report unmapped and deliberately ignored
+accounts. Reconciliation reads the workspace and CSV without changing them.
+
 ## Estimate when customers will pay
 
 Run `au-fpa-pack predicted-receipts receipts.yaml` using the packaged

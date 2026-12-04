@@ -3,17 +3,21 @@ use std::{
     error::Error,
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
-use au_fpa_pack::{CompanyWorkspace, MappingRule, SourceRecord};
-use serde_json::{Value, json};
+use au_fpa_pack::{
+    AccountColumns, CompanyWorkspace, MappingRule, ReconciliationControls, SourceRecord,
+    flat_actuals_table, reconcile_account_table,
+};
+use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
+use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     cash13_export_cli::receipt_path,
     python_text::quote,
-    workspace_cli::{expand_user, reply, resolved, usage},
+    workspace_cli::{expand_user, reply, reply_with_failure_data, resolved, usage},
 };
 
 const SOURCE_REQUIRED: &[&str] = &[
@@ -27,17 +31,33 @@ const SOURCE_REQUIRED: &[&str] = &[
 const SOURCE_EXTRA: &[&str] = &["--period", "--refreshed-at", "--notes", "--overwrite"];
 const MAPPING_REQUIRED: &[&str] = &["--source-id", "--source-value"];
 const MAPPING_EXTRA: &[&str] = &["--target", "--status", "--rationale", "--overwrite"];
+const RECONCILE: &str = "reconcile-source";
+const RECONCILE_EXTRA: &[&str] = &[
+    "--file",
+    "--account-column",
+    "--amount-column",
+    "--expected-json",
+    "--tolerance",
+    "--abs-tolerance",
+    "--allow-unmapped",
+    "--period-column",
+];
 
 pub(super) fn supports(command: &str) -> bool {
     matches!(
         command,
-        "init" | "status" | "source-register" | "source-list" | "mapping-register" | "mapping-list"
+        "init"
+            | "status"
+            | "source-register"
+            | "source-list"
+            | "mapping-register"
+            | "mapping-list"
+            | RECONCILE
     )
 }
 
 struct Arguments {
     root: PathBuf,
-    overwrite: bool,
     periods: Vec<String>,
     flags: BTreeMap<&'static str, String>,
 }
@@ -56,14 +76,18 @@ fn options(command: &str) -> (&'static [&'static str], &'static [&'static str]) 
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
         "mapping-list" => (&[], &["--source-id", "--status"]),
+        RECONCILE => (&["--source-id"], RECONCILE_EXTRA),
         _ => unreachable!("validated workspace command"),
     }
+}
+
+fn is_switch(flag: &str) -> bool {
+    matches!(flag, "--overwrite" | "--allow-unmapped")
 }
 
 fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     let (required, extra) = options(command);
     let mut root = None;
-    let mut overwrite = false;
     let mut periods = Vec::new();
     let mut flags = BTreeMap::new();
     let mut positional = false;
@@ -96,14 +120,14 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
                 flag
             };
             let flag = flag.ok_or_else(|| format!("unrecognized arguments: {text}"))?;
-            if flag == "--overwrite" {
+            if is_switch(flag) {
                 if let Some(inline) = inline {
                     return Err(format!(
                         "argument {flag}: ignored explicit argument {}",
                         quote(inline)
                     ));
                 }
-                overwrite = true;
+                flags.insert(flag, String::new());
                 continue;
             }
             let value = inline
@@ -156,7 +180,6 @@ fn parse(command: &str, items: &[OsString]) -> Result<Arguments, String> {
     }
     Ok(Arguments {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
-        overwrite,
         periods,
         flags,
     })
@@ -201,7 +224,7 @@ fn transact(
                 extraction_method: args.take("--extraction-method"), refreshed_at: args.take("--refreshed-at"),
                 notes: args.take("--notes"), periods: args.periods,
             };
-            workspace.register_source(source, args.overwrite).map(|(source, count)| {
+            workspace.register_source(source, args.flags.contains_key("--overwrite")).map(|(source, count)| {
                 json!({"source": source, "source_count": count, "registry_path": source_path(memory)})
             }).map_err(|error| ("invalid_source", error))
         }
@@ -211,11 +234,163 @@ fn transact(
                 target: args.take("--target"), rationale: args.take("--rationale"),
                 status: args.flags.remove("--status").unwrap_or_else(|| "mapped".into()),
             };
-            workspace.register_mapping(mapping, args.overwrite).map(|(mapping, count)| {
+            workspace.register_mapping(mapping, args.flags.contains_key("--overwrite")).map(|(mapping, count)| {
                 json!({"mapping": mapping, "mapping_count": count, "registry_path": mapping_path(memory)})
             }).map_err(|error| ("invalid_mapping", error))
         }
         _ => unreachable!("validated workspace transaction"),
+    }
+}
+
+fn expected_totals(input: &str) -> Result<BTreeMap<String, f64>, String> {
+    struct ExpectedTotals;
+
+    impl<'de> Visitor<'de> for ExpectedTotals {
+        type Value = BTreeMap<String, f64>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a JSON object of finite numeric totals")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((target, amount)) = map.next_entry::<String, Box<RawValue>>()? {
+                if values.contains_key(&target) {
+                    return Err(A::Error::custom(format!(
+                        "duplicate expected account: {target}"
+                    )));
+                }
+                let number = amount.get();
+                // Python's JSON decoder treats -0 as an integer zero.
+                let number = if number == "-0" { "0" } else { number };
+                let amount = number
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        A::Error::custom(
+                            "--expected-json must be a JSON object of finite numeric totals",
+                        )
+                    })?;
+                values.insert(target, amount);
+            }
+            Ok(values)
+        }
+    }
+
+    let mut parser = serde_json::Deserializer::from_str(input);
+    let totals = parser
+        .deserialize_map(ExpectedTotals)
+        .map_err(|error| error.to_string())?;
+    parser.end().map_err(|error| error.to_string())?;
+    Ok(totals)
+}
+
+fn tolerances(args: &Arguments) -> Result<ReconciliationControls<'static>, String> {
+    let mut controls = ReconciliationControls::default();
+    for (flag, destination) in [
+        ("--tolerance", &mut controls.tolerance),
+        ("--abs-tolerance", &mut controls.abs_tolerance),
+    ] {
+        if let Some(value) = args.flags.get(flag) {
+            *destination = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("argument {flag}: invalid float value: {}", quote(value)))?;
+            if *destination < 0.0 {
+                return Err(format!("{flag} must be non-negative"));
+            }
+        }
+    }
+    Ok(controls)
+}
+
+fn reconcile_source(
+    root: &Path,
+    root_text: &str,
+    workspace: &CompanyWorkspace,
+    args: Arguments,
+    controls: ReconciliationControls<'_>,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let value = |key| args.flags.get(key).map(String::as_str);
+    let period = value("--period-column").filter(|value| !value.is_empty());
+    let allow_unmapped = args.flags.contains_key("--allow-unmapped");
+    let result = (|| {
+        let failed = |error| ("reconciliation_failed", error);
+        let source_id = value("--source-id").unwrap_or_default();
+        let source = workspace
+            .sources()
+            .map_err(failed)?
+            .into_iter()
+            .find(|record| record.source_id == source_id)
+            .ok_or_else(|| {
+                (
+                    "source_not_found",
+                    format!("source is not registered: {source_id}"),
+                )
+            })?;
+        let input = value("--file")
+            .filter(|path| !path.is_empty())
+            .unwrap_or(&source.location);
+        let requested = expand_user(Path::new(input));
+        let path = resolved(&root.join(&requested)).map_err(|error| failed(error.to_string()))?;
+        let path_text = receipt_path(&path, &requested).map_err(failed)?;
+        let mut columns = AccountColumns::default();
+        columns.account = value("--account-column").unwrap_or(columns.account);
+        columns.amount = value("--amount-column").unwrap_or(columns.amount);
+        let expected = value("--expected-json");
+        if period.is_some() && expected.is_some() {
+            return Err(failed("--period-column takes no --expected-json; reconcile one month's table against its totals".into()));
+        }
+        let mappings = workspace.mappings().map_err(failed)?;
+        let (passed, data) = if let Some(period) = period {
+            controls.validate_tolerances().map_err(failed)?;
+            let mut data =
+                flat_actuals_table(&path, source_id, &mappings, columns, period).map_err(failed)?;
+            if allow_unmapped {
+                data.passed =
+                    data.coverage.duplicates.is_empty() && data.missing_periods.is_empty();
+            }
+            (data.passed, serde_json::to_value(data))
+        } else {
+            let expected = expected.map(expected_totals).transpose().map_err(failed)?;
+            let mut data = reconcile_account_table(
+                &path,
+                source_id,
+                &mappings,
+                columns,
+                ReconciliationControls {
+                    expected: expected.as_ref(),
+                    ..controls
+                },
+            )
+            .map_err(failed)?;
+            if allow_unmapped && data.coverage.duplicates.is_empty() {
+                data.passed = data.variances.values().all(|line| line.within_tolerance);
+            }
+            data.passed &= data.expected_provided;
+            (data.passed, serde_json::to_value(data))
+        };
+        let mut data = data.map_err(|error| failed(error.to_string()))?;
+        data["path"] = json!(path_text);
+        Ok((passed, data))
+    })();
+    match result {
+        Ok((true, data)) => reply(RECONCILE, root_text, Ok(data)),
+        Ok((false, data)) => {
+            let message = if period.is_some() {
+                "flat table contains duplicate account months, unmapped accounts or missing months"
+            } else {
+                "source lacks expected totals or contains duplicates, unmapped values, or out-of-tolerance totals"
+            };
+            reply_with_failure_data(
+                RECONCILE,
+                root_text,
+                Err(("reconciliation_failed", message.into())),
+                Some(data),
+            )
+        }
+        Err(error) => reply(RECONCILE, root_text, Err(error)),
     }
 }
 
@@ -241,7 +416,7 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 .iter()
                 .map(|flag| format!("{flag} VALUE"))
                 .chain(extra.iter().map(|flag| {
-                    if *flag == "--overwrite" {
+                    if is_switch(flag) {
                         format!("[{flag}]")
                     } else {
                         format!("[{flag} VALUE]")
@@ -254,6 +429,10 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
     }
     let mut args = match parse(command, items) {
         Ok(args) => args,
+        Err(error) => return usage(&error),
+    };
+    let controls = match tolerances(&args) {
+        Ok(controls) => controls,
         Err(error) => return usage(&error),
     };
     let root = resolved(&expand_user(&args.root))?;
@@ -276,6 +455,9 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
     }
     let result = match CompanyWorkspace::open(&root) {
         Err(error) => Err(("invalid_workspace", error.to_string())),
+        Ok(Some(workspace)) if command == RECONCILE => {
+            return reconcile_source(&root, &root_text, &workspace, args, controls);
+        }
         Ok(Some(workspace)) => transact(command, &workspace, &memory, args),
         Ok(None) if command == "status" => Ok(json!({
             "initialized": false, "workspace": memory,
@@ -287,6 +469,7 @@ pub(super) fn run(command: &str, items: &[OsString]) -> Result<ExitCode, Box<dyn
                 "source-list" => "listing sources",
                 "mapping-register" => "registering mappings",
                 "mapping-list" => "listing mappings",
+                RECONCILE => "reconciling sources",
                 _ => unreachable!("validated workspace command"),
             };
             Err((

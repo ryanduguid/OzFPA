@@ -232,6 +232,13 @@ def _finite_reconciliation_value(value: float, name: str) -> float:
     return value
 
 
+def _validate_reconciliation_tolerances(tolerance: float, abs_tolerance: float) -> None:
+    for name, value in (("tolerance", tolerance), ("abs_tolerance", abs_tolerance)):
+        _finite_reconciliation_value(value, name)
+        if value < 0:
+            raise ValueError(f"{name} must be non-negative")
+
+
 def _account_rows(
     path: Path, account_column: str, columns: tuple[str, ...],
 ) -> Iterator[tuple[int, str, dict[str, str]]]:
@@ -369,10 +376,7 @@ def reconcile_account_table(
     Controls, tolerances and calculated evidence must be finite; tolerances
     must also be non-negative. Unrepresentable arithmetic is refused.
     """
-    for name, value in (("tolerance", tolerance), ("abs_tolerance", abs_tolerance)):
-        _finite_reconciliation_value(value, name)
-        if value < 0:
-            raise ValueError(f"{name} must be non-negative")
+    _validate_reconciliation_tolerances(tolerance, abs_tolerance)
     expected = {
         target: _finite_reconciliation_value(float(amount), f"expected total for {target!r}")
         for target, amount in (expected or {}).items()

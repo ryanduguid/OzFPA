@@ -26,6 +26,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack source-list [ROOT] [--kind KIND]
        au-fpa-pack mapping-register [ROOT] --source-id ID --source-value VALUE [OPTIONS]
        au-fpa-pack mapping-list [ROOT] [--source-id ID] [--status STATUS]
+       au-fpa-pack reconcile-source [ROOT] --source-id ID [--file PATH] [OPTIONS]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
        au-fpa-pack collection-profile CONFIG.yaml

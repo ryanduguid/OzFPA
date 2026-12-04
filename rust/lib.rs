@@ -45,6 +45,7 @@ mod score;
 mod segments;
 mod settlement;
 mod sku;
+mod source_reconciliation;
 mod statements;
 mod table_profile;
 mod tax_dates;
@@ -119,6 +120,10 @@ pub use settlement::{PayrollEvent, monthly_settlement, settlement_weekly_flows};
 pub use sku::{
     Sku, SkuLine, SkuProfitability, pareto_breakpoint, sku_profitability,
     sku_profitability_from_config,
+};
+pub use source_reconciliation::{
+    AccountColumns, AccountReconciliation, ControlVariance, FlatActuals, MappingCoverage,
+    ReconciliationControls, flat_actuals_table, reconcile_account_table,
 };
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use table_profile::{TableProfile, profile_table};

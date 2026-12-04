@@ -35,13 +35,20 @@ pub(crate) struct Row {
 }
 
 pub(crate) fn parse(path: &Path, text: &str, strict: bool) -> Result<Vec<Row>, String> {
+    records(path, text, strict).collect()
+}
+
+pub(crate) fn records<'a>(
+    path: &'a Path,
+    text: &'a str,
+    strict: bool,
+) -> impl Iterator<Item = Result<Row, String>> + 'a {
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy();
     Reader::new(text, strict)
-        .map(|result| result.map_err(|(line, reason)| format!("{name} line {line}: {reason}")))
-        .collect()
+        .map(move |result| result.map_err(|(line, reason)| format!("{name} line {line}: {reason}")))
 }
 
 pub(crate) fn table_rows(text: &str, delimiter: char) -> Result<Vec<Row>, String> {

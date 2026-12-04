@@ -119,6 +119,15 @@ pub(super) fn reply(
     root: &str,
     result: Result<Value, (&str, String)>,
 ) -> Result<ExitCode, Box<dyn Error>> {
+    reply_with_failure_data(command, root, result, None)
+}
+
+pub(super) fn reply_with_failure_data(
+    command: &str,
+    root: &str,
+    result: Result<Value, (&str, String)>,
+    failure_data: Option<Value>,
+) -> Result<ExitCode, Box<dyn Error>> {
     let mut body =
         json!({"schema_version": 1, "command": command, "root": root, "ok": result.is_ok()});
     let status = match result {
@@ -128,6 +137,9 @@ pub(super) fn reply(
         }
         Err((kind, message)) => {
             body["error"] = json!({"type": kind, "message": message});
+            if let Some(data) = failure_data {
+                body["data"] = data;
+            }
             ExitCode::FAILURE
         }
     };

@@ -343,6 +343,123 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn reconcile_source_returns_control_evidence_on_both_sides_of_the_half_cent_boundary() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    assert!(
+        run(&["init", root, "--business-name", "Wexler McGill"])
+            .status
+            .success()
+    );
+    assert!(
+        run(&[
+            "source-register",
+            root,
+            "--source-id",
+            "ledger",
+            "--kind",
+            "local_file",
+            "--location",
+            "accounts.csv",
+            "--entity",
+            "Wexler McGill",
+            "--currency",
+            "AUD",
+            "--extraction-method",
+            "synthetic",
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        run(&[
+            "mapping-register",
+            root,
+            "--source-id",
+            "ledger",
+            "--source-value",
+            "Sales",
+            "--target",
+            "revenue",
+        ])
+        .status
+        .success()
+    );
+    std::fs::write(
+        folder.path().join("accounts.csv"),
+        "Account,Amount\nSales,1750\n",
+    )
+    .unwrap();
+
+    for (control, passed) in [("1750.005", true), ("1750.005000001", false)] {
+        let expected = format!(r#"{{"revenue":{control}}}"#);
+        let result = run(&[
+            "reconcile-source",
+            root,
+            "--source-id",
+            "ledger",
+            "--expected-json",
+            &expected,
+        ]);
+        assert_eq!(result.status.code(), Some(i32::from(!passed)));
+        assert!(result.stderr.is_empty());
+        let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(receipt["ok"], passed);
+        assert_eq!(receipt["data"]["mapped_totals"]["revenue"], 1750.0);
+        assert_eq!(
+            receipt["data"]["variances"]["revenue"]["within_tolerance"],
+            passed
+        );
+    }
+
+    let result = run(&[
+        "reconcile-source",
+        root,
+        "--source-id",
+        "ledger",
+        "--tolerance",
+        "-.1",
+    ]);
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    let usage: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(
+        usage["error"]["message"],
+        "--tolerance must be non-negative"
+    );
+
+    std::fs::write(
+        folder.path().join("months.csv"),
+        "Account,Period,Amount\nSales,2026-01,1750\n",
+    )
+    .unwrap();
+    for (flag, value, name) in [
+        ("--tolerance", "NaN", "tolerance"),
+        ("--abs-tolerance", "inf", "abs_tolerance"),
+    ] {
+        let result = run(&[
+            "reconcile-source",
+            root,
+            "--source-id",
+            "ledger",
+            "--file",
+            "months.csv",
+            "--period-column",
+            "Period",
+            flag,
+            value,
+        ]);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty());
+        let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(
+            receipt["error"]["message"],
+            format!("{name} must be finite")
+        );
+    }
+}
+
+#[test]
 fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
     let folder = tempfile::tempdir().unwrap();
     let metadata = folder.path().join("metadata");

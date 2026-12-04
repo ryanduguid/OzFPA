@@ -20,6 +20,7 @@ from pyfpa.memory.lineage import (
     MappingRule,
     SourceRecord,
     SourceRegistry,
+    _validate_reconciliation_tolerances,
     flat_actuals_table,
     load_mapping_registry,
     load_source_registry,
@@ -229,6 +230,7 @@ def command_mapping_list(args: argparse.Namespace) -> int:
 def _reconcile_flat(args: argparse.Namespace, root: Path, file_path: Path, workspace: Workspace) -> int:
     if args.expected_json is not None:
         raise ValueError("--period-column takes no --expected-json; reconcile one month's table against its totals")
+    _validate_reconciliation_tolerances(args.tolerance, args.abs_tolerance)
     result = flat_actuals_table(
         file_path,
         source_id=args.source_id,
