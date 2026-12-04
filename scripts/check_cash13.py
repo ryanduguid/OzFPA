@@ -287,13 +287,39 @@ def tax_reference(command, config):
     }[command](**config))
 
 
+def payroll_forecast_reference(config):
+    from pyfpa.au.payroll import PayrollAssumptions, Role, payroll_forecast
+    from pyfpa.au.rates import PayrollTaxEntry, RateEntry, Schedule
+
+    def table(key, field, model):
+        raw = config.get(key)
+        if raw is None:
+            return None
+        until = raw.get("reviewed_until")
+        return Schedule(
+            (model.model_validate(row) for row in raw.get("entries", raw.get(field, []))),
+            date.fromisoformat(str(until)) if until is not None else None,
+        )
+
+    months = pd.PeriodIndex(config["months"], freq="M")
+    frame = payroll_forecast(
+        [Role.model_validate(row) for row in config["roles"]],
+        months,
+        PayrollAssumptions.model_validate(config.get("assumptions") or {}),
+        table("sg_table", "schedule", RateEntry),
+        table("payroll_tax_table", "jurisdictions", PayrollTaxEntry),
+    )
+    return [{"source_period": str(month), **row} for month, row in zip(months, records(frame), strict=True)]
+
+
 def compare(command, config, changes):
-    if command == "settlement-events":
+    if command in ("payroll-forecast", "settlement-events"):
         if isinstance(config, str):
             source, settings = config, yaml.safe_load(config)
         else:
             source, settings = json.dumps(config, allow_nan=False), config
-        return {"command": command, "config": source, "expected": settlement_reference(settings)}
+        reference = payroll_forecast_reference if command == "payroll-forecast" else settlement_reference
+        return {"command": command, "config": source, "expected": reference(settings)}
     if command == "collection-profile":
         from pyfpa.models.working_capital import collection_profile_from_history
 

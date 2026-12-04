@@ -13,6 +13,7 @@ include = [
     "/pyfpa/au/data/gst_bas.yaml", "/pyfpa/au/data/public_holidays.yaml",
     "/pyfpa/au/data/fbt.yaml", "/pyfpa/au/data/company_tax.yaml",
     "/pyfpa/au/data/individual_trust_tax.yaml",
+    "/pyfpa/au/data/super_guarantee.yaml", "/pyfpa/au/data/payroll_tax.yaml",
 ]
 
 [lib]

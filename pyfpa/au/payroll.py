@@ -33,6 +33,8 @@ Forecast-grade simplifications, stated openly:
 
 from __future__ import annotations
 
+from math import fma, inf, isfinite
+
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -194,10 +196,14 @@ def payroll_forecast(
                 )
                 rate = entry.rate
                 if entry.annual_rate_ramp_width:
-                    rate *= min(
-                        1.0,
-                        (annualised_wages - entry.annual_threshold) / entry.annual_rate_ramp_width,
-                    )
+                    excess = annualised_wages - entry.annual_threshold
+                    if not isfinite(annualised_wages):
+                        # Fuse the product and subtraction when the excess could still fit.
+                        try:
+                            excess = fma(taxable, _MONTHS_PER_YEAR, -entry.annual_threshold)
+                        except OverflowError:
+                            excess = inf
+                    rate *= min(1.0, excess / entry.annual_rate_ramp_width)
                 payroll_tax += max(0.0, taxable - deduction / _MONTHS_PER_YEAR) * rate
 
         # Every state's workers compensation wage definition includes bonuses, and

@@ -16,6 +16,7 @@ mod model;
 mod monthly;
 mod payg_instalments;
 mod payroll_events;
+mod payroll_forecast;
 mod random;
 mod receivables;
 mod reforecast;
@@ -39,6 +40,10 @@ pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
 pub use payroll_events::{
     PayrollMonth, Withholding, settlement_events, settlement_events_from_config,
+};
+pub use payroll_forecast::{
+    PayrollAssumptions, PayrollForecast, PayrollForecastRow, PayrollRateTable, PayrollRole,
+    PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
 };
 pub use receivables::{
     Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,

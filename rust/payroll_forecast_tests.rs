@@ -1,0 +1,293 @@
+use std::process::Command;
+
+use au_fpa_pack::{payroll_forecast_from_config, settlement_events_from_config};
+use serde_json::{Value, json};
+
+const EXAMPLE: &str = include_str!("payroll-forecast.yaml");
+
+const CUSTOM: &str = "
+months: ['2026-08', '2026-06', '2026-07']
+roles: [{name: Planner, annual_salary: 120000}]
+assumptions: {workers_comp_rate: 0, annual_leave_weeks: 0, lsl_accrual_pct: 0}
+sg_table:
+  reviewed_until: 2026-08-01
+  entries:
+    - {from: 2026-07-01, rate: 0.10}
+    - {from: 2026-06-01, rate: 0.05}
+    - {from: 2026-07-01, rate: 0.20}
+    - {from: 2026-08-01, rate: 0.15}
+payroll_tax_table:
+  entries:
+    - jurisdiction: ' nsw '
+      from: 2026-06-01
+      rate: 0.08
+      annual_threshold: 120000
+      annual_deduction: 60000
+      annual_rate_ramp_width: 12000
+";
+
+#[test]
+fn forecasts_employee_and_contractor_costs_over_their_employment_windows() {
+    let source = EXAMPLE.replace(r#""2026-09"]"#, r#""2026-09", "2026-10"]"#);
+    let rows = payroll_forecast_from_config(&source).unwrap();
+    for (row, (gross, super_cost, comp, cash)) in rows.iter().zip([
+        (12000.0, 1512.0, 252.0, 14364.0),
+        (16000.0, 1992.0, 332.0, 18924.0),
+        (16000.0, 1992.0, 332.0, 18924.0),
+        (12000.0, 1512.0, 252.0, 14364.0),
+    ]) {
+        assert_eq!(row.payroll.gross_wages, gross);
+        assert_eq!(row.payroll.bonuses, 600.0);
+        assert_eq!(row.payroll.super_guarantee, super_cost);
+        assert_eq!(row.payroll.payroll_tax, 0.0);
+        assert_eq!(row.payroll.workers_comp, comp);
+        assert_eq!(row.leave_provisions, 12000.0 * (4.0 / 52.0 + 0.017));
+        assert_eq!(row.total_cash, cash);
+        assert_eq!(row.total_cost, cash + row.leave_provisions);
+    }
+    assert_eq!(rows.len(), 4);
+    let ineligible =
+        payroll_forecast_from_config(&EXAMPLE.replace("eligible: true", "eligible: false"))
+            .unwrap();
+    assert_eq!(ineligible[1].payroll.super_guarantee, 1512.0);
+    assert_eq!(ineligible[1].leave_provisions, rows[1].leave_provisions);
+}
+
+#[test]
+fn applies_custom_rows_at_month_start_in_the_requested_order() {
+    let rows = payroll_forecast_from_config(CUSTOM).unwrap();
+    let totals = rows
+        .iter()
+        .map(|row| {
+            (
+                row.payroll.source_period.as_str(),
+                row.payroll.super_guarantee,
+                row.payroll.payroll_tax,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        totals,
+        [
+            ("2026-08", 1500.0, 520.0),
+            ("2026-06", 500.0, 220.0),
+            ("2026-07", 1000.0, 480.0)
+        ]
+    );
+    let first_july = CUSTOM.replace(
+        "from: 2026-07-01, rate: 0.10",
+        "from: 2026-07-02, rate: 0.10",
+    );
+    let rows = payroll_forecast_from_config(&first_july).unwrap();
+    assert_eq!(rows[2].payroll.super_guarantee, 2000.0);
+}
+
+#[test]
+fn rejects_interstate_sa_wages_across_the_horizon_for_registered_employers() {
+    let source = "
+months: ['2026-07', '2026-08']
+roles:
+  - {name: Analyst, annual_salary: 120000, jurisdiction: SA, end_month: '2026-07'}
+  - {name: Adviser, annual_salary: 120000, jurisdiction: NSW, start_month: '2026-08'}
+";
+    assert!(
+        payroll_forecast_from_config(source)
+            .unwrap_err()
+            .contains("SA interstate")
+    );
+    let unregistered = format!("{source}\nassumptions: {{payroll_tax_registered: false}}\n");
+    let rows = payroll_forecast_from_config(
+        &unregistered.replace("jurisdiction: NSW", "jurisdiction: Overseas"),
+    )
+    .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.payroll.payroll_tax)
+            .collect::<Vec<_>>(),
+        [0.0, 0.0]
+    );
+    let vacant = source.replace(
+        "name: Adviser, annual_salary: 120000",
+        "name: Adviser, annual_salary: 0",
+    );
+    assert_eq!(payroll_forecast_from_config(&vacant).unwrap().len(), 2);
+}
+
+#[test]
+fn refuses_missing_or_unreviewed_rates_and_can_fall_back_from_empty_overrides() {
+    for (case, error) in [
+        ("months: ['2010-07']\nroles: []", "no rate effective"),
+        ("months: ['2027-07']\nroles: []", "verified only to"),
+        (
+            "months: ['2025-06']\nroles: [{name: Planner, jurisdiction: VIC, annual_salary: 0}]",
+            "no VIC payroll tax entry effective",
+        ),
+        (
+            "months: ['2026-07']\nroles: [{name: Planner, jurisdiction: Unknown, annual_salary: 0}]",
+            "unknown jurisdiction",
+        ),
+    ] {
+        assert!(
+            payroll_forecast_from_config(case)
+                .unwrap_err()
+                .contains(error),
+            "{case}"
+        );
+    }
+    let expired_tax = format!("{CUSTOM}\n").replace(
+        "payroll_tax_table:",
+        "payroll_tax_table:\n  reviewed_until: 2026-07-31",
+    );
+    assert!(
+        payroll_forecast_from_config(&expired_tax)
+            .unwrap_err()
+            .contains("2026-07-31")
+    );
+    let empty = "
+months: ['2026-07']
+roles: [{name: Planner, annual_salary: 120000}]
+sg_table: {reviewed_until: 1900-01-01, entries: []}
+payroll_tax_table: {reviewed_until: 1900-01-01, entries: []}
+";
+    assert_eq!(
+        payroll_forecast_from_config(empty).unwrap()[0]
+            .payroll
+            .super_guarantee,
+        1200.0
+    );
+    assert!(
+        payroll_forecast_from_config("months: []\nroles: []")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn rate_ramp_survives_an_overflowing_annual_run_rate() {
+    for (salary, super_rate, threshold, deduction, width, expected) in [
+        (1.7e308, 0.2, 1.5e308, 6.0e307, 1.0e308, 6.48e305),
+        (f64::MAX, 0.0, f64::MAX, 0.0, 4.0e292, 3.737404607012547e305),
+        (1.7e308, 0.2, 0.0, 0.0, 1.0e308, 1.7e306),
+    ] {
+        let case = json!({
+            "months": ["2026-07"],
+            "roles": [{"name": "Planner", "annual_salary": salary, "jurisdiction": "SA"}],
+            "sg_table": {"entries": [{"from": "2026-01-01", "rate": super_rate}]},
+            "payroll_tax_table": {"entries": [{
+                "from": "2026-01-01", "jurisdiction": "SA", "rate": 0.1,
+                "annual_threshold": threshold, "annual_deduction": deduction,
+                "annual_rate_ramp_width": width,
+            }]},
+        });
+        let rows = payroll_forecast_from_config(&case.to_string()).unwrap();
+        assert!((rows[0].payroll.payroll_tax / expected - 1.0).abs() < 1e-14);
+        assert!(rows[0].total_cash.is_finite());
+    }
+}
+
+#[test]
+fn validates_inputs_and_refuses_non_finite_forecasts() {
+    for (fields, error) in [
+        ("name: '    ', annual_salary: 1", "name"),
+        ("name: Planner, annual_salary: -1", "annual_salary"),
+        ("name: Planner, annual_salary: 1, fte: 1.1", "fte"),
+        (
+            "name: Planner, annual_salary: 1, bonus_pct: -1",
+            "bonus_pct",
+        ),
+        (
+            "name: Planner, annual_salary: 1, start_month: '2026-08', end_month: '2026-07'",
+            "start_month must not follow",
+        ),
+        (
+            "name: Planner, annual_salary: 1, contractor: true",
+            "sg_eligible",
+        ),
+        (
+            "name: Planner, annual_salary: 1, end_month: '2026-07-01'",
+            "expected a YYYY-MM month",
+        ),
+        (
+            "name: Planner, annual_salary: 1e308, bonus_pct: 100",
+            "monthly payroll tax wages",
+        ),
+    ] {
+        let case = format!("months: ['2026-07']\nroles: [{{{fields}}}]\n");
+        assert!(
+            payroll_forecast_from_config(&case)
+                .unwrap_err()
+                .contains(error),
+            "{case}"
+        );
+    }
+    for (case, error) in [
+        (
+            EXAMPLE.replace(r#""2026-08""#, r#""2026-07""#),
+            "duplicate payroll month",
+        ),
+        (
+            EXAMPLE.replace(r#""2026-08""#, r#""2026-13""#),
+            "expected a YYYY-MM month",
+        ),
+        (
+            format!("{EXAMPLE}\nassumptions: {{annual_leave_weeks: -1}}"),
+            "annual_leave_weeks",
+        ),
+        (
+            format!("{EXAMPLE}\nassumptions: {{workers_comp_rate: .inf}}"),
+            "workers_comp_rate",
+        ),
+        (
+            CUSTOM.replace("rate: 0.10", "rate: -0.10"),
+            "super guarantee rate",
+        ),
+        (
+            CUSTOM.replace("annual_deduction: 60000", "annual_deduction: -1"),
+            "annual_deduction",
+        ),
+        (
+            format!("{EXAMPLE}\nassumptions: {{annual_leave_weeks: 1e308}}"),
+            "total payroll cost",
+        ),
+    ] {
+        assert!(
+            payroll_forecast_from_config(&case)
+                .unwrap_err()
+                .contains(error),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn commands_emit_whole_forecasts_that_feed_payroll_settlement() {
+    let example =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/payroll-forecast.yaml");
+    let output = Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"))
+        .arg("payroll-forecast")
+        .arg(example)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows, json!(payroll_forecast_from_config(EXAMPLE).unwrap()));
+    let config = json!({
+        "payroll": [rows[0]],
+        "paydays": ["2026-07-10"],
+        "payg_withholding_rate_assumption": 0.0,
+        "due_dates": [
+            {"component":"super_guarantee", "obligation_date":"2026-07-10", "due_date":"2026-07-17"},
+            {"component":"workers_comp", "obligation_date":"2026-07-31", "due_date":"2026-08-14"},
+        ],
+    });
+    let events = settlement_events_from_config(&config.to_string()).unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(
+        events.iter().map(|event| event.amount).sum::<f64>(),
+        14364.0
+    );
+}

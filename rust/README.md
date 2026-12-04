@@ -194,6 +194,27 @@ remaining difference. Rust rejects material differences on its balance
 and movement checks. As with the cash model, these checks allow $0.000001
 for rounding. They cannot recover precision already lost in the inputs.
 
+### Monthly payroll
+
+Run `au-fpa-pack payroll-forecast rust/payroll-forecast.yaml` to estimate
+monthly wages, bonuses, super guarantee, payroll tax, workers compensation
+and leave provisions. List the requested `months` as YYYY-MM. A role's
+`start_month` and `end_month` are inclusive. Set `sg_eligible` explicitly
+for contractors. `total_cash` excludes leave accrual and `total_cost`
+includes it.
+
+The command uses the packaged super and payroll tax tables on the first
+day of each month and enforces their review dates. Supply `sg_table` or
+`payroll_tax_table` with `entries` and an optional `reviewed_until` to use
+reviewed assumptions of your own. The forecast rejects mixed SA and
+interstate taxable wages across the requested months. Set
+`assumptions.payroll_tax_registered` to `false` for an unregistered employer.
+
+Use the returned rows as `payroll` in `settlement-events` alongside the
+paydays, withholding inputs and due dates. Library callers can pass a
+`PayrollForecast` to `payroll_forecast` and use each row's `payroll`
+field for settlement.
+
 ### Payroll payments
 
 Supply dated events. Each needs a component, a source month, the obligation,

@@ -1,5 +1,45 @@
 use serde_json::{Value, json};
 
+pub(super) fn forecasts(rows: &mut Vec<Value>) {
+    let sample = include_str!("../../rust/payroll-forecast.yaml");
+    rows.push(json!(["payroll-forecast", sample, null]));
+    for state in ["NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] {
+        for salary in [0, 900_000, 1_600_000, 3_600_000] {
+            let case = json!({
+                "months": ["2026-06", "2027-06", "2026-07"],
+                "roles": [{"name": "Planner", "annual_salary": salary, "fte": 0.9,
+                           "bonus_pct": 0.07, "jurisdiction": state}],
+            });
+            rows.push(json!(["payroll-forecast", case, null]));
+        }
+    }
+    let custom = json!({
+        "months": ["2026-08", "2026-07", "2026-06"],
+        "roles": [{"name": "Planner", "annual_salary": 120000, "jurisdiction": " nsw "},
+                  {"name": "Analyst", "annual_salary": 42000, "sg_eligible": false}],
+        "assumptions": {"workers_comp_rate": 0.031, "annual_leave_weeks": 6, "lsl_accrual_pct": 0.022},
+        "sg_table": {
+            "reviewed_until": "2026-08-01",
+            "entries": [{"from":"2026-07-01", "rate":0.10}, {"from":"2026-06-01", "rate":0.05},
+                        {"from":"2026-07-01", "rate":0.20}, {"from":"2026-08-15", "rate":0.15}],
+        },
+        "payroll_tax_table": {
+            "entries": [{"from":"2026-06-01", "jurisdiction": " nsw ", "rate":0.08,
+                         "annual_threshold":120000, "annual_deduction":60000, "annual_rate_ramp_width":82000}],
+        },
+    });
+    rows.push(json!(["payroll-forecast", custom, null]));
+    rows.push(json!(["payroll-forecast", {"months": [], "roles": []}, null]));
+    let unregistered = json!({
+        "months": ["2026-07", "2026-09", "2026-08"],
+        "roles": [{"name":"Planner", "annual_salary":120000, "jurisdiction":"SA"},
+                  {"name":"Adviser", "annual_salary":96000, "contractor":true, "sg_eligible":false,
+                    "jurisdiction":"Overseas", "start_month":"2026-08", "end_month":"2026-08"}],
+        "assumptions": {"payroll_tax_registered":false},
+    });
+    rows.push(json!(["payroll-forecast", unregistered, null]));
+}
+
 pub(super) fn events(rows: &mut Vec<Value>) {
     let source = include_str!("../../rust/payroll-events.yaml");
     rows.push(json!(["settlement-events", source, null]));

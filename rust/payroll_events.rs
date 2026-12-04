@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 use crate::inputs::{date, magnitude, non_null, parse, parse_date};
 use crate::monthly::month_start;
@@ -13,7 +13,7 @@ use crate::settlement::{COMPONENTS, PayrollEvent};
 const PAYDAY_COSTS: usize = 3;
 
 /// The costs recognised in one payroll forecast month, in AUD.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct PayrollMonth {
     pub source_period: String,
     pub gross_wages: f64,

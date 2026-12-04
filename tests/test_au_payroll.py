@@ -1,11 +1,14 @@
 # Copyright 2026 Ryan Duguid
 # SPDX-License-Identifier: Apache-2.0
 
+from sys import float_info
+
 import pandas as pd
 import pytest
 
 from pyfpa.au.calendar import fy_month_range
 from pyfpa.au.payroll import PayrollAssumptions, Role, payroll_forecast
+from pyfpa.au.rates import PayrollTaxEntry, RateEntry
 
 
 @pytest.fixture
@@ -97,6 +100,33 @@ def test_sa_threshold_deduction_and_variable_rate(months, annual_taxable_wages, 
     frame = payroll_forecast(roles, months)
     assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
     assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("salary", "super_rate", "threshold", "deduction", "width", "expected"),
+    [
+        (1.7e308, 0.2, 1.5e308, 6e307, 1e308, 6.48e305),
+        (float_info.max, 0.0, float_info.max, 0.0, 4e292, 3.737404607012547e305),
+        (1.7e308, 0.2, 0.0, 0.0, 1e308, 1.7e306),
+    ],
+)
+def test_rate_ramp_survives_an_overflowing_annual_run_rate(
+    months, salary, super_rate, threshold, deduction, width, expected,
+):
+    frame = payroll_forecast(
+        [Role(name="Planner", annual_salary=salary, jurisdiction="SA")],
+        months[:1],
+        sg_table=[RateEntry.model_validate({"from": "2026-01-01", "rate": super_rate})],
+        payroll_tax_table=[PayrollTaxEntry.model_validate({
+            "from": "2026-01-01",
+            "jurisdiction": "SA",
+            "rate": 0.1,
+            "annual_threshold": threshold,
+            "annual_deduction": deduction,
+            "annual_rate_ramp_width": width,
+        })],
+    )
+    assert frame.iloc[0]["payroll_tax"] == pytest.approx(expected, rel=1e-14)
 
 
 def test_sa_interstate_payroll_requires_apportionment(months):
