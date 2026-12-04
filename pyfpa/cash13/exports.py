@@ -21,6 +21,7 @@ import csv
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,13 @@ _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not deri
 def _exact_sum(amounts: Iterable[float]) -> Decimal:
     """The sum of amounts as written (``Decimal(str(x))``), so cent amounts stay on the cent."""
     return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
+
+
+def _finite_float(value: Decimal, label: str) -> float:
+    number = float(value)
+    if not isfinite(number):
+        raise ValueError(f"{label} must be finite")
+    return number
 
 
 def _heading(text: str) -> str:
@@ -172,11 +180,12 @@ def _bas(report: XeroReport, accounts: list[str], window_start: date,
     due = quarterly_bas_due_date(quarter_end)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "BAS balance")
     bas = {"quarter_end": balance_date.isoformat(), "due_date": due.isoformat(),
-           "amount": float(payable), "week": week if inside else None}
+           "amount": amount, "week": week if inside else None}
     flow = None
     if payable and inside:
-        flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=float(abs(payable)), start_week=week)
+        flow = WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
     if not payable:
         return bas, flow, (f"The balance of {', '.join(accounts)} is nil, so no BAS is paid or refunded for "
                            f"the quarter ending {balance_date.isoformat()}.")
@@ -202,7 +211,7 @@ def cash13_config_from_exports(
         raise ValueError("name at least one bank account in the balance sheet export")
     report = read_xero_report(balance_sheet)
     balance_date = window_start - timedelta(days=1)
-    opening_cash = float(_balance(report, bank_accounts, "bank account"))
+    opening_cash = _finite_float(_balance(report, bank_accounts, "bank account"), "opening cash")
     assumptions = [
         f"Opening cash is the balance sheet total of {', '.join(bank_accounts)}, read as at "
         f"{balance_date.isoformat()}, the day before window_start.",
@@ -230,8 +239,14 @@ def cash13_config_from_exports(
                           receipts=receipts, disbursements=disbursements)
     summary = {
         "opening_cash": opening_cash, "window_start": window_start.isoformat(), "weeks": weeks,
-        "receipts": {"count": len(receipts), "total": float(_exact_sum(flow.amount for flow in receipts))},
-        "disbursements": {"count": len(disbursements), "total": float(_exact_sum(flow.amount for flow in disbursements))},
+        "receipts": {
+            "count": len(receipts),
+            "total": _finite_float(_exact_sum(flow.amount for flow in receipts), "receipts total"),
+        },
+        "disbursements": {
+            "count": len(disbursements),
+            "total": _finite_float(_exact_sum(flow.amount for flow in disbursements), "disbursements total"),
+        },
         "bas": bas,
         "assumptions": assumptions,
     }

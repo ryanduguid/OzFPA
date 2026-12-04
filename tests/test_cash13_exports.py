@@ -250,6 +250,19 @@ def test_every_total_is_the_exact_sum_of_its_cent_amounts(tmp_path):
         assert config.opening_cash == summary["opening_cash"]
 
 
+@pytest.mark.parametrize("side,label", [("receivables", "receipts"), ("payables", "disbursements")])
+def test_aged_totals_must_be_finite(tmp_path, side, label):
+    aged = _csv(tmp_path, "Contact,Invoice,Due Date,Due\nA,1,2026-10-02,1e308\nB,2,2026-10-03,1e308\n")
+    with pytest.raises(ValueError, match=f"{label} total must be finite"):
+        _lumbridge(**{side: aged})
+
+
+def test_bas_total_must_be_finite_outside_the_forecast(tmp_path):
+    balance = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,-1e308\n826,PAYGW,-1e308\n", "bs.csv")
+    with pytest.raises(ValueError, match="BAS balance must be finite"):
+        _lumbridge(balance_sheet=balance, bas_accounts=["820", "826"], weeks=1)
+
+
 def test_2_suppliers_may_share_a_bill_number(tmp_path):
     aged = _csv(tmp_path, "Supplier,Bill,Due Date,Due\nA,INV-0012,2026-10-02,5\nB,INV-0012,2026-10-09,6\n")
     assert [(line["contact"], line["number"]) for line in read_aged_export(aged)] == [
