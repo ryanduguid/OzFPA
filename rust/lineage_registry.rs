@@ -312,27 +312,6 @@ pub(crate) fn parse_optional<T: DeserializeOwned + Default>(text: &str) -> Resul
     yaml_serde::from_value(data).map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registry_merges_yaml_defaults_and_validates_the_resolved_scalar_types() {
-        let yaml = "shared: &defaults\n  kind: manual\n  entity: Example\n  currency: aud\n  extraction_method: receipt\nsources:\n- <<: *defaults\n  source_id: account\n  location: sample.csv\n";
-        assert_eq!(
-            SourceRegistry::parse(yaml).unwrap().sources[0].currency,
-            "AUD"
-        );
-        assert!(SourceRegistry::parse(&yaml.replace("sample.csv", "true")).is_err());
-        assert!(
-            MappingRegistry::parse(
-                "mappings:\n- source_id: ledger\n  source_value: Sales\n  target: 100\n"
-            )
-            .is_err()
-        );
-    }
-}
-
 fn registry_header(version: i64, key: &str, empty: bool) -> String {
     let tail = if empty { " []" } else { "" };
     format!("schema_version: {version}\n{key}:{tail}\n")
@@ -365,5 +344,26 @@ pub(crate) fn scalar(text: &str) -> String {
         text.into()
     } else {
         yaml_label(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_merges_yaml_defaults_and_validates_the_resolved_scalar_types() {
+        let yaml = "shared: &defaults\n  kind: manual\n  entity: Example\n  currency: aud\n  extraction_method: receipt\nsources:\n- <<: *defaults\n  source_id: account\n  location: sample.csv\n";
+        assert_eq!(
+            SourceRegistry::parse(yaml).unwrap().sources[0].currency,
+            "AUD"
+        );
+        assert!(SourceRegistry::parse(&yaml.replace("sample.csv", "true")).is_err());
+        assert!(
+            MappingRegistry::parse(
+                "mappings:\n- source_id: ledger\n  source_value: Sales\n  target: 100\n"
+            )
+            .is_err()
+        );
     }
 }
