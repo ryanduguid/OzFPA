@@ -49,6 +49,8 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack model-registry ROOT
        au-fpa-pack model-register ROOT VERSION.yaml
        au-fpa-pack model-promote ROOT EPOCH_ID APPROVAL.yaml
+       au-fpa-pack snapshot-capture ROOT SLUG INPUT.yaml [--overwrite]
+       au-fpa-pack snapshot-score ROOT SLUG ACTUALS.yaml [--overwrite]
        au-fpa-pack snapshot-recover SNAPSHOT.yaml
        au-fpa-pack snapshot-best ROOT
        au-fpa-pack portfolio-mine MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT] [--dispersion-max VALUE]

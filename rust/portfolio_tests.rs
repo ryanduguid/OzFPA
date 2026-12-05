@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use super::run;
 
+#[path = "snapshot_tests.rs"]
+mod snapshots;
 #[path = "portfolio_validation_tests.rs"]
 mod validation;
 

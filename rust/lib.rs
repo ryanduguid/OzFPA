@@ -49,6 +49,7 @@ mod score;
 mod segments;
 mod settlement;
 mod sku;
+mod snapshot;
 mod source_reconciliation;
 mod statements;
 mod table_profile;

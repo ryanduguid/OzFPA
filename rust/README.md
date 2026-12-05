@@ -266,6 +266,32 @@ before switching the champion and marking the epoch promoted. The native
 updates hold the workspace lock and retain the former champion in history.
 Schedule direct Python research file writes apart from native writes.
 
+## Capture and score forecast snapshots
+
+```sh
+au-fpa-pack snapshot-capture WORKSPACE october forecast.yaml
+au-fpa-pack snapshot-score WORKSPACE october actuals.yaml
+au-fpa-pack scorecard-render WORKSPACE
+```
+
+The capture input contains `label` and `created` as strings, and
+`assumptions` as the monthly entity configuration. Supply
+`forecast_by_month` to capture an existing forecast. Its YYYY-MM keys must
+match the configured start month and horizon. Omit the table to run the
+native cash forecast. Optional `score_lines` select the saved predictions
+and default to ending cash, EBITDA, revenue and gross margin.
+
+The score input contains either an `actuals` map of aggregate amounts or
+`actuals_by_month` with the same month keys as the snapshot. Monthly flows
+are summed, ending cash uses the last month's balance and gross margin is
+total gross profit divided by total revenue. Supply explicit `weights` to
+score custom lines or a subset of the defaults. A zero weight disables a line.
+
+The commands save `.fpa/forecasts/SLUG.snapshot.yaml` with the workspace
+lock held. An existing snapshot can be recaptured with `--overwrite` and
+an existing score can be replaced with the same flag on `snapshot-score`.
+Scoring uses the saved predictions and records actual signs for later recovery.
+
 ## Recover snapshot actuals and evaluate portfolio priors
 
 ```sh

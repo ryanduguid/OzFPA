@@ -25,7 +25,7 @@ struct Input {
     weights: Option<Mapping>,
 }
 
-fn default_lines() -> Vec<String> {
+pub(crate) fn default_lines() -> Vec<String> {
     ["ending_cash", "ebitda", "revenue", "gross_margin"]
         .map(String::from)
         .into()

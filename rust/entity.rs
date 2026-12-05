@@ -34,7 +34,7 @@ pub(crate) struct Entity {
     pub income_tax: Option<IncomeTax>,
 }
 
-fn year() -> usize {
+pub(crate) fn year() -> usize {
     12
 }
 

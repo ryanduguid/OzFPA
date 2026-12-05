@@ -1,8 +1,12 @@
 use std::{error::Error, ffi::OsString, path::Path};
 
-use au_fpa_pack::{best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals};
+use au_fpa_pack::{
+    CompanyWorkspace, best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
+};
 
 const COMMANDS: &[(&str, &str)] = &[
+    ("snapshot-capture", "ROOT SLUG INPUT.yaml [--overwrite]"),
+    ("snapshot-score", "ROOT SLUG ACTUALS.yaml [--overwrite]"),
     ("snapshot-recover", "SNAPSHOT.yaml"),
     ("snapshot-best", "ROOT"),
     (
@@ -34,6 +38,26 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
         return Ok(usage());
     }
     match (command, args) {
+        ("snapshot-capture" | "snapshot-score", [root, slug, file, flags @ ..]) => {
+            let overwrite = match flags {
+                [] => false,
+                [flag] if flag == "--overwrite" => true,
+                _ => return Err(usage().into()),
+            };
+            let slug = slug.to_str().ok_or("snapshot slug must be UTF-8")?;
+            let workspace =
+                CompanyWorkspace::open(Path::new(root))?.ok_or("workspace not initialised")?;
+            let input = crate::read(Path::new(file))?;
+            if command == "snapshot-capture" {
+                Ok(serde_json::to_string(
+                    &workspace.capture_snapshot(slug, &input, overwrite)?,
+                )?)
+            } else {
+                Ok(serde_json::to_string(
+                    &workspace.score_snapshot(slug, &input, overwrite)?,
+                )?)
+            }
+        }
         ("snapshot-recover", [file]) => Ok(serde_json::to_string(&recover_snapshot_actuals(
             &crate::read(Path::new(file))?,
         )?)?),

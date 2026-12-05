@@ -45,6 +45,28 @@ fn open_status() -> String {
     "open".into()
 }
 
+pub(crate) fn check_record_slug(slug: &str, kind: &str) -> Result<(), String> {
+    if slug.trim_matches('.').is_empty() || slug.contains(['/', '\\', ':', '\0']) {
+        return Err(format!("{kind} slug must be a non-empty filename stem"));
+    }
+    let prefix = slug
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_uppercase();
+    if matches!(
+        prefix.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || (prefix.starts_with("COM") || prefix.starts_with("LPT"))
+        && prefix[3..].chars().count() == 1
+        && "123456789¹²³".contains(&prefix[3..])
+    {
+        return Err(format!("{kind} slug uses a reserved Windows device name"));
+    }
+    Ok(())
+}
+
 impl Correction {
     pub const TYPES: &[&str] = &["parametric", "structural", "context"];
     pub const STATUSES: &[&str] = &["open", "applied", "superseded"];
@@ -52,24 +74,7 @@ impl Correction {
     pub(crate) fn save(&self, memory: &Dir, path: &Path) -> Result<(), String> {
         self.validate_fields()?;
         let slug = &self.slug;
-        if slug.trim_matches('.').is_empty() || slug.contains(['/', '\\', ':', '\0']) {
-            return Err("correction slug must be a non-empty filename stem".into());
-        }
-        let prefix = slug
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(' ')
-            .to_uppercase();
-        if matches!(
-            prefix.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || (prefix.starts_with("COM") || prefix.starts_with("LPT"))
-            && prefix[3..].chars().count() == 1
-            && "123456789¹²³".contains(&prefix[3..])
-        {
-            return Err("correction slug uses a reserved Windows device name".into());
-        }
+        check_record_slug(slug, "correction")?;
         storage::write_new(
             memory,
             path,
@@ -407,7 +412,7 @@ impl Experiment {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Finite(#[serde(deserialize_with = "finite_float")] pub(crate) f64);
 
@@ -474,7 +479,7 @@ fn actual_signs<'de, D: Deserializer<'de>>(
         .transpose()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SavedScore {
     pub(crate) fitness: Finite,
     pub(crate) per_line: IndexMap<String, Finite>,
@@ -572,7 +577,15 @@ pub fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String
 }
 
 pub(crate) fn saved_value(contents: &str) -> Result<Value, String> {
-    let contents = saved_yaml(contents)?;
+    parse_saved_value(contents, false)
+}
+
+pub(crate) fn snapshot_value(contents: &str) -> Result<Value, String> {
+    parse_saved_value(contents, true)
+}
+
+fn parse_saved_value(contents: &str, preserve_metadata: bool) -> Result<Value, String> {
+    let contents = saved_yaml(contents, preserve_metadata)?;
     let mut value: Value = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
     value.apply_merge().map_err(|error| error.to_string())?;
     Ok(value)
@@ -688,7 +701,7 @@ impl<'de> Deserializer<'de> for SavedValue {
     }
 }
 
-fn saved_yaml(contents: &str) -> Result<Cow<'_, str>, String> {
+fn saved_yaml(contents: &str, preserve_metadata: bool) -> Result<Cow<'_, str>, String> {
     // Saved records use PyYAML's rules for flags, exponents and timestamps.
     // Keep quoted fields and aliases intact. Parser marks count characters.
     let mut replacements = Vec::new();
@@ -731,7 +744,15 @@ fn saved_yaml(contents: &str) -> Result<Cow<'_, str>, String> {
                 span.start.line()
             ));
         }
-        if standard == Some("timestamp") {
+        if preserve_metadata && let Some(tag @ ("binary" | "set" | "pairs" | "omap")) = standard {
+            replacements.push((span, None, Cow::Owned(format!("!ozfpa-{tag}"))));
+            if tag == "binary"
+                && let Event::Scalar(value, ScalarStyle::Plain, ..) = event
+            {
+                let quoted = Cow::Owned(yaml_label(&value));
+                replacements.push((span, Some(value), quoted));
+            }
+        } else if standard == Some("timestamp") {
             let Event::Scalar(value, ..) = event else {
                 return Err("a YAML timestamp must be a scalar".into());
             };

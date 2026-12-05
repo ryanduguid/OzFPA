@@ -27,12 +27,17 @@ the champion. Everything learned lives as plain files in `.fpa/`.
 
 ## Workflow
 
-1. **Snapshot every forecast.** When you produce a forecast, persist it:
-   `snapshot_forecast(cfg, forecast_df, label=<period>, created=<today>)` →
-   `save_snapshot(..., ".fpa/forecasts/<period>.snapshot.yaml")`.
-2. **Score at close.** When a period closes (actuals via **fpa-configure-actuals**),
-   load that period's snapshot, `score_forecast(snap.predicted, actuals)`, write the
-   score back into the snapshot, and re-render `scorecard.md` with `render_scorecard`.
+1. **Snapshot every forecast.** With the native CLI, run
+   `au-fpa-pack snapshot-capture ROOT PERIOD INPUT.yaml`. Supply the label,
+   creation date and entity assumptions. Include `forecast_by_month` to capture
+   a previously generated monthly forecast. With the Python API, use
+   `snapshot_forecast` and `save_snapshot` to write the same
+   `.fpa/forecasts/PERIOD.snapshot.yaml` record.
+2. **Score at close.** Get the actuals via **fpa-configure-actuals**. Run
+   `au-fpa-pack snapshot-score ROOT PERIOD ACTUALS.yaml` and
+   `au-fpa-pack scorecard-render ROOT` with the native CLI. With the Python API,
+   score the saved predictions with `score_forecast`, write the score to the
+   snapshot and render the scorecard with `render_scorecard`.
    For the 13-week cash forecast, score the weeks that have closed with
    `pyfpa.weekly_actuals_score(cfg, actuals_by_week)`: each week keyed by its first day,
    with its receipts, disbursements and closing bank balance. It scores each week and the

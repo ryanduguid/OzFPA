@@ -67,6 +67,13 @@ Recorded promotions seal their epochs. When a metric difference overflows
 before normalisation, Rust divides the operands first to recover a finite
 relative change and checks it against the same raw regression limit.
 
+Snapshot capture runs the monthly model or reduces a forecast covering the
+same configured months. Snapshot scoring uses the stored predictions with
+aggregate actuals or monthly actuals covering those months. The saved record
+preserves original assumptions, including the seasonality shares, and uses
+PyYAML-compatible scalar spelling. The workspace lock serialises capture and
+score updates and the file is published atomically.
+
 Portfolio discovery reuses the saved snapshot and correction readers.
 The miner selects the best snapshot and reads corrections once per workspace
 before grouping the six assumptions. It computes the population deviation
@@ -74,7 +81,7 @@ from exact binary64 values and rounds the result before dividing by the mean,
 matching the Python threshold decision. Discovery compares the manifest paths,
 candidate order, medians, dispersions and exact generated skill bytes.
 Compare recovery errors by line and syntax errors by filename and category.
-The Rust entry points read workspace evidence without writing to it.
+Portfolio discovery and validation read the saved workspace evidence.
 Prior validation reads the selected snapshot and corrections together and
 sorts the usable driver values once. Each fold reforecasts with the median
 of the remaining clients and uses the original score weights and recovered
@@ -132,6 +139,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `analysis/divestiture.py` | A transformed saved forecast, exact cash roll-forward and net debt over annualised EBITDA |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
+| `backtest/snapshot.py` and snapshot scoring in `backtest/score.py` | Workspace forecast capture, matching the forecast months, saved predictions and signed actuals with atomic score updates |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
 | `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
