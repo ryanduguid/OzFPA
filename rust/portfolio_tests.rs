@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 
 use super::run;
 
+#[path = "portfolio_validation_tests.rs"]
+mod validation;
+
 fn write(root: &Path, name: &str, contents: impl AsRef<[u8]>) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -44,6 +47,7 @@ fn portfolio_commands_check_usage_and_support_relative_roots() {
         "snapshot-best",
         "snapshot-recover",
         "portfolio-mine",
+        "portfolio-validate",
         "portfolio-skills",
     ] {
         let output = run(&[command, "--help"]);

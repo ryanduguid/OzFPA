@@ -10,6 +10,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT] [--dispersion-max VALUE]",
     ),
     (
+        "portfolio-validate",
+        "MANIFEST.yaml BUSINESS_TYPE DRIVER [--tolerance VALUE]",
+    ),
+    (
         "portfolio-skills",
         "MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT]",
     ),
@@ -36,6 +40,22 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
         ("snapshot-best", [root]) => Ok(serde_json::to_string(&best_portfolio_snapshot(
             Path::new(root),
         )?)?),
+        ("portfolio-validate", [manifest, kind, driver, rest @ ..]) => {
+            let kind = kind.to_str().ok_or("business type must be UTF-8")?;
+            let driver = driver.to_str().ok_or("driver must be UTF-8")?;
+            let tolerance = match rest {
+                [] => 0.0,
+                [flag, value] if flag == "--tolerance" => value
+                    .to_str()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .ok_or("tolerance must be a number")?,
+                _ => return Err(usage().into()),
+            };
+            let portfolio = load_portfolio(Path::new(manifest))?;
+            Ok(serde_json::to_string(
+                &portfolio.validate_prior(kind, driver, tolerance)?,
+            )?)
+        }
         ("portfolio-mine" | "portfolio-skills", [manifest, kind, flags @ ..]) => {
             let kind = kind.to_str().ok_or("business type must be UTF-8")?;
             let mut min_support = None;

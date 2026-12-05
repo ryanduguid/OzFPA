@@ -31,6 +31,11 @@ use crate::{
 
 const MIN_RECOVERY_DIVISOR: f64 = 1e-8;
 
+#[path = "portfolio_validation.rs"]
+mod validation;
+
+pub use validation::PriorValidation;
+
 /// Assumptions considered for a cross-workspace prior, in discovery order.
 pub const MINEABLE_DRIVERS: [&str; 6] = [
     "working_capital.dso_days",
@@ -53,11 +58,15 @@ type Drivers = [Option<f64>; MINEABLE_DRIVERS.len()];
 /// Returns an error for invalid snapshots, missing operands or ambiguous recovery.
 pub fn recover_snapshot_actuals(contents: &str) -> Result<IndexMap<String, f64>, String> {
     let snapshot: SavedSnapshot = saved_record(contents)?;
-    let Some(score) = snapshot.score else {
+    recover_saved_actuals(&snapshot)
+}
+
+fn recover_saved_actuals(snapshot: &SavedSnapshot) -> Result<IndexMap<String, f64>, String> {
+    let Some(score) = &snapshot.score else {
         return Ok(IndexMap::new());
     };
-    let signs = score.actual_signs;
-    let sign = |line: &str| match &signs {
+    let signs = &score.actual_signs;
+    let sign = |line: &str| match signs {
         Some(signs) => signs.get(line).copied(),
         None => Some(1),
     };
@@ -138,34 +147,56 @@ fn assumption(record: &Value, driver: &str) -> Option<f64> {
     numeric_scalar(value)
 }
 
-fn best_saved(memory: &Dir) -> Result<Option<(BestSnapshot, Drivers)>, String> {
+struct SelectedSnapshot {
+    file: String,
+    saved: SavedSnapshot,
+    assumptions: Value,
+}
+
+impl SelectedSnapshot {
+    fn fitness(&self) -> f64 {
+        self.saved
+            .score
+            .as_ref()
+            .expect("selected scored snapshot")
+            .fitness
+            .0
+    }
+
+    fn summary(self) -> BestSnapshot {
+        BestSnapshot {
+            fitness: self.fitness(),
+            file: self.file,
+            label: self.saved.label,
+            created: self.saved.created,
+        }
+    }
+}
+
+fn best_saved(memory: &Dir) -> Result<Option<SelectedSnapshot>, String> {
     let Some(directory) = storage::existing_folder(memory, &["forecasts"]).map_err(print_error)?
     else {
         return Ok(None);
     };
-    let mut best: Option<(BestSnapshot, Drivers)> = None;
+    let mut best: Option<SelectedSnapshot> = None;
     for file in record_names(&directory, ".snapshot.yaml")? {
         let record = read_record(&directory, &file)
             .and_then(|contents| saved_value(&contents))
             .map_err(|error| format!("{file}: {error}"))?;
-        let drivers = MINEABLE_DRIVERS.map(|driver| assumption(record.get("assumptions")?, driver));
+        let assumptions = record.get("assumptions").cloned();
         let saved =
             SavedSnapshot::from_saved_value(record).map_err(|error| format!("{file}: {error}"))?;
-        if let Some(score) = saved.score
+        if let Some(score) = &saved.score
             && score.fitness.0 >= 0.0
             && best
                 .as_ref()
-                .is_none_or(|(best, _)| score.fitness.0 < best.fitness)
+                .is_none_or(|best| score.fitness.0 < best.fitness())
         {
-            best = Some((
-                BestSnapshot {
-                    file,
-                    label: saved.label,
-                    created: saved.created,
-                    fitness: score.fitness.0,
-                },
-                drivers,
-            ));
+            best = Some(SelectedSnapshot {
+                file,
+                saved,
+                assumptions: assumptions.expect("saved snapshot has assumptions"),
+            });
         }
     }
     Ok(best)
@@ -185,7 +216,7 @@ pub fn best_portfolio_snapshot(root: &Path) -> Result<Option<BestSnapshot>, Stri
     let Some(workspace) = WorkspaceStorage::open(&expand_home(root)).map_err(print_error)? else {
         return Ok(None);
     };
-    workspace.read_consistent(|| Ok(best_saved(&workspace.memory)?.map(|(result, _)| result)))
+    workspace.read_consistent(|| Ok(best_saved(&workspace.memory)?.map(SelectedSnapshot::summary)))
 }
 
 #[derive(Deserialize)]
@@ -561,24 +592,39 @@ fn support_limit(min_support: usize) -> Result<(), String> {
     }
 }
 
-fn client_drivers(root: &Dir) -> Result<Drivers, String> {
+fn with_client_snapshot<T>(
+    root: &Dir,
+    read: impl Fn(&Dir, SelectedSnapshot) -> Result<T, String>,
+) -> Result<Option<T>, String> {
     let root = root.try_clone().map_err(print_error)?;
     let Some(workspace) = WorkspaceStorage::from_root(root).map_err(print_error)? else {
-        return Ok([None; MINEABLE_DRIVERS.len()]);
+        return Ok(None);
     };
     let memory = &workspace.memory;
     workspace.read_consistent(|| {
-        let Some((_, mut values)) = best_saved(memory)? else {
-            return Ok([None; MINEABLE_DRIVERS.len()]);
-        };
+        best_saved(memory)?
+            .map(|snapshot| read(memory, snapshot))
+            .transpose()
+    })
+}
+
+fn applied_overrides(
+    memory: &Dir,
+) -> Result<impl Iterator<Item = crate::CorrectionOverride>, String> {
+    Ok(corrections(memory)?
+        .into_iter()
+        .filter(|correction| correction.status == "applied" && correction.kind == "parametric")
+        .filter_map(|correction| correction.change))
+}
+
+fn client_drivers(root: &Dir) -> Result<Drivers, String> {
+    let values = with_client_snapshot(root, |memory, snapshot| {
+        let mut values = MINEABLE_DRIVERS.map(|driver| assumption(&snapshot.assumptions, driver));
         let mut overridden = [false; MINEABLE_DRIVERS.len()];
-        for correction in corrections(memory)? {
-            if correction.status == "applied"
-                && correction.kind == "parametric"
-                && let Some(change) = correction.change
-                && let Some(index) = MINEABLE_DRIVERS
-                    .iter()
-                    .position(|&driver| driver == change.path)
+        for change in applied_overrides(memory)? {
+            if let Some(index) = MINEABLE_DRIVERS
+                .iter()
+                .position(|&driver| driver == change.path)
                 && !overridden[index]
             {
                 values[index] = Some(change.value);
@@ -586,7 +632,8 @@ fn client_drivers(root: &Dir) -> Result<Drivers, String> {
             }
         }
         Ok(values)
-    })
+    })?;
+    Ok(values.unwrap_or_default())
 }
 
 // Use exact binary64 units (2^-1074) for the variance numerator. Round the

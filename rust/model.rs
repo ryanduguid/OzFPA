@@ -244,8 +244,12 @@ pub fn apply_receipt_delay(
 /// Tax is a forecast assumption. The separate payroll and GST layers of the
 /// three-way model are outside this calculation.
 pub fn cashflow_from_config(config: &str) -> Result<MonthlyTable, String> {
+    monthly_cashflow(parse(config)?)
+}
+
+pub(crate) fn monthly_cashflow(config: Entity) -> Result<MonthlyTable, String> {
     let mut rows = MonthlyTable::new();
-    run_cashflow(parse(config)?, |month, row| {
+    run_cashflow(config, |month, row| {
         rows.insert(month.to_owned(), row);
     })?;
     Ok(rows)

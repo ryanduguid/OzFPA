@@ -170,7 +170,7 @@ pub(crate) fn active<'a>(
     normalise(&selected)
 }
 
-fn normalise<'a>(selected: &[(&'a str, Amount)]) -> Result<Vec<(&'a str, f64)>, String> {
+pub(crate) fn normalise<'a>(selected: &[(&'a str, Amount)]) -> Result<Vec<(&'a str, f64)>, String> {
     let total = weight_total(selected);
     if !total.value().is_finite() || total.value() <= 0.0 {
         return Err("score weights must have a finite positive total".into());

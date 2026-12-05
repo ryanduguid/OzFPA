@@ -74,8 +74,12 @@ from exact binary64 values and rounds the result before dividing by the mean,
 matching the Python threshold decision. Discovery compares the manifest paths,
 candidate order, medians, dispersions and exact generated skill bytes.
 Compare recovery errors by line and syntax errors by filename and category.
-The Rust entry points are read-only. Portfolio validation and practitioner
-approval use the existing Python workbench.
+The Rust entry points read workspace evidence without writing to it.
+Prior validation reads the selected snapshot and corrections together and
+sorts the usable driver values once. Each fold reforecasts with the median
+of the remaining clients and uses the original score weights and recovered
+actuals. Candidate attestation and practitioner approval use the existing
+Python workbench.
 
 The company workspace port covers `connector-scaffold`, `connector-list`,
 `connector-validate`, `onboarding-render` and `doctor`. Both Python
@@ -104,7 +108,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `memory/workspace.py` and the workspace status command | Initialisation that fills missing seed files and status of intake, models, sources, mappings and generated connectors |
 | `memory/intake.py` | Questions by topic, confirmed answers and conflicting evidence in the existing Markdown file, with Python and Rust sharing the workspace lock |
 | `research/objective.py`, `research/epochs.py` and `research/registry.py` | Objective loading, weighted challenger evaluation, epoch history and model promotion with explicit approval |
-| `portfolio/recover.py`, `portfolio/manifest.py` and `portfolio/mine.py` | Signed and legacy actual recovery, best-snapshot selection, prior mining and matching generated skill discovery |
+| `portfolio/recover.py`, `portfolio/manifest.py`, `portfolio/mine.py` and `portfolio/validate.py` | Signed and legacy actual recovery, best-snapshot selection, prior mining, leave-one-out validation and matching generated skill discovery |
 | `io/manifest.py` | Streaming output hashes, atomic manifest publication and ordered verification problems with the Python manifest format |
 | `memory/entrypoints.py` | Named company commands, declared inputs and outputs, listing by kind and explicit replacement through the shared workspace lock |
 | `memory/connectors.py` | Schema 2 manifests, staged bundle scaffolding, ordered listing and built-in CSV fixture reconciliation |

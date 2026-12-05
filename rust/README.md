@@ -266,12 +266,13 @@ before switching the champion and marking the epoch promoted. The native
 updates hold the workspace lock and retain the former champion in history.
 Schedule direct Python research file writes apart from native writes.
 
-## Recover snapshot actuals and discover portfolio candidates
+## Recover snapshot actuals and evaluate portfolio priors
 
 ```sh
 au-fpa-pack snapshot-best WORKSPACE
 au-fpa-pack snapshot-recover WORKSPACE/.fpa/forecasts/october.snapshot.yaml
 au-fpa-pack portfolio-mine portfolio.yaml services --min-support 3 --dispersion-max 0.15
+au-fpa-pack portfolio-validate portfolio.yaml services working_capital.dso_days --tolerance 0.01
 au-fpa-pack portfolio-skills portfolio.yaml services --min-support 3
 ```
 
@@ -297,8 +298,15 @@ contributing paths. Workspace records and generated skill paths must be
 regular files or directories without links inside the chosen root.
 Skill receipts include the SHA-256 of the agreed `SKILL.md` bytes. Check it
 against the file before using the receipt's source path later.
-Use the portfolio workbench for validation and practitioner-approved
-library promotion.
+Validation reforecasts each usable client with the median driver value from
+its peers of the same business type. For indexed and wildcard drivers, each
+fold supplies its value from an applied correction with that exact path.
+Validation scores the new forecast against the recovered actuals, then
+compares the mean increase in weighted error to the tolerance (default 0).
+The result includes the total and refused fold counts, the mean delta and
+whether the check passed. An unscorable fold gives a null mean and a failed
+result whilst the other folds are still scored. Use the Python portfolio
+workbench for attestation and practitioner-approved library promotion.
 
 ## Reconcile a registered source
 

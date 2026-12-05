@@ -118,7 +118,7 @@ pub use payroll_forecast::{
     PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
 };
 pub use portfolio::{
-    BestSnapshot, MINEABLE_DRIVERS, Portfolio, PriorCandidate, SkillCandidate,
+    BestSnapshot, MINEABLE_DRIVERS, Portfolio, PriorCandidate, PriorValidation, SkillCandidate,
     best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
 };
 pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};

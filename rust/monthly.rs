@@ -89,18 +89,21 @@ fn total(rows: &MonthlyTable, line: &str, forecast: bool) -> Result<f64, String>
     Ok(result)
 }
 
-fn aggregate<'a>(
+pub(crate) fn aggregate<'a>(
     rows: &MonthlyTable,
-    weights: &[(&'a str, f64)],
+    lines: impl Iterator<Item = &'a str>,
     forecast: bool,
 ) -> Result<BTreeMap<&'a str, f64>, String> {
     let mut totals = BTreeMap::new();
-    for &(line, _) in weights {
-        if line != "gross_margin" {
+    let mut needs_margin = false;
+    for line in lines {
+        if line == "gross_margin" {
+            needs_margin = true;
+        } else {
             totals.insert(line, total(rows, line, forecast)?);
         }
     }
-    if weights.iter().any(|&(line, _)| line == "gross_margin") {
+    if needs_margin {
         let value = |name| {
             totals
                 .get(name)
@@ -131,7 +134,8 @@ impl Input {
         }
         months(&self.actuals_by_month, true)?;
         let weights = active(&self.score_lines, self.weights.as_ref())?;
-        let actual = aggregate(&self.actuals_by_month, &weights, false)
+        let lines = || weights.iter().map(|&(line, _)| line);
+        let actual = aggregate(&self.actuals_by_month, lines(), false)
             .map_err(|e| format!("actual: {e}"))?;
         // Reject unscorable evidence before invoking the caller's fit.
         for (line, value) in &actual {
@@ -142,7 +146,7 @@ impl Input {
             return Err("forecast months must match the actual months being scored".into());
         }
         let predicted =
-            aggregate(&forecast, &weights, true).map_err(|e| format!("forecast: {e}"))?;
+            aggregate(&forecast, lines(), true).map_err(|e| format!("forecast: {e}"))?;
         score(&weights, &|line| Ok((predicted[line], actual[line])))
     }
 }

@@ -22,6 +22,10 @@ fn tagged(value: &Value) -> bool {
 pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     // Resolve scalar types and reject duplicate mapping keys before deserialising.
     let value: Value = yaml_serde::from_str(text).map_err(|e| e.to_string())?;
+    parse_mapping(value)
+}
+
+pub(crate) fn parse_mapping<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     if !value.is_mapping() {
         return Err("expected a YAML mapping".into());
     }

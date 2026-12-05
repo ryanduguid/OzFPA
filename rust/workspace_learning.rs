@@ -478,8 +478,7 @@ fn actual_signs<'de, D: Deserializer<'de>>(
 pub(crate) struct SavedScore {
     pub(crate) fitness: Finite,
     pub(crate) per_line: IndexMap<String, Finite>,
-    #[serde(rename = "weights")]
-    _weights: IndexMap<String, Finite>,
+    pub(crate) weights: IndexMap<String, Finite>,
     #[serde(default, deserialize_with = "actual_signs")]
     pub(crate) actual_signs: Option<IndexMap<String, i8>>,
 }

@@ -52,6 +52,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack snapshot-recover SNAPSHOT.yaml
        au-fpa-pack snapshot-best ROOT
        au-fpa-pack portfolio-mine MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT] [--dispersion-max VALUE]
+       au-fpa-pack portfolio-validate MANIFEST.yaml BUSINESS_TYPE DRIVER [--tolerance VALUE]
        au-fpa-pack portfolio-skills MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT]
        au-fpa-pack scorecard-render [ROOT]
        au-fpa-pack context-pack [ROOT] --task TASK [--category CATEGORY] [--limit COUNT]
