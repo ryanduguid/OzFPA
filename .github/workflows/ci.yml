@@ -279,7 +279,11 @@ jobs:
         with:
           version: "0.13.5"
       - name: Compare the Rust cash commands with Python
-        run: uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          uv sync --locked --no-install-project --no-build
+          uv run --no-sync --no-build cargo test --locked --release --test python_tables checkout -- --ignored
       - name: Measure Rust coverage
         if: runner.os == 'Linux'
         run: |
