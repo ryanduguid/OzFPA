@@ -366,13 +366,15 @@ impl Staged {
                 {
                     drop(backup.temporary.take());
                     return Err(io::Error::other(format!(
-                        "{error}. Could not restore the previous profile: {rollback}. It remains in {}/{PAYLOAD}",
+                        "{error}. Could not restore {}: {rollback}. The previous file remains in {}/{PAYLOAD}",
+                        self.name.to_string_lossy(),
                         backup.directory_name
                     )));
                 }
             } else if let Err(rollback) = self.remove_own_file(&ours) {
                 return Err(io::Error::other(format!(
-                    "{error}. Could not remove the newly published profile: {rollback}"
+                    "{error}. Could not remove the newly published {}: {rollback}",
+                    self.name.to_string_lossy()
                 )));
             }
             return Err(error);

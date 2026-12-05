@@ -1,13 +1,10 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-};
+use std::{collections::BTreeMap, io};
 
 use cap_std::fs::Dir;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{
-    lineage_registry::{parse_optional, saved_version, version_one},
+    model_registry::read_registry,
     workspace_admin::{CompanyWorkspace, DIRECTORIES, print_error},
     workspace_storage::{self as storage},
 };
@@ -35,52 +32,6 @@ pub struct WorkspaceStatus {
     pub artifact_counts: BTreeMap<&'static str, usize>,
 }
 
-#[derive(Default, Deserialize)]
-pub(crate) struct Models {
-    #[serde(
-        default = "version_one",
-        deserialize_with = "saved_version",
-        rename = "schema_version"
-    )]
-    _version: i64,
-    pub(crate) champion: Option<Model>,
-    #[serde(default)]
-    pub(crate) challengers: Vec<Model>,
-    #[serde(default)]
-    retired: Vec<Model>,
-    #[serde(default)]
-    promotions: Vec<Promotion>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Model {
-    pub(crate) model_id: String,
-    #[serde(rename = "created")]
-    _created: String,
-    #[serde(rename = "artifact")]
-    _artifact: String,
-    #[serde(rename = "source_epoch")]
-    _source_epoch: Option<String>,
-    #[serde(default, rename = "description")]
-    _description: String,
-}
-
-#[derive(Deserialize)]
-struct Promotion {
-    #[serde(rename = "from_model")]
-    _from: String,
-    #[serde(rename = "to_model")]
-    _to: String,
-    #[serde(rename = "epoch_id")]
-    _epoch: String,
-    #[serde(rename = "approved_by")]
-    _approved_by: String,
-    #[serde(rename = "approved_at")]
-    _approved_at: String,
-    #[serde(default, rename = "notes")]
-    _notes: String,
-}
-
 fn artifact_counts(memory: &Dir) -> io::Result<BTreeMap<&'static str, usize>> {
     let mut counts = BTreeMap::new();
     for &category in DIRECTORIES {
@@ -106,28 +57,11 @@ fn artifact_counts(memory: &Dir) -> io::Result<BTreeMap<&'static str, usize>> {
     Ok(counts)
 }
 
-pub(crate) fn models(memory: &Dir) -> Result<Models, String> {
-    let models = storage::read(memory, &["models"], "registry.yaml").map_err(print_error)?;
-    let models = parse_optional::<Models>(models.as_deref().unwrap_or(""))?;
-    let mut ids = BTreeSet::new();
-    for model in models
-        .champion
-        .iter()
-        .chain(&models.challengers)
-        .chain(&models.retired)
-    {
-        if !ids.insert(&model.model_id) {
-            return Err(format!("model ids must be unique: {}", model.model_id));
-        }
-    }
-    Ok(models)
-}
-
 pub(crate) fn status(workspace: &CompanyWorkspace) -> Result<WorkspaceStatus, String> {
     let storage = workspace.storage();
     let memory = &storage.memory;
     let intake = workspace.intake()?;
-    let models = models(memory)?;
+    let models = read_registry(memory)?;
     let names: Vec<_> = workspace
         .entrypoints()?
         .into_iter()

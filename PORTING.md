@@ -56,6 +56,14 @@ Native file and schema diagnostics identify the affected record. The Rust
 commands stay within the opened workspace and refuse linked file destinations.
 The existing Python distribution continues to serve its own CLI and API.
 
+The research port uses the same objective, epoch and model registry records
+as the Python API. It compares clamped improvements, the raw regression
+guard, scaled weights, hard checks and the complexity cost. A recorded
+promotion recomputes eligibility against the current objective and checks
+both model identities. Compare reloaded saved records and the list of files
+changed. The native writer uses quoted JSON syntax supported by the YAML
+reader. Native promotion publishes both records under the workspace lock.
+
 The company workspace port covers `connector-scaffold`, `connector-list`,
 `connector-validate`, `onboarding-render` and `doctor`. Both Python
 references supply the schema 2 bundle, fixture totals, Markdown and ordered
@@ -82,6 +90,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `memory/lineage.py::profile_table` | Column names, row counts, missing values and duplicate rows from delimited text or the first Excel worksheet |
 | `memory/workspace.py` and the workspace status command | Initialisation that fills missing seed files and status of intake, models, sources, mappings and generated connectors |
 | `memory/intake.py` | Questions by topic, confirmed answers and conflicting evidence in the existing Markdown file, with Python and Rust sharing the workspace lock |
+| `research/objective.py`, `research/epochs.py` and `research/registry.py` | Objective loading, weighted challenger evaluation, epoch history and model promotion with explicit approval |
 | `memory/entrypoints.py` | Named company commands, declared inputs and outputs, listing by kind and explicit replacement through the shared workspace lock |
 | `memory/connectors.py` | Schema 2 manifests, staged bundle scaffolding, ordered listing and built-in CSV fixture reconciliation |
 | `memory/onboarding.py` and `memory/diagnostics.py` | Cited business profiles, proposals for human approval and ordered workspace contract checks |

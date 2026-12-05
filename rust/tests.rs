@@ -10,6 +10,7 @@ mod invoice_tests;
 mod mcp_tests;
 mod model_tests;
 mod monthly_tests;
+mod research_tests;
 mod score_tests;
 mod statement_tests;
 mod tax_flow_tests;

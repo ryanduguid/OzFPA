@@ -3,6 +3,7 @@
 mod cash13_export_cli;
 mod python_text;
 mod registry_cli;
+mod research_cli;
 mod workspace_cli;
 mod xero_files_cli;
 
@@ -37,6 +38,13 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack correction-record [ROOT] --slug NAME --type TYPE --target TARGET --date DATE
        au-fpa-pack correction-list [ROOT] [--status STATUS]
        au-fpa-pack experiment-list [ROOT] [--status STATUS]
+       au-fpa-pack research-objective ROOT [--replace FILE]
+       au-fpa-pack research-evaluate ROOT EVIDENCE.yaml
+       au-fpa-pack research-epoch-list ROOT
+       au-fpa-pack research-epoch-record ROOT EPOCH.yaml [--overwrite]
+       au-fpa-pack model-registry ROOT
+       au-fpa-pack model-register ROOT VERSION.yaml
+       au-fpa-pack model-promote ROOT EPOCH_ID APPROVAL.yaml
        au-fpa-pack scorecard-render [ROOT]
        au-fpa-pack context-pack [ROOT] --task TASK [--category CATEGORY] [--limit COUNT]
        au-fpa-pack doctor [ROOT]
@@ -174,6 +182,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         [command, rest @ ..] if command.to_str().is_some_and(registry_cli::supports) => {
             return registry_cli::run(command.to_str().expect("supported command is UTF-8"), rest);
+        }
+        [command, rest @ ..] if command.to_str().is_some_and(research_cli::supports) => {
+            research_cli::run(command.to_str().expect("supported command is UTF-8"), rest)?
         }
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {

@@ -27,6 +27,7 @@ mod mcp;
 mod mcp_tools;
 mod mcp_workspace;
 mod model;
+mod model_registry;
 mod monthly;
 mod payg_instalments;
 mod payment_plan;
@@ -39,6 +40,7 @@ mod random;
 mod receivables;
 mod reconcile;
 mod reforecast;
+mod research;
 mod role_payments;
 mod schedules;
 mod score;
@@ -62,6 +64,7 @@ mod workspace_inspection;
 mod workspace_intake;
 mod workspace_learning;
 mod workspace_onboarding;
+mod workspace_research;
 mod workspace_status;
 mod workspace_storage;
 mod xero_budget;
@@ -94,6 +97,7 @@ pub use inputs::{Config, Flow, Recurrence};
 pub use lineage_registry::{MappingRule, SourceRecord};
 pub use mcp::McpServer;
 pub use model::{apply_receipt_delay, cashflow_from_config};
+pub use model_registry::{ModelApproval, ModelRegistry, ModelVersion, PromotionRecord};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
 pub use payment_plan::{
@@ -119,6 +123,10 @@ pub use reconcile::{
     variance_summary_from_config,
 };
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
+pub use research::{
+    EpochEvaluation, EpochEvidence, EpochStatus, MetricDirection, MetricObjective, ResearchEpoch,
+    ResearchObjective, evaluate_challenger,
+};
 pub use role_payments::RolePayment;
 pub use schedules::{Schedules, schedules_from_config};
 pub use score::{Score, WeeklyScore, weekly_actuals_score};
@@ -151,7 +159,10 @@ pub use workspace_inspection::{DataFile, DataInspection, inspect_data_files};
 pub use workspace_intake::{
     DEFAULT_INTAKE_QUESTION_LIMIT, Intake, IntakeFact, IntakeQuestion, IntakeRecord,
 };
-pub use workspace_learning::{Correction, CorrectionOverride, Experiment, Scorecard};
+pub use workspace_learning::{
+    CheckResult, Correction, CorrectionOverride, Experiment, ExperimentCheck, Scorecard,
+    saved_record,
+};
 pub use workspace_onboarding::{ArchitectureProposal, OnboardingOutputs};
 pub use workspace_status::WorkspaceStatus;
 pub use xero_budget::{XeroBudget, read_xero_budget, read_xero_budget_controls};

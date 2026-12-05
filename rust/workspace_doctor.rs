@@ -1,15 +1,16 @@
 //! Read-only diagnostics for the records that a company workflow relies on.
 
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 use cap_std::fs::Dir;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{
     CompanyWorkspace,
+    model_registry::read_registry,
     workspace_admin::{DIRECTORIES, MEMORY, print_error},
-    workspace_learning::{finite_float, saved_record, snapshot_check},
-    workspace_status::models,
+    workspace_learning::snapshot_check,
+    workspace_research::read_objective,
     workspace_storage as storage,
 };
 
@@ -48,77 +49,8 @@ impl WorkspaceReport {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[derive(Default)]
-enum Direction {
-    #[default]
-    Lower,
-    Higher,
-}
-
-#[derive(Deserialize)]
-struct Metric {
-    name: String,
-    #[serde(deserialize_with = "finite_float")]
-    weight: f64,
-    #[serde(default, rename = "direction")]
-    _direction: Direction,
-}
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct Finite(#[serde(deserialize_with = "finite_float")] f64);
-
-#[derive(Deserialize)]
-struct Objective {
-    metrics: Vec<Metric>,
-    #[serde(default)]
-    hard_checks: Vec<String>,
-    #[serde(default, deserialize_with = "finite_float")]
-    min_improvement: f64,
-    #[serde(default, deserialize_with = "finite_float")]
-    complexity_penalty: f64,
-    max_metric_regression: Option<Finite>,
-}
-
 fn objective_check(memory: &Dir, path: &Path) -> Result<String, String> {
-    let text = storage::read(memory, &["research"], "objective.yaml")
-        .map_err(print_error)?
-        .ok_or_else(|| {
-            format!(
-                "research objective not found: {}",
-                path.join("research/objective.yaml").display()
-            )
-        })?;
-    let objective: Objective = saved_record(&text)?;
-    if objective.metrics.is_empty() {
-        return Err("research objective must include at least one metric".into());
-    }
-    if objective.metrics.iter().any(|metric| metric.weight <= 0.0)
-        || objective.min_improvement < 0.0
-        || objective.complexity_penalty < 0.0
-        || objective
-            .max_metric_regression
-            .is_some_and(|limit| limit.0 <= 0.0)
-    {
-        return Err(
-            "objective weights and regression limits must be positive and penalties non-negative"
-                .into(),
-        );
-    }
-    let mut names = BTreeSet::new();
-    if !objective
-        .metrics
-        .iter()
-        .all(|metric| names.insert(&metric.name))
-    {
-        return Err("objective metric names must be unique".into());
-    }
-    names.clear();
-    if !objective.hard_checks.iter().all(|name| names.insert(name)) {
-        return Err("hard check names must be unique".into());
-    }
+    let objective = read_objective(memory, path)?;
     Ok(format!(
         "{} metrics; {} hard checks",
         objective.metrics.len(),
@@ -186,7 +118,7 @@ pub fn diagnose_workspace(root: &Path) -> WorkspaceReport {
     });
     report.check("research_objective", || objective_check(memory, &path));
     report.check("model_registry", || {
-        let models = models(memory)?;
+        let models = read_registry(memory)?;
         let champion = models
             .champion
             .as_ref()

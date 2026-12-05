@@ -326,17 +326,19 @@ fn draft_status() -> String {
     "draft".into()
 }
 
-#[derive(Debug, Deserialize)]
-struct ExperimentCheck {
-    name: String,
-    result: CheckResult,
-    #[serde(default, rename = "details")]
-    _details: String,
+/// The recorded result of one check and its supporting detail.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ExperimentCheck {
+    pub name: String,
+    pub result: CheckResult,
+    #[serde(default)]
+    pub details: String,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+/// Outcome of a check in an experiment or research epoch.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum CheckResult {
+pub enum CheckResult {
     Pass,
     Fail,
     NotRun,
@@ -407,7 +409,7 @@ impl Experiment {
 
 #[derive(Debug, Deserialize)]
 #[serde(transparent)]
-struct Finite(#[serde(deserialize_with = "finite_float")] f64);
+pub(crate) struct Finite(#[serde(deserialize_with = "finite_float")] pub(crate) f64);
 
 pub(crate) fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
     let value = Value::deserialize(input)?;
@@ -417,7 +419,7 @@ pub(crate) fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D
         .ok_or_else(|| de::Error::custom("expected a finite number"))
 }
 
-fn numeric_scalar(value: &Value) -> Option<f64> {
+pub(crate) fn numeric_scalar(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_bool().map(|flag| f64::from(u8::from(flag))))
@@ -549,7 +551,12 @@ pub(crate) fn snapshot_check(memory: &Dir) -> Result<String, String> {
     }
 }
 
-pub(crate) fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
+/// Parse a workspace record with the scalar rules used by existing Python workspaces.
+///
+/// # Errors
+///
+/// Returns an error when the YAML or requested record schema is invalid.
+pub fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
     let contents = saved_yaml(contents)?;
     let mut value: Value = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
     value.apply_merge().map_err(|error| error.to_string())?;
@@ -807,7 +814,7 @@ pub(crate) fn experiments(memory: &Dir) -> Result<Vec<Experiment>, String> {
 
 type Records = Vec<(String, Result<String, String>)>;
 
-fn read_records(memory: &Dir, folder: &str, suffix: &str) -> Result<Records, String> {
+pub(crate) fn read_records(memory: &Dir, folder: &str, suffix: &str) -> Result<Records, String> {
     let directory = match storage::folder(memory, &[folder], false) {
         Ok(directory) => directory,
         Err(error)
