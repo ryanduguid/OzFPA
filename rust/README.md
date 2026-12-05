@@ -768,8 +768,9 @@ au-fpa-pack manifest-write OUTPUTS --unhashed forecast.xlsx
 au-fpa-pack manifest-verify OUTPUTS
 ```
 
-`manifest-write` streams the files in an output folder and replaces
-`manifest.json` atomically. Repeat `--unhashed` for each excluded file, using
+`manifest-write` streams the files in an output folder, reuses an identical
+`manifest.json` and publishes changed bytes atomically.
+Repeat `--unhashed` for each excluded file, using
 slash-separated names relative to the output folder. CSV, JSON, Markdown,
 text and YAML files hash CRLF as LF. Other files hash their original bytes.
 Finish writing the output folder before capturing its manifest. The command

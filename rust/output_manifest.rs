@@ -1,6 +1,7 @@
 //! Reproducible SHA-256 evidence for a folder of generated outputs.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{self, Read},
@@ -8,6 +9,7 @@ use std::{
 };
 
 use cap_std::{ambient_authority, fs::Dir};
+use same_file::Handle;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -166,7 +168,34 @@ fn exact_manifest_name(root: &Dir) -> io::Result<bool> {
     ))
 }
 
-/// Hash the existing output folder and atomically publish its manifest.
+fn manifest_matches(root: &Dir, text: &str) -> io::Result<bool> {
+    let file = storage::open_regular(root, NAME, false)?;
+    let expected = if cfg!(windows) {
+        Cow::Owned(text.replace('\n', "\r\n"))
+    } else {
+        Cow::Borrowed(text)
+    };
+    if file.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut reader = &file;
+    let mut buffer = [0; 8192];
+    for chunk in expected.as_bytes().chunks(buffer.len()) {
+        let current = &mut buffer[..chunk.len()];
+        reader.read_exact(current)?;
+        if current != chunk {
+            return Ok(false);
+        }
+    }
+    if reader.read(&mut buffer[..1])? != 0 {
+        return Ok(false);
+    }
+    let original = Handle::from_file(file)?;
+    let current = Handle::from_file(storage::open_regular(root, NAME, false)?)?;
+    Ok(original == current)
+}
+
+/// Hash the existing output folder and atomically publish a changed manifest.
 ///
 /// Use slash-separated relative names for excluded files. Exclusions can
 /// name files that have not been produced yet.
@@ -193,6 +222,9 @@ pub fn write_output_manifest(path: &Path, unhashed: &[String]) -> Result<OutputM
     };
     let text = manifest_text(&manifest).map_err(|error| error.to_string())?;
     if exact_manifest_name(&root).map_err(|error| error.to_string())? {
+        if manifest_matches(&root, &text).unwrap_or(false) {
+            return Ok(manifest);
+        }
         storage::write(&root, path, &[], NAME, &text, true)
     } else {
         storage::write_new(&root, path, &[], NAME, &text)

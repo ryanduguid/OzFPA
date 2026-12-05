@@ -109,6 +109,40 @@ fn output_manifest_reports_drift_in_order_without_opening_listed_paths() {
 }
 
 #[test]
+fn output_manifest_reuses_identical_bytes_and_replaces_changed_or_corrupt_output() {
+    use same_file::Handle;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("totals.csv");
+    let manifest = root.join(MANIFEST);
+    fs::write(&source, b"total\r\n120\r\n").unwrap();
+    let original = write_output_manifest(root, &[]).unwrap();
+    let original_file = Handle::from_path(&manifest).unwrap();
+    let original_bytes = fs::read(&manifest).unwrap();
+
+    fs::write(&source, b"total\n120\n").unwrap();
+    let repeated = write_output_manifest(root, &[]).unwrap();
+    assert_eq!(original.files, repeated.files);
+    assert_eq!(Handle::from_path(&manifest).unwrap(), original_file);
+    assert_eq!(fs::read(&manifest).unwrap(), original_bytes);
+
+    fs::write(&source, b"total\n121\n").unwrap();
+    let updated = write_output_manifest(root, &[]).unwrap();
+    let changed_bytes = fs::read(&manifest).unwrap();
+    assert_ne!(updated.files, original.files);
+    assert_ne!(changed_bytes, original_bytes);
+    assert_ne!(Handle::from_path(&manifest).unwrap(), original_file);
+    assert!(verify_output_manifest(root).unwrap().is_empty());
+
+    let changed_file = Handle::from_path(&manifest).unwrap();
+    fs::write(&manifest, vec![0xff; changed_bytes.len()]).unwrap();
+    write_output_manifest(root, &[]).unwrap();
+    assert_ne!(Handle::from_path(&manifest).unwrap(), changed_file);
+    assert_eq!(fs::read(&manifest).unwrap(), changed_bytes);
+}
+
+#[test]
 fn output_manifest_checks_usage_and_preserves_the_previous_manifest_during_a_write() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path();
