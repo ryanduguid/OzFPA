@@ -32,6 +32,10 @@ impl WorkspaceStorage {
             }
             Err(error) => return Err(error),
         };
+        Self::from_root(root)
+    }
+
+    pub(crate) fn from_root(root: Dir) -> io::Result<Option<Self>> {
         let meta = match root.symlink_metadata(MEMORY) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -41,7 +45,7 @@ impl WorkspaceStorage {
         if !meta.is_dir() {
             return Ok(None);
         }
-        let memory = open_directory(&root, MEMORY)?;
+        let memory = open_directory(&root, Path::new(MEMORY))?;
         Ok(Some(Self { root, memory }))
     }
 
@@ -49,7 +53,7 @@ impl WorkspaceStorage {
         fs::create_dir_all(root)?;
         let root = Dir::open_ambient_dir(root, ambient_authority())?;
         let created = make_directory(&root, MEMORY)?;
-        let memory = open_directory(&root, MEMORY)?;
+        let memory = open_directory(&root, Path::new(MEMORY))?;
         Ok((Self { root, memory }, created))
     }
 
@@ -113,10 +117,11 @@ fn make_directory(parent: &Dir, name: &str) -> io::Result<bool> {
     }
 }
 
-fn open_directory(parent: &Dir, name: &str) -> io::Result<Dir> {
-    check_plain(&parent.symlink_metadata(name)?, name)?;
+pub(crate) fn open_directory(parent: &Dir, name: &Path) -> io::Result<Dir> {
+    let label = name.to_string_lossy();
+    check_plain(&parent.symlink_metadata(name)?, &label)?;
     let opened = parent.open_dir_nofollow(name)?;
-    check_plain(&opened.dir_metadata()?, name)?;
+    check_plain(&opened.dir_metadata()?, &label)?;
     Ok(opened)
 }
 
@@ -126,9 +131,24 @@ pub(crate) fn folder(root: &Dir, components: &[&str], create: bool) -> io::Resul
         if create {
             make_directory(&current, name)?;
         }
-        current = open_directory(&current, name)?;
+        current = open_directory(&current, Path::new(name))?;
     }
     Ok(current)
+}
+
+pub(crate) fn existing_folder(root: &Dir, components: &[&str]) -> io::Result<Option<Dir>> {
+    match folder(root, components, false) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn require_regular(meta: &Metadata, name: &str) -> io::Result<()> {
@@ -153,7 +173,7 @@ fn existing_file(parent: &Dir, name: &str) -> io::Result<bool> {
     }
 }
 
-fn open_regular(parent: &Dir, name: &str, create: bool) -> io::Result<File> {
+pub(crate) fn open_regular(parent: &Dir, name: &str, create: bool) -> io::Result<File> {
     if !existing_file(parent, name)? && !create {
         return Err(io::ErrorKind::NotFound.into());
     }

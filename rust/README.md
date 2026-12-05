@@ -266,6 +266,40 @@ before switching the champion and marking the epoch promoted. The native
 updates hold the workspace lock and retain the former champion in history.
 Schedule direct Python research file writes apart from native writes.
 
+## Recover snapshot actuals and discover portfolio candidates
+
+```sh
+au-fpa-pack snapshot-best WORKSPACE
+au-fpa-pack snapshot-recover WORKSPACE/.fpa/forecasts/october.snapshot.yaml
+au-fpa-pack portfolio-mine portfolio.yaml services --min-support 3 --dispersion-max 0.15
+au-fpa-pack portfolio-skills portfolio.yaml services --min-support 3
+```
+
+`snapshot-best` returns the filename, label, creation field and fitness of
+the lowest non-negative scored snapshot, with filename order breaking ties.
+It returns JSON null when there is no qualifying snapshot. Use
+`snapshot-recover` to invert the stored errors for its scored lines. Recovery
+uses saved actual signs and refuses ambiguous legacy scores, missing lines
+and cases where rounding has erased the actual.
+
+Use the existing portfolio manifest with a `library` field and a `clients`
+list of `path` and `type` entries. Relative paths use the current directory.
+`~` expands to the current user's home. Each client path must name a root.
+Discovery checks for repeated
+workspaces across all business types and reads records for the selected type.
+The prior command selects tightly clustered assumptions using the median and
+the population coefficient of variation. The first applied correction for
+an exact driver path overrides the snapshot value. Generated skills qualify
+when the same name meets the support count and its `SKILL.md` bytes agree.
+
+Discovery reads workspace records and returns local candidate receipts with
+contributing paths. Workspace records and generated skill paths must be
+regular files or directories without links inside the chosen root.
+Skill receipts include the SHA-256 of the agreed `SKILL.md` bytes. Check it
+against the file before using the receipt's source path later.
+Use the portfolio workbench for validation and practitioner-approved
+library promotion.
+
 ## Reconcile a registered source
 
 ```text

@@ -34,6 +34,7 @@ mod payment_plan;
 mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
+mod portfolio;
 mod pvm;
 mod python_text;
 mod random;
@@ -113,6 +114,10 @@ pub use payroll_events::{
 pub use payroll_forecast::{
     PayrollAssumptions, PayrollForecast, PayrollForecastRow, PayrollRateTable, PayrollRole,
     PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
+};
+pub use portfolio::{
+    BestSnapshot, MINEABLE_DRIVERS, Portfolio, PriorCandidate, SkillCandidate,
+    best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
 };
 pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};
 pub use receivables::{

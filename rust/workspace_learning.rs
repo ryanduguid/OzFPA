@@ -1,6 +1,6 @@
 //! Read the workspace's correction, experiment and forecast histories.
 
-use std::{borrow::Cow, collections::HashSet, fmt::Write as _, io, path::Path, sync::LazyLock};
+use std::{borrow::Cow, collections::HashSet, fmt::Write as _, path::Path, sync::LazyLock};
 
 use cap_std::fs::Dir;
 use chrono::{NaiveDate, NaiveTime};
@@ -454,38 +454,50 @@ fn schema_version<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
     }
 }
 
-fn actual_signs<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
-    let signs = Option::<IndexMap<String, Value>>::deserialize(input)?;
-    if signs
-        .iter()
-        .flat_map(IndexMap::values)
-        .any(|sign| !matches!(numeric_scalar(sign), Some(-1. | 1.)))
-    {
-        return Err(de::Error::custom("actual signs must be -1 or 1"));
-    }
-    Ok(())
+fn actual_signs<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<IndexMap<String, i8>>, D::Error> {
+    Option::<IndexMap<String, Value>>::deserialize(input)?
+        .map(|signs| {
+            signs
+                .into_iter()
+                .map(|(line, sign)| {
+                    let sign = match numeric_scalar(&sign) {
+                        Some(1.) => 1,
+                        Some(-1.) => -1,
+                        _ => return Err(de::Error::custom("actual signs must be -1 or 1")),
+                    };
+                    Ok((line, sign))
+                })
+                .collect()
+        })
+        .transpose()
 }
 
 #[derive(Debug, Deserialize)]
-struct SavedScore {
-    fitness: Finite,
-    per_line: IndexMap<String, Finite>,
+pub(crate) struct SavedScore {
+    pub(crate) fitness: Finite,
+    pub(crate) per_line: IndexMap<String, Finite>,
     #[serde(rename = "weights")]
     _weights: IndexMap<String, Finite>,
-    #[serde(default, rename = "actual_signs", deserialize_with = "actual_signs")]
-    _actual_signs: (),
+    #[serde(default, deserialize_with = "actual_signs")]
+    pub(crate) actual_signs: Option<IndexMap<String, i8>>,
 }
 
 #[derive(Debug, Deserialize)]
-struct SavedSnapshot {
-    label: String,
-    #[serde(rename = "created")]
-    _created: String,
+pub(crate) struct SavedSnapshot {
+    pub(crate) label: String,
+    pub(crate) created: String,
     #[serde(rename = "assumptions")]
     _assumptions: IndexMap<String, de::IgnoredAny>,
-    #[serde(rename = "predicted")]
-    _predicted: IndexMap<String, Finite>,
-    score: Option<SavedScore>,
+    pub(crate) predicted: IndexMap<String, Finite>,
+    pub(crate) score: Option<SavedScore>,
+}
+
+impl SavedSnapshot {
+    pub(crate) fn from_saved_value(value: Value) -> Result<Self, String> {
+        Self::deserialize(SavedValue(value)).map_err(|error| error.to_string())
+    }
 }
 
 /// The counts for a successfully generated workspace scorecard.
@@ -557,10 +569,14 @@ pub(crate) fn snapshot_check(memory: &Dir) -> Result<String, String> {
 ///
 /// Returns an error when the YAML or requested record schema is invalid.
 pub fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
+    T::deserialize(SavedValue(saved_value(contents)?)).map_err(|error| error.to_string())
+}
+
+pub(crate) fn saved_value(contents: &str) -> Result<Value, String> {
     let contents = saved_yaml(contents)?;
     let mut value: Value = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
     value.apply_merge().map_err(|error| error.to_string())?;
-    T::deserialize(SavedValue(value)).map_err(|error| error.to_string())
+    Ok(value)
 }
 
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
@@ -815,18 +831,25 @@ pub(crate) fn experiments(memory: &Dir) -> Result<Vec<Experiment>, String> {
 type Records = Vec<(String, Result<String, String>)>;
 
 pub(crate) fn read_records(memory: &Dir, folder: &str, suffix: &str) -> Result<Records, String> {
-    let directory = match storage::folder(memory, &[folder], false) {
-        Ok(directory) => directory,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(Vec::new());
-        }
-        Err(error) => return Err(print_error(error)),
+    let Some(directory) = storage::existing_folder(memory, &[folder]).map_err(print_error)? else {
+        return Ok(Vec::new());
     };
+    Ok(record_names(&directory, suffix)?
+        .into_iter()
+        .map(|name| {
+            let result = read_record(&directory, &name);
+            (name, result)
+        })
+        .collect())
+}
+
+pub(crate) fn read_record(directory: &Dir, name: &str) -> Result<String, String> {
+    storage::read(directory, &[], name)
+        .map_err(print_error)?
+        .ok_or_else(|| format!("record not found: {name}"))
+}
+
+pub(crate) fn record_names(directory: &Dir, suffix: &str) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for entry in directory.entries().map_err(print_error)? {
         let name = entry.map_err(print_error)?.file_name();
@@ -853,13 +876,5 @@ pub(crate) fn read_records(memory: &Dir, folder: &str, suffix: &str) -> Result<R
     } else {
         names.sort();
     }
-    Ok(names
-        .into_iter()
-        .map(|name| {
-            let result = storage::read(&directory, &[], &name)
-                .map_err(print_error)
-                .and_then(|text| text.ok_or_else(|| format!("record not found: {name}")));
-            (name, result)
-        })
-        .collect())
+    Ok(names)
 }

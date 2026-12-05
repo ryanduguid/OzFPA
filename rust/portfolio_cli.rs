@@ -1,0 +1,84 @@
+use std::{error::Error, ffi::OsString, path::Path};
+
+use au_fpa_pack::{best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals};
+
+const COMMANDS: &[(&str, &str)] = &[
+    ("snapshot-recover", "SNAPSHOT.yaml"),
+    ("snapshot-best", "ROOT"),
+    (
+        "portfolio-mine",
+        "MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT] [--dispersion-max VALUE]",
+    ),
+    (
+        "portfolio-skills",
+        "MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT]",
+    ),
+];
+
+pub(crate) fn supports(command: &str) -> bool {
+    COMMANDS.iter().any(|&(name, _)| name == command)
+}
+
+pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Error>> {
+    let syntax = COMMANDS
+        .iter()
+        .find(|&&(name, _)| name == command)
+        .expect("known command")
+        .1;
+    let usage = || format!("Usage: au-fpa-pack {command} {syntax}");
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        return Ok(usage());
+    }
+    match (command, args) {
+        ("snapshot-recover", [file]) => Ok(serde_json::to_string(&recover_snapshot_actuals(
+            &crate::read(Path::new(file))?,
+        )?)?),
+        ("snapshot-best", [root]) => Ok(serde_json::to_string(&best_portfolio_snapshot(
+            Path::new(root),
+        )?)?),
+        ("portfolio-mine" | "portfolio-skills", [manifest, kind, flags @ ..]) => {
+            let kind = kind.to_str().ok_or("business type must be UTF-8")?;
+            let mut min_support = None;
+            let mut dispersion = None;
+            for pair in flags.chunks(2) {
+                let [name, value] = pair else {
+                    return Err(usage().into());
+                };
+                let value = value.to_str().ok_or("option value must be UTF-8")?;
+                match name.to_str() {
+                    Some("--min-support") if min_support.is_none() => {
+                        min_support = Some(
+                            value
+                                .parse::<usize>()
+                                .map_err(|_| "min-support must be a positive integer")?,
+                        );
+                    }
+                    Some("--dispersion-max")
+                        if command == "portfolio-mine" && dispersion.is_none() =>
+                    {
+                        dispersion = Some(
+                            value
+                                .parse::<f64>()
+                                .map_err(|_| "dispersion-max must be a number")?,
+                        );
+                    }
+                    _ => return Err(usage().into()),
+                }
+            }
+            let portfolio = load_portfolio(Path::new(manifest))?;
+            let min_support = min_support.unwrap_or(3);
+            if command == "portfolio-mine" {
+                Ok(serde_json::to_string(&portfolio.mine_priors(
+                    kind,
+                    min_support,
+                    dispersion.unwrap_or(0.15),
+                )?)?)
+            } else {
+                Ok(serde_json::to_string(
+                    &portfolio.find_recurring_skills(kind, min_support)?,
+                )?)
+            }
+        }
+        _ => Err(usage().into()),
+    }
+}

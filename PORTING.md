@@ -67,6 +67,16 @@ Recorded promotions seal their epochs. When a metric difference overflows
 before normalisation, Rust divides the operands first to recover a finite
 relative change and checks it against the same raw regression limit.
 
+Portfolio discovery reuses the saved snapshot and correction readers.
+The miner selects the best snapshot and reads corrections once per workspace
+before grouping the six assumptions. It computes the population deviation
+from exact binary64 values and rounds the result before dividing by the mean,
+matching the Python threshold decision. Discovery compares the manifest paths,
+candidate order, medians, dispersions and exact generated skill bytes.
+Compare recovery errors by line and syntax errors by filename and category.
+The Rust entry points are read-only. Portfolio validation and practitioner
+approval use the existing Python workbench.
+
 The company workspace port covers `connector-scaffold`, `connector-list`,
 `connector-validate`, `onboarding-render` and `doctor`. Both Python
 references supply the schema 2 bundle, fixture totals, Markdown and ordered
@@ -94,6 +104,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `memory/workspace.py` and the workspace status command | Initialisation that fills missing seed files and status of intake, models, sources, mappings and generated connectors |
 | `memory/intake.py` | Questions by topic, confirmed answers and conflicting evidence in the existing Markdown file, with Python and Rust sharing the workspace lock |
 | `research/objective.py`, `research/epochs.py` and `research/registry.py` | Objective loading, weighted challenger evaluation, epoch history and model promotion with explicit approval |
+| `portfolio/recover.py`, `portfolio/manifest.py` and `portfolio/mine.py` | Signed and legacy actual recovery, best-snapshot selection, prior mining and matching generated skill discovery |
 | `memory/entrypoints.py` | Named company commands, declared inputs and outputs, listing by kind and explicit replacement through the shared workspace lock |
 | `memory/connectors.py` | Schema 2 manifests, staged bundle scaffolding, ordered listing and built-in CSV fixture reconciliation |
 | `memory/onboarding.py` and `memory/diagnostics.py` | Cited business profiles, proposals for human approval and ordered workspace contract checks |

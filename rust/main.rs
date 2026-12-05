@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cash13_export_cli;
+mod portfolio_cli;
 mod python_text;
 mod registry_cli;
 mod research_cli;
@@ -45,6 +46,10 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack model-registry ROOT
        au-fpa-pack model-register ROOT VERSION.yaml
        au-fpa-pack model-promote ROOT EPOCH_ID APPROVAL.yaml
+       au-fpa-pack snapshot-recover SNAPSHOT.yaml
+       au-fpa-pack snapshot-best ROOT
+       au-fpa-pack portfolio-mine MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT] [--dispersion-max VALUE]
+       au-fpa-pack portfolio-skills MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT]
        au-fpa-pack scorecard-render [ROOT]
        au-fpa-pack context-pack [ROOT] --task TASK [--category CATEGORY] [--limit COUNT]
        au-fpa-pack doctor [ROOT]
@@ -185,6 +190,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         [command, rest @ ..] if command.to_str().is_some_and(research_cli::supports) => {
             research_cli::run(command.to_str().expect("supported command is UTF-8"), rest)?
+        }
+        [command, rest @ ..] if command.to_str().is_some_and(portfolio_cli::supports) => {
+            portfolio_cli::run(command.to_str().expect("supported command is UTF-8"), rest)?
         }
         [command, config, output, rest @ ..] if command == "cash13-workbook" => {
             let scenarios = match rest {
