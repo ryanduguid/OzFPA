@@ -256,8 +256,8 @@ Supply `champion_metrics`, `challenger_metrics` and `checks` in the evidence
 file. Add `champion_complexity` and `challenger_complexity` when the objective
 charges for additional complexity. Store the returned evaluation in the epoch
 alongside its model IDs, checks and training and holdout periods. Use
-`--overwrite` when updating an existing epoch. The candidate's `source_epoch`
-must identify the proposed epoch.
+`--overwrite` when updating an unpromoted epoch. The candidate's
+`source_epoch` must identify the proposed epoch.
 
 Record the human decision with `challenger_id`, `approved_by`, `approved_at`
 and optional `notes` in the approval file. Promotion checks the current

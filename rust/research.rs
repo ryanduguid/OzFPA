@@ -366,14 +366,19 @@ pub fn evaluate_challenger(
                 quote(&metric.name)
             ));
         }
-        let change = match metric.direction {
-            MetricDirection::Lower => champion - challenger,
-            MetricDirection::Higher => challenger - champion,
+        let (start, end) = match metric.direction {
+            MetricDirection::Lower => (champion, challenger),
+            MetricDirection::Higher => (challenger, champion),
         };
+        let change = start - end;
         let raw = if champion == 0.0 {
             if change == 0.0 { 0.0 } else { change.signum() }
-        } else {
+        } else if change.is_finite() {
             change / champion.abs()
+        } else {
+            // Finite opposite-sign operands can overflow before division.
+            let baseline = champion.abs();
+            start / baseline - end / baseline
         };
         if !raw.is_finite() {
             return Err(format!(

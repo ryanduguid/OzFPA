@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cap_std::fs::Dir;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     CompanyWorkspace,
@@ -42,6 +42,12 @@ fn parse_epoch(name: &str, text: &str) -> Result<ResearchEpoch, String> {
         Ok(epoch)
     })()
     .map_err(|error: String| format!("{name}: {error}"))
+}
+
+#[derive(Deserialize)]
+struct SavedEpochStatus {
+    #[serde(default)]
+    status: EpochStatus,
 }
 
 // JSON records are readable as YAML and preserve strings that YAML 1.1 would coerce.
@@ -117,12 +123,29 @@ impl CompanyWorkspace {
         overwrite: bool,
     ) -> Result<(), String> {
         epoch.validate()?;
+        if epoch.status == EpochStatus::Promoted {
+            return Err("record an approved promotion with model-promote".into());
+        }
         let storage = self.storage();
         let _lock = storage.lock().map_err(print_error)?;
         let name = format!("{}{EPOCH_SUFFIX}", epoch.epoch_id);
+        let registry = read_registry(&storage.memory)?;
+        if registry
+            .promotions
+            .iter()
+            .any(|record| record.epoch_id == epoch.epoch_id)
+        {
+            return Err("promoted research epochs are immutable".into());
+        }
         let root = self.root_path().join(MEMORY);
         let text = record_text(epoch)?;
         if overwrite {
+            if let Some(previous) =
+                storage::read(&storage.memory, &[RESEARCH], &name).map_err(print_error)?
+                && saved_record::<SavedEpochStatus>(&previous)?.status == EpochStatus::Promoted
+            {
+                return Err("promoted research epochs are immutable".into());
+            }
             storage::write(&storage.memory, &root, &[RESEARCH], &name, &text, true)
         } else {
             storage::write_new(&storage.memory, &root, &[RESEARCH], &name, &text)

@@ -264,7 +264,8 @@ mod tests {
         let decisions = storage::folder(memory, &["decisions"], false).unwrap();
         let profile_path = scratch.path().join(MEMORY).join(PROFILE);
         let proposal_path = scratch.path().join(MEMORY).join("decisions").join(PROPOSAL);
-        for original in [Some(b"Existing evidence\r\n".as_slice()), None] {
+        let existing = Some(b"Existing evidence\r\n".as_slice());
+        for (original, replace_next) in [(existing, false), (None, false), (existing, true)] {
             let previous = original.map(|bytes| {
                 fs::write(&profile_path, bytes).unwrap();
                 storage::stage_previous(memory, PROFILE).unwrap()
@@ -278,7 +279,13 @@ mod tests {
             let path = scratch.path().join(MEMORY);
             assert!(
                 profile
-                    .publish_pair(previous, &proposal, false, &path, &path.join("decisions"))
+                    .publish_pair(
+                        previous,
+                        &proposal,
+                        replace_next,
+                        &path,
+                        &path.join("decisions")
+                    )
                     .is_err()
             );
             assert_eq!(fs::read(&profile_path).ok().as_deref(), original);

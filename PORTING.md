@@ -63,6 +63,9 @@ promotion recomputes eligibility against the current objective and checks
 both model identities. Compare reloaded saved records and the list of files
 changed. The native writer uses quoted JSON syntax supported by the YAML
 reader. Native promotion publishes both records under the workspace lock.
+Recorded promotions seal their epochs. When a metric difference overflows
+before normalisation, Rust divides the operands first to recover a finite
+relative change and checks it against the same raw regression limit.
 
 The company workspace port covers `connector-scaffold`, `connector-list`,
 `connector-validate`, `onboarding-render` and `doctor`. Both Python

@@ -155,6 +155,38 @@ fn research_preserves_records_when_epoch_evidence_is_invalid() {
 }
 
 #[test]
+fn research_accepts_a_finite_relative_change_across_large_opposite_values() {
+    let workspace = setup();
+    let root = workspace.path();
+    objective(root);
+    let root_text = root.to_str().unwrap();
+    let path = root.join("evidence.yaml");
+    let evaluate = |champion, challenger| {
+        fs::write(
+            &path,
+            format!(
+                "champion_metrics: {{error: {champion}, retention: -1.0e+308}}\n\
+                 challenger_metrics: {{error: {challenger}, retention: 1.0e+308}}\n\
+                 checks: [{{name: ties, result: pass}}]\n"
+            ),
+        )
+        .unwrap();
+        success(&["research-evaluate", root_text, path.to_str().unwrap()])
+    };
+    let evaluated = evaluate("1.0e+308", "-1.0e+308");
+    assert_eq!(
+        evaluated["per_metric_improvement"],
+        json!({"error": 1.0, "retention": 1.0})
+    );
+    assert_eq!(evaluated["promotion_eligible"], true);
+
+    let evaluated = evaluate("-1.0e+308", "1.0e+308");
+    assert_eq!(evaluated["per_metric_improvement"]["error"], -1.0);
+    assert_eq!(evaluated["regression_guard_passed"], false);
+    assert_eq!(evaluated["promotion_eligible"], false);
+}
+
+#[test]
 fn research_requires_recorded_approval_and_serialises_competing_promotions() {
     let workspace = setup();
     let root = workspace.path();
@@ -240,4 +272,60 @@ fn research_requires_recorded_approval_and_serialises_competing_promotions() {
         success(&["research-epoch-list", root_text])[0]["status"],
         "promoted"
     );
+    let approved_epoch = fs::read(&epoch_file).unwrap();
+    let approved_registry = fs::read(&registry).unwrap();
+    proposed["notes"] = "changed evidence".into();
+    refused(
+        run(&[
+            "research-epoch-record",
+            root_text,
+            &file(root, "epoch.yaml", &proposed),
+            "--overwrite",
+        ]),
+        "promoted research epochs are immutable",
+    );
+    assert_eq!(fs::read(&epoch_file).unwrap(), approved_epoch);
+    assert_eq!(fs::read(&registry).unwrap(), approved_registry);
+}
+
+#[test]
+fn research_preserves_legacy_promotions_and_refuses_a_status_without_approval() {
+    let workspace = setup();
+    let root = workspace.path();
+    objective(root);
+    let root_text = root.to_str().unwrap();
+    let evaluated = success(&[
+        "research-evaluate",
+        root_text,
+        &file(root, "evidence.yaml", &evidence()),
+    ]);
+    let mut record = epoch(evaluated);
+    record["status"] = "promoted".into();
+    refused(
+        run(&[
+            "research-epoch-record",
+            root_text,
+            &file(root, "epoch.yaml", &record),
+        ]),
+        "record an approved promotion with model-promote",
+    );
+    let legacy = root.join(".fpa/research/test-1.epoch.yaml");
+    assert!(!legacy.exists());
+    let bytes = serde_json::to_vec(&record).unwrap();
+    fs::write(&legacy, &bytes).unwrap();
+    assert_eq!(
+        success(&["research-epoch-list", root_text])[0]["status"],
+        "promoted"
+    );
+    record["status"] = "discarded".into();
+    refused(
+        run(&[
+            "research-epoch-record",
+            root_text,
+            &file(root, "epoch.yaml", &record),
+            "--overwrite",
+        ]),
+        "promoted research epochs are immutable",
+    );
+    assert_eq!(fs::read(legacy).unwrap(), bytes);
 }
