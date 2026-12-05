@@ -327,3 +327,150 @@ fn xero_totals_keep_the_small_posting_between_opposing_balances() {
     assert_eq!(result["by_account"]["Sales"], 9.99);
     assert_eq!(result["by_tracking"]["East"]["Sales"], 9.99);
 }
+
+#[test]
+fn cash_export_carries_only_receipts_and_payments_inside_the_requested_weeks() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let balance = write(
+        folder,
+        "balance.csv",
+        "Code,Account,Amount\n090,Bank,100\n091,Reserve,15\n820,GST,9\n",
+    );
+    let receivables = write(
+        folder,
+        "aged.csv",
+        concat!(
+            "Customer,Invoice,Due Date,Due\n",
+            "Retail,1,30/09/2026,40\nWholesale,1,2026-10-08,25\nRetail,2,2026-10-15,50\n",
+        ),
+    );
+    let payables = write(
+        folder,
+        "bills.csv",
+        "Supplier,Bill Number,Due_Date,Outstanding\nPaper,3,2026-10-07,6\n",
+    );
+    let config = folder.join("cash.yml");
+    let config = config.to_str().unwrap();
+    let data = success(&[
+        "cash13-from-export",
+        folder.to_str().unwrap(),
+        "--balance-sheet",
+        balance.to_str().unwrap(),
+        "--bank-account",
+        "090",
+        "--bank-account=Reserve",
+        "--receivables",
+        receivables.to_str().unwrap(),
+        "--payables",
+        payables.to_str().unwrap(),
+        "--window-start",
+        "2026-10-01",
+        "--weeks=2",
+        "--bas-account",
+        "GST",
+        "--out",
+        config,
+    ]);
+    let data = &data["data"];
+    assert_eq!(data["opening_cash"], 115.0);
+    assert_eq!(data["receipts"], json!({"count": 2, "total": 65.0}));
+    assert_eq!(data["disbursements"], json!({"count": 1, "total": 6.0}));
+    assert_eq!(
+        data["bas"],
+        json!({"quarter_end": "2026-09-30", "due_date": "2026-10-28",
+        "amount": -9.0, "week": null})
+    );
+    let assumptions = data["assumptions"].as_array().unwrap();
+    assert!(assumptions.iter().any(|line| {
+        line.as_str().unwrap().contains(
+            "1 overdue (40.00) received in week 1 and 1 due after week 2 (50.00) left out",
+        )
+    }));
+    let forecast = success(&["cash13", config]);
+    assert_eq!(forecast["weekly"][0]["ending_cash"], 149.0);
+    assert_eq!(forecast["weekly"][1]["ending_cash"], 174.0);
+}
+
+#[test]
+fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let balance = write(folder, "balance.csv", "Code,Account,Amount\n090,Bank,100\n");
+    let aged = folder.join("aged.csv");
+    let config = folder.join("cash.yml");
+    let args = [
+        "cash13-from-export",
+        folder.to_str().unwrap(),
+        "--balance-sheet",
+        balance.to_str().unwrap(),
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-10-01",
+        "--out",
+        config.to_str().unwrap(),
+    ];
+    let invalid = |options: &[&str], message: &str| {
+        let args = [&args[..], options].concat();
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"]["type"], "invalid_export");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{result}"
+        );
+        assert!(!config.exists());
+    };
+    invalid(
+        &["--bank-account", "Bank"],
+        "names an account already listed",
+    );
+    invalid(
+        &["--bank-account", "missing"],
+        "is not an account code or name",
+    );
+    for (csv, message) in [
+        (
+            "Customer,Invoice,Due Date,Due,Amount Due\nRetail,1,2026-10-02,4,4\n",
+            "2 'amount due' columns",
+        ),
+        (
+            "Customer,Invoice,Due Date,Recorded\nRetail,1,2026-10-02,4\n",
+            "has no 'amount due' column",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nRetail,1,2026-10-02\n",
+            "3 fields under 4 headings",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nTotal,,,4\n",
+            "no number, due date",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nRetail,1,2026-10-02,-4\n",
+            "apply credit notes",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nRetail,1,2026-10-02,unknown\n",
+            "is not a number",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nRetail,1,2026-02-30,4\n",
+            "is not YYYY-MM-DD or DD/MM/YYYY",
+        ),
+        (
+            "Customer,Invoice,Due Date,Due\nRetail,1,2026-10-02,4\nRetail,1,2026-10-03,5\n",
+            "appears twice",
+        ),
+    ] {
+        fs::write(&aged, csv).unwrap();
+        invalid(&["--receivables", aged.to_str().unwrap()], message);
+        assert_eq!(fs::read_to_string(&aged).unwrap(), csv);
+    }
+}

@@ -6,6 +6,7 @@ mod payroll_events_tests;
 mod payroll_forecast_tests;
 
 mod dated_tests;
+mod depreciation_tests;
 mod invoice_tests;
 mod mcp_tests;
 mod model_tests;
@@ -16,6 +17,7 @@ mod statement_tests;
 mod tax_flow_tests;
 mod tax_schedule_tests;
 mod workspace_contract_tests;
+mod workspace_data_tests;
 mod xero_files_tests;
 
 const BASE: &str = include_str!("example.yaml");
