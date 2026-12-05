@@ -67,7 +67,9 @@ fn output_manifest_streams_crlf_pairs_and_publishes_the_python_shape() {
         json!({path: checksum(&normalised), "workbook.xlsx": checksum(&original)})
     );
     assert_eq!(fs::read(folder.join(path)).unwrap(), original);
-    fs::write(folder.join(path), &normalised).unwrap();
+    let mut equivalent = vec![b'x'; 64 * 1024 - 1];
+    equivalent.extend_from_slice(b"\nlone\rbyte\r\r\nfinal\r");
+    fs::write(folder.join(path), equivalent).unwrap();
     fs::remove_file(folder.join("exempt.xlsx")).unwrap();
     assert!(checked(folder, 0).is_empty());
     fs::write(folder.join("workbook.xlsx"), normalised).unwrap();
