@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cash13_export_cli;
+mod output_manifest_cli;
 mod portfolio_cli;
 mod python_text;
 mod registry_cli;
@@ -19,6 +20,8 @@ use std::{
 
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
+       au-fpa-pack manifest-write DIRECTORY [--unhashed RELATIVE_FILE]...
+       au-fpa-pack manifest-verify DIRECTORY
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
        au-fpa-pack xero-report FILE.csv [--tracking-comparison]
        au-fpa-pack xero-budget BUDGET.json ACCOUNTS.json [--controls FILE.json]
@@ -177,6 +180,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
         [command, rest @ ..] if command == "cash13-from-export" => {
             return cash13_export_cli::run(rest);
+        }
+        [command, rest @ ..] if command == "manifest-write" || command == "manifest-verify" => {
+            return output_manifest_cli::run(command == "manifest-write", rest);
         }
         [command, rest @ ..] if command == "xero-report" => xero_files_cli::report(rest)?,
         [command, rest @ ..] if command == "xero-budget" => xero_files_cli::budget(rest)?,

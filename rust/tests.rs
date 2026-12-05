@@ -5,12 +5,14 @@ mod payroll_due_tests;
 mod payroll_events_tests;
 mod payroll_forecast_tests;
 
+mod cash13_workbook_cli_tests;
 mod dated_tests;
 mod depreciation_tests;
 mod invoice_tests;
 mod mcp_tests;
 mod model_tests;
 mod monthly_tests;
+mod output_manifest_tests;
 mod portfolio_tests;
 mod research_tests;
 mod score_tests;

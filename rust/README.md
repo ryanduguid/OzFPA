@@ -761,6 +761,25 @@ to 255 instruments and each formula to 8,192 characters.
 Call `model_export` for a configuration file or `model_to_excel` for YAML
 already in memory and an optional input date.
 
+## Record and check generated outputs
+
+```sh
+au-fpa-pack manifest-write OUTPUTS --unhashed forecast.xlsx
+au-fpa-pack manifest-verify OUTPUTS
+```
+
+`manifest-write` streams the files in an output folder and replaces
+`manifest.json` atomically. Repeat `--unhashed` for each excluded file, using
+slash-separated names relative to the output folder. CSV, JSON, Markdown,
+text and YAML files hash CRLF as LF. Other files hash their original bytes.
+Finish writing the output folder before capturing its manifest. The command
+refuses links and any active native staging directory it encounters.
+
+`manifest-verify` reads the same format as the Python manifest command. It
+returns a JSON list of missing, changed and extra files, grouped in that order.
+An empty list exits 0. Reported mismatches exit 1. Unsafe or unreadable inputs
+exit 2.
+
 ## Reconcile model and actual amounts
 
 ```text

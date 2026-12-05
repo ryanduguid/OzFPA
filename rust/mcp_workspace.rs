@@ -218,10 +218,12 @@ fn ordinary_windows_path(path: &Path) -> PathBuf {
     }
 }
 
+pub(crate) const STAGING_PREFIX: &str = ".fpa-mcp-";
+
 pub(crate) fn staging_directory(parent: &Dir) -> io::Result<(String, Dir)> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
-    let name = format!(".fpa-mcp-{:032x}", u128::from_le_bytes(bytes));
+    let name = format!("{STAGING_PREFIX}{:032x}", u128::from_le_bytes(bytes));
     let builder = DirBuilder::new();
     #[cfg(unix)]
     let builder = {

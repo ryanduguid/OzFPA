@@ -105,6 +105,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `memory/intake.py` | Questions by topic, confirmed answers and conflicting evidence in the existing Markdown file, with Python and Rust sharing the workspace lock |
 | `research/objective.py`, `research/epochs.py` and `research/registry.py` | Objective loading, weighted challenger evaluation, epoch history and model promotion with explicit approval |
 | `portfolio/recover.py`, `portfolio/manifest.py` and `portfolio/mine.py` | Signed and legacy actual recovery, best-snapshot selection, prior mining and matching generated skill discovery |
+| `io/manifest.py` | Streaming output hashes, atomic manifest publication and ordered verification problems with the Python manifest format |
 | `memory/entrypoints.py` | Named company commands, declared inputs and outputs, listing by kind and explicit replacement through the shared workspace lock |
 | `memory/connectors.py` | Schema 2 manifests, staged bundle scaffolding, ordered listing and built-in CSV fixture reconciliation |
 | `memory/onboarding.py` and `memory/diagnostics.py` | Cited business profiles, proposals for human approval and ordered workspace contract checks |

@@ -29,6 +29,7 @@ mod mcp_workspace;
 mod model;
 mod model_registry;
 mod monthly;
+mod output_manifest;
 mod payg_instalments;
 mod payment_plan;
 mod payroll_due;
@@ -100,6 +101,7 @@ pub use mcp::McpServer;
 pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use model_registry::{ModelApproval, ModelRegistry, ModelVersion, PromotionRecord};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
+pub use output_manifest::{OutputManifest, verify_output_manifest, write_output_manifest};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
 pub use payment_plan::{
     PaymentPlanEstimate, PlanPayment, payment_plan_estimate, payment_plan_weekly_flows,
