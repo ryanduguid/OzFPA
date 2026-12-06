@@ -89,22 +89,22 @@ Read the [assumptions and limits](examples/lumbridge-services/README.md) before 
 
 ## Package
 
-**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.9.0 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
+**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.10.0 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
 
 On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install the PyPI distribution named `pyfpa`: it is an unrelated project that also installs a top-level `pyfpa` package.
 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.9.0`. Configure the client's command
+`python -m pip install au-fpa-pack==0.10.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.9.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.10.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
-`2025-11-25`. Version 0.9.0 also answers revision `2026-07-28`, which
+`2025-11-25`. Versions 0.9.0 and later also answer revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
 names its revision in `_meta`, and a revision the server lacks gets error
 `-32022` with that list. `tools/list` exposes `cash13_workbook`,
@@ -113,7 +113,7 @@ which writes a 13-week cash forecast workbook under the working folder, and
 
 ### From an accounting export to the 13-week workbook
 
-In a source checkout until the next release, `openfpa cash13-from-export` derives the 13-week cash config from a balance
+In `au-fpa-pack` 0.10.0 and later, `openfpa cash13-from-export` derives the 13-week cash config from a balance
 sheet export and aged receivables and payables exports: opening cash from the
 named bank accounts, each receivable and payable in the week it falls due and,
 when you name BAS accounts, the BAS on its quarterly due date. Every assumption is written at the top of
@@ -259,7 +259,7 @@ Yes, to verify live formula recalculation. Python generates the `.xlsx` workbook
 `openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook) and `variance_summary` (compare modelled and actual amounts).
 
 **Can OzFPA build a 13-week cash forecast from my accounting exports?**
-Yes, from a source checkout until the next release. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
+Yes, in `au-fpa-pack` 0.10.0 and later. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
 
 **How are overdue invoices and bills treated?**
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.
@@ -268,7 +268,7 @@ An overdue line lands in week 1 and a line due after the forecast window is left
 Payroll, super guarantee and other recurring costs; add them to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
 
 **Can I compare 13-week cash scenarios side by side in the workbook?**
-Yes, from a source checkout until the next release. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 3 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
+Yes, in `au-fpa-pack` 0.10.0 and later. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 3 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
 
 **Is OzFPA financial or tax advice?**
 No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).
