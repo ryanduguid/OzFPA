@@ -157,8 +157,14 @@ exports, so the 13-week forecast starts from the books rather than a
 hand-written config:
 
 - opening cash: the sum of the `--bank-account` codes or names in the
-  `--balance-sheet` export (either layout `read_xero_report` reads), taken as
-  at the day before `--window-start`;
+  `--balance-sheet` export (either layout `read_xero_report` reads), as at the
+  day before `--window-start`. The report layout prints its date in the heading
+  of the column read, and a title row stating 'As at' a different day is
+  refused; a flat `Code,Account,Amount` file prints none, so give it
+  with `--balance-sheet-date`, and the assumptions say it was supplied rather
+  than read. A balance sheet at any other date, a supplied date that conflicts
+  with the printed one, a heading that is a month or year rather than a day, or a
+  flat file without `--balance-sheet-date` is refused before anything is written;
 - receipts and payments: one flow per line of the optional `--receivables` and
   `--payables` aged exports, in the week of its due date. An overdue line lands
   in week 1 and a line due after the window is left out;
@@ -227,7 +233,7 @@ From the Lumbridge Services example, as at 30 September 2026:
 ```bash
 openfpa cash13-from-export . \
   --balance-sheet examples/lumbridge-services/data/xero_bs.csv \
-  --bank-account 090 --window-start 2026-10-01 \
+  --bank-account 090 --window-start 2026-10-01 --balance-sheet-date 2026-09-30 \
   --receivables examples/lumbridge-services/data/aged-receivables.csv \
   --payables examples/lumbridge-services/data/aged-payables.csv \
   --bas-account GST --bas-account 826 \
@@ -264,7 +270,7 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   `forecast_to_excel` and returns the cash trough, its week, closing cash and
   every week below zero (`runway_summary`). With an optional `export` object
   (`balance_sheet`, `bank_accounts`, `window_start`, and optionally
-  `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
+  `balance_sheet_date`, `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
   `config` from those exports as `cash13-from-export` does, and returns the
   derivation under `derived`. With an optional `scenarios` path (a YAML file
   of up to 3 named scenarios overriding flows, `extra_receipts`,

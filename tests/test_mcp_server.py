@@ -421,7 +421,7 @@ def test_cash13_tool_combines_export_and_scenarios(folder):
         "out": "lumbridge.xlsx",
         "scenarios": "scenarios.yaml",
         "export": {
-            "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+            "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "balance_sheet_date": "2026-09-30",
             "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
             "bas_accounts": ["820", "826"],
         },
@@ -478,7 +478,7 @@ def test_cash13_tool_invalid_scenarios_with_export_writes_no_derived_config(fold
         encoding="utf-8",
     )
     export = {
-        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "balance_sheet_date": "2026-09-30",
         "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
         "bas_accounts": ["820", "826"],
     }
@@ -509,7 +509,7 @@ def test_cash13_tool_workbook_export_failure_rolls_back_derived_config(folder, m
     for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
         shutil.copy(data_dir / name, folder / name)
     export = {
-        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+        "balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "balance_sheet_date": "2026-09-30",
         "receivables": "aged-receivables.csv", "payables": "aged-payables.csv",
         "bas_accounts": ["820", "826"],
     }

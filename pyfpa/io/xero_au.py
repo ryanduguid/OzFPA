@@ -29,6 +29,7 @@ from __future__ import annotations
 import csv
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -59,6 +60,9 @@ class XeroRow(BaseModel):
 
 class XeroReport(BaseModel):
     rows: list[XeroRow] = Field(default_factory=list)
+    # The report layout's heading of the column read, as printed ("30 Jun 2026"); blank for a flat file,
+    # which states no period, and for a tracking comparison, whose headings are options.
+    period: str = ""
 
     def account_identities(self) -> tuple[AccountIdentity, ...]:
         """Keep account codes for re-import review; refuse missing or ambiguous codes."""
@@ -124,6 +128,42 @@ _PERIOD_COLUMN = re.compile(
 )
 
 
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_AS_AT = re.compile(r"as at (.+)", re.IGNORECASE)
+
+
+def printed_day(heading: str) -> date:
+    """A day, English month name and year ("30 Jun 2026") as a date; ValueError if it is not a real day.
+
+    A fixed month table rather than strptime's %b, which follows the locale.
+    """
+    day, month, year = heading.split()
+    return date(int(year), _MONTHS.index(month[:3].casefold()) + 1, int(day))
+
+
+def _stated_day(text: str) -> date | None:
+    """The day a heading or title states, or None if it states no real day."""
+    if _PERIOD_COLUMN.fullmatch(text) is None:
+        return None
+    try:
+        return printed_day(text)
+    except ValueError:
+        return None
+
+
+def _check_title_date(title_rows: list[list[str]], heading: str, path: Path) -> None:
+    """Refuse a report whose title row's "As at" day differs from the day heading the column read."""
+    column = _stated_day(heading)
+    for cell in (c.strip() for row in title_rows for c in row):
+        match = _AS_AT.fullmatch(cell)
+        title = _stated_day(match[1]) if match else None
+        if column is not None and title is not None and title != column:
+            raise ValueError(
+                f"the report's title says as at {title.isoformat()}, but the column read is headed "
+                f"{heading!r} ({column.isoformat()}) in {path}; export one balance date"
+            )
+
+
 def _split_code(label: str) -> tuple[str, str]:
     match = _CODE_SUFFIX.match(label)
     if match and any(ch.isdigit() for ch in match["code"]):
@@ -175,8 +215,8 @@ def _read_flat_layout(
 
 def _read_report_layout(
     rows: list[list[str]], lines: list[int], path: Path, *, tracking_comparison: bool = False
-) -> list[XeroRow]:
-    """The layout Xero exports from Reports, saved as CSV.
+) -> tuple[list[XeroRow], str]:
+    """The layout Xero exports from Reports, saved as CSV, and the heading of the period it read.
 
     Observed on the Demo Company (AU) Excel exports of the Profit and Loss
     and Balance Sheet, 5 September 2026. Rows 1 to 3 are the report name,
@@ -226,6 +266,7 @@ def _read_report_layout(
             "the source settings, or reshape to Code,Account,Amount,Tracking Option."
         )
     else:
+        _check_title_date(rows[:header_idx], header[amount_idx], path)
         amount_indices = range(amount_idx, amount_idx + 1)
     sign = 1.0
     parsed: list[XeroRow] = []
@@ -272,7 +313,7 @@ def _read_report_layout(
                     tracking_option="" if option.casefold() == "unassigned" else option,
                 )
             )
-    return parsed
+    return parsed, "" if tracking_comparison else header[amount_idx]
 
 
 def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> XeroReport:
@@ -302,15 +343,16 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
     if not rows:
         raise ValueError(f"no rows parsed from {p}")
     fields = [c.strip() for c in rows[0]]
+    period = ""
     if "Account" in fields and "Amount" in fields:
         if tracking_comparison:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
         parsed = _read_flat_layout(rows, fields, lines, p)
     else:
-        parsed = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
+        parsed, period = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
     if not parsed:
         raise ValueError(f"no rows parsed from {p}")
-    return XeroReport(rows=parsed)
+    return XeroReport(rows=parsed, period=period)
 
 
 def detect_gst_inclusive(

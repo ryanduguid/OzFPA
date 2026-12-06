@@ -259,6 +259,12 @@ def test_report_layout_bs_reads_account_from_column_b():
     assert len(bs) == 10
 
 
+def test_report_layout_keeps_the_printed_heading_of_the_period_it_read():
+    # The comparative 30 June 2025 column is not read, so its date is not kept either.
+    assert read_xero_report(FIXTURE_BS_EXPORT).period == "30 June 2026"
+    assert read_xero_report(FIXTURE_BS).period == ""
+
+
 def test_report_layout_splits_a_shown_account_code(tmp_path):
     p = tmp_path / "pl.csv"
     p.write_text(
