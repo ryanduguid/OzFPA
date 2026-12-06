@@ -5,7 +5,8 @@ Changed:
 - `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object open cash only at a balance sheet date
   the export prints or the caller supplies, and that date must be the day before the window. 0.9.0 labelled opening
   cash, and dated the BAS quarter, as at the day before `--window-start` whatever date the balance sheet was at. A
-  report-layout balance sheet at another date, or headed by a month, a year or an impossible day, is now refused; a
+  report-layout balance sheet at another date, headed by a month, a year or an impossible day, or whose title row says
+  'As at' a different day from the column read, is now refused; a
   flat `Code,Account,Amount` balance sheet, which prints no date and which 0.9.0 accepted, now needs
   `--balance-sheet-date` (`balance_sheet_date` through MCP), and the assumptions say the date was supplied.
 

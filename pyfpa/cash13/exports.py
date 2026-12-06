@@ -32,7 +32,7 @@ import yaml
 from pyfpa.au.gst import quarterly_bas_due_date
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 from pyfpa.io.pl_csv import _parse_amount
-from pyfpa.io.xero_au import XeroReport, read_xero_report
+from pyfpa.io.xero_au import XeroReport, printed_day, read_xero_report
 
 # Accepted headings for each field an aged export must carry, compared without
 # case, underscores or repeated spaces. Other columns (ageing buckets, the
@@ -44,7 +44,6 @@ AGED_HEADINGS = {
     "amount due": ("amount due", "balance due", "due", "outstanding"),
 }
 _DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
-_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not derived: these exports do not "
                 "date them, so add them to the config before relying on the forecast.")
 
@@ -145,10 +144,9 @@ def _balance_date(report: XeroReport, window_start: date, supplied: date | None)
         if len(parts) != 3:
             raise ValueError(f"the balance sheet export is headed {report.period!r}, a period rather than a day; "
                              f"export it as at {required.isoformat()}")
-        # read_xero_report admits only day, English month name and year here, so the month is in _MONTHS;
-        # a fixed table rather than strptime's %b, which follows the locale.
+        # read_xero_report admits only day, English month name and year here.
         try:
-            stated = date(int(parts[2]), _MONTHS.index(parts[1][:3].casefold()) + 1, int(parts[0]))
+            stated = printed_day(report.period)
         except ValueError:
             raise ValueError(f"the balance sheet export is headed {report.period!r}, which is not a date") from None
         if supplied is not None and supplied != stated:

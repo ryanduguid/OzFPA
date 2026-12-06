@@ -29,6 +29,7 @@ from __future__ import annotations
 import csv
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -125,6 +126,42 @@ _PERIOD_COLUMN = re.compile(
     r" \d{4})",
     re.IGNORECASE,
 )
+
+
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_AS_AT = re.compile(r"as at (.+)", re.IGNORECASE)
+
+
+def printed_day(heading: str) -> date:
+    """A day, English month name and year ("30 Jun 2026") as a date; ValueError if it is not a real day.
+
+    A fixed month table rather than strptime's %b, which follows the locale.
+    """
+    day, month, year = heading.split()
+    return date(int(year), _MONTHS.index(month[:3].casefold()) + 1, int(day))
+
+
+def _stated_day(text: str) -> date | None:
+    """The day a heading or title states, or None if it states no real day."""
+    if _PERIOD_COLUMN.fullmatch(text) is None:
+        return None
+    try:
+        return printed_day(text)
+    except ValueError:
+        return None
+
+
+def _check_title_date(title_rows: list[list[str]], heading: str, path: Path) -> None:
+    """Refuse a report whose title row's "As at" day differs from the day heading the column read."""
+    column = _stated_day(heading)
+    for cell in (c.strip() for row in title_rows for c in row):
+        match = _AS_AT.fullmatch(cell)
+        title = _stated_day(match[1]) if match else None
+        if column is not None and title is not None and title != column:
+            raise ValueError(
+                f"the report's title says as at {title.isoformat()}, but the column read is headed "
+                f"{heading!r} ({column.isoformat()}) in {path}; export one balance date"
+            )
 
 
 def _split_code(label: str) -> tuple[str, str]:
@@ -229,6 +266,7 @@ def _read_report_layout(
             "the source settings, or reshape to Code,Account,Amount,Tracking Option."
         )
     else:
+        _check_title_date(rows[:header_idx], header[amount_idx], path)
         amount_indices = range(amount_idx, amount_idx + 1)
     sign = 1.0
     parsed: list[XeroRow] = []

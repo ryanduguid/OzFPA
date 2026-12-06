@@ -159,7 +159,8 @@ hand-written config:
 - opening cash: the sum of the `--bank-account` codes or names in the
   `--balance-sheet` export (either layout `read_xero_report` reads), as at the
   day before `--window-start`. The report layout prints its date in the heading
-  of the column read; a flat `Code,Account,Amount` file prints none, so give it
+  of the column read, and a title row stating 'As at' a different day is
+  refused; a flat `Code,Account,Amount` file prints none, so give it
   with `--balance-sheet-date`, and the assumptions say it was supplied rather
   than read. A balance sheet at any other date, a supplied date that conflicts
   with the printed one, a heading that is a month or year rather than a day, or a

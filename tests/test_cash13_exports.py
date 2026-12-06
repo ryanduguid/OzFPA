@@ -345,16 +345,20 @@ def test_cli_refuses_a_window_start_with_no_day_before(tmp_path, run_cli):
     assert json.loads(result.stdout)["error"]["type"] == "invalid_export"
 
 
-def _report(tmp_path, heading):
-    """A fabricated balance sheet in the report layout, its amount column headed ``heading``."""
-    return _csv(tmp_path, f"Balance Sheet\nFabricated Pty Ltd\nAs at {heading}\n\n,Account,{heading}\n\nAssets\n"
+def _report(tmp_path, heading, title=None):
+    """A fabricated balance sheet in the report layout, its amount column headed ``heading``.
+
+    Its third title row is ``title``, by default "As at <heading>"; "" leaves the row out.
+    """
+    title = f"As at {heading}" if title is None else title
+    return _csv(tmp_path, f"Balance Sheet\nFabricated Pty Ltd\n{title}\n\n,Account,{heading}\n\nAssets\n"
                 ",Bank,\n,Business Bank Account (090),\"1,000.00\"\n,Total Bank,\"1,000.00\"\nLiabilities\n"
                 ",GST (820),\"300.00\"\n,Total Liabilities,\"300.00\"\n", "bs.csv")
 
 
-def _dated(tmp_path, heading, window_start, **overrides):
+def _dated(tmp_path, heading, window_start, title=None, **overrides):
     return cash13_config_from_exports(**{
-        "balance_sheet": _report(tmp_path, heading), "bank_accounts": ["090"], "window_start": window_start,
+        "balance_sheet": _report(tmp_path, heading, title), "bank_accounts": ["090"], "window_start": window_start,
         "bas_accounts": ["820"]} | overrides)
 
 
@@ -392,6 +396,42 @@ def test_a_report_headed_by_a_period_rather_than_a_day_is_refused(tmp_path, head
 def test_a_report_headed_by_an_impossible_day_is_refused_as_not_a_date(tmp_path, heading):
     with pytest.raises(ValueError, match=f"headed '{heading}', which is not a date$"):
         _dated(tmp_path, heading, START)
+
+
+@pytest.mark.parametrize("title", ["As at 30 September 2026", "as at 30 Sep 2026"])
+def test_a_title_row_that_agrees_with_the_column_heading_changes_nothing(tmp_path, title):
+    assert _dated(tmp_path, "30 Sep 2026", START, title=title) == \
+        _dated(tmp_path, "30 Sep 2026", START)
+
+
+@pytest.mark.parametrize("title", ["", "As at June 2026", "As at 31 Sep 2026", "As at the end of September",
+                                   "Balance date 31 August 2026"])
+def test_a_title_row_without_an_as_at_day_leaves_the_column_heading_in_charge(tmp_path, title):
+    assert _dated(tmp_path, "30 Sep 2026", START, title=title) == \
+        _dated(tmp_path, "30 Sep 2026", START)
+
+
+def test_a_title_row_day_under_a_month_heading_leaves_the_month_refused(tmp_path):
+    with pytest.raises(ValueError, match="a period rather than a day"):
+        _dated(tmp_path, "Sep 2026", START, title="As at 30 September 2026")
+
+
+def test_a_title_row_day_that_differs_from_the_column_heading_is_refused_naming_both(tmp_path, run_cli, folder):
+    message = r"title says as at 2026-08-31, but the column read is headed '30 Sep 2026' \(2026-09-30\)"
+    with pytest.raises(ValueError, match=message):
+        _dated(tmp_path, "30 Sep 2026", START, title="As at 31 August 2026")
+    _report(folder, "30 Sep 2026", "As at 31 August 2026")
+    out = folder / "c.yaml"
+    result = run_cli("cash13-from-export", str(folder), "--balance-sheet", str(folder / "bs.csv"),
+                     "--bank-account", "090", "--window-start", "2026-10-01", "--out", str(out))
+    assert result.returncode == 1, result.stderr
+    assert re.search(message, json.loads(result.stdout)["error"]["message"])
+    assert not out.exists()
+    mcp = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": {**EXPORT, "balance_sheet": "bs.csv"}})
+    assert mcp["isError"] is True
+    assert re.search(message, mcp["content"][0]["text"])
+    assert not out.exists()
+    assert not (folder / "c.xlsx").exists()
 
 
 def test_an_undated_export_needs_the_supplied_date_and_takes_only_the_day_before_the_window(tmp_path):
