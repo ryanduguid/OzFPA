@@ -1,14 +1,35 @@
-# Unreleased
+# v0.10.0
+
+Includes PRs #395 and #398-#407.
+
+Version 0.9.0 is affected by a defect in `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object:
+it labelled opening cash, and dated the BAS quarter, as at the day before `--window-start` whatever date the balance
+sheet was at. Upgrade to 0.10.0 and rebuild any 13-week config or workbook made from an export with 0.9.0.
+
+Added:
+
+- `openfpa cash13 --scenarios` and the MCP `cash13_workbook` `scenarios` input compare a base forecast with up to 3
+  named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a
+  `Scenarios` sheet beside `Forecast` and the JSON response lists closing cash and the lowest week for each (#400).
+
+Fixed:
+
+- `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object open cash only at a balance sheet date
+  the export prints or the caller supplies, and that date must be the day before the window (#407). A
+  report-layout balance sheet at another date, headed by a month, a year or an impossible day, or whose title row says
+  'As at' a different day from the column read, is refused, naming the dates; nothing is written.
 
 Changed:
 
-- `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object open cash only at a balance sheet date
-  the export prints or the caller supplies, and that date must be the day before the window. 0.9.0 labelled opening
-  cash, and dated the BAS quarter, as at the day before `--window-start` whatever date the balance sheet was at. A
-  report-layout balance sheet at another date, headed by a month, a year or an impossible day, or whose title row says
-  'As at' a different day from the column read, is now refused; a
-  flat `Code,Account,Amount` balance sheet, which prints no date and which 0.9.0 accepted, now needs
-  `--balance-sheet-date` (`balance_sheet_date` through MCP), and the assumptions say the date was supplied.
+- Contract change: a flat `Code,Account,Amount` balance sheet, which prints no date and which 0.9.0 accepted, now
+  needs `--balance-sheet-date` on the CLI (`balance_sheet_date` through MCP), and the assumptions say the date was
+  supplied. Without it the export is refused (#407).
+- CI: the release, attribution and VirusTotal callers move to release-policy v0.6.0 (#398); the gate check and the
+  `commit-msg` hook move to release-policy v0.7.0 (#399, #401); the joined-fixture jobs use the Rust fixture runner
+  (#402).
+- The README banners are drawn in platinum and name the repository OzFPA (#403).
+- Dependency bumps: the locked Python dependencies (`pyyaml` 6.0.4, `lxml` 6.2.0, `coverage` and `types-pyyaml`;
+  #395, #406) and the CodeQL Action group (#405).
 
 # v0.9.0
 
