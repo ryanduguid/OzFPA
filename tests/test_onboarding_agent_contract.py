@@ -1,6 +1,31 @@
+import argparse
+import re
 from pathlib import Path
 
+from pyfpa.cli import build_parser
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _extract_documented_openfpa_subcommands(markdown: str) -> set[str]:
+    """Extract subcommands from inline `openfpa <cmd>` spans and fenced shell blocks."""
+    found: set[str] = set()
+    for match in re.finditer(r"`openfpa\s+([a-z][a-z0-9-]*)[^`]*`", markdown):
+        found.add(match.group(1))
+    for block in re.findall(r"```(?:bash|sh|shell|powershell|text)?\n(.*?)```", markdown, flags=re.DOTALL):
+        for line in block.splitlines():
+            match = re.match(r"^\s*(?:\$\s*)?openfpa\s+([a-z][a-z0-9-]*)\b", line)
+            if match:
+                found.add(match.group(1))
+    return found
+
+
+def _registered_openfpa_subcommands() -> set[str]:
+    parser = build_parser()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return set(action.choices.keys())
+    return set()
 
 
 def test_codex_and_claude_share_onboarding_contract():
@@ -37,3 +62,23 @@ def test_research_contract_allows_autonomous_epochs_but_not_promotion():
     assert "after scoring closed periods, run `openfpa scorecard-render" in " ".join(
         agents.split()
     )
+
+
+def test_documented_openfpa_subcommands_in_agents_exist_in_cli() -> None:
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    documented = _extract_documented_openfpa_subcommands(agents)
+    registered = _registered_openfpa_subcommands()
+
+    assert documented, "expected documented openfpa commands in AGENTS.md"
+    unknown = sorted(documented - registered)
+    assert unknown == [], f"AGENTS.md references unregistered openfpa commands: {unknown}"
+
+    # Negative controls: inline and fenced unknown commands are detected.
+    bad_md = "Run `openfpa nonexistent-cmd <root>` or:\n```bash\nopenfpa ghost-subcmd .\n```\n"
+    assert sorted(_extract_documented_openfpa_subcommands(bad_md) - registered) == [
+        "ghost-subcmd",
+        "nonexistent-cmd",
+    ]
+    # Positive control: registered inline and fenced commands pass.
+    good_md = "Use `openfpa status <root>` or:\n```bash\nopenfpa doctor .\n```\n"
+    assert _extract_documented_openfpa_subcommands(good_md) - registered == set()
