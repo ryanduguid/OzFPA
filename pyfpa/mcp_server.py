@@ -87,10 +87,8 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple
         raise ToolError(f"export has unknown keys: {unknown}")
     if config.exists():
         raise FileExistsError(f"config already exists: {config.name}")
-    try:
-        window_start = date.fromisoformat(export.get("window_start"))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        raise ToolError("export.window_start must be a YYYY-MM-DD date") from None
+    window_start = _export_date(export, "window_start")
+    balance_sheet_date = _export_date(export, "balance_sheet_date") if "balance_sheet_date" in export else None
     weeks = export.get("weeks", 13)
     if isinstance(weeks, bool) or not isinstance(weeks, int):
         raise ToolError("export.weeks must be a whole number")
@@ -103,7 +101,14 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple
         balance_sheet=balance_sheet,
         bank_accounts=_account_names(export, "bank_accounts", required=True),
         bas_accounts=_account_names(export, "bas_accounts", required=False),
-        window_start=window_start, weeks=weeks, **aged)
+        window_start=window_start, weeks=weeks, balance_sheet_date=balance_sheet_date, **aged)
+
+
+def _export_date(export: Mapping[str, Any], key: str) -> date:
+    try:
+        return date.fromisoformat(export.get(key))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise ToolError(f"export.{key} must be a YYYY-MM-DD date") from None
 
 
 def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -198,6 +203,9 @@ _EXPORT_PROPERTIES = {
     "bank_accounts": {**_NAMES, "minItems": 1, "description": "Bank account codes or names to sum."},
     "window_start": {"type": "string", "format": "date",
                      "description": "First day of week 1; the balance sheet is as at the day before."},
+    "balance_sheet_date": {"type": "string", "format": "date",
+                           "description": "The date a flat Code,Account,Amount balance sheet is as at; "
+                                          "the report layout prints its own."},
     "receivables": _PATH,
     "payables": _PATH,
     "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},

@@ -59,6 +59,9 @@ class XeroRow(BaseModel):
 
 class XeroReport(BaseModel):
     rows: list[XeroRow] = Field(default_factory=list)
+    # The report layout's heading of the column read, as printed ("30 Jun 2026"); blank for a flat file,
+    # which states no period, and for a tracking comparison, whose headings are options.
+    period: str = ""
 
     def account_identities(self) -> tuple[AccountIdentity, ...]:
         """Keep account codes for re-import review; refuse missing or ambiguous codes."""
@@ -175,8 +178,8 @@ def _read_flat_layout(
 
 def _read_report_layout(
     rows: list[list[str]], lines: list[int], path: Path, *, tracking_comparison: bool = False
-) -> list[XeroRow]:
-    """The layout Xero exports from Reports, saved as CSV.
+) -> tuple[list[XeroRow], str]:
+    """The layout Xero exports from Reports, saved as CSV, and the heading of the period it read.
 
     Observed on the Demo Company (AU) Excel exports of the Profit and Loss
     and Balance Sheet, 5 September 2026. Rows 1 to 3 are the report name,
@@ -272,7 +275,7 @@ def _read_report_layout(
                     tracking_option="" if option.casefold() == "unassigned" else option,
                 )
             )
-    return parsed
+    return parsed, "" if tracking_comparison else header[amount_idx]
 
 
 def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> XeroReport:
@@ -302,15 +305,16 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
     if not rows:
         raise ValueError(f"no rows parsed from {p}")
     fields = [c.strip() for c in rows[0]]
+    period = ""
     if "Account" in fields and "Amount" in fields:
         if tracking_comparison:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
         parsed = _read_flat_layout(rows, fields, lines, p)
     else:
-        parsed = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
+        parsed, period = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
     if not parsed:
         raise ValueError(f"no rows parsed from {p}")
-    return XeroReport(rows=parsed)
+    return XeroReport(rows=parsed, period=period)
 
 
 def detect_gst_inclusive(

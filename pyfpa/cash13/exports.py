@@ -4,7 +4,9 @@
 """A 13-week cash forecast config derived from accounting exports.
 
 Opening cash is the sum of named bank accounts in a balance sheet export, which
-``read_xero_report`` reads in either of its layouts. Each line of an aged
+``read_xero_report`` reads in either of its layouts, as at the date the report
+layout prints or, for a flat export that prints none, the date the caller
+supplies; either must be the day before the window. Each line of an aged
 receivables or aged payables export becomes one receipt or payment in the week
 of its due date. The balance of named BAS accounts (GST, PAYG withholding, PAYG
 instalments) is paid on the quarterly BAS due date in ``pyfpa.au.gst``.
@@ -134,6 +136,33 @@ def _balance(report: XeroReport, keys: list[str], label: str) -> Decimal:
     return total
 
 
+def _balance_date(report: XeroReport, window_start: date, supplied: date | None) -> str:
+    """Where the balance sheet's date comes from, refusing a date that is not the day before window_start."""
+    required = window_start - timedelta(days=1)
+    if report.period:
+        parts = report.period.split()
+        try:
+            # "30 Sept 2026" is the September Xero abbreviates; strptime reads only "Sep".
+            stated = datetime.strptime(f"{parts[0]} {parts[1][:3]} {parts[2]}", "%d %b %Y").date()
+        except (IndexError, ValueError):
+            raise ValueError(f"the balance sheet export is headed {report.period!r}, a period rather than a day; "
+                             f"export it as at {required.isoformat()}") from None
+        if supplied is not None and supplied != stated:
+            raise ValueError(f"balance_sheet_date {supplied.isoformat()} conflicts with the balance sheet export, "
+                             f"which is as at {stated.isoformat()}")
+        origin = "the date the export prints"
+    elif supplied is None:
+        raise ValueError("the balance sheet export prints no date; give balance_sheet_date (--balance-sheet-date), "
+                         f"the day its balances are as at, which must be {required.isoformat()}, the day before "
+                         "window_start")
+    else:
+        stated, origin = supplied, "supplied as balance_sheet_date; the export prints no date"
+    if stated != required:
+        raise ValueError(f"the balance sheet is as at {stated.isoformat()}, but a window starting "
+                         f"{window_start.isoformat()} needs balances as at {required.isoformat()}")
+    return f"as at {stated.isoformat()} ({origin}), the day before window_start"
+
+
 def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
            verb: str) -> tuple[list[WeeklyFlow], str]:
     """Flows in the week of each due date, overdue lines in week 1, and the sentence saying so."""
@@ -196,16 +225,20 @@ def cash13_config_from_exports(
     payables: str | Path | None = None,
     bas_accounts: list[str] | None = None,
     weeks: int = 13,
+    balance_sheet_date: date | None = None,
 ) -> tuple[Cash13Config, dict[str, Any]]:
-    """The config and a JSON-ready summary whose ``assumptions`` state each choice, balances as at window_start - 1."""
+    """The config and a JSON-ready summary whose ``assumptions`` state each choice, balances as at window_start - 1.
+
+    The balance sheet's date is the one its report layout prints, or ``balance_sheet_date`` for a flat
+    export, which prints none; either must be the day before window_start.
+    """
     if not bank_accounts:
         raise ValueError("name at least one bank account in the balance sheet export")
     report = read_xero_report(balance_sheet)
-    balance_date = window_start - timedelta(days=1)
+    as_at = _balance_date(report, window_start, balance_sheet_date)
     opening_cash = float(_balance(report, bank_accounts, "bank account"))
     assumptions = [
-        f"Opening cash is the balance sheet total of {', '.join(bank_accounts)}, read as at "
-        f"{balance_date.isoformat()}, the day before window_start.",
+        f"Opening cash is the balance sheet total of {', '.join(bank_accounts)} {as_at}.",
         f"The forecast runs {weeks} weeks from {window_start.isoformat()}, with no facility limit and no "
         "headroom buffer; set facility_limit and headroom_buffer in the config if the business has them.",
         "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).",

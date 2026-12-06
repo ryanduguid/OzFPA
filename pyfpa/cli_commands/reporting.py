@@ -78,7 +78,7 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
         config, summary = cash13_config_from_exports(
             balance_sheet=args.balance_sheet, bank_accounts=args.bank_account,
             window_start=args.window_start, receivables=args.receivables, payables=args.payables,
-            bas_accounts=args.bas_account, weeks=args.weeks)
+            bas_accounts=args.bas_account, weeks=args.weeks, balance_sheet_date=args.balance_sheet_date)
         write_cash13_config(args.out, config, summary["assumptions"])
     except (OSError, ValueError, OverflowError) as exc:
         return _failure("cash13-from-export", root, "invalid_export", str(exc))

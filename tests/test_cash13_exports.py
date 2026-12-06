@@ -1,6 +1,7 @@
 import json
+import re
 import shutil
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ def _lumbridge(**overrides):
         "receivables": DATA / "aged-receivables.csv", "payables": DATA / "aged-payables.csv",
         "bas_accounts": ["GST", "826"],
     } | overrides
+    # The Lumbridge balance sheet is a flat export, which prints no date, so the day before the window is given.
+    arguments.setdefault("balance_sheet_date", arguments["window_start"] - timedelta(days=1))
     return cash13_config_from_exports(**arguments)
 
 
@@ -61,7 +64,8 @@ def test_lumbridge_exports_derive_every_flow():
     assert summary["disbursements"] == {"count": 3, "total": 30800.0}
     assert summary["bas"] == {"quarter_end": "2026-09-30", "due_date": "2026-10-28", "amount": 17600.0, "week": 4}
     assumptions = summary["assumptions"]
-    assert assumptions[0].startswith("Opening cash is the balance sheet total of 090, read as at 2026-09-30")
+    assert assumptions[0].startswith("Opening cash is the balance sheet total of 090 as at 2026-09-30 (supplied as "
+                                     "balance_sheet_date; the export prints no date), the day before window_start.")
     assert assumptions[1] == (
         "The forecast runs 13 weeks from 2026-10-01, with no facility limit and no headroom buffer; "
         "set facility_limit and headroom_buffer in the config if the business has them.")
@@ -273,7 +277,7 @@ def test_a_control_character_in_a_name_leaves_the_yaml_readable(tmp_path):
     write_cash13_config(out, config, summary["assumptions"])
     assert load_cash13_config(out) == config
     assert out.read_text(encoding="utf-8").splitlines()[1].startswith("# - Opening cash is the balance sheet total "
-                                                                      "of Bank , read as at")
+                                                                      "of Bank  as at")
 
 
 def test_a_bas_due_on_a_weekend_rolls_to_the_next_business_day(tmp_path):
@@ -312,7 +316,7 @@ def test_cli_writes_the_config_and_reports_its_assumptions(tmp_path, run_cli):
     out = tmp_path / "cash13.yaml"
     result = run_cli(
         "cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
-        "--bank-account", "090", "--window-start", "2026-10-01",
+        "--bank-account", "090", "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30",
         "--receivables", str(DATA / "aged-receivables.csv"), "--payables", str(DATA / "aged-payables.csv"),
         "--bas-account", "820", "--bas-account", "826", "--out", str(out))
     assert result.returncode == 0, result.stderr
@@ -322,7 +326,8 @@ def test_cli_writes_the_config_and_reports_its_assumptions(tmp_path, run_cli):
     assert data["bas"]["amount"] == 17600
     assert load_cash13_config(out) == _lumbridge(bas_accounts=["820", "826"])[0]
     again = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
-                    "--bank-account", "090", "--window-start", "2026-10-01", "--out", str(out))
+                    "--bank-account", "090", "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30",
+                    "--out", str(out))
     assert again.returncode == 1
     assert json.loads(again.stdout)["error"]["type"] == "invalid_export"
 
@@ -340,6 +345,105 @@ def test_cli_refuses_a_window_start_with_no_day_before(tmp_path, run_cli):
     assert json.loads(result.stdout)["error"]["type"] == "invalid_export"
 
 
+def _report(tmp_path, heading):
+    """A fabricated balance sheet in the report layout, its amount column headed ``heading``."""
+    return _csv(tmp_path, f"Balance Sheet\nFabricated Pty Ltd\nAs at {heading}\n\n,Account,{heading}\n\nAssets\n"
+                ",Bank,\n,Business Bank Account (090),\"1,000.00\"\n,Total Bank,\"1,000.00\"\nLiabilities\n"
+                ",GST (820),\"300.00\"\n,Total Liabilities,\"300.00\"\n", "bs.csv")
+
+
+def _dated(tmp_path, heading, window_start, **overrides):
+    return cash13_config_from_exports(**{
+        "balance_sheet": _report(tmp_path, heading), "bank_accounts": ["090"], "window_start": window_start,
+        "bas_accounts": ["820"]} | overrides)
+
+
+@pytest.mark.parametrize("heading", ["30 Sep 2026", "30 Sept 2026", "30 September 2026"])
+def test_a_report_dated_the_day_before_the_window_opens_at_its_printed_date(tmp_path, heading):
+    config, summary = _dated(tmp_path, heading, START)
+    assert config.opening_cash == 1000
+    assert summary["assumptions"][0] == ("Opening cash is the balance sheet total of 090 as at 2026-09-30 (the date "
+                                         "the export prints), the day before window_start.")
+    assert summary["bas"] == {"quarter_end": "2026-09-30", "due_date": "2026-10-28", "amount": 300.0, "week": 4}
+    # A supplied date that agrees with the printed one changes nothing.
+    assert _dated(tmp_path, heading, START, balance_sheet_date=date(2026, 9, 30))[1] == summary
+
+
+def test_a_report_dated_a_month_before_the_window_is_refused_naming_both_dates(tmp_path):
+    # The defect: a 31 August balance sheet opened a 1 October window as "read as at 2026-09-30".
+    with pytest.raises(ValueError, match="the balance sheet is as at 2026-08-31, but a window starting 2026-10-01 "
+                                         "needs balances as at 2026-09-30"):
+        _dated(tmp_path, "31 Aug 2026", START)
+
+
+def test_a_printed_date_and_a_conflicting_supplied_date_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="balance_sheet_date 2026-09-29 conflicts with the balance sheet export, "
+                                         "which is as at 2026-09-30"):
+        _dated(tmp_path, "30 Sep 2026", START, balance_sheet_date=date(2026, 9, 29))
+
+
+@pytest.mark.parametrize("heading", ["Sep 2026", "2026", "31 Sep 2026"])
+def test_a_report_headed_by_a_period_rather_than_a_day_is_refused(tmp_path, heading):
+    with pytest.raises(ValueError, match=f"headed '{heading}', a period rather than a day; export it as at 2026-09-30"):
+        _dated(tmp_path, heading, START)
+
+
+def test_an_undated_export_needs_the_supplied_date_and_takes_only_the_day_before_the_window(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n", "bs.csv")
+    with pytest.raises(ValueError, match="the balance sheet export prints no date; give balance_sheet_date"):
+        cash13_config_from_exports(balance_sheet=sheet, bank_accounts=["090"], window_start=START)
+    with pytest.raises(ValueError, match="the balance sheet is as at 2026-08-31, but a window starting 2026-10-01"):
+        cash13_config_from_exports(balance_sheet=sheet, bank_accounts=["090"], window_start=START,
+                                   balance_sheet_date=date(2026, 8, 31))
+
+
+PRINTED = [date(2026, 6, 30), date(2026, 8, 31), date(2026, 9, 30), date(2026, 12, 31), date(2027, 2, 28)]
+
+
+@pytest.mark.parametrize("printed", PRINTED)
+@pytest.mark.parametrize("window_start", [day + timedelta(days=1) for day in PRINTED])
+@pytest.mark.parametrize("layout", ["report", "flat"])
+def test_every_date_in_the_opening_label_is_one_the_export_prints_or_the_caller_supplies(
+        tmp_path, printed, window_start, layout):
+    if layout == "report":
+        arguments = {"balance_sheet": _report(tmp_path, f"{printed.day} {printed:%B %Y}")}
+    else:
+        arguments = {"balance_sheet": _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n", "bs.csv"),
+                     "balance_sheet_date": printed}
+    try:
+        _, summary = cash13_config_from_exports(bank_accounts=["090"], window_start=window_start, **arguments)
+    except ValueError as exc:
+        assert printed != window_start - timedelta(days=1)
+        assert printed.isoformat() in str(exc)
+        return
+    label = summary["assumptions"][0]
+    assert re.findall(r"\d{4}-\d{2}-\d{2}", label) == [printed.isoformat()]
+    assert ("the date the export prints" if layout == "report" else "supplied as balance_sheet_date") in label
+
+
+def test_cli_refuses_a_balance_sheet_a_month_old_and_writes_nothing(tmp_path, run_cli):
+    out = tmp_path / "cash13.yaml"
+    result = run_cli("cash13-from-export", str(tmp_path), "--balance-sheet", str(_report(tmp_path, "31 Aug 2026")),
+                     "--bank-account", "090", "--window-start", "2026-10-01", "--out", str(out))
+    assert result.returncode == 1, result.stderr
+    error = json.loads(result.stdout)["error"]
+    assert error["type"] == "invalid_export"
+    assert "as at 2026-08-31, but a window starting 2026-10-01" in error["message"]
+    assert not out.exists()
+
+
+def test_cli_takes_a_flat_balance_sheet_only_with_its_date(tmp_path, run_cli):
+    out = tmp_path / "cash13.yaml"
+    arguments = ["cash13-from-export", str(tmp_path), "--balance-sheet", str(DATA / "xero_bs.csv"),
+                 "--bank-account", "090", "--window-start", "2026-10-01", "--out", str(out)]
+    refused = run_cli(*arguments)
+    assert refused.returncode == 1, refused.stderr
+    assert "prints no date" in json.loads(refused.stdout)["error"]["message"]
+    assert not out.exists()
+    assert run_cli(*arguments, "--balance-sheet-date", "2026-09-30").returncode == 0
+    assert "(supplied as balance_sheet_date; the export prints no date)" in out.read_text(encoding="utf-8")
+
+
 @pytest.fixture
 def folder(tmp_path):
     for name in ("xero_bs.csv", "aged-receivables.csv", "aged-payables.csv"):
@@ -348,6 +452,7 @@ def folder(tmp_path):
 
 
 EXPORT = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
+          "balance_sheet_date": "2026-09-30",
           "receivables": "aged-receivables.csv", "payables": "aged-payables.csv", "bas_accounts": ["820", "826"]}
 
 
@@ -373,7 +478,8 @@ def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
 
 
 def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):
-    export = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "weeks": 4}
+    export = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "weeks": 4,
+              "balance_sheet_date": "2026-09-30"}
     data = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
     assert data["weeks"] == 4
     assert data["closing_cash"] == 30000
@@ -394,6 +500,11 @@ def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):
         ({**EXPORT, "receivables": "/etc/passwd"}, "export.receivables must be relative"),
         ({**EXPORT, "payables": ""}, "export.payables must be a non-empty path"),
         ({**EXPORT, "bank_accounts": ["999"]}, "bank account '999' is not an account code or name"),
+        ({**EXPORT, "balance_sheet_date": "30/09/2026"}, "export.balance_sheet_date must be a YYYY-MM-DD date"),
+        ({key: value for key, value in EXPORT.items() if key != "balance_sheet_date"},
+         "the balance sheet export prints no date"),
+        ({**EXPORT, "balance_sheet_date": "2026-08-31"},
+         "the balance sheet is as at 2026-08-31, but a window starting 2026-10-01 needs balances as at 2026-09-30"),
     ],
 )
 def test_mcp_export_refuses_bad_arguments_and_paths(folder, export, message):

@@ -536,6 +536,10 @@ def build_parser() -> JsonArgumentParser:
     cash13_export_parser.add_argument("--balance-sheet", required=True)
     cash13_export_parser.add_argument("--bank-account", action="append", required=True)
     cash13_export_parser.add_argument("--window-start", type=date.fromisoformat, required=True)
+    cash13_export_parser.add_argument(
+        "--balance-sheet-date", type=date.fromisoformat,
+        help="The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own",
+    )
     cash13_export_parser.add_argument("--receivables")
     cash13_export_parser.add_argument("--payables")
     cash13_export_parser.add_argument("--bas-account", action="append")
