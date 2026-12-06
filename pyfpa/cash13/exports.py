@@ -44,6 +44,7 @@ AGED_HEADINGS = {
     "amount due": ("amount due", "balance due", "due", "outstanding"),
 }
 _DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not derived: these exports do not "
                 "date them, so add them to the config before relying on the forecast.")
 
@@ -141,12 +142,15 @@ def _balance_date(report: XeroReport, window_start: date, supplied: date | None)
     required = window_start - timedelta(days=1)
     if report.period:
         parts = report.period.split()
-        try:
-            # "30 Sept 2026" is the September Xero abbreviates; strptime reads only "Sep".
-            stated = datetime.strptime(f"{parts[0]} {parts[1][:3]} {parts[2]}", "%d %b %Y").date()
-        except (IndexError, ValueError):
+        if len(parts) != 3:
             raise ValueError(f"the balance sheet export is headed {report.period!r}, a period rather than a day; "
-                             f"export it as at {required.isoformat()}") from None
+                             f"export it as at {required.isoformat()}")
+        # read_xero_report admits only day, English month name and year here, so the month is in _MONTHS;
+        # a fixed table rather than strptime's %b, which follows the locale.
+        try:
+            stated = date(int(parts[2]), _MONTHS.index(parts[1][:3].casefold()) + 1, int(parts[0]))
+        except ValueError:
+            raise ValueError(f"the balance sheet export is headed {report.period!r}, which is not a date") from None
         if supplied is not None and supplied != stated:
             raise ValueError(f"balance_sheet_date {supplied.isoformat()} conflicts with the balance sheet export, "
                              f"which is as at {stated.isoformat()}")

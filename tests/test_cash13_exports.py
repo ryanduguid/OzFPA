@@ -382,9 +382,15 @@ def test_a_printed_date_and_a_conflicting_supplied_date_are_refused(tmp_path):
         _dated(tmp_path, "30 Sep 2026", START, balance_sheet_date=date(2026, 9, 29))
 
 
-@pytest.mark.parametrize("heading", ["Sep 2026", "2026", "31 Sep 2026"])
+@pytest.mark.parametrize("heading", ["Sep 2026", "2026"])
 def test_a_report_headed_by_a_period_rather_than_a_day_is_refused(tmp_path, heading):
     with pytest.raises(ValueError, match=f"headed '{heading}', a period rather than a day; export it as at 2026-09-30"):
+        _dated(tmp_path, heading, START)
+
+
+@pytest.mark.parametrize("heading", ["31 Sep 2026", "0 Sep 2026", "29 Feb 2026"])
+def test_a_report_headed_by_an_impossible_day_is_refused_as_not_a_date(tmp_path, heading):
+    with pytest.raises(ValueError, match=f"headed '{heading}', which is not a date$"):
         _dated(tmp_path, heading, START)
 
 
@@ -416,6 +422,7 @@ def test_every_date_in_the_opening_label_is_one_the_export_prints_or_the_caller_
         assert printed != window_start - timedelta(days=1)
         assert printed.isoformat() in str(exc)
         return
+    assert printed == window_start - timedelta(days=1)
     label = summary["assumptions"][0]
     assert re.findall(r"\d{4}-\d{2}-\d{2}", label) == [printed.isoformat()]
     assert ("the date the export prints" if layout == "report" else "supplied as balance_sheet_date") in label
@@ -475,6 +482,23 @@ def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
     assert data["closing_cash"] == 65200
     assert isinstance(load_cash13_config(folder / "derived/cash13.yaml"), Cash13Config)
     assert load_workbook(folder / "cash13.xlsx")["Forecast"].max_row == 14
+
+
+def test_the_readme_examples_run_as_written(folder, run_cli, monkeypatch):
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    [block] = [block for block in re.findall(r"```json\n(.*?)```", readme, re.DOTALL) if '"export"' in block]
+    data = _call(folder, json.loads(block))["structuredContent"]
+    assert data["closing_cash"] == 65200
+    assert "(supplied as balance_sheet_date; the export prints no date)" in data["derived"]["assumptions"][0]
+    assert load_cash13_config(folder / "cash13.yaml") == _lumbridge()[0]
+    (folder / "cash13.yaml").unlink()
+    [line] = [line for line in readme.splitlines() if line.startswith("uv run openfpa cash13-from-export")]
+    # The CLI example names the files under the repository's example folder; the fixture copied them to `folder`.
+    monkeypatch.chdir(folder)
+    result = run_cli(*line.replace("examples/lumbridge-services/data/", "").split()[3:])
+    assert result.returncode == 0, result.stdout
+    assert json.loads(result.stdout)["data"]["opening_cash"] == 30000
+    assert load_cash13_config(folder / "cash13.yaml") == _lumbridge()[0]
 
 
 def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):

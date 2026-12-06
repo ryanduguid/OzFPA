@@ -124,11 +124,14 @@ cannot map is refused by name. Through MCP, pass the same inputs as `export` to
 ```json
 {"config": "cash13.yaml", "out": "cash13.xlsx",
  "export": {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"],
-            "window_start": "2026-10-01", "receivables": "aged-receivables.csv",
+            "window_start": "2026-10-01", "balance_sheet_date": "2026-09-30",
+            "receivables": "aged-receivables.csv",
             "payables": "aged-payables.csv", "bas_accounts": ["GST", "826"]}}
 ```
 
-With the Lumbridge Services files in the server folder, this writes
+`xero_bs.csv` is a flat `Code,Account,Amount` file, which prints no date, so
+`balance_sheet_date` is supplied by you and the assumptions say so; a report-layout
+balance sheet prints its own. With the Lumbridge Services files in the server folder, this writes
 `cash13.yaml` and a workbook closing at 65,200: 30,000 opening cash, 66,000 of
 receipts, 13,200 of supplier bills and a 17,600 BAS on 28 October 2026. The
 [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
@@ -256,7 +259,7 @@ Yes, to verify live formula recalculation. Python generates the `.xlsx` workbook
 `openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook) and `variance_summary` (compare modelled and actual amounts).
 
 **Can OzFPA build a 13-week cash forecast from my accounting exports?**
-Yes, from a source checkout until the next release. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
+Yes, from a source checkout until the next release. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
 
 **How are overdue invoices and bills treated?**
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.

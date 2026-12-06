@@ -232,7 +232,9 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
                 "the base with its closing cash and lowest week. With export, first derive "
                 "the config file (which must "
                 "not exist yet) from a balance sheet export and optional aged receivables "
-                "and payables exports, and return the derivation's assumptions."
+                "and payables exports, and return the derivation's assumptions. The balance sheet "
+                "must be as at the day before window_start: the date it prints, or balance_sheet_date "
+                "for a flat file, which prints none."
             ),
             "inputSchema": {
                 "type": "object",
