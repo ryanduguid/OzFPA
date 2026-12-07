@@ -28,41 +28,23 @@ from enum import Enum
 import pandas as pd
 
 from pyfpa.au.calendar import fy_label, fy_quarter_label
-from pyfpa.au.company_tax import (
-    CompanyTaxCategory,
-    company_tax_due_date,
-    company_tax_nominal_due_date,
-)
+from pyfpa.au.company_tax import CompanyTaxCategory, company_tax_due_date, company_tax_nominal_due_date
 from pyfpa.au.fbt import fbt_due_date, fbt_nominal_due_date
 from pyfpa.au.gst import (
-    GstAssumptions,
-    LodgmentChannel,
-    _validate_monthly_series,
-    bas_schedule,
-    monthly_activity_statement_due_date,
-    monthly_activity_statement_nominal_due_date,
-    quarterly_bas_due_date,
-    quarterly_bas_nominal_due_date,
+    GstAssumptions, LodgmentChannel, _validate_monthly_series, bas_schedule,
+    monthly_activity_statement_due_date, monthly_activity_statement_nominal_due_date,
+    quarterly_bas_due_date, quarterly_bas_nominal_due_date,
 )
 from pyfpa.au.payday_super import (
-    PAYDAY_SUPER_INITIAL_BUSINESS_DAYS,
-    PAYDAY_SUPER_RECEIPT_REQUIREMENT,
-    AuBusinessCalendar,
-    PaydaySuperDeadline,
-    PaydaySuperKind,
-    payday_super_deadline,
+    PAYDAY_SUPER_INITIAL_BUSINESS_DAYS, PAYDAY_SUPER_RECEIPT_REQUIREMENT,
+    AuBusinessCalendar, PaydaySuperDeadline, PaydaySuperKind, payday_super_deadline,
 )
 from pyfpa.au.payg_instalments import NotifiedAmount, payg_instalment_schedule
 from pyfpa.au.paygw import paygw_due_rule, paygw_nominal_due_rule
 from pyfpa.au.payroll_tax import payroll_tax_due_rule
 from pyfpa.au.rates import (
-    JURISDICTIONS,
-    load_company_tax_data,
-    load_fbt_data,
-    load_gst_bas_data,
-    load_payroll_tax_data,
-    load_public_holidays,
-    require_holidays_reviewed,
+    JURISDICTIONS, load_company_tax_data, load_fbt_data, load_gst_bas_data,
+    load_payroll_tax_data, load_public_holidays, require_holidays_reviewed,
 )
 from pyfpa.au.super_guarantee import BusinessCalendar
 
@@ -70,22 +52,11 @@ Amount = Decimal | float | int
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0.00")
 
-_ATO_BAS_URL = (
-    "https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/"
-    "business-activity-statements-bas/due-dates-for-lodging-and-paying-your-bas"
-)
+_ATO_BAS_URL = "https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/due-dates-for-lodging-and-paying-your-bas"
 _ATO_PAYGW_URL = "https://www.ato.gov.au/law/view/document?docid=PAC/19530001/Sch1-16-75"
 _ATO_PAYGI_URL = "https://www.ato.gov.au/law/view/document?docid=PAC/19530001/Sch1-45-61"
-_ATO_COMPANY_TAX_URL = (
-    "https://www.ato.gov.au/tax-and-super-professionals/for-tax-professionals/"
-    "prepare-and-lodge/registered-agent-lodgment-program/due-dates-for-tax-returns-by-client-type/"
-    "companies-and-super-funds"
-)
-_ATO_FBT_URL = (
-    "https://www.ato.gov.au/businesses-and-organisations/hiring-and-paying-your-workers/"
-    "fringe-benefits-tax/fbt-registration-lodgment-payment-and-reporting/"
-    "lodging-your-fbt-return-and-paying"
-)
+_ATO_COMPANY_TAX_URL = "https://www.ato.gov.au/tax-and-super-professionals/for-tax-professionals/prepare-and-lodge/registered-agent-lodgment-program/due-dates-for-tax-returns-by-client-type/companies-and-super-funds"
+_ATO_FBT_URL = "https://www.ato.gov.au/businesses-and-organisations/hiring-and-paying-your-workers/fringe-benefits-tax/fbt-registration-lodgment-payment-and-reporting/lodging-your-fbt-return-and-paying"
 
 _PARENS_RE = re.compile(r"\(([^)]+)\)")
 _STATE_CODE_RE = re.compile(r"\b(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b")
@@ -344,12 +315,10 @@ def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> li
             entry.withholder, deferred_bas_payer=entry.deferred_bas_payer,
             channel=entry.channel, december_agent_date=entry.december_agent_date,
         )(entry.payday)
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.PAYG_WITHHOLDING, entry.payday.isoformat(),
-                nominal, due, due, amount, "AU", as_at, citation, _ATO_PAYGW_URL,
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.PAYG_WITHHOLDING, entry.payday.isoformat(),
+            nominal, due, due, amount, "AU", as_at, citation, _ATO_PAYGW_URL,
+        ))
     return obligations
 
 
@@ -377,14 +346,12 @@ def _payg_instalment_obligations(spec: PaygInstalmentInput | None) -> list[TaxOb
             nominal = monthly_activity_statement_nominal_due_date(
                 quarter_end, december_agent_date=spec.december_agent_date
             )
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.PAYG_INSTALMENT, str(row.quarter), nominal,
-                row.due_date, row.due_date,
-                _require_finite_amount(float(row.amount), "payg_instalment amount"),
-                "AU", as_at, citation, _ATO_PAYGI_URL,
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.PAYG_INSTALMENT, str(row.quarter), nominal,
+            row.due_date, row.due_date,
+            _require_finite_amount(float(row.amount), "payg_instalment amount"),
+            "AU", as_at, citation, _ATO_PAYGI_URL,
+        ))
     return obligations
 
 
@@ -409,13 +376,11 @@ def _payday_super_obligations(
             notes.append("20-business-day initial-contribution period applied.")
         if deadline.rejected_payment:
             notes.append("Rejected or returned payment does not extend the statutory due date.")
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.PAYDAY_SUPER, entry.payday.isoformat(), deadline.due_date,
-                deadline.due_date, cash_date, amount, "AU", deadline.as_at,
-                deadline.source_citation, deadline.source_url, deadline.statutory_breach_risk, " ".join(notes),
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.PAYDAY_SUPER, entry.payday.isoformat(), deadline.due_date,
+            deadline.due_date, cash_date, amount, "AU", deadline.as_at,
+            deadline.source_citation, deadline.source_url, deadline.statutory_breach_risk, " ".join(notes),
+        ))
     return obligations
 
 
@@ -442,13 +407,10 @@ def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> list[TaxObli
         moved_weekdays = {_WEEKDAY_NUM[day] for day in weekend_names}
         nominal = payroll_tax_due_rule(key)(entry.month.end_time.date())
         due = _roll_payroll_tax_public_holiday(nominal, key, moved_weekdays)
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.PAYROLL_TAX, str(entry.month), nominal, due, due, amount,
-                key, as_at, _PAYROLL_TAX_CITATIONS[key],
-                str(rule_meta["source_url"]),
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.PAYROLL_TAX, str(entry.month), nominal, due, due, amount,
+            key, as_at, _PAYROLL_TAX_CITATIONS[key], str(rule_meta["source_url"]),
+        ))
     return obligations
 
 
@@ -462,12 +424,10 @@ def _company_tax_obligations(entries: Sequence[CompanyTaxEntry]) -> list[TaxObli
         amount = _require_finite_amount(entry.amount, "company_tax amount")
         nominal = company_tax_nominal_due_date(entry.income_year, entry.category)
         due = company_tax_due_date(entry.income_year, entry.category)
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.COMPANY_TAX, f"{entry.income_year - 1}-{entry.income_year % 100:02d}",
-                nominal, due, due, amount, "AU", as_at, citation, _ATO_COMPANY_TAX_URL,
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.COMPANY_TAX, f"{entry.income_year - 1}-{entry.income_year % 100:02d}",
+            nominal, due, due, amount, "AU", as_at, citation, _ATO_COMPANY_TAX_URL,
+        ))
     return obligations
 
 
@@ -481,12 +441,10 @@ def _fbt_return_obligations(entries: Sequence[FbtReturnEntry]) -> list[TaxObliga
         amount = _require_finite_amount(entry.amount, "fbt_return amount", allow_negative=True)
         nominal = fbt_nominal_due_date(entry.fbt_year, entry.channel)
         due = fbt_due_date(entry.fbt_year, entry.channel)
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.FBT_RETURN, str(entry.fbt_year), nominal, due, due,
-                amount, "AU", as_at, citation, _ATO_FBT_URL,
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.FBT_RETURN, str(entry.fbt_year), nominal, due, due,
+            amount, "AU", as_at, citation, _ATO_FBT_URL,
+        ))
     return obligations
 
 
@@ -525,12 +483,10 @@ def _fbt_instalment_obligations(entries: Sequence[FbtInstalmentEntry]) -> list[T
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "fbt_instalment amount")
         nominal, due = _fbt_instalment_dates(entry)
-        obligations.append(
-            TaxObligation(
-                TaxObligationType.FBT_INSTALMENT, str(entry.quarter_end.asfreq("Q-JUN")),
-                nominal, due, due, amount, "AU", as_at, citation, _ATO_BAS_URL,
-            )
-        )
+        obligations.append(TaxObligation(
+            TaxObligationType.FBT_INSTALMENT, str(entry.quarter_end.asfreq("Q-JUN")),
+            nominal, due, due, amount, "AU", as_at, citation, _ATO_BAS_URL,
+        ))
     return obligations
 
 
@@ -621,23 +577,9 @@ def build_tax_cashflow_overlay(
 
 
 __all__ = [
-    "Amount",
-    "AuBusinessCalendar",
-    "CompanyTaxEntry",
-    "FbtInstalmentEntry",
-    "FbtReturnEntry",
-    "PAYDAY_SUPER_INITIAL_BUSINESS_DAYS",
-    "PAYDAY_SUPER_RECEIPT_REQUIREMENT",
-    "PaydaySuperDeadline",
-    "PaydaySuperEntry",
-    "PaydaySuperKind",
-    "PaygInstalmentInput",
-    "PaygWithholdingEntry",
-    "PayrollTaxEntry",
-    "TaxCashflowOverlay",
-    "TaxObligation",
-    "TaxObligationType",
-    "TaxOverlayInputs",
-    "build_tax_cashflow_overlay",
-    "payday_super_deadline",
+    "Amount", "AuBusinessCalendar", "CompanyTaxEntry", "FbtInstalmentEntry", "FbtReturnEntry",
+    "PAYDAY_SUPER_INITIAL_BUSINESS_DAYS", "PAYDAY_SUPER_RECEIPT_REQUIREMENT",
+    "PaydaySuperDeadline", "PaydaySuperEntry", "PaydaySuperKind", "PaygInstalmentInput",
+    "PaygWithholdingEntry", "PayrollTaxEntry", "TaxCashflowOverlay", "TaxObligation",
+    "TaxObligationType", "TaxOverlayInputs", "build_tax_cashflow_overlay", "payday_super_deadline",
 ]
