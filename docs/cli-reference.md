@@ -38,26 +38,8 @@ openfpa model-assumptions
 ```
 
 In a source checkout without the `openfpa` console script installed, every
-command also works as `python3 -m pyfpa.cli <command>`.
-
-The CLI can:
-
-- initialise and validate the workspace
-- inventory local files and likely financial artefacts
-- profile CSV, TSV, and Excel tables without changing them
-- register source provenance, coverage, entities, and currencies
-- persist exact source-to-model mappings and deliberate ignores
-- reconcile account-amount CSV files while surfacing duplicates and unmapped values
-- scaffold company connector bundles from redacted fixtures
-- execute fixture-mode connector contracts and compare golden mapped totals
-- show unresolved intake questions
-- expose source, mapping, model, and research status
-- run deterministic checks and reports
-- provide structured context for the AI to continue the work
-- support non-interactive automation where the operation is deterministic.
-
-The AI should still decide what questions matter, what data path to use, what
-model fits the business, and what experiment to run next.
+command also works as `python3 -m pyfpa.cli <command>`. See
+[`AGENTS.md`](../AGENTS.md) for the annotated command list.
 
 All commands return a versioned JSON envelope. Exit code `0` means success, `1`
 means the requested operation or a diagnostic check failed, and `2` means the

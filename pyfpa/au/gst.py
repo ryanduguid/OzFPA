@@ -38,7 +38,7 @@ from pyfpa.au.calendar import require_iso
 from pyfpa.au.rates import (
     load_gst_bas_data,
     load_public_holidays,
-    require_bas_dates_reviewed,
+    require_dates_reviewed,
     require_holidays_reviewed,
 )
 from pyfpa.cash13.schemas import WeeklyFlow
@@ -157,7 +157,7 @@ def quarterly_bas_nominal_due_date(
 ) -> date:
     """The date the rule names for the quarter ending with month `quarter_end`, before any roll."""
     channel = LodgmentChannel(channel)
-    require_bas_dates_reviewed(quarter_end.end_time.date())
+    require_dates_reviewed("gst_bas.yaml", quarter_end.end_time.date())
     data = load_gst_bas_data()
     if channel is LodgmentChannel.AGENT:
         program_date: date | None = data["agent_quarterly_due"].get(str(quarter_end))
@@ -190,7 +190,7 @@ def monthly_activity_statement_nominal_due_date(month: pd.Period, *, december_ag
     `december_agent_date` states that an eligible business's December statement
     takes the ATO's 21 February date (see `gst_bas.yaml`); other months ignore it.
     """
-    require_bas_dates_reviewed(month.end_time.date())
+    require_dates_reviewed("gst_bas.yaml", month.end_time.date())
     data = load_gst_bas_data()
     if december_agent_date and month.month == 12:
         rule = data["december_agent_due"]

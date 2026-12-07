@@ -122,7 +122,3 @@ New clients inherit the library: **fpa-learn-business** seeds their starting mod
 your promoted priors (`pyfpa.seed_from_library`) and offers the promoted skills. Each
 seeding is recorded in the receiving workspace's `.fpa/library-seeds.yaml` and in the
 library's `provenance/seeds.yaml`, which is what makes a later withdrawal traceable.
-
-## Next
-
-Promoted → the next new client onboarded via **fpa-learn-business** starts smarter.

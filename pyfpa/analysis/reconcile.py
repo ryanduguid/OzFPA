@@ -24,20 +24,8 @@ def reconcile(
     Operands, absolute variance and defined percentages must be finite;
     unsupported arithmetic raises ValueError identifying the line.
 
-    Parameters
-    ----------
-    model:
-        Mapping of line-item name to modelled value.
-    actual:
-        Mapping of line-item name to actual value. Drives the output rows.
-    tolerance:
-        Fractional threshold for ``within_tolerance`` (default 1%).
-
-    Returns
-    -------
-    pd.DataFrame
-        Indexed by line-item name with columns
-        ``model, actual, variance, variance_pct, within_tolerance``.
+    Returns a frame indexed by line, in ``actual``'s order, with columns
+    ``model, actual, variance, variance_pct, within_tolerance``.
     """
     if set(model) != set(actual):
         raise ValueError(f"reconciliation line sets differ: {sorted(set(model) ^ set(actual))}")

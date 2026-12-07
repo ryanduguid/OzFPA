@@ -8,23 +8,10 @@ pyfpa/memory/diagnostics.py.
 Refusals on an uninitialised workspace are in tests/test_cli_paths.py.
 """
 
-import json
 
 import pyfpa.backtest.learn
 import pyfpa.memory.retrieval
-
-
-def output_json(result) -> dict:
-    assert result.stdout, result.stderr  # nosec B101: pytest outcome assertion
-    return json.loads(result.stdout)
-
-
-def failure(result, command: str) -> dict:
-    assert result.returncode == 1, result.stdout  # nosec B101: pytest outcome assertion
-    payload = output_json(result)
-    assert payload["command"] == command  # nosec B101: pytest outcome assertion
-    assert payload["ok"] is False  # nosec B101: pytest outcome assertion
-    return payload
+from tests.conftest import failure
 
 
 def init(tmp_path, run_cli) -> None:

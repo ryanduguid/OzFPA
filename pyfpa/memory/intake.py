@@ -29,7 +29,7 @@ class IntakeQuestion(BaseModel):
     key: str
     topic: str
     prompt: str
-    reason: QuestionReason
+    reason: QuestionReason = "missing"
     current_answer: str = ""
 
 
@@ -45,67 +45,56 @@ _QUESTION_BANK = (
         key="business_model",
         topic="business",
         prompt="What does the company sell, and who are the primary customers?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="revenue_model",
         topic="business",
         prompt="How is revenue earned and billed, including pricing and payment terms?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="customer_channels",
         topic="business",
         prompt="Which channels, products, or segments should the model distinguish?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="collections",
         topic="cash_cycle",
         prompt="When do customers usually pay, and what causes collections to vary?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="supplier_payments",
         topic="cash_cycle",
         prompt="When are suppliers, payroll, inventory, and other major obligations paid?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="seasonality",
         topic="cash_cycle",
         prompt="What is seasonal or lumpy across revenue, costs, inventory, and cash?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="entities",
         topic="finance_structure",
         prompt="Which legal entities, currencies, and intercompany relationships matter?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="financing",
         topic="finance_structure",
         prompt="What debt, credit lines, covenants, or other financing is in place?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="data_sources",
         topic="finance_structure",
         prompt="Which systems and files contain the financial and operating actuals?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="planning_cadence",
         topic="planning",
         prompt="How often do you close, reforecast, report, and make planning decisions?",
-        reason="missing",
     ),
     IntakeQuestion(
         key="cfo_priorities",
         topic="planning",
         prompt="Which decisions, risks, or questions matter most to the CFO right now?",
-        reason="missing",
     ),
 )
 

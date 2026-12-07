@@ -17,7 +17,6 @@ from pyfpa.cash13.exports import (
 )
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.io.loaders import load_cash13_config
-from pyfpa.mcp_server import handle
 
 DATA = Path(__file__).resolve().parents[1] / "examples/lumbridge-services/data"
 START = date(2026, 10, 1)
@@ -427,7 +426,7 @@ def test_a_title_row_day_that_differs_from_the_column_heading_is_refused_naming_
     assert result.returncode == 1, result.stderr
     assert re.search(message, json.loads(result.stdout)["error"]["message"])
     assert not out.exists()
-    mcp = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": {**EXPORT, "balance_sheet": "bs.csv"}})
+    mcp = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": {**EXPORT, "balance_sheet": "bs.csv"}})
     assert mcp["isError"] is True
     assert re.search(message, mcp["content"][0]["text"])
     assert not out.exists()
@@ -503,17 +502,11 @@ EXPORT = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_star
           "receivables": "aged-receivables.csv", "payables": "aged-payables.csv", "bas_accounts": ["820", "826"]}
 
 
-def _call(folder, arguments):
-    reply = handle(Path(folder).resolve(), {
-        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-        "params": {"name": "cash13_workbook", "arguments": arguments},
-    })
-    assert reply is not None
-    return reply["result"]
+from tests.conftest import call_mcp_tool as _call  # noqa: E402
 
 
 def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
-    result = _call(folder, {"config": "derived/cash13.yaml", "out": "cash13.xlsx", "export": EXPORT})
+    result = _call(folder, "cash13_workbook", {"config": "derived/cash13.yaml", "out": "cash13.xlsx", "export": EXPORT})
     assert "isError" not in result
     data = result["structuredContent"]
     assert data["derived"]["opening_cash"] == 30000
@@ -527,7 +520,7 @@ def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
 def test_the_readme_examples_run_as_written(folder, run_cli, monkeypatch):
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     [block] = [block for block in re.findall(r"```json\n(.*?)```", readme, re.DOTALL) if '"export"' in block]
-    data = _call(folder, json.loads(block))["structuredContent"]
+    data = _call(folder, "cash13_workbook", json.loads(block))["structuredContent"]
     assert data["closing_cash"] == 65200
     assert "(supplied as balance_sheet_date; the export prints no date)" in data["derived"]["assumptions"][0]
     assert load_cash13_config(folder / "cash13.yaml") == _lumbridge()[0]
@@ -544,7 +537,7 @@ def test_the_readme_examples_run_as_written(folder, run_cli, monkeypatch):
 def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):
     export = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01", "weeks": 4,
               "balance_sheet_date": "2026-09-30"}
-    data = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
+    data = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
     assert data["weeks"] == 4
     assert data["closing_cash"] == 30000
 
@@ -572,7 +565,7 @@ def test_mcp_export_takes_weeks_and_leaves_out_optional_files(folder):
     ],
 )
 def test_mcp_export_refuses_bad_arguments_and_paths(folder, export, message):
-    result = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": export})
+    result = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": export})
     assert result["isError"] is True
     assert message in result["content"][0]["text"]
     assert not (folder / "c.yaml").exists()
@@ -583,7 +576,7 @@ def test_mcp_export_refuses_bad_arguments_and_paths(folder, export, message):
 def test_mcp_out_never_overwrites_an_export_file(folder, source):
     shutil.copy(folder / EXPORT[source], folder / "source.xlsx")
     original = (folder / "source.xlsx").read_bytes()
-    result = _call(folder, {"config": "c.yaml", "out": "sub/../source.xlsx", "export": {**EXPORT, source: "source.xlsx"}})
+    result = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "sub/../source.xlsx", "export": {**EXPORT, source: "source.xlsx"}})
     assert result["isError"] is True
     assert "out must not overwrite an export file" in result["content"][0]["text"]
     assert (folder / "source.xlsx").read_bytes() == original
@@ -592,7 +585,7 @@ def test_mcp_out_never_overwrites_an_export_file(folder, source):
 
 def test_mcp_export_never_replaces_an_existing_config(folder):
     (folder / "c.yaml").write_text("opening_cash: 1\n", encoding="utf-8")
-    result = _call(folder, {"config": "c.yaml", "out": "c.xlsx", "export": EXPORT})
+    result = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": EXPORT})
     assert result["isError"] is True
     assert (folder / "c.yaml").read_text(encoding="utf-8") == "opening_cash: 1\n"
     assert not (folder / "c.xlsx").exists()

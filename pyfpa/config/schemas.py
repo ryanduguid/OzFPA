@@ -5,7 +5,14 @@ import re
 from typing import Annotated, Literal
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class _ConfigModel(BaseModel):
@@ -27,17 +34,15 @@ def _reject_reserved_name(v: str) -> str:
     return name
 
 
+_LineName = Annotated[str, AfterValidator(_reject_reserved_name)]
+
+
 class Channel(_ConfigModel):
-    name: str
+    name: _LineName
     annual_revenue: float = Field(ge=0)
     growth_rate: float = Field(default=0.0, gt=-1)  # annual YoY
     seasonality: list[float] = Field(min_length=12, max_length=12)
     cogs_pct: float = Field(ge=0, le=1)
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_reserved(cls, v: str) -> str:
-        return _reject_reserved_name(v)
 
     @field_validator("seasonality")
     @classmethod
@@ -53,17 +58,12 @@ class Channel(_ConfigModel):
 
 
 class OpexLine(_ConfigModel):
-    name: str
+    name: _LineName
     kind: Literal["fixed", "variable"]
     # Bounded like every other amount in this schema. A negative opex line would
     # read as income in the cash model rather than a cost.
     monthly_amount: float = Field(default=0.0, ge=0)   # used when kind == "fixed"
     pct_of_revenue: float = Field(default=0.0, ge=0)   # used when kind == "variable"
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_reserved(cls, v: str) -> str:
-        return _reject_reserved_name(v)
 
 
 class DebtInstrument(_ConfigModel):

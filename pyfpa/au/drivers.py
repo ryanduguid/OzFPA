@@ -78,10 +78,6 @@ ABS_FREQUENCIES = {
     "labour_force": "M",
 }
 
-# Retail Trade, Australia ceased with the June 2025 period and RT_H is no longer
-# updated: treat retail_trade as history, and assess the Monthly Household Spending
-# Indicator separately, since it measures a different concept.
-
 _UA = "au-fpa-pack (github.com/ryanduguid/OzFPA)"
 
 
@@ -189,9 +185,10 @@ def fetch_rba_series(name: str) -> DriverSeries:
             )
         observations[source_date] = value
 
-    data: dict[str, float] = {}
-    for source_date in sorted(observations):
-        data[str(pd.Period(source_date, freq="M"))] = observations[source_date]
+    data = {
+        str(pd.Period(source_date, freq="M")): observations[source_date]
+        for source_date in sorted(observations)
+    }
 
     return DriverSeries(
         name=name,
@@ -290,7 +287,6 @@ def fetch_abs_series(
         data[period] = value
     if not data:
         raise ValueError("no ABS observations match the selected dimensions")
-    frequency = expected_frequency
 
     return DriverSeries(
         name=name,
@@ -300,7 +296,7 @@ def fetch_abs_series(
         retrieved=datetime.now(tz=UTC).date(),
         units=str(units[0]) if units else "",
         dimensions=selection,
-        frequency=frequency,
+        frequency=expected_frequency,
         data=data,
         skipped_observations=skipped,
     )

@@ -3,7 +3,7 @@
 
 """Three-way forecast: the balance sheet balances and cash reconciles in every month."""
 
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,8 @@ from pyfpa.config.schemas import (
     WorkingCapitalConfig,
 )
 from pyfpa.models.cashflow import cashflow_from_config
+from tests.conftest import Weekdays as _Weekdays
+from tests.conftest import seventh_of_next_month as _seventh_of_next_month
 
 OPERATING_LINES = ["net_income", "da", "working_capital", "payroll_unpaid", "income_tax_unpaid", "gst"]
 
@@ -251,22 +253,6 @@ def test_depreciation_beyond_the_fixed_assets_is_refused():
                   capex_monthly=0.0)
     with pytest.raises(ValueError, match="fixed assets below nil in 2026-07"):
         three_way_from_config(cfg)
-
-
-class _Weekdays:
-    def add_business_days(self, d: date, n: int) -> date:
-        while n:
-            d += timedelta(days=1)
-            n -= d.weekday() < 5
-        return d
-
-    def check_horizon(self, d: date) -> None:
-        return None
-
-
-def _seventh_of_next_month(day: date) -> date:
-    following = pd.Period(day, freq="M") + 1
-    return date(following.year, following.month, 7)
 
 
 def _payroll_events():

@@ -5,10 +5,6 @@ description: Use when forecasting payroll costs for an Australian employer - sup
 
 # Australian payroll cost forecasting
 
-Use when a company's payroll runs under Australian law: superannuation
-guarantee, state/territory payroll tax, workers compensation, leave
-provisions.
-
 ## Workflow
 
 1. Confirm jurisdictions. Ask which state(s)/territory(ies) employees

@@ -63,8 +63,7 @@ forecast used stays auditable.
 
 Check `skipped_observations` before using a snapshot in a forecast. Each
 entry records the source period and whether its value was missing, its
-period was invalid or its value could not be read. RBA monthly values
-still use the latest valid daily observation. A non-finite value fails
+period was invalid or its value could not be read. A non-finite value fails
 the fetch even when its source period is invalid. The batch script
 reports the error for that series. Unreadable values still undergo period
 and frequency checks before being recorded as skipped.
@@ -125,5 +124,3 @@ python3 -m pyfpa.cli source-register <company-root> \
 - The J1 table is market economists' FORECASTS, not actuals. Useful for
   consensus scenarios; label it as such and never mix into an actuals
   series.
-- ABS dataflows can contain multiple series. Confirm the dimension selection
-  before using a snapshot, including region, industry and adjustment basis.

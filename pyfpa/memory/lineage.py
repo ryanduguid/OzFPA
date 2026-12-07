@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
-import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from pyfpa.io.loaders import read_optional_yaml
+from pyfpa.io.loaders import read_optional_yaml, write_yaml
 from pyfpa.io.pl_csv import _parse_amount
 
 
@@ -131,9 +130,7 @@ def load_source_registry(path: str | Path) -> SourceRegistry:
 
 
 def save_source_registry(registry: SourceRegistry, path: str | Path) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(registry.model_dump(), sort_keys=False), encoding="utf-8")
+    write_yaml(path, registry.model_dump())
 
 
 def register_source(
@@ -142,13 +139,9 @@ def register_source(
     *,
     overwrite: bool = False,
 ) -> SourceRegistry:
-    existing = next(
-        (item for item in registry.sources if item.source_id == source.source_id),
-        None,
-    )
-    if existing is not None and not overwrite:
-        raise ValueError(f"source already registered: {source.source_id}")
     retained = [item for item in registry.sources if item.source_id != source.source_id]
+    if len(retained) < len(registry.sources) and not overwrite:
+        raise ValueError(f"source already registered: {source.source_id}")
     return registry.model_copy(update={
         "sources": sorted([*retained, source], key=lambda item: item.source_id)
     })
@@ -160,9 +153,7 @@ def load_mapping_registry(path: str | Path) -> MappingRegistry:
 
 
 def save_mapping_registry(registry: MappingRegistry, path: str | Path) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(registry.model_dump(), sort_keys=False), encoding="utf-8")
+    write_yaml(path, registry.model_dump())
 
 
 def register_mapping(
@@ -171,25 +162,15 @@ def register_mapping(
     *,
     overwrite: bool = False,
 ) -> MappingRegistry:
-    existing = next(
-        (
-            item for item in registry.mappings
-            if item.source_id == mapping.source_id
-            and item.source_value == mapping.source_value
-        ),
-        None,
-    )
-    if existing is not None and not overwrite:
+    key = (mapping.source_id, mapping.source_value)
+    retained = [
+        item for item in registry.mappings
+        if (item.source_id, item.source_value) != key
+    ]
+    if len(retained) < len(registry.mappings) and not overwrite:
         raise ValueError(
             f"mapping already registered: {mapping.source_id}:{mapping.source_value}"
         )
-    retained = [
-        item for item in registry.mappings
-        if not (
-            item.source_id == mapping.source_id
-            and item.source_value == mapping.source_value
-        )
-    ]
     return registry.model_copy(update={
         "mappings": sorted(
             [*retained, mapping],

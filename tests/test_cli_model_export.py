@@ -1,16 +1,12 @@
-import json
 from datetime import date
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from tests.conftest import output_json
+
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def output_json(result) -> dict:
-    assert result.stdout, result.stderr
-    return json.loads(result.stdout)
 
 
 @pytest.mark.parametrize("aliased", [False, True])

@@ -334,7 +334,6 @@ Two points worth stating plainly for practice use:
 
 Proposed upstream in
 [JeffBrines/openfpa#14](https://github.com/JeffBrines/openfpa/issues/14).
-This fork is not a claim to be upstream.
 
 ## Review model assumptions
 

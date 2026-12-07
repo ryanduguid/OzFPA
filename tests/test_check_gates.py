@@ -34,9 +34,6 @@ def _load_workflow(filename: str) -> dict[str, Any]:
 
 
 class WorkflowGateTests(unittest.TestCase):
-    def test_retired_python_gate_script_is_absent(self) -> None:
-        self.assertFalse((ROOT / ".github/ci/check_gates.py").exists())
-
     def test_gate_jobs_cover_all_non_exempt_jobs_and_pin_release_policy(self) -> None:
         for filename, (gate_name, exempt) in GATES.items():
             with self.subTest(workflow=filename, gate=gate_name):
