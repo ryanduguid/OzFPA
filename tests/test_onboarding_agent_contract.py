@@ -14,9 +14,9 @@ def _extract_documented_openfpa_subcommands(markdown: str) -> set[str]:
         found.add(match.group(1))
     for block in re.findall(r"```(?:bash|sh|shell|powershell|text)?\n(.*?)```", markdown, flags=re.DOTALL):
         for line in block.splitlines():
-            match = re.match(r"^\s*(?:\$\s*)?openfpa\s+([a-z][a-z0-9-]*)\b", line)
-            if match:
-                found.add(match.group(1))
+            line_match = re.match(r"^\s*(?:\$\s*)?openfpa\s+([a-z][a-z0-9-]*)\b", line)
+            if line_match:
+                found.add(line_match.group(1))
     return found
 
 
