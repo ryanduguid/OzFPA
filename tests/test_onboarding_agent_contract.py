@@ -9,10 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _extract_documented_openfpa_subcommands(markdown: str) -> set[str]:
     """Extract subcommands from inline `openfpa <cmd>` spans and fenced shell blocks."""
+    normalised = markdown.replace("\r\n", "\n")
     found: set[str] = set()
-    for match in re.finditer(r"`openfpa\s+([a-z][a-z0-9-]*)[^`]*`", markdown):
+    for match in re.finditer(r"`openfpa\s+([a-z][a-z0-9-]*)[^`]*`", normalised):
         found.add(match.group(1))
-    for block in re.findall(r"```(?:bash|sh|shell|powershell|text)?\n(.*?)```", markdown, flags=re.DOTALL):
+    for block in re.findall(r"```(?:bash|sh|shell|powershell|text)?\n(.*?)```", normalised, flags=re.DOTALL):
         for line in block.splitlines():
             line_match = re.match(r"^\s*(?:\$\s*)?openfpa\s+([a-z][a-z0-9-]*)\b", line)
             if line_match:
@@ -73,9 +74,14 @@ def test_documented_openfpa_subcommands_in_agents_exist_in_cli() -> None:
     unknown = sorted(documented - registered)
     assert unknown == [], f"AGENTS.md references unregistered openfpa commands: {unknown}"
 
-    # Negative controls: inline and fenced unknown commands are detected.
-    bad_md = "Run `openfpa nonexistent-cmd <root>` or:\n```bash\nopenfpa ghost-subcmd .\n```\n"
+    # Negative controls: inline and fenced (LF and CRLF) unknown commands are detected.
+    bad_md = (
+        "Run `openfpa nonexistent-cmd <root>` or:\n"
+        "```bash\nopenfpa ghost-subcmd .\n```\n"
+        "```powershell\r\nopenfpa crlf-ghost-cmd .\r\n```\r\n"
+    )
     assert sorted(_extract_documented_openfpa_subcommands(bad_md) - registered) == [
+        "crlf-ghost-cmd",
         "ghost-subcmd",
         "nonexistent-cmd",
     ]
