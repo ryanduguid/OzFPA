@@ -53,8 +53,9 @@ import pandas as pd
 
 from pyfpa.au.gst import (
     LodgmentChannel,
-    monthly_activity_statement_due_date,
-    quarterly_bas_due_date,
+    _next_business_day,
+    monthly_activity_statement_nominal_due_date,
+    quarterly_bas_nominal_due_date,
 )
 from pyfpa.au.payroll_settlement import DueRule
 
@@ -63,19 +64,55 @@ def _quarter_end(payday: date) -> pd.Period:
     return pd.Period(payday, freq="Q-JUN").asfreq("M", how="end")
 
 
-def _medium(payday: date, december_agent_date: bool = False) -> date:
-    return monthly_activity_statement_due_date(pd.Period(payday, freq="M"), december_agent_date=december_agent_date)
+def _medium_nominal(payday: date, december_agent_date: bool = False) -> date:
+    return monthly_activity_statement_nominal_due_date(
+        pd.Period(payday, freq="M"), december_agent_date=december_agent_date
+    )
 
 
-def _medium_deferred(payday: date, channel: LodgmentChannel = LodgmentChannel.ORIGINAL) -> date:
+def _medium_deferred_nominal(payday: date, channel: LodgmentChannel = LodgmentChannel.ORIGINAL) -> date:
     month = pd.Period(payday, freq="M")
     if month == _quarter_end(payday):
-        return quarterly_bas_due_date(month, channel)
-    return monthly_activity_statement_due_date(month)
+        return quarterly_bas_nominal_due_date(month, channel)
+    return monthly_activity_statement_nominal_due_date(month)
 
 
-def _small(payday: date, december_agent_date: bool = False) -> date:
-    return monthly_activity_statement_due_date(_quarter_end(payday), december_agent_date=december_agent_date)
+def _small_nominal(payday: date, december_agent_date: bool = False) -> date:
+    return monthly_activity_statement_nominal_due_date(
+        _quarter_end(payday), december_agent_date=december_agent_date
+    )
+
+
+def paygw_nominal_due_rule(
+    withholder: str,
+    *,
+    deferred_bas_payer: bool,
+    channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL,
+    december_agent_date: bool = False,
+) -> DueRule:
+    """Nominal (pre-roll) due-date rule for PAYG withheld on a payday."""
+    channel = LodgmentChannel(channel)
+    if withholder == "large":
+        raise ValueError("large withholders pay within days of each payday; that timing is not modelled")
+    if withholder not in ("small", "medium"):
+        raise ValueError(f"unknown withholder category {withholder!r}; use 'small' or 'medium'")
+    if december_agent_date and deferred_bas_payer:
+        raise ValueError("december_agent_date cannot apply to a deferred BAS payer, which lodges no monthly GST")
+    if december_agent_date and channel is not LodgmentChannel.AGENT:
+        raise ValueError("december_agent_date applies only with the AGENT channel")
+    small_deferred = withholder == "small" and deferred_bas_payer
+    medium_deferred_agent = withholder == "medium" and deferred_bas_payer and channel is LodgmentChannel.AGENT
+    if channel is not LodgmentChannel.ORIGINAL and not (small_deferred or medium_deferred_agent or december_agent_date):
+        raise ValueError(
+            "a lodgment channel applies only to a small withholder that is a deferred BAS payer, "
+            "the agent channel to a medium withholder that is one, or with december_agent_date")
+    if small_deferred:
+        return lambda payday: quarterly_bas_nominal_due_date(_quarter_end(payday), channel)
+    if withholder == "small":
+        return lambda payday: _small_nominal(payday, december_agent_date)
+    if deferred_bas_payer:
+        return lambda payday: _medium_deferred_nominal(payday, channel)
+    return lambda payday: _medium_nominal(payday, december_agent_date)
 
 
 def paygw_due_rule(
@@ -102,25 +139,10 @@ def paygw_due_rule(
     payer, which lodges no monthly GST, and with a channel other than AGENT.
     The withholding on that statement takes its date.
     """
-    channel = LodgmentChannel(channel)
-    if withholder == "large":
-        raise ValueError("large withholders pay within days of each payday; that timing is not modelled")
-    if withholder not in ("small", "medium"):
-        raise ValueError(f"unknown withholder category {withholder!r}; use 'small' or 'medium'")
-    if december_agent_date and deferred_bas_payer:
-        raise ValueError("december_agent_date cannot apply to a deferred BAS payer, which lodges no monthly GST")
-    if december_agent_date and channel is not LodgmentChannel.AGENT:
-        raise ValueError("december_agent_date applies only with the AGENT channel")
-    small_deferred = withholder == "small" and deferred_bas_payer
-    medium_deferred_agent = withholder == "medium" and deferred_bas_payer and channel is LodgmentChannel.AGENT
-    if channel is not LodgmentChannel.ORIGINAL and not (small_deferred or medium_deferred_agent or december_agent_date):
-        raise ValueError(
-            "a lodgment channel applies only to a small withholder that is a deferred BAS payer, "
-            "the agent channel to a medium withholder that is one, or with december_agent_date")
-    if small_deferred:
-        return lambda payday: quarterly_bas_due_date(_quarter_end(payday), channel)
-    if withholder == "small":
-        return lambda payday: _small(payday, december_agent_date)
-    if deferred_bas_payer:
-        return lambda payday: _medium_deferred(payday, channel)
-    return lambda payday: _medium(payday, december_agent_date)
+    nominal = paygw_nominal_due_rule(
+        withholder,
+        deferred_bas_payer=deferred_bas_payer,
+        channel=channel,
+        december_agent_date=december_agent_date,
+    )
+    return lambda payday: _next_business_day(nominal(payday))
