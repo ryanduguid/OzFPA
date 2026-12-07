@@ -104,9 +104,7 @@ def divest(
         "opening cash",
     )
 
-    for i in range(n):
-        if i < sale_month:
-            continue
+    for i in range(sale_month, n):
         label = out.index[i]
         row = out.loc[label]
 

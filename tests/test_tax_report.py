@@ -15,24 +15,10 @@ from pyfpa.au.payg_instalments import payg_instalment_schedule
 from pyfpa.au.paygw import paygw_due_rule
 from pyfpa.au.payroll_settlement import SettlementEvent, settlement_events
 from pyfpa.au.super_guarantee import super_due_rule
+from tests.conftest import Weekdays as _Weekdays
+from tests.conftest import seventh_of_next_month as _seventh_of_next_month
 
 MONTHS = pd.period_range("2026-07", "2026-12", freq="M")
-
-
-class _Weekdays:
-    def add_business_days(self, d: date, n: int) -> date:
-        while n:
-            d += timedelta(days=1)
-            n -= d.weekday() < 5
-        return d
-
-    def check_horizon(self, d: date) -> None:
-        return None
-
-
-def _seventh_of_next_month(day: date) -> date:
-    following = pd.Period(day, freq="M") + 1
-    return date(following.year, following.month, 7)
 
 
 def _payroll(withholder: str = "medium"):

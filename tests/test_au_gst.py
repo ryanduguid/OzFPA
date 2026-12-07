@@ -6,7 +6,6 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from pyfpa.au.calendar import fy_month_range
 from pyfpa.au.gst import (
     BasCycle,
     GstAssumptions,
@@ -14,11 +13,6 @@ from pyfpa.au.gst import (
     gst_weekly_flows,
     monthly_gst,
 )
-
-
-@pytest.fixture
-def months():
-    return fy_month_range(2027)  # 2026-07 .. 2027-06
 
 
 @pytest.fixture

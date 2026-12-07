@@ -57,12 +57,6 @@ def q1_values() -> tuple[float, float]:
     return float(q.loc["net_sales", "Q1_FY2025"]), float(q.loc["net_sales", "Q1_FY2026"])
 
 
-def q1_yoy() -> float:
-    """Reported Q1 FY2026 versus Q1 FY2025 net-sales growth - the FY2026 forecast anchor."""
-    prev, curr = q1_values()
-    return curr / prev - 1
-
-
 def segments_for_year(fy: str) -> list[Segment]:
     """Actual segments for a fiscal year column (for example, 'FY2024') as net sales +
     Adjusted-EBITDA margin."""
@@ -98,16 +92,20 @@ def wc_days(fy: str) -> WorkingCapitalConfig:
     )
 
 
+def _bs_value(bs: pd.DataFrame, line: str, col: str) -> float:
+    raw = bs.loc[line, col]
+    if pd.isna(raw):
+        raise ValueError(f"missing balance sheet actual: {line} {col}")
+    return float(raw)
+
+
 def opening_balances(prior_fy: str) -> OpeningBalances:
     bs = balance_sheet()
-    def v(line: str) -> float:
-        raw = bs.loc[line, prior_fy]
-        if pd.isna(raw):
-            raise ValueError(f"missing balance sheet actual: {line} {prior_fy}")
-        return float(raw)
     return OpeningBalances(
-        cash=v("cash"), ar=v("accounts_receivable"),
-        ap=v("accounts_payable"), inventory=v("inventory"),
+        cash=_bs_value(bs, "cash", prior_fy),
+        ar=_bs_value(bs, "accounts_receivable", prior_fy),
+        ap=_bs_value(bs, "accounts_payable", prior_fy),
+        inventory=_bs_value(bs, "inventory", prior_fy),
     )
 
 
@@ -180,16 +178,10 @@ def phase_a_actual(fy: str, prior_fy: str) -> dict[str, float]:
     seg = segments_for_year(fy)
     adjusted_ebitda = float(roll_up_segments(seg)["adjusted_ebitda"])
 
-    def bs_v(line: str, col: str) -> float:
-        raw = bs.loc[line, col]
-        if pd.isna(raw):
-            raise ValueError(f"missing balance sheet actual: {line} {col}")
-        return float(raw)
-
     # actual change in working capital (cash impact): AR/Inv use cash, AP frees cash
-    d_ar = bs_v("accounts_receivable", fy) - bs_v("accounts_receivable", prior_fy)
-    d_inv = bs_v("inventory", fy) - bs_v("inventory", prior_fy)
-    d_ap = bs_v("accounts_payable", fy) - bs_v("accounts_payable", prior_fy)
+    d_ar = _bs_value(bs, "accounts_receivable", fy) - _bs_value(bs, "accounts_receivable", prior_fy)
+    d_inv = _bs_value(bs, "inventory", fy) - _bs_value(bs, "inventory", prior_fy)
+    d_ap = _bs_value(bs, "accounts_payable", fy) - _bs_value(bs, "accounts_payable", prior_fy)
     wc_cash = -d_ar - d_inv + d_ap
 
     return {
@@ -602,11 +594,6 @@ def marucci_ebitda() -> float:
     return MARUCCI["revenue"] * MARUCCI["ebitda_margin"]
 
 
-def proceeds_from_multiple(multiple: float) -> float:
-    """Sale proceeds as an EV/EBITDA exit multiple on estimated Marucci EBITDA."""
-    return multiple * marucci_ebitda()
-
-
 def _run_rate_leverage(frame: pd.DataFrame, debt_balance: float) -> float:
     """Net debt at the forecast end / final 12 forecast months of EBITDA.
 
@@ -649,8 +636,8 @@ def divestiture_grid(forecast: pd.DataFrame, debt_balance: float,
 PROCEEDS_CASES = (
     ("At cost (~$567M paid)", 567_194_000.0),
     ("Default markdown", DEFAULT_PROCEEDS),
-    ("8x EBITDA", None),
-    ("12x EBITDA", None),
+    ("8x EBITDA", 8.0 * marucci_ebitda()),
+    ("12x EBITDA", 12.0 * marucci_ebitda()),
 )
 
 
@@ -659,10 +646,8 @@ def proceeds_sensitivity(forecast: pd.DataFrame, debt_balance: float,
     """Hold the sale timing fixed; vary the sale price. More proceeds → more debt
     retired → lower leverage and (via interest saved) marginally higher FCF."""
     carve = marucci_carveout()
-    multiples = {"8x EBITDA": 8.0, "12x EBITDA": 12.0}
     rows = []
-    for label, fixed in PROCEEDS_CASES:
-        proceeds = fixed if fixed is not None else proceeds_from_multiple(multiples[label])
+    for label, proceeds in PROCEEDS_CASES:
         scn = divest(forecast, carve, sale_month=sale_month, proceeds=proceeds,
                      annual_rate=DEBT_RATE, tax_rate=FORECAST["FY2026"]["tax_rate"])
         rows.append({

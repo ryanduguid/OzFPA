@@ -123,9 +123,7 @@ def command_source_list(args: argparse.Namespace) -> int:
 
 def command_source_profile(args: argparse.Namespace) -> int:
     root = Workspace.open(args.path).root
-    file_path = Path(args.file).expanduser()
-    if not file_path.is_absolute():
-        file_path = root / file_path
+    file_path = root / Path(args.file).expanduser()
     try:
         profile = profile_table(file_path.resolve())
     except Exception as exc:
@@ -235,9 +233,7 @@ def command_reconcile_source(args: argparse.Namespace) -> int:
             item for item in source_registry.sources
             if item.source_id == args.source_id
         )
-        file_path = Path(args.file or source.location).expanduser()
-        if not file_path.is_absolute():
-            file_path = root / file_path
+        file_path = root / Path(args.file or source.location).expanduser()
         if args.period_column:
             return _reconcile_flat(args, root, file_path.resolve(), workspace)
         result = reconcile_account_table(
@@ -281,9 +277,7 @@ def command_connector_scaffold(args: argparse.Namespace) -> int:
     root = workspace.root
     if (failure := _require_initialized("connector-scaffold", args, "scaffolding connectors")) is not None:
         return failure
-    fixture = Path(args.fixture).expanduser()
-    if not fixture.is_absolute():
-        fixture = root / fixture
+    fixture = root / Path(args.fixture).expanduser()
     try:
         sources = load_source_registry(workspace.source_registry_path)
         if not any(source.source_id == args.source_id for source in sources.sources):

@@ -169,10 +169,10 @@ def latest_quarter(tag: str, fy: int = 2026) -> tuple[str, str, float]:
     return next(iter(values))
 
 
-def _row(line: str, tag: str, kind: str, q1: float | None = None) -> dict:
+def _row(line: str, tag: str, q1: float | None = None) -> dict:
     cells = {"line": line}
     for fy in FYS:
-        cells[f"FY{fy}"] = annual(tag, fy) if kind == "annual" else instant(tag, fy)
+        cells[f"FY{fy}"] = annual(tag, fy)
     if q1 is not None:
         cells["Q1_FY2026"] = q1
     return cells
@@ -183,16 +183,16 @@ def pull_income_statement() -> pd.DataFrame:
     q1_gp = latest_quarter("GrossProfit")
     q1_ni = latest_quarter("NetIncomeLoss")
     rows = [
-        _row("net_sales", "RevenueFromContractWithCustomerExcludingAssessedTax", "annual", q1_rev[2]),
-        _row("cost_of_sales", "CostOfGoodsAndServicesSold", "annual", q1_rev[2] - q1_gp[2]),
-        _row("gross_profit", "GrossProfit", "annual", q1_gp[2]),
-        _row("general_and_admin", "GeneralAndAdministrativeExpense", "annual"),
-        _row("research_and_development", "ResearchAndDevelopmentExpense", "annual"),
-        _row("goodwill_impairment", "GoodwillImpairmentLoss", "annual", 0.0),
-        _row("operating_income", "OperatingIncomeLoss", "annual"),
-        _row("interest_expense", "InterestExpense", "annual"),
-        _row("income_tax", "IncomeTaxExpenseBenefit", "annual"),
-        _row("net_income", "NetIncomeLoss", "annual", q1_ni[2]),
+        _row("net_sales", "RevenueFromContractWithCustomerExcludingAssessedTax", q1_rev[2]),
+        _row("cost_of_sales", "CostOfGoodsAndServicesSold", q1_rev[2] - q1_gp[2]),
+        _row("gross_profit", "GrossProfit", q1_gp[2]),
+        _row("general_and_admin", "GeneralAndAdministrativeExpense"),
+        _row("research_and_development", "ResearchAndDevelopmentExpense"),
+        _row("goodwill_impairment", "GoodwillImpairmentLoss", 0.0),
+        _row("operating_income", "OperatingIncomeLoss"),
+        _row("interest_expense", "InterestExpense"),
+        _row("income_tax", "IncomeTaxExpenseBenefit"),
+        _row("net_income", "NetIncomeLoss", q1_ni[2]),
     ]
     return pd.DataFrame(rows)
 
@@ -223,9 +223,9 @@ def pull_balance_sheet() -> pd.DataFrame:
 
 def pull_cash_flow() -> pd.DataFrame:
     rows = [
-        _row("operating_cash_flow", "NetCashProvidedByUsedInOperatingActivities", "annual"),
-        _row("capex", "PaymentsToAcquirePropertyPlantAndEquipment", "annual"),
-        _row("depreciation_amortization", "DepreciationAndAmortization", "annual"),
+        _row("operating_cash_flow", "NetCashProvidedByUsedInOperatingActivities"),
+        _row("capex", "PaymentsToAcquirePropertyPlantAndEquipment"),
+        _row("depreciation_amortization", "DepreciationAndAmortization"),
     ]
     return pd.DataFrame(rows)
 
@@ -262,20 +262,18 @@ def pull_segments() -> pd.DataFrame:
     }
     rows: list[dict] = []
     current: str | None = None
+    metrics = {"Net sales": "net_sales", "Adjusted EBITDA": "adjusted_ebitda"}
     for _, r in table.iterrows():
         label = str(r["label"]).strip()
         for needle, code in seg_map.items():
             if label.startswith(needle) and "Operating Segments" in label:
                 current = code
-        if current and label == "Net sales":
-            rows.append({"segment": current, "metric": "net_sales",
+        if current and (metric := metrics.get(label)):
+            rows.append({"segment": current, "metric": metric,
                          "FY2023": money(r["FY2023"]), "FY2024": money(r["FY2024"]),
                          "FY2025": money(r["FY2025"])})
-        if current and label == "Adjusted EBITDA":
-            rows.append({"segment": current, "metric": "adjusted_ebitda",
-                         "FY2023": money(r["FY2023"]), "FY2024": money(r["FY2024"]),
-                         "FY2025": money(r["FY2025"])})
-            current = None  # reset after capturing both metrics for a segment
+            if metric == "adjusted_ebitda":
+                current = None  # reset after capturing both metrics for a segment
     expected = {(segment, metric) for segment in seg_map.values() for metric in ("net_sales", "adjusted_ebitda")}
     keys = [(row["segment"], row["metric"]) for row in rows]
     if set(keys) != expected or len(keys) != len(expected):

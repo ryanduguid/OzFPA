@@ -37,7 +37,7 @@ from typing import Protocol
 import pandas as pd
 
 from pyfpa.au.payroll_settlement import DueRule
-from pyfpa.au.rates import load_super_guarantee_data, require_super_dates_reviewed
+from pyfpa.au.rates import load_super_guarantee_data, require_dates_reviewed
 
 
 class BusinessCalendar(Protocol):
@@ -58,7 +58,7 @@ def super_due_rule(calendar: BusinessCalendar) -> DueRule:
     quarterly_due = data["quarterly_due"]
 
     def rule(payday: date) -> date:
-        require_super_dates_reviewed(payday)
+        require_dates_reviewed("super_guarantee.yaml", payday)
         if payday >= payday_super_from:
             due = calendar.add_business_days(payday, usual_period)
         else:

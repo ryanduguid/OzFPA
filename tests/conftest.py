@@ -1,10 +1,16 @@
+import json
 import os
 import subprocess
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
+from pyfpa.au.calendar import fy_month_range
+from pyfpa.backtest.score import score_forecast
+from pyfpa.backtest.snapshot import save_snapshot, snapshot_forecast
 from pyfpa.cli import main
 from pyfpa.config.schemas import (
     Channel,
@@ -14,6 +20,10 @@ from pyfpa.config.schemas import (
     OpexLine,
     WorkingCapitalConfig,
 )
+from pyfpa.mcp_server import handle
+from pyfpa.memory.intake import Intake, next_intake_questions, record_intake_fact
+from pyfpa.models.cashflow import cashflow_from_config
+from pyfpa.portfolio.manifest import ClientRef
 
 
 @dataclass(frozen=True)
@@ -88,3 +98,81 @@ def directory_link():
         link.symlink_to(target, target_is_directory=True)
 
     return _link
+
+
+def output_json(result) -> dict:
+    assert result.stdout, result.stderr
+    return json.loads(result.stdout)
+
+
+def failure(result, command: str) -> dict:
+    assert result.returncode == 1, result.stdout
+    payload = output_json(result)
+    assert payload["command"] == command
+    assert payload["ok"] is False
+    return payload
+
+
+def base_cfg(dio: float, inventory: float = 0.0) -> EntityConfig:
+    return EntityConfig.model_validate({
+        "name": "c", "start_month": "2026-01", "horizon_months": 12, "tax_rate": 0.0,
+        "channels": [{"name": "C", "annual_revenue": 1_200_000.0, "growth_rate": 0.0,
+                      "seasonality": [1.0] * 12, "cogs_pct": 0.5}],
+        "opex": [], "debt": [],
+        "working_capital": {"dso_days": 30.0, "dpo_days": 30.0, "dio_days": dio},
+        "opening_balances": {"cash": 0.0, "inventory": inventory},
+    })
+
+
+def make_client(tmp_path: Path, name: str, dio: float, inventory: float = 0.0) -> ClientRef:
+    root = tmp_path / name
+    cfg = base_cfg(dio, inventory)
+    snap = snapshot_forecast(cfg, cashflow_from_config(cfg), label="2026", created="2026-01-01")
+    snap = snap.model_copy(update={"score": score_forecast(snap.predicted, snap.predicted)})
+    (root / ".fpa" / "forecasts").mkdir(parents=True, exist_ok=True)
+    save_snapshot(snap, root / ".fpa" / "forecasts" / "2026.snapshot.yaml")
+    return ClientRef(path=str(root), type="d2c")
+
+
+class Weekdays:
+    def add_business_days(self, d: date, n: int) -> date:
+        while n:
+            d += timedelta(days=1)
+            n -= d.weekday() < 5
+        return d
+
+    def check_horizon(self, d: date) -> None:
+        return None
+
+
+def seventh_of_next_month(day: date) -> date:
+    following = pd.Period(day, freq="M") + 1
+    return date(following.year, following.month, 7)
+
+
+def ready_intake() -> Intake:
+    intake = Intake(business_name="Acme")
+    while questions := next_intake_questions(intake):
+        for question in questions:
+            intake = record_intake_fact(
+                intake,
+                key=question.key,
+                answer=f"Known {question.key}",
+                source_type="user",
+                sources=["CFO interview"],
+            )
+    return intake
+
+
+def call_mcp_tool(folder, name: str, arguments: dict) -> dict:
+    reply = handle(Path(folder).resolve(), {
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    })
+    assert reply is not None
+    return reply["result"]
+
+
+@pytest.fixture
+def months():
+    return fy_month_range(2027)  # 2026-07 .. 2027-06

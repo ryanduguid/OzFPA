@@ -7,12 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import output_json
+
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def output_json(result) -> dict:
-    assert result.stdout, result.stderr
-    return json.loads(result.stdout)
 
 
 def test_project_registers_openfpa_console_script():

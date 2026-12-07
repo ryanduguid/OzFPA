@@ -18,6 +18,12 @@ from pyfpa.config.schemas import (
 )
 
 
+def _refused_before_validation(path, error_type, match=None):
+    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
+        with pytest.raises(error_type, match=match):
+            load_config(path)
+        validate.assert_not_called()
+
 def _minimal_kwargs():
     return {
         "name": "X",
@@ -267,10 +273,7 @@ def test_duplicate_yaml_keys_fail_before_model_validation(tmp_path, original, re
     path = tmp_path / "duplicate.yaml"
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(ConstructorError, match=f"duplicate.*{key}"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, ConstructorError, match=f"duplicate.*{key}")
     assert path.read_bytes() == before
 
 
@@ -404,10 +407,7 @@ def test_mapping_shaped_string_key_duplicates_fail_before_model_validation(tmp_p
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
     assert path.read_bytes() == before
 
 
@@ -435,10 +435,7 @@ def test_value_tag_alias_key_meaning_matches_inherited_construction(tmp_path, du
 
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
         else:
             assert load_config(path) == expected
     finally:
@@ -462,10 +459,7 @@ def test_alias_key_cached_before_selector_retagging_keeps_its_value(tmp_path, du
     before = path.read_bytes()
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
         else:
             assert load_config(path) == expected
             assert expected.channels[0].growth_rate == 0.10
@@ -491,10 +485,7 @@ def test_failed_provisional_alias_comparison_uses_successful_inherited_key(tmp_p
     before = path.read_bytes()
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
         else:
             assert load_config(path) == expected
     finally:
@@ -522,10 +513,7 @@ def test_uncached_alias_fallback_and_late_constructed_objects(tmp_path, consumpt
     duplicate = other_key == ("new_key" if consumption == "value" else "old_key")
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match=f"duplicate.*{other_key}"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match=f"duplicate.*{other_key}")
         else:
             assert load_config(path) == expected
     finally:
@@ -550,10 +538,7 @@ def test_alias_key_in_uncached_merge_source_uses_actual_construction(tmp_path, d
     before = path.read_bytes()
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
         else:
             assert load_config(path) == expected
     finally:
@@ -581,10 +566,7 @@ def test_optional_collection_audit_does_not_drain_generators(tmp_path, collectio
     before = path.read_bytes()
     try:
         if consumed:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError)
         else:
             assert load_config(path) == expected
     finally:
@@ -607,10 +589,7 @@ def test_inherited_failure_precedes_duplicate_audit_and_model_validation(tmp_pat
     path = tmp_path / "construction-failure.yaml"
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(error_type, match=diagnostic):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, error_type, match=diagnostic)
     assert path.read_bytes() == before
 
 
@@ -633,10 +612,7 @@ def test_optional_constructor_allocation_errors_are_not_deferred(tmp_path, monke
     path = tmp_path / "allocation.yaml"
     path.write_text(_MISSPELLABLE_YAML.format(growth_key="growth_rate"), encoding="utf-8")
     before = path.read_bytes()
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(ValueError, match="allocation fault"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, ValueError, match="allocation fault")
     assert path.read_bytes() == before
 
 
@@ -694,10 +670,7 @@ def test_string_scalar_annotations_preserve_safe_loading_and_outer_duplicates(
 
     try:
         if duplicate:
-            with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-                with pytest.raises(ConstructorError, match="duplicate.*growth_rate"):
-                    load_config(path)
-                validate.assert_not_called()
+            _refused_before_validation(path, ConstructorError, match="duplicate.*growth_rate")
         else:
             assert load_config(path) == expected
             assert expected.channels[0].growth_rate == 0.10
@@ -714,10 +687,7 @@ def test_invalid_actual_yaml_keys_fail_before_model_validation(tmp_path, key, er
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(error_type):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, error_type)
     assert path.read_bytes() == before
 
 
@@ -739,10 +709,7 @@ def test_invalid_annotation_aliases_fail_when_later_consumed(tmp_path, key, erro
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(error_type):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, error_type)
     assert path.read_bytes() == before
 
 
@@ -764,10 +731,7 @@ def test_explicit_duplicates_in_scalar_annotations_remain_rejected(tmp_path, ann
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(ConstructorError, match=f"duplicate.*{key}"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, ConstructorError, match=f"duplicate.*{key}")
     assert path.read_bytes() == before
 
 
@@ -789,10 +753,7 @@ def test_successful_annotation_alias_keys_keep_identity_after_a_failed_compariso
     path.write_text(source, encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(ConstructorError, match=f"duplicate.*{key}"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, ConstructorError, match=f"duplicate.*{key}")
     assert path.read_bytes() == before
 
 
@@ -834,10 +795,7 @@ def test_unexpected_audit_faults_propagate_before_validation(tmp_path, monkeypat
     path.write_text(_MISSPELLABLE_YAML.format(growth_key="growth_rate"), encoding="utf-8")
     before = path.read_bytes()
 
-    with mock.patch.object(EntityConfig, "model_validate", wraps=EntityConfig.model_validate) as validate:
-        with pytest.raises(error_type, match="audit fault"):
-            load_config(path)
-        validate.assert_not_called()
+    _refused_before_validation(path, error_type, match="audit fault")
     assert path.read_bytes() == before
 
 

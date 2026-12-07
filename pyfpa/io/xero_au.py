@@ -36,8 +36,6 @@ from pydantic import BaseModel, Field
 
 from pyfpa.io.pl_csv import _parse_amount
 
-_FIXTURES = Path(__file__).resolve().parent / "fixtures"
-
 # Account-code ranges of a standard Australian Xero chart. Used only as a
 # heuristic signal; unknown codes never block parsing.
 _INCOME_CODES = range(200, 300)
