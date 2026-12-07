@@ -177,24 +177,40 @@ def _resolve_super_due(
 
 def _resolve_expected_receipt(
     due: date,
+    cash_initiation_date: date,
     clearing_house_business_days: int,
     rejected_payment: bool,
     resubmitted_on: date | None,
     cal: BusinessCalendar,
 ) -> tuple[date | None, bool]:
-    if not rejected_payment:
-        return due, False
-    if resubmitted_on is None:
-        return None, True
+    if rejected_payment:
+        if resubmitted_on is None:
+            return None, True
+        start = resubmitted_on
+    else:
+        start = cash_initiation_date
     expected = (
-        resubmitted_on
+        start
         if clearing_house_business_days == 0
-        else cal.add_business_days(resubmitted_on, clearing_house_business_days)
+        else cal.add_business_days(start, clearing_house_business_days)
     )
     problem = cal.check_horizon(expected)
     if problem:
         raise ValueError(problem)
     return expected, expected > due
+
+
+def _cash_initiation_date(
+    cal: BusinessCalendar, payday: date, due: date, clearing_days: int
+) -> date:
+    """Step back ``clearing_days`` business days on ``cal``, never before ``payday``."""
+    current = due
+    remaining = clearing_days
+    while remaining > 0 and current > payday:
+        current -= timedelta(days=1)
+        if cal.add_business_days(current - timedelta(days=1), 1) == current:
+            remaining -= 1
+    return max(payday, current)
 
 
 def payday_super_deadline(
@@ -216,15 +232,9 @@ def payday_super_deadline(
     due, business_days, reviewed_until, citation, source_url = _resolve_super_due(
         payday, resolved_kind, cal
     )
-    if clearing_house_business_days == 0:
-        cash_initiation_date = due
-    else:
-        au_cal = cal if isinstance(cal, AuBusinessCalendar) else AuBusinessCalendar()
-        cash_initiation_date = max(
-            payday, au_cal.subtract_business_days(due, clearing_house_business_days)
-        )
+    cash_initiation_date = _cash_initiation_date(cal, payday, due, clearing_house_business_days)
     expected_receipt_date, breach_risk = _resolve_expected_receipt(
-        due, clearing_house_business_days, rejected_payment, resubmitted_on, cal
+        due, cash_initiation_date, clearing_house_business_days, rejected_payment, resubmitted_on, cal
     )
     return PaydaySuperDeadline(
         payday=payday,

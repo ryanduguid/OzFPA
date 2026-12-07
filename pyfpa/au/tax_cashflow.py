@@ -12,6 +12,7 @@ rejected-payment handling), state payroll tax, company tax and FBT.
 Every scheduled obligation carries primary statutory source citations and an
 ``as_at`` verification horizon from the underlying YAML tables. Unsupported
 periods, jurisdictions or channel combinations fail closed with ``ValueError``.
+Monetary amounts use exact ``Decimal`` cent-quantised arithmetic.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 
 import pandas as pd
@@ -51,7 +53,7 @@ from pyfpa.au.payday_super import (
     payday_super_deadline,
 )
 from pyfpa.au.payg_instalments import NotifiedAmount, payg_instalment_schedule
-from pyfpa.au.paygw import paygw_due_rule
+from pyfpa.au.paygw import paygw_due_rule, paygw_nominal_due_rule
 from pyfpa.au.payroll_tax import payroll_tax_due_rule
 from pyfpa.au.rates import (
     JURISDICTIONS,
@@ -63,6 +65,10 @@ from pyfpa.au.rates import (
     require_holidays_reviewed,
 )
 from pyfpa.au.super_guarantee import BusinessCalendar
+
+Amount = Decimal | float | int
+_CENT = Decimal("0.01")
+_ZERO = Decimal("0.00")
 
 _ATO_BAS_URL = (
     "https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/"
@@ -83,6 +89,18 @@ _ATO_FBT_URL = (
 
 _PARENS_RE = re.compile(r"\(([^)]+)\)")
 _STATE_CODE_RE = re.compile(r"\b(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\b")
+_WEEKDAY_NUM = {"Saturday": 5, "Sunday": 6}
+_UNPARENTHESISED_STATE_HOLIDAYS = {"western australia day": "WA"}
+_PAYROLL_TAX_CITATIONS = {
+    "NSW": "Payroll Tax Act 2007 (NSW) s 9 & s 87",
+    "VIC": "Payroll Tax Act 2007 (Vic) s 9 & s 87",
+    "QLD": "Payroll Tax Act 1971 (Qld) s 59",
+    "WA": "Pay-roll Tax Assessment Act 2002 (WA) s 26; Interpretation Act 1984 (WA) s 61",
+    "SA": "Payroll Tax Act 2009 (SA) s 9 & s 87",
+    "TAS": "Payroll Tax Act 2008 (Tas) s 9 & s 87; Acts Interpretation Act 1931 (Tas) s 29(3)",
+    "ACT": "Payroll Tax Act 2011 (ACT) s 9 & s 87",
+    "NT": "Payroll Tax Act 2009 (NT) s 9 & s 87",
+}
 
 
 class TaxObligationType(str, Enum):
@@ -103,7 +121,7 @@ class PaydaySuperEntry:
     """One payday's super guarantee obligation for the cashflow overlay."""
 
     payday: date
-    amount: float
+    amount: Amount
     kind: PaydaySuperKind = PaydaySuperKind.USUAL
     clearing_house_business_days: int = 0
     rejected_payment: bool = False
@@ -116,7 +134,7 @@ class PaygWithholdingEntry:
     """One payday's PAYG withholding amount and withholder settings."""
 
     payday: date
-    amount: float
+    amount: Amount
     withholder: str = "medium"
     deferred_bas_payer: bool = False
     channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL
@@ -140,7 +158,7 @@ class PayrollTaxEntry:
     """One month's state or territory payroll tax obligation."""
 
     month: pd.Period
-    amount: float
+    amount: Amount
     jurisdiction: str
 
 
@@ -149,7 +167,7 @@ class CompanyTaxEntry:
     """One income year's company income tax balancing payment."""
 
     income_year: int
-    amount: float
+    amount: Amount
     category: CompanyTaxCategory | str
 
 
@@ -158,7 +176,7 @@ class FbtReturnEntry:
     """One FBT year's return balancing payment (negative for a refund)."""
 
     fbt_year: int
-    amount: float
+    amount: Amount
     channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL
 
 
@@ -167,7 +185,7 @@ class FbtInstalmentEntry:
     """One quarter's FBT instalment payable on an activity statement."""
 
     quarter_end: pd.Period
-    amount: float
+    amount: Amount
     deferred_bas_payer: bool = True
     channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL
     december_agent_date: bool = False
@@ -197,7 +215,7 @@ class TaxObligation:
     nominal_due_date: date
     due_date: date
     cash_date: date
-    amount: float
+    amount: Decimal
     jurisdiction: str
     as_at: date
     source_citation: str
@@ -235,12 +253,20 @@ class TaxCashflowOverlay:
         return pd.DataFrame(rows, columns=columns)
 
 
-def _require_finite_amount(amount: float, name: str, *, allow_negative: bool = False) -> float:
-    if isinstance(amount, bool) or not math.isfinite(amount):
+def _require_finite_amount(amount: Amount, name: str, *, allow_negative: bool = False) -> Decimal:
+    if isinstance(amount, bool):
         raise ValueError(f"{name} must be a finite number")
-    if not allow_negative and amount < 0:
+    if isinstance(amount, Decimal):
+        if not amount.is_finite():
+            raise ValueError(f"{name} must be a finite number")
+        value = amount
+    else:
+        if not math.isfinite(amount):
+            raise ValueError(f"{name} must be a finite number")
+        value = Decimal(str(amount))
+    if not allow_negative and value < 0:
         raise ValueError(f"{name} must be 0 or more")
-    return float(amount)
+    return value.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def _holiday_applies_to_jurisdiction(description: str, jurisdiction: str) -> bool:
@@ -248,6 +274,11 @@ def _holiday_applies_to_jurisdiction(description: str, jurisdiction: str) -> boo
     for part in description.split(";"):
         match = _PARENS_RE.search(part)
         if match is None:
+            named_state = _UNPARENTHESISED_STATE_HOLIDAYS.get(part.strip().lower())
+            if named_state is not None:
+                if jurisdiction == named_state:
+                    return True
+                continue
             return True
         qualifier = match.group(1)
         listed = set(_STATE_CODE_RE.findall(qualifier))
@@ -259,13 +290,15 @@ def _holiday_applies_to_jurisdiction(description: str, jurisdiction: str) -> boo
     return False
 
 
-def _roll_payroll_tax_public_holiday(due: date, jurisdiction: str) -> date:
-    """Roll a state payroll tax date past public holidays applying in ``jurisdiction``."""
+def _roll_payroll_tax_public_holiday(
+    due: date, jurisdiction: str, moved_weekdays: set[int]
+) -> date:
+    """Roll a state payroll tax date past public holidays and moved weekend days."""
     holidays: dict[date, str] = load_public_holidays()["holidays"]
     current = due
     while True:
         require_holidays_reviewed(current)
-        if current.weekday() >= 5:
+        if current.weekday() in moved_weekdays:
             current += timedelta(days=1)
             continue
         label = holidays.get(current)
@@ -287,27 +320,12 @@ def _bas_obligations(bas_net_gst: pd.Series | None, assumptions: GstAssumptions 
     return [
         TaxObligation(
             TaxObligationType.BAS_GST, str(row.period_label), row.nominal_due_date,
-            row.due_date, row.due_date, float(row.amount), "AU", as_at, citation, _ATO_BAS_URL,
+            row.due_date, row.due_date,
+            _require_finite_amount(float(row.amount), "bas amount", allow_negative=True),
+            "AU", as_at, citation, _ATO_BAS_URL,
         )
         for row in schedule.itertuples(index=False)
     ]
-
-
-def _paygw_nominal_due_date(entry: PaygWithholdingEntry) -> date:
-    channel = LodgmentChannel(entry.channel)
-    month = pd.Period(entry.payday, freq="M")
-    quarter_end = pd.Period(entry.payday, freq="Q-JUN").asfreq("M", how="end")
-    if entry.withholder == "small" and entry.deferred_bas_payer:
-        return quarterly_bas_nominal_due_date(quarter_end, channel)
-    if entry.withholder == "small":
-        return monthly_activity_statement_nominal_due_date(
-            quarter_end, december_agent_date=entry.december_agent_date
-        )
-    if entry.deferred_bas_payer and month == quarter_end:
-        return quarterly_bas_nominal_due_date(month, channel)
-    return monthly_activity_statement_nominal_due_date(
-        month, december_agent_date=entry.december_agent_date
-    )
 
 
 def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> list[TaxObligation]:
@@ -318,6 +336,10 @@ def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> li
     obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "payg_withholding amount")
+        nominal = paygw_nominal_due_rule(
+            entry.withholder, deferred_bas_payer=entry.deferred_bas_payer,
+            channel=entry.channel, december_agent_date=entry.december_agent_date,
+        )(entry.payday)
         due = paygw_due_rule(
             entry.withholder, deferred_bas_payer=entry.deferred_bas_payer,
             channel=entry.channel, december_agent_date=entry.december_agent_date,
@@ -325,7 +347,7 @@ def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> li
         obligations.append(
             TaxObligation(
                 TaxObligationType.PAYG_WITHHOLDING, entry.payday.isoformat(),
-                _paygw_nominal_due_date(entry), due, due, amount, "AU", as_at, citation, _ATO_PAYGW_URL,
+                nominal, due, due, amount, "AU", as_at, citation, _ATO_PAYGW_URL,
             )
         )
     return obligations
@@ -358,7 +380,9 @@ def _payg_instalment_obligations(spec: PaygInstalmentInput | None) -> list[TaxOb
         obligations.append(
             TaxObligation(
                 TaxObligationType.PAYG_INSTALMENT, str(row.quarter), nominal,
-                row.due_date, row.due_date, float(row.amount), "AU", as_at, citation, _ATO_PAYGI_URL,
+                row.due_date, row.due_date,
+                _require_finite_amount(float(row.amount), "payg_instalment amount"),
+                "AU", as_at, citation, _ATO_PAYGI_URL,
             )
         )
     return obligations
@@ -409,13 +433,20 @@ def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> list[TaxObli
         key = entry.jurisdiction.strip().upper()
         if key not in JURISDICTIONS:
             raise ValueError(f"unknown jurisdiction {entry.jurisdiction!r}; expected one of {JURISDICTIONS}")
+        rule_meta = due_rules_data[key]
+        weekend_names = (
+            rule_meta.get("june_weekend_days_moved", rule_meta["weekend_days_moved"])
+            if entry.month.month == 6
+            else rule_meta["weekend_days_moved"]
+        )
+        moved_weekdays = {_WEEKDAY_NUM[day] for day in weekend_names}
         nominal = payroll_tax_due_rule(key)(entry.month.end_time.date())
-        due = _roll_payroll_tax_public_holiday(nominal, key)
+        due = _roll_payroll_tax_public_holiday(nominal, key, moved_weekdays)
         obligations.append(
             TaxObligation(
                 TaxObligationType.PAYROLL_TAX, str(entry.month), nominal, due, due, amount,
-                key, as_at, f"{key} payroll tax monthly lodgment due-date rules",
-                str(due_rules_data[key]["source_url"]),
+                key, as_at, _PAYROLL_TAX_CITATIONS[key],
+                str(rule_meta["source_url"]),
             )
         )
     return obligations
@@ -424,8 +455,8 @@ def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> list[TaxObli
 def _company_tax_obligations(entries: Sequence[CompanyTaxEntry]) -> list[TaxObligation]:
     if not entries:
         return []
-    recorded: dict[int, dict[str, date]] = load_company_tax_data()["payment_due"]
-    citation = "Income Tax Assessment Act 1997; TAA 1953 s 8AAZMB; ATO lodgment program"
+    as_at: date = load_company_tax_data()["reviewed_until"]
+    citation = "Income Tax Assessment Act 1997 s 5-5; TAA 1953 s 8AAZMB; ATO lodgment program"
     obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "company_tax amount")
@@ -434,8 +465,7 @@ def _company_tax_obligations(entries: Sequence[CompanyTaxEntry]) -> list[TaxObli
         obligations.append(
             TaxObligation(
                 TaxObligationType.COMPANY_TAX, f"{entry.income_year - 1}-{entry.income_year % 100:02d}",
-                nominal, due, due, amount, "AU", max(recorded[entry.income_year].values()),
-                citation, _ATO_COMPANY_TAX_URL,
+                nominal, due, due, amount, "AU", as_at, citation, _ATO_COMPANY_TAX_URL,
             )
         )
     return obligations
@@ -521,11 +551,51 @@ def _collect_obligations(inputs: TaxOverlayInputs, calendar: BusinessCalendar | 
     return obligations
 
 
+def _build_period_frame(
+    ordered_cashflow: pd.Series,
+    all_obligations: Sequence[TaxObligation],
+    opening: Decimal,
+) -> tuple[pd.DataFrame, list[TaxObligation]]:
+    months = ordered_cashflow.index
+    obligation_cols = [kind.value for kind in TaxObligationType]
+    buckets: dict[pd.Period, dict[str, Decimal]] = {
+        month: {col: _ZERO for col in obligation_cols} for month in months
+    }
+    unmapped: list[TaxObligation] = []
+    for item in all_obligations:
+        cash_month = pd.Period(item.cash_date, freq="M")
+        if cash_month in buckets:
+            buckets[cash_month][item.obligation_type.value] += item.amount
+        else:
+            unmapped.append(item)
+
+    rows: list[dict[str, object]] = []
+    running_cash = opening
+    for month, raw_op_cf in ordered_cashflow.items():
+        op_cf = _require_finite_amount(float(raw_op_cf), "operating_cashflow", allow_negative=True)
+        month_taxes = buckets[month]
+        total_tax = sum(month_taxes.values(), _ZERO)
+        net_cf = op_cf - total_tax
+        running_cash += net_cf
+        rows.append(
+            {
+                "operating_cashflow": op_cf,
+                **month_taxes,
+                "total_tax_cashflow": total_tax,
+                "net_cashflow_after_tax": net_cf,
+                "closing_cash": running_cash,
+                "fy_label": fy_label(month),
+                "fy_quarter": fy_quarter_label(month),
+            }
+        )
+    return pd.DataFrame(rows, index=months), unmapped
+
+
 def build_tax_cashflow_overlay(
     operating_cashflow: pd.Series,
     inputs: TaxOverlayInputs | None = None,
     *,
-    opening_cash: float = 0.0,
+    opening_cash: Amount = _ZERO,
     calendar: BusinessCalendar | None = None,
 ) -> TaxCashflowOverlay:
     """Overlay statutory Australian tax due dates onto monthly operating cashflows.
@@ -533,36 +603,16 @@ def build_tax_cashflow_overlay(
     ``operating_cashflow`` must have a consecutive monthly ``PeriodIndex`` with
     at least 1 period and finite numeric values. Obligations whose ``cash_date``
     falls inside ``operating_cashflow.index`` are aggregated into their cash
-    month; obligations landing outside the window are returned in
-    ``unmapped_obligations`` so no statutory liability is silently dropped.
+    month using exact ``Decimal`` cents; obligations landing outside the window
+    are returned in ``unmapped_obligations`` so no statutory liability is dropped.
     """
     _validate_monthly_series(operating_cashflow)
     if operating_cashflow.empty:
         raise ValueError("operating_cashflow must contain at least 1 monthly period")
     opening = _require_finite_amount(opening_cash, "opening_cash", allow_negative=True)
     ordered_cashflow = operating_cashflow.sort_index()
-    months = ordered_cashflow.index
     all_obligations = _collect_obligations(inputs or TaxOverlayInputs(), calendar)
-
-    obligation_cols = [kind.value for kind in TaxObligationType]
-    table = pd.DataFrame(0.0, index=months, columns=["operating_cashflow", *obligation_cols])
-    table["operating_cashflow"] = [float(value) for value in ordered_cashflow]
-
-    month_set = set(months)
-    unmapped: list[TaxObligation] = []
-    for item in all_obligations:
-        cash_month = pd.Period(item.cash_date, freq="M")
-        if cash_month in month_set:
-            table.loc[cash_month, item.obligation_type.value] += item.amount
-        else:
-            unmapped.append(item)
-
-    table["total_tax_cashflow"] = table[obligation_cols].sum(axis=1)
-    table["net_cashflow_after_tax"] = table["operating_cashflow"] - table["total_tax_cashflow"]
-    table["closing_cash"] = opening + table["net_cashflow_after_tax"].cumsum()
-    table["fy_label"] = [fy_label(period) for period in months]
-    table["fy_quarter"] = [fy_quarter_label(period) for period in months]
-
+    table, unmapped = _build_period_frame(ordered_cashflow, all_obligations, opening)
     return TaxCashflowOverlay(
         periods=table,
         obligations=tuple(all_obligations),
@@ -571,6 +621,7 @@ def build_tax_cashflow_overlay(
 
 
 __all__ = [
+    "Amount",
     "AuBusinessCalendar",
     "CompanyTaxEntry",
     "FbtInstalmentEntry",
