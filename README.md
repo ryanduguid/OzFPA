@@ -21,7 +21,7 @@
 [![PyPI](https://badgen.net/pypi/v/au-fpa-pack?label=pypi&color=66023C&labelColor=000000)](https://pypi.org/project/au-fpa-pack/)
 [![python: 3.14+](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/python.svg)](https://www.python.org/)
 [![licence: Apache-2.0](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/licence.svg)](LICENSE)
-[![Oz Fpa on AI Agents Listing](https://aiagentslisting.com/oz-fpa/badge.svg?claim=2f661c53e4ca7845256b770fbb85acf5)](https://aiagentslisting.com/mcp/oz-fpa)
+[![Oz Fpa on AI Agents Listing](https://aiagentslisting.com/oz-fpa/badge.svg)](https://aiagentslisting.com/mcp/oz-fpa)
 
 [Worked example](#worked-example) · [Package](#package) · [Skills](#skills) · [Licence](#licence)
 
