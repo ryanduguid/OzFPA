@@ -12,13 +12,8 @@ def _parse_path(path: str) -> list[tuple[str, str | int | None]]:
         match = _SEGMENT.match(segment)
         if not match:
             raise ValueError(f"malformed override path segment: {segment!r}")
-        key, index = match.group(1), match.group(2)
-        if index is None:
-            parsed.append((key, None))
-        elif index == "*":
-            parsed.append((key, "*"))
-        else:
-            parsed.append((key, int(index)))
+        key, index = match.groups()
+        parsed.append((key, int(index) if index and index != "*" else index))
     return parsed
 
 

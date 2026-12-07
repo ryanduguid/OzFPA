@@ -22,7 +22,6 @@ from pyfpa.memory.intake import (
     Intake,
     _split_frontmatter,
     load_intake,
-    next_intake_questions,
     record_intake_fact,
 )
 from pyfpa.memory.lineage import (
@@ -292,18 +291,7 @@ def test_reconcile_requires_named_columns(tmp_path):
 
 # --- onboarding -------------------------------------------------------------------
 
-def _ready_intake() -> Intake:
-    intake = Intake(business_name="Acme")
-    while questions := next_intake_questions(intake):
-        for question in questions:
-            intake = record_intake_fact(
-                intake,
-                key=question.key,
-                answer=f"Known {question.key}",
-                source_type="user",
-                sources=["CFO interview"],
-            )
-    return intake
+from tests.conftest import ready_intake as _ready_intake  # noqa: E402
 
 
 def _proposal(summary: str = "Build a driver-based monthly forecast.") -> ArchitectureProposal:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from itertools import accumulate
 
 import pandas as pd
 
@@ -27,11 +28,7 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start)
     net_cash = [r - d for r, d in zip(receipts, disbursements)]
 
-    ending_cash = []
-    balance = cfg.opening_cash
-    for n in net_cash:
-        balance += n
-        ending_cash.append(balance)
+    ending_cash = list(accumulate(net_cash, initial=cfg.opening_cash))[1:]
 
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
     frame = pd.DataFrame(

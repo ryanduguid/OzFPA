@@ -11,7 +11,6 @@ import pytest
 import pyfpa.portfolio.library as library_module
 from pyfpa.backtest.score import score_forecast
 from pyfpa.backtest.snapshot import save_snapshot, snapshot_forecast
-from pyfpa.config.schemas import EntityConfig
 from pyfpa.io.loaders import read_yaml, write_yaml
 from pyfpa.models.cashflow import cashflow_from_config
 from pyfpa.portfolio.approval import (
@@ -46,19 +45,9 @@ from pyfpa.portfolio.mine import (
     mine_priors,
 )
 from pyfpa.portfolio.validate import ValidationResult, validate_prior
+from tests.conftest import base_cfg as _cfg
 
 DRIVER = "working_capital.dio_days"
-
-
-def _cfg(dio):
-    return EntityConfig.model_validate({
-        "name": "c", "start_month": "2026-01", "horizon_months": 12, "tax_rate": 0.0,
-        "channels": [{"name": "C", "annual_revenue": 1_200_000.0, "growth_rate": 0.0,
-                      "seasonality": [1.0] * 12, "cogs_pct": 0.5}],
-        "opex": [], "debt": [],
-        "working_capital": {"dso_days": 30.0, "dpo_days": 30.0, "dio_days": dio},
-        "opening_balances": {"cash": 0.0},
-    })
 
 
 def _client(tmp_path, folder, dio, *, profile_name=None, skills=()):

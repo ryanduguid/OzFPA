@@ -5,12 +5,8 @@
 
 from pathlib import Path
 
-from pyfpa.backtest.score import score_forecast
-from pyfpa.backtest.snapshot import save_snapshot, snapshot_forecast
-from pyfpa.config.schemas import EntityConfig
 from pyfpa.io.loaders import read_yaml, write_yaml
 from pyfpa.memory.corrections import Correction, Override, save_correction
-from pyfpa.models.cashflow import cashflow_from_config
 from pyfpa.portfolio.approval import business_name, skill_tree
 from pyfpa.portfolio.library import withdraw_prior
 from pyfpa.portfolio.manifest import ClientRef, Portfolio
@@ -20,25 +16,9 @@ from pyfpa.portfolio.mine import (
     find_recurring_skills,
 )
 from pyfpa.portfolio.validate import validate_prior
+from tests.conftest import make_client as _make_client
 
 DIO = "working_capital.dio_days"
-
-
-def _make_client(tmp_path: Path, name: str, dio: float) -> ClientRef:
-    root = tmp_path / name
-    cfg = EntityConfig.model_validate({
-        "name": "c", "start_month": "2026-01", "horizon_months": 12, "tax_rate": 0.0,
-        "channels": [{"name": "C", "annual_revenue": 1_200_000.0, "growth_rate": 0.0,
-                      "seasonality": [1.0] * 12, "cogs_pct": 0.5}],
-        "opex": [], "debt": [],
-        "working_capital": {"dso_days": 30.0, "dpo_days": 30.0, "dio_days": dio},
-        "opening_balances": {"cash": 0.0},
-    })
-    snap = snapshot_forecast(cfg, cashflow_from_config(cfg), label="2026", created="2026-01-01")
-    snap = snap.model_copy(update={"score": score_forecast(snap.predicted, snap.predicted)})
-    (root / ".fpa" / "forecasts").mkdir(parents=True, exist_ok=True)
-    save_snapshot(snap, root / ".fpa" / "forecasts" / "2026.snapshot.yaml")
-    return ClientRef(path=str(root), type="d2c")
 
 
 def _profile(tmp_path: Path, text: str) -> Path:
