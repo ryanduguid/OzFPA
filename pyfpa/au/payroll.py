@@ -38,6 +38,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from pyfpa.au.calendar import require_iso
 from pyfpa.au.rates import (
+    PayrollTaxEntry,
+    RateEntry,
     load_payroll_tax_table,
     load_super_guarantee_table,
     payroll_tax_at,
@@ -115,6 +117,8 @@ def payroll_forecast(
     roles: list[Role],
     months: pd.PeriodIndex,
     assumptions: PayrollAssumptions | None = None,
+    sg_table: list[RateEntry] | None = None,
+    payroll_tax_table: list[PayrollTaxEntry] | None = None,
 ) -> pd.DataFrame:
     """Monthly payroll cost frame over `months`.
 
@@ -125,8 +129,8 @@ def payroll_forecast(
     if not isinstance(months, pd.PeriodIndex) or months.freqstr != "M" or not months.is_unique:
         raise ValueError("payroll requires a unique monthly PeriodIndex")
     assumptions = assumptions or PayrollAssumptions()
-    sg_table = load_super_guarantee_table()
-    payroll_tax_table = load_payroll_tax_table()
+    sg_table = sg_table or load_super_guarantee_table()
+    payroll_tax_table = payroll_tax_table or load_payroll_tax_table()
 
     columns = [
         "gross_wages",

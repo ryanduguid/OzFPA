@@ -124,3 +124,5 @@ python3 -m pyfpa.cli source-register <company-root> \
 - The J1 table is market economists' FORECASTS, not actuals. Useful for
   consensus scenarios; label it as such and never mix into an actuals
   series.
+- ABS dataflows can contain multiple series. Confirm the dimension selection
+  before using a snapshot, including region, industry and adjustment basis.

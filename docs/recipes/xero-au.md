@@ -341,9 +341,13 @@ terms.
 
 ## Australian specifics to check every time
 
+- **GST-inclusive exports**: confirm the report basis and use a reconciled
+  control total. Treat `None` from the detector as unresolved.
 - **Clearing accounts**: `GST`, `GST Clearing`, `PAYG Withholdings
   Payable` balances reconcile to the last lodged BAS and the next
   expected settlement in the 13-week model.
 - **Wages timing**: Xero accrues wages on pay date; the cash model
   assumes same-month cash. Material for fortnightly payroll crossing
   month boundaries - note it, rarely model it.
+- **Tracking categories**: confirm all revenue and COGS rows carry an
+  option before relying on department forecasts.

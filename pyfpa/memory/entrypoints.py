@@ -75,6 +75,8 @@ def load_entrypoint_registry(path: str | Path) -> EntrypointRegistry:
 
 
 def save_entrypoint_registry(registry: EntrypointRegistry, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(path, registry.model_dump())
 
 

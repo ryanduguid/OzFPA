@@ -130,6 +130,8 @@ def load_source_registry(path: str | Path) -> SourceRegistry:
 
 
 def save_source_registry(registry: SourceRegistry, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(path, registry.model_dump())
 
 
@@ -153,6 +155,8 @@ def load_mapping_registry(path: str | Path) -> MappingRegistry:
 
 
 def save_mapping_registry(registry: MappingRegistry, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     write_yaml(path, registry.model_dump())
 
 

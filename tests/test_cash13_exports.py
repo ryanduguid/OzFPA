@@ -17,6 +17,7 @@ from pyfpa.cash13.exports import (
 )
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.io.loaders import load_cash13_config
+from tests.conftest import call_mcp_tool as _call
 
 DATA = Path(__file__).resolve().parents[1] / "examples/lumbridge-services/data"
 START = date(2026, 10, 1)
@@ -500,9 +501,6 @@ def folder(tmp_path):
 EXPORT = {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"], "window_start": "2026-10-01",
           "balance_sheet_date": "2026-09-30",
           "receivables": "aged-receivables.csv", "payables": "aged-payables.csv", "bas_accounts": ["820", "826"]}
-
-
-from tests.conftest import call_mcp_tool as _call  # noqa: E402
 
 
 def test_mcp_export_derives_the_config_then_builds_the_workbook(folder):
