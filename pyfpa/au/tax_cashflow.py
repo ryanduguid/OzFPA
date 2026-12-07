@@ -288,7 +288,7 @@ def _bas_obligations(bas_net_gst: pd.Series | None, assumptions: GstAssumptions 
         TaxObligation(
             TaxObligationType.BAS_GST, str(row.period_label), row.nominal_due_date,
             row.due_date, row.due_date,
-            _require_finite_amount(float(row.amount), "bas amount", allow_negative=True),
+            _require_finite_amount(row.amount, "bas amount", allow_negative=True),
             "AU", as_at, citation, _ATO_BAS_URL,
         )
         for row in schedule.itertuples(index=False)
@@ -345,7 +345,7 @@ def _payg_instalment_obligations(spec: PaygInstalmentInput | None) -> list[TaxOb
         obligations.append(TaxObligation(
             TaxObligationType.PAYG_INSTALMENT, str(row.quarter), nominal,
             row.due_date, row.due_date,
-            _require_finite_amount(float(row.amount), "payg_instalment amount"),
+            _require_finite_amount(row.amount, "payg_instalment amount"),
             "AU", as_at, citation, _ATO_PAYGI_URL,
         ))
     return obligations
@@ -524,7 +524,7 @@ def _build_period_frame(
     rows: list[dict[str, object]] = []
     running_cash = opening
     for month, raw_op_cf in ordered_cashflow.items():
-        op_cf = _require_finite_amount(float(raw_op_cf), "operating_cashflow", allow_negative=True)
+        op_cf = _require_finite_amount(raw_op_cf, "operating_cashflow", allow_negative=True)
         month_taxes = buckets[month]
         total_tax = sum(month_taxes.values(), _ZERO)
         net_cf = op_cf - total_tax

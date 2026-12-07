@@ -304,6 +304,18 @@ def test_monetary_precision_exact_decimal_cents() -> None:
     assert overlay.periods.loc[pd.Period("2026-07", freq="M"), "closing_cash"] == Decimal("10.70")
     assert [item.amount for item in overlay.obligations] == [Decimal("0.10"), Decimal("0.20")]
 
+    # Large Decimal operating cashflow (> 2^53) preserves fractional cents end-to-end without float truncation.
+    large_op_cf = pd.Series([Decimal("9007199254740992.01")], index=months, dtype=object)
+    large_overlay = build_tax_cashflow_overlay(
+        large_op_cf,
+        TaxOverlayInputs(payday_super=[PaydaySuperEntry(date(2026, 7, 1), Decimal("0.01"))]),
+        opening_cash=Decimal("0.00"),
+    )
+    jul = pd.Period("2026-07", freq="M")
+    assert large_overlay.periods.loc[jul, "operating_cashflow"] == Decimal("9007199254740992.01")
+    assert large_overlay.periods.loc[jul, "net_cashflow_after_tax"] == Decimal("9007199254740992.00")
+    assert large_overlay.periods.loc[jul, "closing_cash"] == Decimal("9007199254740992.00")
+
 
 def test_build_tax_cashflow_overlay_combines_all_statutory_obligations() -> None:
     months = pd.period_range("2026-07", "2027-06", freq="M")
