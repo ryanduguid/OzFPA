@@ -5,18 +5,19 @@ Includes PRs #410-#415.
 Added:
 
 - Australian cash and statutory tax due-date overlay (`pyfpa.au.tax_cashflow` and `pyfpa.au.payday_super`, exported
-  through `pyfpa.au`) covering BAS/GST, PAYG withholding, PAYG instalments, Payday Super, state payroll tax, company
-  tax (`ITAA 1997 s 5-5`) and FBT instalments using exact `Decimal` cent arithmetic (`ROUND_HALF_UP`). Payday Super
-  models the 7-business-day fund-receipt deadline (excluding weekends and whole-of-state/territory Australian public
-  holidays), clearing-house `cash_initiation_date` breach detection, the 20-business-day initial-contribution period
-  from 1 July 2026 and non-extending rejected or returned payments; Tasmania's Saturday monthly payroll tax rule
-  (`Acts Interpretation Act 1931 (Tas) s 29(3)`) is preserved and unsupported periods or jurisdictions fail closed
-  (#413).
+  through `pyfpa.au`) covering BAS/GST, PAYG withholding, PAYG instalments, Payday Super, state and territory payroll
+  tax, company tax (`ITAA 1997 s 5-5`), annual FBT returns and quarterly FBT instalments using exact `Decimal` cent
+  arithmetic (`ROUND_HALF_UP`). Payday Super models the 7-business-day fund-receipt deadline (excluding weekends and
+  whole-of-state/territory Australian public holidays), clearing-house `cash_initiation_date` breach detection, the
+  20-business-day initial-contribution period from 1 July 2026 and non-extending rejected or returned payments;
+  Tasmania's Saturday monthly payroll tax rule (`Acts Interpretation Act 1931 (Tas) s 29(3)`) is preserved and
+  unsupported periods or jurisdictions fail closed (#413).
 - Tests enforcing parity between `AGENTS.md` and the `openfpa` CLI subcommands (#411).
 
 Changed:
 
-- Simplified helpers and tests across the kernel and scripts without altering public contracts (#412).
+- Simplified helpers, tests, examples, documentation and skills across the kernel, scripts and repository without
+  altering public contracts (#412).
 - CI: wired `release-policy` v0.9.0 `check-llms` into the workflow (#410).
 - Docs: added the plain AI Agents Listing badge to the README (#414, #415).
 
