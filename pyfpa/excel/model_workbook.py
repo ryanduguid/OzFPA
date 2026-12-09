@@ -270,52 +270,33 @@ def _build_opex_block(
     return opex_rows, alloc.emit_fn("opex", lambda m, col: "=0")
 
 
+def _prior_cells(opening: str, row: int, n: int) -> list[str]:
+    return [opening] + [
+        f"{get_column_letter(_MODEL_START_COL + m)}{row}" for m in range(n - 1)
+    ]
+
+
 def _debt_balance_formulas(
     inst: DebtInstrument, dref: _DebtRef, bal_row: int, n: int
 ) -> list[str]:
     """Balance (AFTER payment); references its own prior cell."""
-    formulas: list[str] = []
-    for m_idx in range(n):
-        if inst.kind == "term_loan":
-            if m_idx == 0:
-                formulas.append(
-                    f"={dref.name_open}-MIN({dref.name_prin},{dref.name_open})")
-            else:
-                pc = get_column_letter(_MODEL_START_COL + m_idx - 1)
-                formulas.append(
-                    f"={pc}{bal_row}-MIN({dref.name_prin},{pc}{bal_row})")
-        else:
-            if m_idx == 0:
-                formulas.append(f"={dref.name_open}")
-            else:
-                pc = get_column_letter(_MODEL_START_COL + m_idx - 1)
-                formulas.append(f"={pc}{bal_row}")
-    return formulas
+    priors = _prior_cells(dref.name_open, bal_row, n)
+    if inst.kind == "term_loan":
+        return [f"={p}-MIN({dref.name_prin},{p})" for p in priors]
+    return [f"={p}" for p in priors]
 
 
 def _debt_interest_formulas(dref: _DebtRef, bal_row: int, n: int) -> list[str]:
     """Interest on PRE-payment balance (= prior balance or opening)."""
-    return [
-        f"={dref.name_open}*{dref.name_rate}/12" if m_idx == 0
-        else (f"={get_column_letter(_MODEL_START_COL + m_idx - 1)}{bal_row}"
-              f"*{dref.name_rate}/12")
-        for m_idx in range(n)
-    ]
+    return [f"={p}*{dref.name_rate}/12" for p in _prior_cells(dref.name_open, bal_row, n)]
 
 
 def _debt_principal_formulas(
     inst: DebtInstrument, dref: _DebtRef, bal_row: int, n: int
 ) -> list[str]:
-    formulas: list[str] = []
-    for m_idx in range(n):
-        if inst.kind != "term_loan":
-            formulas.append("=0")
-        elif m_idx == 0:
-            formulas.append(f"=MIN({dref.name_prin},{dref.name_open})")
-        else:
-            pc = get_column_letter(_MODEL_START_COL + m_idx - 1)
-            formulas.append(f"=MIN({dref.name_prin},{pc}{bal_row})")
-    return formulas
+    if inst.kind != "term_loan":
+        return ["=0"] * n
+    return [f"=MIN({dref.name_prin},{p})" for p in _prior_cells(dref.name_open, bal_row, n)]
 
 
 def _build_debt_block(
@@ -374,17 +355,14 @@ def _build_nol_block(
 
     for m_idx in range(n):
         cl = get_column_letter(_MODEL_START_COL + m_idx)
-        # nol_opening
         nol_o = ("=open_nol" if m_idx == 0
                  else f"={get_column_letter(_MODEL_START_COL + m_idx - 1)}{nol_close_row}")
         alloc._ws.cell(row=nol_open_row, column=_MODEL_START_COL + m_idx,
                        value=nol_o).number_format = AMOUNT_KM_FORMAT
-        # nol_used
         alloc._ws.cell(
             row=nol_used_row, column=_MODEL_START_COL + m_idx,
             value=f"=MIN({cl}{nol_open_row},MAX(0,{cl}{r_pretax}))",
         ).number_format = AMOUNT_KM_FORMAT
-        # nol_closing
         alloc._ws.cell(
             row=nol_close_row, column=_MODEL_START_COL + m_idx,
             value=f"={cl}{nol_open_row}-{cl}{nol_used_row}",
@@ -396,35 +374,22 @@ def _wc_cash_impact_formulas(
     n: int, r_ar: int, r_ap: int, r_inv: int,
 ) -> list[str]:
     """First month versus opening balances; later months versus prior column."""
-    formulas: list[str] = []
-    for m_idx in range(n):
-        cl = get_column_letter(_MODEL_START_COL + m_idx)
-        if m_idx == 0:
-            formulas.append(
-                f"=-({cl}{r_ar}-open_ar)"
-                f"+({cl}{r_ap}-open_ap)"
-                f"-({cl}{r_inv}-open_inventory)"
-            )
-        else:
-            pc = get_column_letter(_MODEL_START_COL + m_idx - 1)
-            formulas.append(
-                f"=-({cl}{r_ar}-{pc}{r_ar})"
-                f"+({cl}{r_ap}-{pc}{r_ap})"
-                f"-({cl}{r_inv}-{pc}{r_inv})"
-            )
-    return formulas
+    return [
+        f"=-({cl}{r_ar}-{par})+({cl}{r_ap}-{pap})-({cl}{r_inv}-{pinv})"
+        for cl, par, pap, pinv in zip(
+            (get_column_letter(_MODEL_START_COL + m) for m in range(n)),
+            _prior_cells("open_ar", r_ar, n),
+            _prior_cells("open_ap", r_ap, n),
+            _prior_cells("open_inventory", r_inv, n),
+        )
+    ]
 
 
 def _ending_cash_formulas(n: int, r_chg: int, end_row: int) -> list[str]:
-    formulas: list[str] = []
-    for m_idx in range(n):
-        cl = get_column_letter(_MODEL_START_COL + m_idx)
-        if m_idx == 0:
-            formulas.append(f"=open_cash+{cl}{r_chg}")
-        else:
-            pc = get_column_letter(_MODEL_START_COL + m_idx - 1)
-            formulas.append(f"={pc}{end_row}+{cl}{r_chg}")
-    return formulas
+    return [
+        f"={p}+{get_column_letter(_MODEL_START_COL + m)}{r_chg}"
+        for m, p in enumerate(_prior_cells("open_cash", end_row, n))
+    ]
 
 
 def _build_model(

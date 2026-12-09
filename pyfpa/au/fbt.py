@@ -25,14 +25,14 @@ from datetime import date
 import pandas as pd
 
 from pyfpa.au.gst import LodgmentChannel, _next_business_day, dated_weekly_flows
-from pyfpa.au.rates import load_fbt_data, require_fbt_dates_reviewed
+from pyfpa.au.rates import load_fbt_data, require_dates_reviewed
 from pyfpa.cash13.schemas import WeeklyFlow
 
 
 def fbt_nominal_due_date(fbt_year: int, channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL) -> date:
     """The date the rule names for the FBT year ending 31 March `fbt_year`, before any roll."""
     channel = LodgmentChannel(channel)
-    require_fbt_dates_reviewed(date(fbt_year, 3, 31))
+    require_dates_reviewed("fbt.yaml", date(fbt_year, 3, 31))
     data = load_fbt_data()
     rule = data["agent_due" if channel is LodgmentChannel.AGENT else "return_due"]
     return date(fbt_year, rule["month"], rule["day"])

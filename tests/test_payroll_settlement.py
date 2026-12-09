@@ -42,9 +42,7 @@ def _payroll(**overrides: list[float]) -> pd.DataFrame:
     return pd.DataFrame(columns, index=MONTHS)
 
 
-def seventh_of_next_month(day: date) -> date:
-    following = pd.Period(day, freq="M") + 1
-    return date(following.year, following.month, 7)
+from tests.conftest import seventh_of_next_month  # noqa: E402
 
 
 def twenty_first_of_next_month(day: date) -> date:

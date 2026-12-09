@@ -21,6 +21,7 @@
 [![PyPI](https://badgen.net/pypi/v/au-fpa-pack?label=pypi&color=66023C&labelColor=000000)](https://pypi.org/project/au-fpa-pack/)
 [![python: 3.14+](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/python.svg)](https://www.python.org/)
 [![licence: Apache-2.0](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/licence.svg)](LICENSE)
+[![Oz Fpa on AI Agents Listing](https://aiagentslisting.com/oz-fpa/badge.svg)](https://aiagentslisting.com/mcp/oz-fpa)
 
 [Worked example](#worked-example) · [Package](#package) · [Skills](#skills) · [Licence](#licence)
 
@@ -100,22 +101,22 @@ can reserve the final months before fitting a model. The command returns JSON
 without Python. Build from this checkout with
 `cargo install --locked --path .`. See [the supported inputs and checks](PORTING.md).
 
-**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. Version 0.9.0 is on PyPI as `au-fpa-pack` and has an immutable GitHub release; a clone stays the way to develop it.
+**Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. See [PyPI](https://pypi.org/project/au-fpa-pack/) for published versions. Clone the repository for development.
 
 On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install the PyPI distribution named `pyfpa`: it is an unrelated project that also installs a top-level `pyfpa` package.
 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.9.0`. Configure the client's command
+`python -m pip install au-fpa-pack==0.11.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.9.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.11.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
-`2025-11-25`. Version 0.9.0 also answers revision `2026-07-28`, which
+`2025-11-25`. Versions 0.9.0 and later also answer revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
 names its revision in `_meta`, and a revision the server lacks gets error
 `-32022` with that list. `tools/list` exposes `cash13_workbook`,
@@ -124,7 +125,7 @@ which writes a 13-week cash forecast workbook under the working folder, and
 
 ### From an accounting export to the 13-week workbook
 
-In a source checkout until the next release, `openfpa cash13-from-export` derives the 13-week cash config from a balance
+In `au-fpa-pack` 0.10.0 and later, `openfpa cash13-from-export` derives the 13-week cash config from a balance
 sheet export and aged receivables and payables exports: opening cash from the
 named bank accounts, each receivable and payable in the week it falls due and,
 when you name BAS accounts, the BAS on its quarterly due date. Every assumption is written at the top of
@@ -135,11 +136,14 @@ cannot map is refused by name. Through MCP, pass the same inputs as `export` to
 ```json
 {"config": "cash13.yaml", "out": "cash13.xlsx",
  "export": {"balance_sheet": "xero_bs.csv", "bank_accounts": ["090"],
-            "window_start": "2026-10-01", "receivables": "aged-receivables.csv",
+            "window_start": "2026-10-01", "balance_sheet_date": "2026-09-30",
+            "receivables": "aged-receivables.csv",
             "payables": "aged-payables.csv", "bas_accounts": ["GST", "826"]}}
 ```
 
-With the Lumbridge Services files in the server folder, this writes
+`xero_bs.csv` is a flat `Code,Account,Amount` file, which prints no date, so
+`balance_sheet_date` is supplied by you and the assumptions say so; a report-layout
+balance sheet prints its own. With the Lumbridge Services files in the server folder, this writes
 `cash13.yaml` and a workbook closing at 65,200: 30,000 opening cash, 66,000 of
 receipts, 13,200 of supplier bills and a 17,600 BAS on 28 October 2026. The
 [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
@@ -237,13 +241,13 @@ Install `au-fpa-pack` on Python 3.14 or newer (`python -m pip install au-fpa-pac
 Export a balance sheet and, if you want invoices and bills in the forecast, aged receivables and aged payables as CSV files, then run 2 steps from a source checkout (`git clone https://github.com/ryanduguid/OzFPA`, then `cd OzFPA`). Step 1 writes the config; here it uses the Lumbridge Services example files and the bank account code `090`:
 
 ```bash
-uv run openfpa cash13-from-export .   --balance-sheet examples/lumbridge-services/data/xero_bs.csv   --bank-account 090 --window-start 2026-10-01   --receivables examples/lumbridge-services/data/aged-receivables.csv   --payables examples/lumbridge-services/data/aged-payables.csv   --bas-account GST --bas-account 826   --out cash13.yaml
+uv run openfpa cash13-from-export .   --balance-sheet examples/lumbridge-services/data/xero_bs.csv   --bank-account 090 --window-start 2026-10-01 --balance-sheet-date 2026-09-30   --receivables examples/lumbridge-services/data/aged-receivables.csv   --payables examples/lumbridge-services/data/aged-payables.csv   --bas-account GST --bas-account 826   --out cash13.yaml
 ```
 
 Step 2 builds the workbook: start `uv run openfpa mcp-serve .` from your client (see [Connect a local MCP client](#connect-a-local-mcp-client)) and call `cash13_workbook` with `{"config": "cash13.yaml", "out": "cash13.xlsx"}`. The example closes at 65,200. Review the assumptions at the top of `cash13.yaml` first.
 
 **Which accounting exports can it read?**
-CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a flat `Code,Account,Amount` file, or the report layout exported from your accounting system's Reports), and aged receivables and payables CSVs with a contact, an invoice or bill number, a due date (`YYYY-MM-DD` or `DD/MM/YYYY`) and an amount due. Headings are matched without case; the [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted ones. An export it cannot read is refused with the file, line and value.
+CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a flat `Code,Account,Amount` file, or the report layout exported from your accounting system's Reports), and aged receivables and payables CSVs with a contact, an invoice or bill number, a due date (`YYYY-MM-DD` or `DD/MM/YYYY`) and an amount due. The balance sheet must be as at the day before `--window-start`: the report layout prints its date in the heading of the column read, which is checked (and refused if a title row says 'As at' a different day), and a flat file prints none, so give it with `--balance-sheet-date`. A balance sheet at any other date is refused rather than relabelled. Headings are matched without case; the [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted ones. An export it cannot read is refused with the file, line and value.
 
 **What does it do with GST and BAS?**
 It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
@@ -267,7 +271,7 @@ Yes, to verify live formula recalculation. Python generates the `.xlsx` workbook
 `openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook) and `variance_summary` (compare modelled and actual amounts).
 
 **Can OzFPA build a 13-week cash forecast from my accounting exports?**
-Yes, from a source checkout until the next release. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
+Yes, in `au-fpa-pack` 0.10.0 and later. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
 
 **How are overdue invoices and bills treated?**
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.
@@ -276,7 +280,7 @@ An overdue line lands in week 1 and a line due after the forecast window is left
 Payroll, super guarantee and other recurring costs; add them to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
 
 **Can I compare 13-week cash scenarios side by side in the workbook?**
-Yes, from a source checkout until the next release. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 3 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
+Yes, in `au-fpa-pack` 0.10.0 and later. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 3 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
 
 **Is OzFPA financial or tax advice?**
 No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).

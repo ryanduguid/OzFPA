@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -136,10 +137,7 @@ def inspect_data_files(root: Path, *, max_files: int = 500) -> InspectionResult:
                 break
         if truncated:
             break
-    category_counts: dict[str, int] = {}
-    for item in files:
-        cat = item["category"]
-        category_counts[cat] = category_counts.get(cat, 0) + 1
+    category_counts = dict(Counter(item["category"] for item in files))
     found = set(category_counts)
     return InspectionResult(
         files=files,

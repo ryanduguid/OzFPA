@@ -152,9 +152,6 @@ def score_forecast(
     total_w = sum(weights[line] for line in lines)
     if not math.isfinite(total_w):
         raise ValueError("scoring weights must sum to a finite number")
-    # Unreachable: every weight in lines is positive, so their sum is too.
-    if total_w <= 0:  # pragma: no cover
-        raise ValueError("scoring weights must sum to a positive value")
     used = {line: weights[line] / total_w for line in lines}
     for line, weight in used.items():
         if weight <= 0.0:  # normalised weights are never negative; this catches underflow

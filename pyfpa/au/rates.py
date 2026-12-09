@@ -126,9 +126,9 @@ def _within_review(entries: list[Any], when_date: date) -> None:
     _require_reviewed(getattr(entries, "reviewed_until", None), when_date)
 
 
-def require_bas_dates_reviewed(period_end: date) -> None:
-    """Raise when a BAS due date is sought for a period ending after gst_bas.yaml's reviewed_until."""
-    _require_reviewed(_reviewed_until(load_gst_bas_data(), "gst_bas.yaml"), period_end)
+def require_dates_reviewed(name: str, when: date) -> None:
+    """Raise when a due date is sought past `name`'s reviewed_until."""
+    _require_reviewed(_reviewed_until(_load_yaml(name), name), when)
 
 
 def load_super_guarantee_data() -> dict[str, Any]:
@@ -136,19 +136,9 @@ def load_super_guarantee_data() -> dict[str, Any]:
     return _load_yaml("super_guarantee.yaml")
 
 
-def require_super_dates_reviewed(payday: date) -> None:
-    """Raise when a super due date is sought for a payday after super_guarantee.yaml's reviewed_until."""
-    _require_reviewed(_reviewed_until(load_super_guarantee_data(), "super_guarantee.yaml"), payday)
-
-
 def load_payroll_tax_data() -> dict[str, Any]:
     """Payroll tax due-date rules; the rate entries load through load_payroll_tax_table."""
     return _load_yaml("payroll_tax.yaml")
-
-
-def require_payroll_tax_dates_reviewed(month_end: date) -> None:
-    """Raise when a payroll tax due date is sought for a month ending after payroll_tax.yaml's reviewed_until."""
-    _require_reviewed(_reviewed_until(load_payroll_tax_data(), "payroll_tax.yaml"), month_end)
 
 
 def _require_reviewed(reviewed_until: date | None, when_date: date) -> None:
@@ -178,11 +168,6 @@ def load_individual_trust_tax_data() -> dict[str, Any]:
 def load_fbt_data() -> dict[str, Any]:
     """FBT return and payment dates."""
     return _load_yaml("fbt.yaml")
-
-
-def require_fbt_dates_reviewed(year_end: date) -> None:
-    """Raise when an FBT date is sought for a year ending after fbt.yaml's reviewed_until."""
-    _require_reviewed(_reviewed_until(load_fbt_data(), "fbt.yaml"), year_end)
 
 
 def load_public_holidays() -> dict[str, Any]:

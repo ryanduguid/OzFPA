@@ -1,3 +1,59 @@
+# v0.11.0
+
+Includes PRs #410-#415.
+
+Added:
+
+- Australian cash and statutory tax due-date overlay (`pyfpa.au.tax_cashflow` and `pyfpa.au.payday_super`, exported
+  through `pyfpa.au`) covering BAS/GST, PAYG withholding, PAYG instalments, Payday Super, state and territory payroll
+  tax, company tax (`ITAA 1997 s 5-5`), annual FBT returns and quarterly FBT instalments using exact `Decimal` cent
+  arithmetic (`ROUND_HALF_UP`). Payday Super models the 7-business-day fund-receipt deadline (excluding weekends and
+  whole-of-state/territory Australian public holidays), clearing-house `cash_initiation_date` breach detection, the
+  20-business-day initial-contribution period from 1 July 2026 and non-extending rejected or returned payments;
+  Tasmania's Saturday monthly payroll tax rule (`Acts Interpretation Act 1931 (Tas) s 29(3)`) is preserved and
+  unsupported periods or jurisdictions fail closed (#413).
+- Tests enforcing parity between `AGENTS.md` and the `openfpa` CLI subcommands (#411).
+
+Changed:
+
+- Simplified helpers, tests, examples, documentation and skills across the kernel, scripts and repository without
+  altering public contracts (#412).
+- CI: wired `release-policy` v0.9.0 `check-llms` into the workflow (#410).
+- Docs: added the plain AI Agents Listing badge to the README (#414, #415).
+
+# v0.10.0
+
+Includes PRs #395 and #398-#407.
+
+Version 0.9.0 is affected by a defect in `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object:
+it labelled opening cash, and dated the BAS quarter, as at the day before `--window-start` whatever date the balance
+sheet was at. Upgrade to 0.10.0 and rebuild any 13-week config or workbook made from an export with 0.9.0.
+
+Added:
+
+- `openfpa cash13 --scenarios` and the MCP `cash13_workbook` `scenarios` input compare a base forecast with up to 3
+  named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a
+  `Scenarios` sheet beside `Forecast` and the JSON response lists closing cash and the lowest week for each (#400).
+
+Fixed:
+
+- `openfpa cash13-from-export` and the MCP `cash13_workbook` `export` object open cash only at a balance sheet date
+  the export prints or the caller supplies, and that date must be the day before the window (#407). A
+  report-layout balance sheet at another date, headed by a month, a year or an impossible day, or whose title row says
+  'As at' a different day from the column read, is refused, naming the dates; nothing is written.
+
+Changed:
+
+- Contract change: a flat `Code,Account,Amount` balance sheet, which prints no date and which 0.9.0 accepted, now
+  needs `--balance-sheet-date` on the CLI (`balance_sheet_date` through MCP), and the assumptions say the date was
+  supplied. Without it the export is refused (#407).
+- CI: the release, attribution and VirusTotal callers move to release-policy v0.6.0 (#398); the gate check and the
+  `commit-msg` hook move to release-policy v0.7.0 (#399, #401); the joined-fixture jobs use the Rust fixture runner
+  (#402).
+- The README banners are drawn in platinum and name the repository OzFPA (#403).
+- Dependency bumps: the locked Python dependencies (`pyyaml` 6.0.4, `lxml` 6.2.0, `coverage` and `types-pyyaml`;
+  #395, #406) and the CodeQL Action group (#405).
+
 # v0.9.0
 
 Includes PRs #378-#394 and #396.

@@ -42,11 +42,11 @@ from pyfpa.cli_helpers import (
     _root,
     _success,
 )
+from pyfpa.io.loaders import dump_yaml
 from pyfpa.memory.entrypoints import (
     CompanyEntrypoint,
     EntrypointKind,
     EntrypointRegistry,
-    _entrypoint_registry_text,
     register_entrypoint,
 )
 from pyfpa.memory.inspection import inspect_data_files
@@ -271,7 +271,7 @@ def command_entrypoint_register(args: Any) -> int:
                 entrypoint,
                 overwrite=args.overwrite,
             )
-            parent.write(registry_path.name, _entrypoint_registry_text(registry), replace=True)
+            parent.write(registry_path.name, dump_yaml(registry.model_dump()), replace=True)
     except Exception as exc:
         return _failure(
             "entrypoint-register",
@@ -550,6 +550,10 @@ def build_parser() -> JsonArgumentParser:
     cash13_export_parser.add_argument("--balance-sheet", required=True)
     cash13_export_parser.add_argument("--bank-account", action="append", required=True)
     cash13_export_parser.add_argument("--window-start", type=date.fromisoformat, required=True)
+    cash13_export_parser.add_argument(
+        "--balance-sheet-date", type=date.fromisoformat,
+        help="The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own",
+    )
     cash13_export_parser.add_argument("--receivables")
     cash13_export_parser.add_argument("--payables")
     cash13_export_parser.add_argument("--bas-account", action="append")

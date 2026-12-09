@@ -136,20 +136,25 @@ def test_connector_listing_rejects_bundle_without_manifest(tmp_path):
         load_connector_manifests(tmp_path)
 
 
+def _scaffold(root: Path, source_fixture: Path, **changes: Any):
+    params: dict[str, Any] = {
+        "name": "quickbooks-pl",
+        "source_id": "gl-actuals",
+        "description": "Pull and normalize the monthly P&L.",
+        "auth_method": "host_environment",
+        "fixture": source_fixture,
+        "account_column": "Account",
+        "amount_column": "Amount",
+        "mappings": mappings(),
+        **changes,
+    }
+    return scaffold_connector_bundle(root, **params)
+
+
 def test_scaffold_and_validate_connector_bundle(tmp_path):
     source_fixture = fixture(tmp_path / "redacted.csv")
 
-    manifest, reconciliation = scaffold_connector_bundle(
-        tmp_path,
-        name="quickbooks-pl",
-        source_id="gl-actuals",
-        description="Pull and normalize the monthly P&L.",
-        auth_method="host_environment",
-        fixture=source_fixture,
-        account_column="Account",
-        amount_column="Amount",
-        mappings=mappings(),
-    )
+    manifest, reconciliation = _scaffold(tmp_path, source_fixture)
 
     bundle = tmp_path / "connectors" / "generated" / "quickbooks-pl"
     assert manifest.expected_totals == {
@@ -179,17 +184,7 @@ def test_scaffold_and_validate_connector_bundle(tmp_path):
 
 def test_validation_does_not_execute_bundle_code(tmp_path, monkeypatch):
     source_fixture = fixture(tmp_path / "redacted.csv")
-    scaffold_connector_bundle(
-        tmp_path,
-        name="quickbooks-pl",
-        source_id="gl-actuals",
-        description="Pull and normalize the monthly P&L.",
-        auth_method="host_environment",
-        fixture=source_fixture,
-        account_column="Account",
-        amount_column="Amount",
-        mappings=mappings(),
-    )
+    _scaffold(tmp_path, source_fixture)
     marker = tmp_path / "bundle-code-executed"
     run_file = (
         tmp_path / "connectors" / "generated" / "quickbooks-pl" / "run.py"
@@ -217,22 +212,12 @@ def test_validation_does_not_execute_bundle_code(tmp_path, monkeypatch):
 
 def test_scaffold_requires_explicit_overwrite(tmp_path):
     source_fixture = fixture(tmp_path / "redacted.csv")
-    kwargs: dict[str, Any] = {
-        "name": "quickbooks-pl",
-        "source_id": "gl-actuals",
-        "description": "Pull and normalize the monthly P&L.",
-        "auth_method": "host_environment",
-        "fixture": source_fixture,
-        "account_column": "Account",
-        "amount_column": "Amount",
-        "mappings": mappings(),
-    }
-    scaffold_connector_bundle(tmp_path, **kwargs)
+    _scaffold(tmp_path, source_fixture)
 
     with pytest.raises(FileExistsError, match="already exists"):
-        scaffold_connector_bundle(tmp_path, **kwargs)
+        _scaffold(tmp_path, source_fixture)
 
-    manifest, _ = scaffold_connector_bundle(tmp_path, overwrite=True, **kwargs)
+    manifest, _ = _scaffold(tmp_path, source_fixture, overwrite=True)
     assert manifest.name == "quickbooks-pl"
     generated = tmp_path / "connectors" / "generated"
     assert not list(generated.glob(".quickbooks-pl.*"))
@@ -244,17 +229,7 @@ def test_scaffold_overwrite_restores_original_bundle_when_swap_fails(
 ):
     source_fixture = fixture(tmp_path / "redacted.csv")
     original_fixture = source_fixture.read_text()
-    kwargs: dict[str, Any] = {
-        "name": "quickbooks-pl",
-        "source_id": "gl-actuals",
-        "description": "Pull and normalize the monthly P&L.",
-        "auth_method": "host_environment",
-        "fixture": source_fixture,
-        "account_column": "Account",
-        "amount_column": "Amount",
-        "mappings": mappings(),
-    }
-    scaffold_connector_bundle(tmp_path, **kwargs)
+    _scaffold(tmp_path, source_fixture)
     source_fixture.write_text("Account,Amount\nProduct Revenue,200\nRent,(20)\n")
 
     real_rename = Path.rename
@@ -267,7 +242,7 @@ def test_scaffold_overwrite_restores_original_bundle_when_swap_fails(
     monkeypatch.setattr(Path, "rename", fail_staging_swap)
 
     with pytest.raises(OSError, match="simulated atomic swap failure"):
-        scaffold_connector_bundle(tmp_path, overwrite=True, **kwargs)
+        _scaffold(tmp_path, source_fixture, overwrite=True)
 
     generated = tmp_path / "connectors" / "generated"
     bundle = generated / "quickbooks-pl"
@@ -302,18 +277,7 @@ def test_scaffold_overwrite_rejects_linked_workspace_ancestors(
 
     source_fixture = fixture(tmp_path / "redacted.csv")
     with pytest.raises(ValueError, match="symlinks or reparse points"):
-        scaffold_connector_bundle(
-            company_root,
-            name="quickbooks-pl",
-            source_id="gl-actuals",
-            description="Pull and normalize the monthly P&L.",
-            auth_method="host_environment",
-            fixture=source_fixture,
-            account_column="Account",
-            amount_column="Amount",
-            mappings=mappings(),
-            overwrite=True,
-        )
+        _scaffold(company_root, source_fixture, overwrite=True)
 
     assert sentinel.read_text() == "keep"
     assert list(outside.iterdir()) == [sentinel]
@@ -324,17 +288,7 @@ def test_scaffold_rejects_unmapped_fixture(tmp_path):
     source_fixture.write_text("Account,Amount\nMystery,10\n")
 
     with pytest.raises(ValueError, match="duplicate or unmapped"):
-        scaffold_connector_bundle(
-            tmp_path,
-            name="quickbooks-pl",
-            source_id="gl-actuals",
-            description="Pull and normalize the monthly P&L.",
-            auth_method="host_environment",
-            fixture=source_fixture,
-            account_column="Account",
-            amount_column="Amount",
-            mappings=mappings(),
-        )
+        _scaffold(tmp_path, source_fixture)
 
     assert not (
         tmp_path / "connectors" / "generated" / "quickbooks-pl"
@@ -343,17 +297,7 @@ def test_scaffold_rejects_unmapped_fixture(tmp_path):
 
 def test_validation_detects_golden_total_regression(tmp_path):
     source_fixture = fixture(tmp_path / "redacted.csv")
-    scaffold_connector_bundle(
-        tmp_path,
-        name="quickbooks-pl",
-        source_id="gl-actuals",
-        description="Pull and normalize the monthly P&L.",
-        auth_method="host_environment",
-        fixture=source_fixture,
-        account_column="Account",
-        amount_column="Amount",
-        mappings=mappings(),
-    )
+    _scaffold(tmp_path, source_fixture)
     connector_file = (
         tmp_path
         / "connectors"

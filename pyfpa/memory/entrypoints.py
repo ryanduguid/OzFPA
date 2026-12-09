@@ -3,10 +3,9 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, Field, field_validator
 
-from pyfpa.io.loaders import read_optional_yaml
+from pyfpa.io.loaders import read_optional_yaml, write_yaml
 
 EntrypointKind = Literal[
     "forecast",
@@ -83,11 +82,7 @@ def load_entrypoint_registry(path: str | Path) -> EntrypointRegistry:
 def save_entrypoint_registry(registry: EntrypointRegistry, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_entrypoint_registry_text(registry), encoding="utf-8")
-
-
-def _entrypoint_registry_text(registry: EntrypointRegistry) -> str:
-    return yaml.safe_dump(registry.model_dump(), sort_keys=False)
+    write_yaml(path, registry.model_dump())
 
 
 def register_entrypoint(

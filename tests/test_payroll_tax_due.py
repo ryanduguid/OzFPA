@@ -85,7 +85,7 @@ def test_tasmania_moves_its_annual_return_from_either_weekend_day(monkeypatch):
     # 21 July 2029 is a Saturday. The monthly Saturday rule would leave it, but
     # SRO Tasmania's guide moves the annual return to the next working day. The
     # year is past the reviewed horizon, so the horizon check is set aside here.
-    monkeypatch.setattr("pyfpa.au.payroll_tax.require_payroll_tax_dates_reviewed", lambda month_end: None)
+    monkeypatch.setattr("pyfpa.au.payroll_tax.require_dates_reviewed", lambda name, month_end: None)
     assert payroll_tax_due_rule("TAS")(date(2029, 6, 30)) == date(2029, 7, 23)
 
 

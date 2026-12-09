@@ -28,6 +28,7 @@
 # Not covered: substituted accounting periods, companies that are not full
 # self-assessment taxpayers (paid as the notice of assessment says) and head
 # companies of consolidated groups.
+reviewed_until: 2026-06-30
 payment_due:
   2026:
     required_by_31_october: 2026-12-01

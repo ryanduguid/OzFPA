@@ -22,7 +22,6 @@ import hashlib
 import hmac
 import re
 import secrets
-import stat
 from datetime import date
 from pathlib import Path
 from typing import Annotated
@@ -37,7 +36,7 @@ from pydantic import (
 )
 
 from pyfpa.io.loaders import create_yaml, read_yaml, write_yaml
-from pyfpa.memory.workspace import Workspace
+from pyfpa.memory.workspace import Workspace, _is_link_or_reparse
 from pyfpa.portfolio.manifest import canonical_client_path
 from pyfpa.portfolio.mine import PriorCandidate, SkillCandidate
 
@@ -52,8 +51,6 @@ WORKSPACE_ID_LENGTH = 16
 # Per-process key behind `attest_validation`, whose docstring says what it does
 # not protect. See promote_prior for the trust boundary this sits inside.
 _ATTESTATION_KEY = secrets.token_bytes(32)
-
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _WORKSPACE_ID = re.compile(r"^[0-9a-f]{%d}$" % WORKSPACE_ID_LENGTH)
@@ -123,16 +120,15 @@ def business_name(workspace: str | Path) -> str | None:
         return None
     for line in profile.read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
-            heading = line.lstrip("#").strip()
-            suffix = " Business Profile"
-            if heading.endswith(suffix):
-                heading = heading[: -len(suffix)].strip()
+            heading = line.lstrip("#").strip().removesuffix(" Business Profile").strip()
             return heading or None
     return None
 
 
 def _non_blank(value: str, info: ValidationInfo) -> str:
-    return _require_text(value, str(info.field_name))
+    if not value.strip():
+        raise ValueError(f"promotion approval requires {info.field_name}")
+    return value
 
 
 _NonBlank = Annotated[str, AfterValidator(_non_blank)]
@@ -233,23 +229,13 @@ class PromotionApproval(BaseModel):
         return value
 
 
-def _require_text(value: str, field: str) -> str:
-    if not value.strip():
-        raise ValueError(f"promotion approval requires {field}")
-    return value
-
-
 def _refuse_link(path: Path) -> None:
     """Refuse a symlink, junction or other reparse point inside a skill tree.
 
     A link would let the digest cover one file while the copy reads another, or
     reach a file outside the client's skill directory entirely.
     """
-    info = path.lstat()
-    reparse = bool(
-        getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT
-    )
-    if stat.S_ISLNK(info.st_mode) or reparse:
+    if _is_link_or_reparse(path.lstat()):
         raise PromotionDenied(
             f"skill tree must not contain a link or reparse point: {path}"
         )

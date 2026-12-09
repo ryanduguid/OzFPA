@@ -29,9 +29,8 @@ def run_demo(output_dir: str | Path) -> dict:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    monthly = pyfpa.cashflow_from_config(
-        pyfpa.load_config(_HERE / "config.yaml")
-    )
+    cfg = pyfpa.load_config(_HERE / "config.yaml")
+    monthly = pyfpa.cashflow_from_config(cfg)
     cash13 = pyfpa.cash13_forecast(load_cash13_config(_HERE / "cash13.yaml"))
     runway = pyfpa.runway_summary(cash13)
 
@@ -39,7 +38,6 @@ def run_demo(output_dir: str | Path) -> dict:
     (out / "briefing.md").write_text(briefing, encoding="utf-8")
     forecast_to_excel(monthly, out / "forecast.xlsx")
 
-    cfg = pyfpa.load_config(_HERE / "config.yaml")
     model_to_excel(cfg, out / "model.xlsx")
     verification = verify_workbook(out / "model.xlsx", monthly)
     if not verification.passed:

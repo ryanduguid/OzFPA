@@ -389,7 +389,7 @@ def _annual(forecast: pd.DataFrame, year: int) -> pd.Series:
 
 def phase_c(forecast: pd.DataFrame, segs: dict) -> str:
     q1_prev, q1_curr = fm.q1_values()
-    q1 = fm.q1_yoy()
+    q1 = q1_curr / q1_prev - 1
     lines = [
         "# Phase C - FY2026-FY2027 segment-level forecast",
         "",
@@ -498,24 +498,24 @@ def export_forecast_workbook(destination, forecast, segs, grid, proceeds_grid):
         "Divestiture (timing)": (grid, True),
         "Divestiture (price)": (proceeds_grid, True),
     }
+    prepared = {}
+    for name, (frame, include_index) in sheets.items():
+        copy = frame.copy()
+        if isinstance(copy.index, pd.PeriodIndex):
+            copy.index = copy.index.astype(str)
+        prepared[name] = (copy, include_index)
     with tempfile.TemporaryDirectory(prefix="foxf-export-", dir=destination.parent) as temporary:
         candidate = Path(temporary) / destination.name
         with pd.ExcelWriter(candidate) as xl:
-            for name, (frame, include_index) in sheets.items():
-                exported = frame.copy()
-                if isinstance(exported.index, pd.PeriodIndex):
-                    exported.index = exported.index.astype(str)
+            for name, (exported, include_index) in prepared.items():
                 exported.to_excel(xl, sheet_name=name, index=include_index)
         # The kernel formula verifier requires a Model sheet; this export holds
         # static tables, so compare each sheet directly with its source frame.
         with pd.ExcelFile(candidate) as workbook:
-            if workbook.sheet_names != list(sheets):
+            if workbook.sheet_names != list(prepared):
                 raise ValueError("workbook sheet inventory differs")
-            for name, (frame, include_index) in sheets.items():
+            for name, (expected, include_index) in prepared.items():
                 actual = pd.read_excel(workbook, sheet_name=name, index_col=0 if include_index else None)
-                expected = frame.copy()
-                if isinstance(expected.index, pd.PeriodIndex):
-                    expected.index = expected.index.astype(str)
                 pd.testing.assert_frame_equal(actual, expected, check_dtype=False, check_names=False)
         candidate.replace(destination)
 

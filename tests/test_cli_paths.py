@@ -12,14 +12,10 @@ import json
 import pytest
 
 import pyfpa.cli
+from tests.conftest import output_json
 
 BROKEN_YAML = "not: [valid"
 UNCLOSED_INTAKE = "---\nbusiness_name: Acme\n"
-
-
-def output_json(result) -> dict:
-    assert result.stdout, result.stderr  # nosec B101: pytest outcome assertion
-    return json.loads(result.stdout)
 
 
 def usage_error(result) -> str:

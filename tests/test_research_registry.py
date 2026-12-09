@@ -15,12 +15,14 @@ from pyfpa.research.registry import (
 )
 
 
-def _epoch(challenger_id="model-v2", *, eligible=True):
-    objective = ResearchObjective(
-        metrics=[MetricObjective(name="cash_error", weight=1.0)],
-        hard_checks=["reconcile"],
-        min_improvement=0.05,
+def _challenger() -> ModelVersion:
+    return ModelVersion(
+        model_id="model-v2", created="2026-06-09", artifact="candidate.py", source_epoch="epoch-1"
     )
+
+
+def _epoch(challenger_id="model-v2", *, eligible=True):
+    objective = _objective()
     evaluation = evaluate_challenger(
         objective,
         {"cash_error": 0.20},
@@ -67,13 +69,7 @@ def test_register_and_promote_challenger_with_human_approval(tmp_path):
 
 
 def test_promotion_rejects_missing_approval_or_ineligible_epoch():
-    challenger = ModelVersion(
-        model_id="model-v2",
-        created="2026-06-09",
-        artifact="candidate.py",
-        source_epoch="epoch-1",
-    )
-    registry = register_challenger(ModelRegistry(), challenger)
+    registry = register_challenger(ModelRegistry(), _challenger())
     with pytest.raises(ValueError, match="approved_by"):
         promote_challenger(
             registry,
@@ -140,13 +136,7 @@ def _doctored_epoch() -> ResearchEpoch:
 
 def test_promote_with_objective_rejects_doctored_epoch():
     """A hand-edited epoch claiming eligibility is rejected when objective is provided."""
-    challenger = ModelVersion(
-        model_id="model-v2",
-        created="2026-06-09",
-        artifact="candidate.py",
-        source_epoch="epoch-1",
-    )
-    registry = register_challenger(ModelRegistry(), challenger)
+    registry = register_challenger(ModelRegistry(), _challenger())
     epoch = _doctored_epoch()
 
     with pytest.raises(ValueError, match="stored evaluation does not reproduce"):
@@ -162,13 +152,7 @@ def test_promote_with_objective_rejects_doctored_epoch():
 
 def test_promote_without_objective_refuses_doctored_evaluation():
     """Human approval cannot bypass objective validation."""
-    challenger = ModelVersion(
-        model_id="model-v2",
-        created="2026-06-09",
-        artifact="candidate.py",
-        source_epoch="epoch-1",
-    )
-    registry = register_challenger(ModelRegistry(), challenger)
+    registry = register_challenger(ModelRegistry(), _challenger())
     epoch = _doctored_epoch()
 
     with pytest.raises(ValueError, match="objective is required"):
@@ -183,7 +167,7 @@ def test_promote_without_objective_refuses_doctored_evaluation():
 
 def test_promotion_rejects_stale_champion_and_forged_complexity():
     champion = ModelVersion(model_id="model-v1", created="2026-01-01", artifact="model.py")
-    challenger = ModelVersion(model_id="model-v2", created="2026-06-09", artifact="candidate.py", source_epoch="epoch-1")
+    challenger = _challenger()
     registry = register_challenger(ModelRegistry(champion=champion), challenger)
     epoch = _epoch()
     objective = _objective().model_copy(update={"complexity_penalty": 0.1})

@@ -5,8 +5,7 @@ description: Use when forecasting cash for a GST-registered Australian entity - 
 
 # Australian GST and BAS cash timing
 
-Use when forecasting cash for a GST-registered Australian entity. GST
-collections and BAS settlements create material cash swings that a
+GST collections and BAS settlements create material cash swings that a
 naive P&L-to-cash bridge misses entirely.
 
 ## Workflow

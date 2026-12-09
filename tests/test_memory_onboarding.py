@@ -11,7 +11,6 @@ from pyfpa.memory.intake import (
     Intake,
     intake_ready,
     load_intake,
-    next_intake_questions,
     record_intake_fact,
 )
 from pyfpa.memory.onboarding import (
@@ -21,23 +20,10 @@ from pyfpa.memory.onboarding import (
     render_business_profile,
     write_onboarding_outputs,
 )
+from tests.conftest import ready_intake as _ready_intake
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_INTAKES = sorted((ROOT / "examples").glob("*/.fpa/intake.md"))
-
-
-def _ready_intake() -> Intake:
-    intake = Intake(business_name="Acme")
-    while questions := next_intake_questions(intake):
-        for question in questions:
-            intake = record_intake_fact(
-                intake,
-                key=question.key,
-                answer=f"Known {question.key}",
-                source_type="user",
-                sources=["CFO interview"],
-            )
-    return intake
 
 
 def _proposal() -> ArchitectureProposal:

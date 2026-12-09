@@ -82,29 +82,6 @@ Generated connector code belongs in `connectors/generated/`. It should include:
 Credentials stay with the host tool or environment and are never committed.
 ## The company workspace
 
-```text
-company/
-|-- .fpa/
-|   |-- MEMORY.md
-|   |-- intake.md
-|   |-- business-profile.md
-|   |-- sources/
-|   |-- mappings/
-|   |-- corrections/
-|   |-- forecasts/
-|   |-- experiments/
-|   |-- decisions/
-|   |-- models/
-|   `-- research/
-|-- connectors/generated/
-|-- models/generated/
-|-- skills/generated/
-`-- agents/generated/
-```
-
-Canonical memory remains readable Markdown and YAML. A rebuildable local index
-supports task-specific retrieval, but the index is not the source of truth.
-
 Memory and learning are different:
 
 - **Memory** preserves what the system knows, where it learnt it, and what
@@ -137,18 +114,6 @@ architecture is approved. A promotion-eligible challenger is presented to the
 human with its metrics, tradeoffs, complexity cost, and evidence. The active
 champion changes only after explicit approval.
 ## Skills
-
-The repository includes skills for:
-
-- learning the business
-- scaffolding an initial model
-- configuring actuals and data access
-- running monthly close and cash runway analysis
-- producing board briefings
-- capturing human corrections
-- applying CFO judgement
-- running company research epochs
-- learning cautiously across a portfolio.
 
 The skills are repo-native instructions for capable coding agents. The
 `.claude-plugin/` manifest also supports Claude plugin installation, but the

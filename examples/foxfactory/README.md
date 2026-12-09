@@ -50,8 +50,6 @@ free cash flow and leverage across sale timings and proceeds.
 
 ## Where the engine strains (and how it's handled)
 
-This is the honest part: surfaced, not hidden.
-
 1. **No segment layer in the base engine.** Fox reports 3 segments and, under
    ASU 2023-07, discloses segment **Adjusted EBITDA** (not gross profit or
    operating income). The `fpa-learn-business` phase generates a bespoke

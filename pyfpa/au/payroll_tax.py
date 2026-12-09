@@ -32,7 +32,7 @@ from pyfpa.au.payroll_settlement import DueRule
 from pyfpa.au.rates import (
     JURISDICTIONS,
     load_payroll_tax_data,
-    require_payroll_tax_dates_reviewed,
+    require_dates_reviewed,
 )
 
 _WEEKEND = {"Saturday": 5, "Sunday": 6}
@@ -50,7 +50,7 @@ def payroll_tax_due_rule(jurisdiction: str) -> DueRule:
 
     def due(obligation: date) -> date:
         month = pd.Period(obligation, freq="M")
-        require_payroll_tax_dates_reviewed(month.end_time.date())
+        require_dates_reviewed("payroll_tax.yaml", month.end_time.date())
         published: date | None = rule.get("dated", {}).get(str(month))
         if published:
             return published

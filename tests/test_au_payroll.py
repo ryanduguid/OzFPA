@@ -6,14 +6,8 @@ from sys import float_info
 import pandas as pd
 import pytest
 
-from pyfpa.au.calendar import fy_month_range
 from pyfpa.au.payroll import PayrollAssumptions, Role, payroll_forecast
 from pyfpa.au.rates import PayrollTaxEntry, RateEntry
-
-
-@pytest.fixture
-def months():
-    return fy_month_range(2027)  # 2026-07 .. 2027-06
 
 
 def test_single_role_gross_and_super(months):

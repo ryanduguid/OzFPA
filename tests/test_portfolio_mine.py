@@ -4,21 +4,10 @@ import pytest
 
 from pyfpa.backtest.score import score_forecast
 from pyfpa.backtest.snapshot import save_snapshot, snapshot_forecast
-from pyfpa.config.schemas import EntityConfig
 from pyfpa.models.cashflow import cashflow_from_config
 from pyfpa.portfolio.manifest import ClientRef, Portfolio
 from pyfpa.portfolio.mine import find_recurring_skills, mine_priors
-
-
-def _base_cfg(dio):
-    return EntityConfig.model_validate({
-        "name": "c", "start_month": "2026-01", "horizon_months": 12, "tax_rate": 0.0,
-        "channels": [{"name": "C", "annual_revenue": 1_200_000.0, "growth_rate": 0.0,
-                      "seasonality": [1.0] * 12, "cogs_pct": 0.5}],
-        "opex": [], "debt": [],
-        "working_capital": {"dso_days": 30.0, "dpo_days": 30.0, "dio_days": dio},
-        "opening_balances": {"cash": 0.0},
-    })
+from tests.conftest import base_cfg as _base_cfg
 
 
 def _make_client(tmp_path, name, dio, *, gen_skills=()):

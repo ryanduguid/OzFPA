@@ -8,22 +8,10 @@ The happy paths live in tests/test_cli.py; refusals on an uninitialised
 workspace are in tests/test_cli_paths.py.
 """
 
-import json
+
+from tests.conftest import failure, output_json
 
 LEDGER = "Account,Amount\nProduct Revenue,100\nRent,(20)\n"
-
-
-def output_json(result) -> dict:
-    assert result.stdout, result.stderr  # nosec B101: pytest outcome assertion
-    return json.loads(result.stdout)
-
-
-def failure(result, command: str) -> dict:
-    assert result.returncode == 1, result.stdout  # nosec B101: pytest outcome assertion
-    payload = output_json(result)
-    assert payload["command"] == command  # nosec B101: pytest outcome assertion
-    assert payload["ok"] is False  # nosec B101: pytest outcome assertion
-    return payload
 
 
 def init_with_source(tmp_path, run_cli, location: str) -> None:
