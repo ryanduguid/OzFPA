@@ -24,6 +24,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack manifest-verify DIRECTORY
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
        au-fpa-pack xero-report FILE.csv [--tracking-comparison]
+       au-fpa-pack hardcode-report FILE.xlsx [--sheet NAME] [--allowed NUMBERS]
        au-fpa-pack xero-budget BUDGET.json ACCOUNTS.json [--controls FILE.json]
        au-fpa-pack xero-reimport COMPARISON.json
        au-fpa-pack mcp-serve [ROOT]
@@ -134,6 +135,45 @@ fn calculate<T: serde::Serialize>(
     Ok(serde_json::to_string(&result)?)
 }
 
+fn hardcode_report(args: &[OsString]) -> Result<String, Box<dyn std::error::Error>> {
+    const HELP: &str = "Usage: au-fpa-pack hardcode-report FILE.xlsx [--sheet NAME] [--allowed NUMBERS]\n\
+        Inspect the Model sheet by default. Use a comma-separated list to replace the allowed formula constants (0,1,12,30,4e-15). An empty list flags every literal.";
+    let Some((file, mut rest)) = args.split_first() else {
+        return Err(HELP.into());
+    };
+    if file == "--help" || file == "-h" {
+        return Ok(HELP.into());
+    }
+    let mut sheet = "Model";
+    let mut allowed = None;
+    while let [flag, value, tail @ ..] = rest {
+        let text = value.to_str().ok_or(HELP)?;
+        if flag == "--sheet" {
+            sheet = text;
+        } else if flag == "--allowed" {
+            allowed = Some(if text.is_empty() {
+                Vec::new()
+            } else {
+                text.split(',')
+                    .map(|v| v.trim().parse::<f64>())
+                    .collect::<Result<_, _>>()?
+            });
+        } else {
+            return Err(HELP.into());
+        }
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return Err(HELP.into());
+    }
+    let report = au_fpa_pack::hardcode_report(
+        Path::new(file),
+        sheet,
+        allowed.as_deref().unwrap_or(au_fpa_pack::KERNEL_LITERALS),
+    )?;
+    Ok(serde_json::to_string(&report)?)
+}
+
 fn mcp_serve(args: &[OsString]) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let requested = match args {
         [] => Path::new("."),
@@ -188,6 +228,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             return output_manifest_cli::run(command == "manifest-write", rest);
         }
         [command, rest @ ..] if command == "xero-report" => xero_files_cli::report(rest)?,
+        [command, rest @ ..] if command == "hardcode-report" => hardcode_report(rest)?,
         [command, rest @ ..] if command == "xero-budget" => xero_files_cli::budget(rest)?,
         [command, rest @ ..] if command == "xero-reimport" => xero_files_cli::reimport(rest)?,
         [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),

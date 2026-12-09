@@ -17,8 +17,8 @@ builds after the Python writer fix. The published 0.9.0 wheel supplies the
 Forecast-only workbook reference.
 
 The accounting export port compares the command's JSON, YAML bytes and
-resulting weekly cash against the signed Python checkout. The published 0.9.0
-wheel predates this command. Both builds preserve account selection, CSV
+resulting weekly cash against the Python checkout. The opening date checks
+also use the published 0.11.0 wheel. Both builds preserve account selection, CSV
 validation, default weeks, BAS timing and the no-overwrite rule. Rust emits
 its own diagnostic text for an invalid horizon, a missing prior date or a
 period outside the reviewed BAS calendar.
@@ -34,7 +34,8 @@ budget takes a saved single-budget response and chart of accounts and refuses
 duplicate response keys, ambiguous amount fields and inconsistent months.
 Re-import reports compare supplied account codes and metadata and leave
 their files and registries untouched. The new report reader refuses populated
-fields beyond the header and amounts without an account. Its totals retain
+fields beyond the header and postings without an account. Both readers skip
+unlabelled rows populated only in unused comparison periods. Totals retain
 small postings across large opposing balances. The weekly import uses the
 same checks. Opening balances must come from the day before the forecast.
 The first report column supplies that date. Flat files need an explicit
@@ -134,6 +135,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `analysis/figures.py` | Source checks for captured figures in generated prose, with a separate finding for each untied number |
 | `analysis/assumptions.py` | Effective inputs, their supplied or default origins, comparison changes and exact input hashes |
 | `excel/model_workbook.py` | Named seasonal and other inputs, live monthly formulas, cash and schedule checks and atomic XLSX export |
+| `excel/verify.py` | Formula literals and a read-only check for numbers entered in labelled monthly rows. The native check reads saved cells in row order and ignores cached formula results. Formula evaluation stays in Python. |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
 | `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
@@ -243,9 +245,8 @@ Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
-The published Python 0.9.0 predates these rules. It also keeps spaces around
-a scheduled flow name. The comparison checks that older spelling separately.
-Rust trims it as the current Python code does.
+The checkout and wheel comparisons run the same 654 cases, including
+surrounding spaces on a scheduled flow name.
 
 Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
 Rust generates the cases and sends them to Python in one batch for the
@@ -253,7 +254,7 @@ reference tables. The Rust test runs the command in an empty directory for
 each case and checks the output and files.
 
 For the wheel comparison, activate a separate Python 3.14 environment containing
-`au-fpa-pack==0.9.0`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
+`au-fpa-pack==0.11.0`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
 points into that environment. Run
 `cargo test --locked --release --test python_tables wheel -- --ignored`.
 Both comparisons need Python, so ordinary Cargo tests leave them out. CI

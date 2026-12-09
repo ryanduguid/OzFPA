@@ -300,7 +300,6 @@ fn receipts(rows: &mut Vec<Value>) {
             rows.push(json!(["reforecast", case, closed]));
         }
         if n == 24 {
-            // This last case exercises a deliberate difference from 0.9.0.
             closed["forecast"]["receipts"][0]["name"] = json!(" Sale ");
             rows.push(json!(["reforecast", case, closed]));
         }
@@ -440,7 +439,7 @@ fn revenue_bridges(rows: &mut Vec<Value>) {
     }
 }
 
-pub fn inputs(shared: bool) -> Vec<Value> {
+pub fn inputs() -> Vec<Value> {
     let mut rows = vec![
         json!(["cash13", "opening_cash: 100\nweeks: 1", null]),
         json!([
@@ -451,9 +450,7 @@ pub fn inputs(shared: bool) -> Vec<Value> {
         json!(["cash13", "opening_cash: 0", null]),
     ];
     weekly(&mut rows);
-    if !shared {
-        current(&mut rows);
-    }
+    current(&mut rows);
     delays(&mut rows);
     collections(&mut rows);
     actions(&mut rows);

@@ -479,6 +479,14 @@ fn xero_report_requires_unambiguous_layouts_and_complete_amounts() {
     }
     fs::write(&path, "Account,Amount\nSales,4\n").unwrap();
     assert_eq!(success(&report)["period"], "");
+    fs::write(&path, "Account,2026,2025\nSales,4,8\n,,9\n").unwrap();
+    assert_eq!(success(&report)["by_account"], json!({"Sales": 4.0}));
+    fs::write(
+        &path,
+        "Profit and Loss\nAccount,East,West\nSales,4,8\n,,9\n",
+    )
+    .unwrap();
+    refusal(&tracking, "missing account");
 }
 
 #[test]

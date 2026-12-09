@@ -998,6 +998,46 @@ fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
 }
 
 #[test]
+fn exported_model_passes_the_formula_check_and_accepts_a_narrower_list() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("forecast.xlsx");
+    au_fpa_pack::model_to_excel(include_str!("model.yaml"), &path, None).unwrap();
+    let file = path.to_str().unwrap();
+    let check = |options: &[&str]| {
+        let result = run(&[&["hardcode-report", file][..], options].concat());
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let clean = check(&[]);
+    assert_eq!(clean["passed"], true, "{clean}");
+    assert_eq!(clean["hardcodes"], serde_json::json!([]));
+    let narrower = check(&["--sheet", "Model", "--allowed", "0,1"]);
+    assert_eq!(check(&["--allowed", "0,-1"]), narrower);
+    assert_eq!(narrower["passed"], false);
+    assert_eq!(narrower["cells_checked"], clean["cells_checked"]);
+    let hits = narrower["hardcodes"].as_array().unwrap();
+    assert!(hits.iter().all(|hit| hit["in_formula"] == true));
+    for expected in [12.0, 30.0, 4e-15] {
+        assert!(hits.iter().any(|hit| hit["value"] == expected));
+    }
+    let all = check(&["--allowed", ""]);
+    assert!(all["hardcodes"].as_array().unwrap().len() > hits.len());
+    for options in [
+        &["--sheet", "missing"][..],
+        &["--allowed", "NaN"],
+        &["--allowed"],
+        &["--other", "1"],
+    ] {
+        let result = run(&[&["hardcode-report", file][..], options].concat());
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty() && !result.stderr.is_empty());
+    }
+}
+
+#[test]
 fn payment_plan_commands_read_their_inputs() {
     let estimate = run(&["payment-plan-estimate", "rust/payment-plan.yaml"]);
     assert!(estimate.status.success(), "{estimate:?}");

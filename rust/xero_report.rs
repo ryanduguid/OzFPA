@@ -493,6 +493,10 @@ fn report(rows: &[Row], first: &[&str], path: &Path, tracking: bool) -> Result<X
             }
             continue;
         }
+        // An unlabelled comparison-only row contributes nothing to the first period.
+        if !tracking && label.is_empty() && cell(value).is_empty() {
+            continue;
+        }
         if cell(name).is_empty() && !blank {
             return Err(format!(
                 "missing account in Xero report row {} in {}",

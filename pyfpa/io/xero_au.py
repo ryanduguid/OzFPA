@@ -27,6 +27,7 @@ are never committed. See docs/recipes/xero-au.md.
 from __future__ import annotations
 
 import csv
+import math
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -80,19 +81,31 @@ class XeroReport(BaseModel):
 
     def by_account(self) -> dict[str, float]:
         """{account: amount} summed across codes and tracking options."""
-        totals: dict[str, float] = {}
-        for row in self.rows:
-            totals[row.account] = totals.get(row.account, 0.0) + row.amount
-        return totals
+        return _account_totals(self.rows)
 
     def by_tracking(self) -> dict[str, dict[str, float]]:
         """{tracking_option: {account: amount}} for department mapping."""
-        splits: dict[str, dict[str, float]] = {}
+        splits: dict[str, list[XeroRow]] = {}
         for row in self.rows:
             key = row.tracking_option or "(untracked)"
-            splits.setdefault(key, {})
-            splits[key][row.account] = splits[key].get(row.account, 0.0) + row.amount
-        return splits
+            splits.setdefault(key, []).append(row)
+        return {key: _account_totals(rows) for key, rows in splits.items()}
+
+
+def _account_totals(rows: list[XeroRow]) -> dict[str, float]:
+    postings: dict[str, list[float]] = {}
+    for row in rows:
+        postings.setdefault(row.account, []).append(row.amount)
+    totals = {}
+    for account, amounts in postings.items():
+        try:
+            total = math.fsum(amounts)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"non-finite total for {account!r}") from exc
+        if not math.isfinite(total):
+            raise ValueError(f"non-finite total for {account!r}")
+        totals[account] = total
+    return totals
 
 
 # Report-layout rows that are derived, not posted: skipped along with every
@@ -274,9 +287,9 @@ def _read_report_layout(
     headings: set[str] = set()
     for line, raw in zip(lines[header_idx + 1 :], rows[header_idx + 1 :]):
         cells = [c.strip() for c in raw] + [""] * (len(header) - len(raw))
+        if not tracking_comparison and any(cells[len(header):]):
+            raise ValueError(f"extra fields in Xero report row {line}; quote any amount that contains a comma")
         label = cells[name_idx] or (cells[0] if name_idx else "")
-        if not label:
-            continue
         if label.lower() in _DERIVED_ROWS:
             continue
         if label.startswith("Total "):
@@ -287,6 +300,13 @@ def _read_report_layout(
                 )
             continue
         blank_amounts = all(cell == "" for cell in cells[amount_idx:])
+        # A comparison-only row can be unlabelled. Its first period contributes nothing.
+        if not tracking_comparison and not label and not cells[amount_idx]:
+            continue
+        if not cells[name_idx] and not blank_amounts:
+            raise ValueError(f"missing account in Xero report row {line} in {path}")
+        if not label:
+            continue
         # Some layouts head a deduction section "Less Operating Expenses".
         section = label.casefold().removeprefix("less ")
         if blank_amounts:

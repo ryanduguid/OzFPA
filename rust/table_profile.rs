@@ -167,6 +167,13 @@ fn workbook(path: &Path) -> Result<Table, String> {
     })
 }
 
+pub(crate) fn excel_label(data: &Data) -> String {
+    match data {
+        Data::Error(error) => error.to_string(),
+        _ => excel_cell(data).header(),
+    }
+}
+
 fn excel_cell(data: &Data) -> Cell {
     match data {
         Data::Empty | Data::Error(_) => Cell::Empty,

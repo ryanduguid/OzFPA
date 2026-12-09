@@ -799,6 +799,26 @@ to 255 instruments and each formula to 8,192 characters.
 Call `model_export` for a configuration file or `model_to_excel` for YAML
 already in memory and an optional input date.
 
+## Find numbers entered in a model
+
+```sh
+au-fpa-pack hardcode-report forecast.xlsx
+au-fpa-pack hardcode-report forecast.xlsx --sheet Model --allowed 0,1
+```
+
+The command reads the saved worksheet once. It checks labelled rows in
+column A from row 2, under consecutive month headings starting at B1.
+It reports each typed number, including a zero typed over a formula. Within
+formulas it allows the model constants 0, 1, 12, 30 and 4e-15 with either
+sign. Use `--allowed` to replace that list. Custom constants also match
+either sign. The check skips references,
+quoted text and integer powers. It leaves the workbook unchanged.
+
+Read `passed` in the JSON result. Each finding gives the cell, line label,
+value and whether it came from a formula. A completed check exits successfully
+even when it finds numbers. The library exposes `hardcode_report` and
+`formula_literals`. Neither recalculates the workbook.
+
 ## Record and check generated outputs
 
 ```sh

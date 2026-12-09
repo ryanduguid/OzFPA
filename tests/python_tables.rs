@@ -145,7 +145,7 @@ actuals_by_week:
     fs::remove_dir(dir).unwrap();
 }
 
-fn python_cases(shared: bool) -> Vec<Case> {
+fn python_cases(wheel: bool) -> Vec<Case> {
     let venv = env::var_os("VIRTUAL_ENV").expect("activate the Python environment first");
     let python = Path::new(&venv).join(if cfg!(windows) {
         "Scripts/python.exe"
@@ -153,11 +153,11 @@ fn python_cases(shared: bool) -> Vec<Case> {
         "bin/python"
     });
     let mut cmd = Command::new(python);
-    if shared {
+    if wheel {
         cmd.arg("-I");
     }
-    let inputs = cases::inputs(shared);
-    assert_eq!(inputs.len(), if shared { 600 } else { 654 });
+    let inputs = cases::inputs();
+    assert_eq!(inputs.len(), 654);
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
@@ -182,16 +182,9 @@ fn python_cases(shared: bool) -> Vec<Case> {
     cases
 }
 
-fn check(shared: bool, label: &str) {
-    let mut cases = python_cases(shared);
-    if shared {
-        // Assert the old wheel spelling separately. Rust follows the current
-        // checkout, which trims this label. Compare every other field as usual.
-        let padded = cases.last_mut().unwrap();
-        assert_eq!(padded.command, "reforecast");
-        let name = &mut padded.expected["config"]["receipts"][0]["name"];
-        assert_eq!(name, " Sale ");
-        *name = Value::String("Sale".into());
+fn check(wheel: bool, label: &str) {
+    let mut cases = python_cases(wheel);
+    if wheel {
         // Assert each legacy amount before comparing the corrected result. The
         // remaining fields still match the wheel without adjustment.
         let mut corrected = 0;
@@ -261,7 +254,7 @@ fn checkout() {
 }
 
 #[test]
-#[ignore = "requires a separate Python environment with au-fpa-pack 0.9.0"]
+#[ignore = "requires a separate Python environment with au-fpa-pack 0.11.0"]
 fn wheel() {
     check(true, "wheel");
 }
