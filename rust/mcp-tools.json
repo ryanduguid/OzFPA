@@ -2,7 +2,7 @@
   {
     "name": "cash13_workbook",
     "title": "13-week cash flow workbook",
-    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 3 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions.",
+    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 3 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions. The balance sheet must be as at the day before window_start: the date it prints, or balance_sheet_date for a flat file, which prints none.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -35,6 +35,11 @@
               "type": "string",
               "format": "date",
               "description": "First day of week 1; the balance sheet is as at the day before."
+            },
+            "balance_sheet_date": {
+              "type": "string",
+              "format": "date",
+              "description": "The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own."
             },
             "receivables": {
               "type": "string",

@@ -9,6 +9,7 @@ use std::{
 };
 
 use caseless::default_case_fold_str;
+use chrono::NaiveDate;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -31,9 +32,11 @@ pub struct XeroRow {
 }
 
 /// The posting order from one report period or explicit tracking comparison.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct XeroReport {
     pub rows: Vec<XeroRow>,
+    /// Heading of the amount column read. Flat exports and tracking comparisons have none.
+    pub period: String,
 }
 
 /// One account code, its display name and the tracking options in an export.
@@ -178,34 +181,22 @@ fn income_code(code: &str) -> bool {
 ///
 /// Returns an error for an unreadable, ambiguous or malformed report.
 pub fn read_xero_report(path: &Path, tracking_comparison: bool) -> Result<XeroReport, String> {
-    let text = fs::read_to_string(path).map_err(|error| {
+    read_report(path, tracking_comparison, |path| fs::read_to_string(path))
+}
+
+pub(crate) fn read_report(
+    path: &Path,
+    tracking: bool,
+    read: impl FnOnce(&Path) -> std::io::Result<String>,
+) -> Result<XeroReport, String> {
+    let text = read(path).map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
             format!("Xero report not found: {}", path.display())
         } else {
             xero_csv::file_error(path, error)
         }
     })?;
-    let mode = if tracking_comparison {
-        Mode::TrackingComparison
-    } else {
-        Mode::SinglePeriod
-    };
-    parse(path, &text, mode)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    CashIntake,
-    SinglePeriod,
-    TrackingComparison,
-}
-
-pub(crate) fn cash_intake_rows(path: &Path, text: &str) -> Result<Vec<XeroRow>, String> {
-    parse(path, text, Mode::CashIntake).map(|report| report.rows)
-}
-
-fn parse(path: &Path, text: &str, mode: Mode) -> Result<XeroReport, String> {
-    let rows: Vec<_> = xero_csv::parse(path, text, false)?
+    let rows: Vec<_> = xero_csv::parse(path, &text, false)?
         .into_iter()
         .filter(|row| {
             row.cells
@@ -220,17 +211,20 @@ fn parse(path: &Path, text: &str, mode: Mode) -> Result<XeroReport, String> {
         .iter()
         .map(|cell| cell.trim_matches(space))
         .collect();
-    let rows = match (column(&fields, "Account"), column(&fields, "Amount")) {
-        (Some(_), Some(_)) if mode == Mode::TrackingComparison => {
+    let report = match (column(&fields, "Account"), column(&fields, "Amount")) {
+        (Some(_), Some(_)) if tracking => {
             return Err("tracking_comparison requires the standard P&L report layout".into());
         }
-        (Some(account), Some(amount)) => flat(&rows[1..], &fields, account, amount, path)?,
-        _ => report(&rows, &fields, path, mode)?,
+        (Some(account), Some(amount)) => XeroReport {
+            rows: flat(&rows[1..], &fields, account, amount, path)?,
+            period: String::new(),
+        },
+        _ => report(&rows, &fields, path, tracking)?,
     };
-    if rows.is_empty() {
+    if report.rows.is_empty() {
         Err(empty())
     } else {
-        Ok(XeroReport { rows })
+        Ok(report)
     }
 }
 
@@ -341,6 +335,45 @@ static PERIOD: LazyLock<Regex> = LazyLock::new(|| {
     .expect("Xero period expressions")
 });
 
+/// Parse a day only after checking the English Xero period grammar.
+pub(crate) fn printed_day(heading: &str) -> Option<NaiveDate> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let (day, rest) = heading.split_once(' ')?;
+    let (month, year) = rest.split_once(' ')?;
+    let month = default_case_fold_str(month);
+    let index = MONTHS.iter().position(|prefix| month.starts_with(prefix))?;
+    let digits = |s: &str| s.chars().map(decimal_digit).collect::<String>();
+    let year = digits(year).parse().ok()?;
+    if year == 0 {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year, index as u32 + 1, digits(day).parse().ok()?)
+}
+
+fn check_title_date(rows: &[Row], heading: &str, path: &Path) -> Result<(), String> {
+    static AS_AT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\Aas at (.+)\z").expect("Xero title date"));
+    let Some(column) = printed_day(heading) else {
+        return Ok(());
+    };
+    for cell in rows.iter().flat_map(|row| &row.cells) {
+        if let Some(stated) = AS_AT.captures(cell.trim_matches(space))
+            && PERIOD.is_match(&stated[1])
+            && let Some(title) = printed_day(&stated[1])
+            && title != column
+        {
+            return Err(format!(
+                "the report's title says as at {title}, but the column read is headed {} ({column}) in {}; export one balance date",
+                quoted(heading),
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn split_code(label: &str) -> (&str, &str) {
     if let Some((name, code)) = label
         .strip_suffix(')')
@@ -357,7 +390,7 @@ fn split_code(label: &str) -> (&str, &str) {
     }
 }
 
-fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<XeroRow>, String> {
+fn report(rows: &[Row], first: &[&str], path: &Path, tracking: bool) -> Result<XeroReport, String> {
     let (start, name) = rows.iter().enumerate().find_map(|(row, entry)| {
         entry.cells.iter().position(|cell| cell.trim_matches(space) == "Account").map(|column| (row, column))
     }).ok_or_else(|| format!(
@@ -365,7 +398,6 @@ fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<X
         quoted_list(first.iter().copied()), path.display(),
     ))?;
     let value = name + 1;
-    let tracking = mode == Mode::TrackingComparison;
     let width = rows[start].cells.len();
     let columns: Vec<_> = rows[start]
         .cells
@@ -411,6 +443,7 @@ fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<X
                 path.display(),
             ));
         }
+        check_title_date(&rows[..start], columns[0], path)?;
         vec![""]
     };
 
@@ -434,7 +467,7 @@ fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<X
             .iter()
             .skip(value)
             .all(|cell| cell.trim_matches(space).is_empty());
-        if mode == Mode::SinglePeriod
+        if !tracking
             && row
                 .cells
                 .iter()
@@ -460,7 +493,7 @@ fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<X
             }
             continue;
         }
-        if mode != Mode::CashIntake && cell(name).is_empty() && !blank {
+        if cell(name).is_empty() && !blank {
             return Err(format!(
                 "missing account in Xero report row {} in {}",
                 row.line,
@@ -524,5 +557,12 @@ fn report(rows: &[Row], first: &[&str], path: &Path, mode: Mode) -> Result<Vec<X
             });
         }
     }
-    Ok(accounts)
+    Ok(XeroReport {
+        rows: accounts,
+        period: if tracking {
+            String::new()
+        } else {
+            columns[0].to_owned()
+        },
+    })
 }

@@ -15,6 +15,7 @@ const REIMPORT: &str = "Usage: au-fpa-pack xero-reimport COMPARISON.json";
 #[derive(Serialize)]
 struct ReportData<'a> {
     rows: &'a [XeroRow],
+    period: &'a str,
     by_account: IndexMap<&'a str, f64>,
     by_tracking: IndexMap<&'a str, IndexMap<&'a str, f64>>,
 }
@@ -23,6 +24,7 @@ impl<'a> ReportData<'a> {
     fn new(report: &'a XeroReport) -> Result<Self, String> {
         Ok(Self {
             rows: &report.rows,
+            period: &report.period,
             by_account: report.by_account()?,
             by_tracking: report.by_tracking()?,
         })

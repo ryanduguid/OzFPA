@@ -66,6 +66,7 @@ fn xero_tracking_report_keeps_each_option_and_posting_sign() {
     let filename = path.to_str().unwrap();
     let result = success(&["xero-report", filename, "--tracking-comparison"]);
     assert_eq!(result["rows"].as_array().unwrap().len(), 6);
+    assert_eq!(result["period"], "");
     assert_eq!(
         result["rows"][1],
         json!({"code": "0200", "account": "Sales", "amount": 3., "tracking_option": ""})
@@ -124,6 +125,13 @@ fn xero_budget_cli_checks_monthly_controls_without_altering_files() {
     refusal(&args, "mixed GST basis");
     fs::write(&controls, r#"{"2026-08":100,"2026-08":110}"#).unwrap();
     refusal(&args, "JSON object repeats ['2026-08']");
+    for invalid in [r#"{"2026-08":"100"}"#, r#"{"2026-08":1e999}"#] {
+        fs::write(&controls, invalid).unwrap();
+        refusal(
+            &args,
+            "budget control for '2026-08' must be a finite number",
+        );
+    }
     fs::write(&controls, r#"{"2026-10":100}"#).unwrap();
     refusal(
         &args,
@@ -131,6 +139,127 @@ fn xero_budget_cli_checks_monthly_controls_without_altering_files() {
     );
     assert_eq!(fs::read_to_string(budget).unwrap(), BUDGET);
     assert_eq!(fs::read_to_string(accounts).unwrap(), ACCOUNTS);
+}
+
+#[test]
+fn xero_budget_accepts_a_single_overall_budget_across_year_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut data: Value = serde_json::from_str(BUDGET).unwrap();
+    let budget = &mut data["Budgets"];
+    budget["Type"] = json!("OVERALL");
+    budget["Description"] = json!("Annual plan");
+    budget.as_object_mut().unwrap().remove("Tracking");
+    let path = write(
+        dir.path(),
+        "budget.json",
+        &json!({"Budgets": [budget]})
+            .to_string()
+            .replace("2026-08", "2026-12")
+            .replace("2026-09", "2027-01"),
+    );
+    let chart = write(dir.path(), "chart.json", ACCOUNTS);
+    let report = success(&[
+        "xero-budget",
+        path.to_str().unwrap(),
+        chart.to_str().unwrap(),
+    ]);
+    assert_eq!(report["periods"], json!(["2026-12", "2027-01"]));
+    assert_eq!(report["description"], "Annual plan");
+    assert_eq!(
+        report["reports"]["2027-01"]["rows"][0]["tracking_option"],
+        ""
+    );
+    assert_eq!(report["reports"]["2026-12"]["by_account"]["Rent"], -10.25);
+}
+
+#[test]
+fn xero_budget_checks_the_chart_and_every_line_before_returning_any_month() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("budget.json");
+    let chart = dir.path().join("chart.json");
+    let args = [
+        "xero-budget",
+        path.to_str().unwrap(),
+        chart.to_str().unwrap(),
+    ];
+    fs::write(&path, BUDGET).unwrap();
+    for (field, value, reason) in [
+        ("/Accounts/1/AccountID", Value::Null, "without an AccountID"),
+        (
+            "/Accounts/1/AccountID",
+            json!("sales"),
+            "lists account sales more than once",
+        ),
+        ("/Accounts/1/Code", json!(450), "code must be text"),
+        ("/Accounts/1/Name", json!(" "), "has no name"),
+        ("/Accounts/1/Name", json!("Sales"), "share the name"),
+        ("/Accounts/1/Type", json!("BANK"), "balance-sheet account"),
+        ("/Accounts/1/Type", json!("OTHER"), "unknown account type"),
+    ] {
+        let mut data: Value = serde_json::from_str(ACCOUNTS).unwrap();
+        *data.pointer_mut(field).unwrap() = value;
+        fs::write(&chart, data.to_string()).unwrap();
+        refusal(&args, reason);
+    }
+    fs::write(&chart, ACCOUNTS).unwrap();
+    for (field, value, reason) in [
+        ("/Budgets", json!([{}, {}]), "expected a single budget"),
+        ("/Budgets/BudgetID", Value::Null, "without a BudgetID"),
+        ("/Budgets/Type", json!("LOCAL"), "unknown budget type"),
+        (
+            "/Budgets/Tracking",
+            json!({}),
+            "expected Tracking to be a list",
+        ),
+        ("/Budgets/Tracking", json!([]), "needs tracking options"),
+        (
+            "/Budgets/Tracking/0/Name",
+            json!(""),
+            "needs a category name",
+        ),
+        ("/Budgets/BudgetLines", json!([]), "no budget lines"),
+        (
+            "/Budgets/BudgetLines/1/AccountID",
+            json!("absent"),
+            "not in the chart",
+        ),
+        (
+            "/Budgets/BudgetLines/1/AccountID",
+            json!("sales"),
+            "lists account sales more than once",
+        ),
+        (
+            "/Budgets/BudgetLines/1/BudgetBalances",
+            json!([]),
+            "none given",
+        ),
+        (
+            "/Budgets/BudgetLines/1/BudgetBalances/0/Period",
+            json!("2026-13"),
+            "is not YYYY-MM",
+        ),
+        (
+            "/Budgets/BudgetLines/1/BudgetBalances/0/Period",
+            json!("2026-09"),
+            "repeats period",
+        ),
+    ] {
+        let mut data: Value = serde_json::from_str(BUDGET).unwrap();
+        *data.pointer_mut(field).unwrap() = value;
+        fs::write(&path, data.to_string()).unwrap();
+        refusal(&args, reason);
+    }
+    for (invalid, reason) in [
+        (
+            BUDGET.replace("2026-09", "2026-10"),
+            "missing periods between",
+        ),
+        ("{}".into(), "expected a Xero API response"),
+        ("{".into(), "JSON"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        refusal(&args, reason);
+    }
 }
 
 #[test]
@@ -286,6 +415,73 @@ fn xero_report_refuses_nonfinite_aggregates_and_ambiguous_identities() {
 }
 
 #[test]
+fn xero_report_requires_unambiguous_layouts_and_complete_amounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.csv");
+    let file = path.to_str().unwrap();
+    let report = ["xero-report", file];
+    let tracking = ["xero-report", file, "--tracking-comparison"];
+    refusal(&report, "Xero report not found");
+    for (csv, reason) in [
+        ("\n, \n", "no rows parsed"),
+        ("Account,Amount\n", "no rows parsed"),
+        ("Name,Amount\nSales,2\n", "expected columns"),
+        ("Account,\nSales,2\n", "no period column"),
+        (
+            "Account,North,South\nSales,2,1\n",
+            "unsupported report columns",
+        ),
+        ("Account,Amount,\nSales,2,\n", "unnamed Xero CSV columns"),
+        (
+            "Account,Amount,Amount\nSales,2,3\n",
+            "duplicate Xero CSV columns",
+        ),
+        (
+            "Account,Amount\nSales,1,000\n",
+            "extra fields in Xero CSV row 2",
+        ),
+        ("Account,Amount\n,5\n", "missing account in Xero CSV row 2"),
+        (
+            "Account,Amount\nSales\n",
+            "amount None is not a finite number",
+        ),
+        ("Account,Amount\nSales,NaN\n", "is not a finite number"),
+        ("Account,2026\nTotal Tools Hire,7\n", "reads as a subtotal"),
+    ] {
+        fs::write(&path, csv).unwrap();
+        refusal(&report, reason);
+    }
+    for (csv, reason) in [
+        ("Account,Amount\nSales,2\n", "requires the standard P&L"),
+        (
+            "Balance Sheet\nAccount,North\nCash,2\n",
+            "requires the standard P&L",
+        ),
+        (
+            "Profit and Loss\nAccount,East,EAST\nSales,1,2\n",
+            "ambiguous tracking columns",
+        ),
+        (
+            "Profit and Loss\nAccount,East,Total\nSales,1,1\n",
+            "ambiguous tracking columns",
+        ),
+        (
+            "Profit and Loss\nAccount,East,West\nSales,1\n",
+            "wrong number of columns",
+        ),
+        (
+            "Profit and Loss\nAccount,East,West\nSales,,\n",
+            "has no amounts",
+        ),
+    ] {
+        fs::write(&path, csv).unwrap();
+        refusal(&tracking, reason);
+    }
+    fs::write(&path, "Account,Amount\nSales,4\n").unwrap();
+    assert_eq!(success(&report)["period"], "");
+}
+
+#[test]
 fn xero_saved_reports_refuse_rows_that_can_drop_amounts() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("report.csv");
@@ -357,6 +553,7 @@ fn cash_export_carries_only_receipts_and_payments_inside_the_requested_weeks() {
         folder.to_str().unwrap(),
         "--balance-sheet",
         balance.to_str().unwrap(),
+        "--balance-sheet-date=2026-09-30",
         "--bank-account",
         "090",
         "--bank-account=Reserve",
@@ -404,6 +601,8 @@ fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
         folder.to_str().unwrap(),
         "--balance-sheet",
         balance.to_str().unwrap(),
+        "--balance-sheet-date",
+        "2026-09-30",
         "--bank-account",
         "090",
         "--window-start",
@@ -427,6 +626,29 @@ fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
         );
         assert!(!config.exists());
     };
+    invalid(
+        &["--balance-sheet-date", "2026-09-29"],
+        "needs balances as at 2026-09-30",
+    );
+    for (rows, message) in [
+        (
+            "As at 29 September 2026\nAccount,30 Sept 2026\nBank (090),10\n",
+            "title says as at 2026-09-29",
+        ),
+        (
+            "Account,30 Sept 2026\nBank (090),10\n,90\n",
+            "missing account",
+        ),
+        ("Account,30 Sept 2026\nBank (090),1,000\n", "extra fields"),
+    ] {
+        fs::write(&balance, rows).unwrap();
+        invalid(&[], message);
+    }
+    fs::write(&balance, "Account,30 Sept 2026\nBank (090),100\n").unwrap();
+    assert_eq!(
+        success(&["xero-report", balance.to_str().unwrap()])["period"],
+        "30 Sept 2026"
+    );
     invalid(
         &["--bank-account", "Bank"],
         "names an account already listed",

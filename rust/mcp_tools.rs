@@ -110,6 +110,7 @@ fn derive(
             !matches!(
                 key.as_str(),
                 "balance_sheet"
+                    | "balance_sheet_date"
                     | "bank_accounts"
                     | "window_start"
                     | "receivables"
@@ -149,10 +150,17 @@ fn derive(
     {
         return Err("the config must be written to a .yaml or .yml file".into());
     }
-    let window_start = string(export.get("window_start").copied())
-        .as_deref()
-        .and_then(iso_date)
-        .ok_or("export.window_start must be a YYYY-MM-DD date")?;
+    let date = |key: &str| {
+        string(export.get(key).copied())
+            .as_deref()
+            .and_then(iso_date)
+            .ok_or_else(|| format!("export.{key} must be a YYYY-MM-DD date"))
+    };
+    let window_start = date("window_start")?;
+    let balance_sheet_date = export
+        .contains_key("balance_sheet_date")
+        .then(|| date("balance_sheet_date"))
+        .transpose()?;
     let weeks = match export.get("weeks") {
         None => 13,
         Some(value) if integer(value.get()) => value.get().parse().unwrap_or(0),
@@ -179,6 +187,7 @@ fn derive(
     let bas = account_names(&export, "bas_accounts", false)?;
     let options = Cash13ExportOptions {
         balance_sheet: &balance_sheet,
+        balance_sheet_date,
         bank_accounts: &bank.iter().map(String::as_str).collect::<Vec<_>>(),
         window_start,
         receivables: receivables.as_deref(),

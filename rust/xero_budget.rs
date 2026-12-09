@@ -451,16 +451,12 @@ pub fn read_xero_budget(budget_path: &Path, accounts_path: &Path) -> Result<Xero
             ));
         }
         for (period, amount) in balances {
-            reports
-                .entry(period)
-                .or_insert_with(|| XeroReport { rows: Vec::new() })
-                .rows
-                .push(XeroRow {
-                    code: entry.code.clone(),
-                    account: entry.name.clone(),
-                    amount: entry.sign * amount,
-                    tracking_option: tracking.clone(),
-                });
+            reports.entry(period).or_default().rows.push(XeroRow {
+                code: entry.code.clone(),
+                account: entry.name.clone(),
+                amount: entry.sign * amount,
+                tracking_option: tracking.clone(),
+            });
         }
     }
     let periods: Vec<_> = reports.keys().cloned().collect();

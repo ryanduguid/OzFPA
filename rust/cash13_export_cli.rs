@@ -20,8 +20,9 @@ use crate::python_text::{float_text, iso_date, quote};
 const COMMAND: &str = "cash13-from-export";
 const HELP: &str = "Usage: au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE
        --bank-account NAME --window-start DATE --out FILE
-       [--receivables FILE] [--payables FILE] [--bas-account NAME] [--weeks N]
+       [--balance-sheet-date DATE] [--receivables FILE] [--payables FILE] [--bas-account NAME] [--weeks N]
 
+Opening balances must be dated the day before the forecast. Supply --balance-sheet-date for flat files.
 Repeat --bank-account and --bas-account for each selected account.
 ROOT defaults to the current directory and identifies the workspace in the receipt.
 Input and output paths are relative to the current directory.
@@ -29,6 +30,7 @@ The output must be a new .yaml or .yml file.";
 
 const FLAGS: &[&str] = &[
     "--balance-sheet",
+    "--balance-sheet-date",
     "--bank-account",
     "--window-start",
     "--out",
@@ -41,6 +43,7 @@ const FLAGS: &[&str] = &[
 struct Options {
     root: PathBuf,
     balance_sheet: PathBuf,
+    balance_sheet_date: Option<NaiveDate>,
     bank_accounts: Vec<String>,
     window_start: NaiveDate,
     receivables: Option<PathBuf>,
@@ -64,6 +67,7 @@ fn option_name(text: &str) -> Result<&'static str, String> {
 
 fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut root, mut balance_sheet, mut window_start, mut out) = (None, None, None, None);
+    let mut balance_sheet_date = None;
     let (mut receivables, mut payables) = (None, None);
     let (mut bank_accounts, mut bas_accounts) = (Vec::new(), Vec::new());
     let mut weeks = 13;
@@ -100,8 +104,18 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
                 .to_str()
                 .ok_or_else(|| format!("argument {flag}: expected UTF-8 text"))
         };
+        let date = || {
+            let value = text()?;
+            iso_date(value).ok_or_else(|| {
+                format!(
+                    "argument {flag}: invalid fromisoformat value: {}",
+                    quote(value)
+                )
+            })
+        };
         match flag {
             "--balance-sheet" => balance_sheet = Some(value.into()),
+            "--balance-sheet-date" => balance_sheet_date = Some(date()?),
             "--bank-account" => bank_accounts.push(text()?.to_owned()),
             "--bas-account" => bas_accounts.push(text()?.to_owned()),
             "--receivables" => receivables = Some(value.into()),
@@ -114,15 +128,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
                 })?)
                 .unwrap_or(0);
             }
-            "--window-start" => {
-                let value = text()?;
-                window_start = Some(iso_date(value).ok_or_else(|| {
-                    format!(
-                        "argument --window-start: invalid fromisoformat value: {}",
-                        quote(value)
-                    )
-                })?);
-            }
+            "--window-start" => window_start = Some(date()?),
             _ => unreachable!("checked option name"),
         }
     }
@@ -144,6 +150,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     Ok(Options {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         balance_sheet: balance_sheet.unwrap(),
+        balance_sheet_date,
         bank_accounts,
         window_start: window_start.unwrap(),
         receivables,
@@ -187,6 +194,7 @@ fn export(options: Options) -> Result<Value, String> {
     let bas_accounts: Vec<_> = options.bas_accounts.iter().map(String::as_str).collect();
     let export = cash13_config_from_exports(Cash13ExportOptions {
         balance_sheet: &options.balance_sheet,
+        balance_sheet_date: options.balance_sheet_date,
         bank_accounts: &bank_accounts,
         window_start: options.window_start,
         receivables: options.receivables.as_deref(),

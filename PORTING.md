@@ -35,8 +35,10 @@ duplicate response keys, ambiguous amount fields and inconsistent months.
 Re-import reports compare supplied account codes and metadata and leave
 their files and registries untouched. The new report reader refuses populated
 fields beyond the header and amounts without an account. Its totals retain
-small postings across large opposing balances. The weekly import keeps its
-existing report layout contract.
+small postings across large opposing balances. The weekly import uses the
+same checks. Opening balances must come from the day before the forecast.
+The first report column supplies that date. Flat files need an explicit
+date. A conflicting title or supplied date stops the import before writing.
 
 The native MCP server advertises the same two tools and protocol versions as
 the Python checkout. Tool schemas, reply data, derived YAML and workbook

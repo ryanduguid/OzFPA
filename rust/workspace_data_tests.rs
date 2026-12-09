@@ -456,6 +456,168 @@ fn reconcile(root: &Path, extra: &[&str], status: i32) -> Value {
 }
 
 #[test]
+fn registry_reads_filter_saved_records_without_rewriting_them() {
+    let folder = ledger();
+    let root = folder.path().to_str().unwrap();
+    let sources = receipt(&["source-list", "--kind=local_file", "--", root], 0);
+    let records = &sources["data"];
+    assert_eq!(records["writes_performed"], false);
+    assert_eq!(records["source_count"], 1);
+    assert_eq!(records["sources"][0]["source_id"], "ledger");
+    assert_eq!(
+        receipt(&["source-list", root, "--kind", "api"], 0)["data"]["source_count"],
+        0
+    );
+    let list = |id, status| {
+        receipt(
+            &["mapping-list", root, "--source-id", id, "--status", status],
+            0,
+        )
+    };
+    let ignored = list("ledger", "ignored");
+    assert_eq!(ignored["data"]["writes_performed"], false);
+    assert_eq!(ignored["data"]["mapping_count"], 1);
+    assert_eq!(ignored["data"]["mappings"][0]["source_value"], "Transfers");
+    assert_eq!(list("ledger", "mapped")["data"]["mapping_count"], 3);
+    assert_eq!(list("other", "mapped")["data"]["mapping_count"], 0);
+    for (command, data, kind) in [
+        ("source-list", records, "invalid_source_registry"),
+        ("mapping-list", &ignored["data"], "invalid_mapping_registry"),
+    ] {
+        let path = data["registry_path"].as_str().unwrap();
+        fs::write(path, "[broken").unwrap();
+        assert_eq!(receipt(&[command, root], 1)["error"]["type"], kind);
+        assert_eq!(fs::read_to_string(path).unwrap(), "[broken");
+    }
+}
+
+#[test]
+fn registry_commands_require_an_initialised_workspace_before_writing() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    assert_eq!(receipt(&["status", root], 0)["data"]["initialized"], false);
+    for request in [
+        "source-register --source-id a --kind api --location a --entity a --currency AUD --extraction-method manual",
+        "source-list",
+        "mapping-register --source-id a --source-value b",
+        "mapping-list",
+        "intake-next",
+        "intake-record --key a --answer b --source-type user",
+        "entrypoint-register --name a --kind report --description b --command-json []",
+        "entrypoint-list",
+        "correction-record --slug a --type parametric --target b --date 2026-01-01",
+        "correction-list",
+        "experiment-list",
+        "scorecard-render",
+        "context-pack --task a",
+        "connector-list",
+        "connector-scaffold --name a --source-id b --description c --auth-method none --fixture d",
+        "connector-validate --name a",
+        "onboarding-render --proposal-summary a",
+        "reconcile-source --source-id a",
+    ] {
+        let mut args: Vec<_> = request.split_whitespace().collect();
+        args.push(root);
+        let error = &receipt(&args, 1)["error"];
+        assert_eq!(error["type"], "workspace_not_initialized", "{request}");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("initialize the company workspace before ")
+        );
+    }
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn registry_help_and_usage_errors_need_no_workspace() {
+    let help = run(&["mapping-register", "--help"]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    let text = String::from_utf8(help.stdout).unwrap();
+    for flag in ["--source-id VALUE", "[--target VALUE]", "[--overwrite]"] {
+        assert!(text.contains(flag), "{text}");
+    }
+    for (args, message) in [
+        ("mapping-register --s", "ambiguous option"),
+        (
+            "mapping-register --overwrite=yes",
+            "ignored explicit argument",
+        ),
+        ("mapping-list --status pending", "invalid choice"),
+        ("mapping-list --status", "expected one argument"),
+        ("mapping-list --missing", "unrecognized arguments"),
+        (
+            "mapping-register --source-id ledger",
+            "required: --source-value",
+        ),
+        ("intake-next --limit=1.5", "invalid int value"),
+        ("intake-next --limit=1__2", "invalid int value"),
+        ("status -- first second", "unrecognized arguments: second"),
+    ] {
+        let output = run(&args.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(output.status.code(), Some(2), "{args}: {output:?}");
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["type"], "usage_error");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn reconciliation_refuses_ambiguous_or_unusable_controls() {
+    let folder = ledger();
+    let root = folder.path();
+    write(root, "actuals.csv", "Account,Amount\nSales,5\n");
+    for (expected, message) in [
+        (
+            r#"{"sales":1,"\u0073ales":2}"#,
+            "duplicate expected account: sales",
+        ),
+        (r#"{"sales":"1"}"#, "finite numeric totals"),
+        (r#"{"sales":1e999}"#, "finite numeric totals"),
+        ("[]", "expected"),
+        ("{} {}", "trailing"),
+    ] {
+        let failure = reconcile(root, &["--expected-json", expected], 1);
+        assert!(
+            failure["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{failure}"
+        );
+    }
+    let conflicting = reconcile(
+        root,
+        &["--period-column", "Month", "--expected-json", "{}"],
+        1,
+    );
+    assert!(
+        conflicting["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("takes no --expected-json")
+    );
+    let unknown = receipt(
+        &[
+            "reconcile-source",
+            root.to_str().unwrap(),
+            "--source-id",
+            "missing",
+        ],
+        1,
+    );
+    assert_eq!(unknown["error"]["type"], "source_not_found");
+}
+
+#[test]
 fn monthly_source_reconciliation_preserves_partial_evidence_and_precise_sums() {
     let folder = ledger();
     let root = folder.path();

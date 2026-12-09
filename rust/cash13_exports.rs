@@ -32,6 +32,8 @@ mod tests;
 /// Input paths, account selectors and forecast window for an offline import.
 pub struct Cash13ExportOptions<'a> {
     pub balance_sheet: &'a Path,
+    /// Required for flat exports. If the file prints a day, any supplied date must agree.
+    pub balance_sheet_date: Option<NaiveDate>,
     pub bank_accounts: &'a [&'a str],
     pub window_start: NaiveDate,
     pub receivables: Option<&'a Path>,
@@ -587,6 +589,50 @@ fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
     })
 }
 
+fn balance_date_origin(
+    heading: &str,
+    supplied: Option<NaiveDate>,
+    required: NaiveDate,
+    window_start: NaiveDate,
+) -> Result<&'static str, String> {
+    let (stated, origin) = if heading.is_empty() {
+        let day = supplied.ok_or_else(|| format!(
+            "the balance sheet export prints no date; give balance_sheet_date (--balance-sheet-date), \
+             the day its balances are as at, which must be {required}, the day before window_start"
+        ))?;
+        (
+            day,
+            "supplied as balance_sheet_date; the export prints no date",
+        )
+    } else {
+        let day = xero_report::printed_day(heading).ok_or_else(|| {
+            let reason = if heading.split_whitespace().count() == 3 {
+                "which is not a date".into()
+            } else {
+                format!("a period rather than a day; export it as at {required}")
+            };
+            format!(
+                "the balance sheet export is headed {}, {reason}",
+                quoted(heading)
+            )
+        })?;
+        if let Some(date) = supplied
+            && date != day
+        {
+            return Err(format!(
+                "balance_sheet_date {date} conflicts with the balance sheet export, which is as at {day}"
+            ));
+        }
+        (day, "the date the export prints")
+    };
+    if stated != required {
+        return Err(format!(
+            "the balance sheet is as at {stated}, but a window starting {window_start} needs balances as at {required}"
+        ));
+    }
+    Ok(origin)
+}
+
 /// Derive a forecast from local balance sheet, receivables and payables exports.
 ///
 /// Matches the selected accounts by code or name. Overdue items land in week 1.
@@ -603,6 +649,7 @@ pub(crate) fn from_exports(
 ) -> Result<Cash13Export, String> {
     let Cash13ExportOptions {
         balance_sheet,
+        balance_sheet_date,
         bank_accounts,
         window_start,
         receivables,
@@ -620,16 +667,15 @@ pub(crate) fn from_exports(
         .pred_opt()
         .filter(|day| day.year() >= 1 && window_start.year() <= 9999)
         .ok_or("window_start must have a prior day in years 1 to 9999")?;
-    let text = read(balance_sheet).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            format!("Xero report not found: {}", balance_sheet.display())
-        } else {
-            xero_csv::file_error(balance_sheet, error)
-        }
-    })?;
-    let report = xero_report::cash_intake_rows(balance_sheet, &text)?;
+    let report = xero_report::read_report(balance_sheet, false, &mut read)?;
+    let origin = balance_date_origin(
+        &report.period,
+        balance_sheet_date,
+        balance_date,
+        window_start,
+    )?;
     let opening_cash = amount(
-        &balance(&report, bank_accounts, "bank account")?,
+        &balance(&report.rows, bank_accounts, "bank account")?,
         "opening cash",
     )?;
     let bank_names = bank_accounts.join(", ");
@@ -649,7 +695,13 @@ pub(crate) fn from_exports(
             "No BAS accounts were named, so the config holds no GST or PAYG payment.".into(),
         )
     } else {
-        let (bas, flow, sentence) = bas(&report, bas_accounts, balance_date, window_start, weeks)?;
+        let (bas, flow, sentence) = bas(
+            &report.rows,
+            bas_accounts,
+            balance_date,
+            window_start,
+            weeks,
+        )?;
         if let Some(flow) = flow {
             let flows = if bas.amount > 0.0 {
                 &mut disbursements
@@ -668,7 +720,7 @@ pub(crate) fn from_exports(
         disbursements: total(&disbursements, "disbursements total")?,
         bas,
         assumptions: vec![
-            format!("Opening cash is the balance sheet total of {bank_names}, read as at {balance_date}, the day before window_start."),
+            format!("Opening cash is the balance sheet total of {bank_names} as at {balance_date} ({origin}), the day before window_start."),
             format!("The forecast runs {weeks} weeks from {window_start}, with no facility limit and no \
                      headroom buffer; set facility_limit and headroom_buffer in the config if the business has them."),
             "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).".into(),

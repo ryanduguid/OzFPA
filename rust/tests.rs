@@ -950,6 +950,7 @@ fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
             .arg(root)
             .args([
                 "--balance-sheet=balance.csv",
+                "--balance-sheet-date=2026-09-30",
                 "--bank-account",
                 "090",
                 "--window-start",

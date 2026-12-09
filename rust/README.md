@@ -70,12 +70,15 @@ rejects output paths that identify either input file. Use
 ## Derive a weekly forecast from Xero exports
 
 ```text
-au-fpa-pack cash13-from-export --balance-sheet balance.csv --bank-account 090 --window-start 2026-10-01 --receivables aged-receivables.csv --payables aged-payables.csv --bas-account 820 --out cash13.yaml
+au-fpa-pack cash13-from-export --balance-sheet balance.csv --balance-sheet-date 2026-09-30 --bank-account 090 --window-start 2026-10-01 --receivables aged-receivables.csv --payables aged-payables.csv --bas-account 820 --out cash13.yaml
 au-fpa-pack cash13-workbook cash13.yaml cash13.xlsx
 ```
 
 Supply a flat or report-style Xero balance sheet for the day before
-`--window-start`. Repeat `--bank-account` and `--bas-account` to select
+`--window-start`. Flat files require `--balance-sheet-date`. For a report,
+the first amount heading must give a full date. A date in the title or on
+the command line must agree. The receipt records the source of the date.
+Repeat `--bank-account` and `--bas-account` to select
 accounts by code or name. Aged receivables and payables are optional.
 Overdue items fall in week 1. Items after the 13-week window are listed
 in the assumptions and left out of the forecast. Use `--weeks` to set a
@@ -93,8 +96,9 @@ The library entry point is `cash13_config_from_exports`.
 ## Read saved Xero reports and budgets
 
 `xero-report` reads a P&L or balance-sheet CSV. It emits posting rows, account
-totals and tracking totals as JSON. The default reads the first period in a
-report-style export. For a standard P&L exported with an amount column per
+totals, tracking totals and the period heading as JSON. The default reads
+the first period in a report-style export. The heading is empty for flat
+files and tracking comparisons. For a standard P&L exported with an amount column per
 tracking option, use `--tracking-comparison`. Flat CSVs take their options
 from the `Tracking Option` column. Quote amounts containing thousands
 commas and include an account on every populated posting line.

@@ -103,6 +103,79 @@ fn mcp_cli_protects_source_identities() {
 }
 
 #[test]
+fn mcp_refuses_invalid_opening_dates_before_creating_either_output() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("balance.csv"),
+        "Code,Account,Amount\n090,Bank,30\n",
+    )
+    .unwrap();
+    let mut requests = Vec::new();
+    for (id, day) in [Value::Null, json!("2026-09-31"), json!("2026-09-29")]
+        .into_iter()
+        .enumerate()
+    {
+        serde_json::to_writer(
+            &mut requests,
+            &json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "cash13_workbook", "arguments": {
+                    "config": "cash.yaml", "out": "cash.xlsx", "export": {
+                        "balance_sheet": "balance.csv", "bank_accounts": ["090"],
+                        "window_start": "2026-10-01", "balance_sheet_date": day,
+                    },
+                }},
+            }),
+        )
+        .unwrap();
+        requests.push(b'\n');
+    }
+    let output = replies(server(dir.path(), &requests));
+    assert_eq!(output.len(), 3);
+    for (reply, reason) in output.iter().zip([
+        "export.balance_sheet_date must be a YYYY-MM-DD date",
+        "export.balance_sheet_date must be a YYYY-MM-DD date",
+        "needs balances as at 2026-09-30",
+    ]) {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{reply}"
+        );
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    let request = br#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":{"balance_sheet":"balance.csv","bank_accounts":["090"],"window_start":"2026-10-01"}}}}
+"#;
+    let response = || replies(server(dir.path(), request)).remove(0);
+    let missing = response();
+    assert_eq!(missing["result"]["isError"], true);
+    assert!(
+        missing["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("give balance_sheet_date")
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    fs::write(
+        dir.path().join("balance.csv"),
+        "As at 30 September 2026\nAccount,30 Sept 2026\nBank (090),30\n",
+    )
+    .unwrap();
+    let result = response();
+    assert_eq!(
+        result["result"]["structuredContent"]["derived"]["assumptions"][0],
+        "Opening cash is the balance sheet total of 090 as at 2026-09-30 (the date the export prints), the day before window_start.",
+        "{result}"
+    );
+    assert!(dir.path().join("cash.yaml").is_file());
+    assert!(dir.path().join("cash.xlsx").is_file());
+}
+
+#[test]
 fn mcp_cli_publishes_one_complete_config_when_processes_compete() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -117,6 +190,7 @@ fn mcp_cli_publishes_one_complete_config_when_processes_compete() {
                 "config": "cash.yaml", "out": book, "export": {
                     "balance_sheet": "balance.csv", "bank_accounts": ["090"],
                     "window_start": "2026-10-01", "weeks": weeks,
+                    "balance_sheet_date": "2026-09-30",
                 },
             }},
         }))
