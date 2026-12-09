@@ -43,6 +43,195 @@ fn replies(child: Child) -> Vec<Value> {
 }
 
 #[test]
+fn protocol_errors_preserve_valid_ids_and_the_server_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = br#"
+{
+[]
+{"jsonrpc":"2.0","id":"a"}
+{"id":2,"method":"ping"}
+{"jsonrpc":"2.0","id":true,"method":"ping"}
+{"jsonrpc":"2.0","id":4,"method":"ping","params":[]}
+{"jsonrpc":"2.0","id":5,"method":"missing"}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"missing"}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"variance_summary","arguments":[]}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call"}
+{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":{"bad":[true,false,null,3,"x"]}}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":"ready","method":"ping"}
+"#;
+    let result = replies(server(dir.path(), input));
+    let errors = [
+        (Value::Null, -32700),
+        (Value::Null, -32600),
+        (json!("a"), -32600),
+        (json!(2), -32600),
+        (Value::Null, -32600),
+        (json!(4), -32602),
+        (json!(5), -32601),
+        (json!(6), -32602),
+        (json!(7), -32602),
+        (json!(8), -32602),
+        (json!(9), -32022),
+    ];
+    assert_eq!(result.len(), errors.len() + 1);
+    for (reply, (id, code)) in result.iter().zip(errors) {
+        assert_eq!(reply.get("id"), Some(&id), "{reply}");
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+    }
+    assert_eq!(
+        result[10]["error"]["data"]["requested"],
+        "{'bad': [True, False, None, 3, 'x']}"
+    );
+    assert_eq!(
+        result[11],
+        json!({"jsonrpc":"2.0","id":"ready","result":{}})
+    );
+}
+
+fn tool(server: &au_fpa_pack::McpServer, name: &str, arguments: Value) -> Value {
+    let mut input = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }))
+    .unwrap();
+    input.push(b'\n');
+    let mut output = Vec::new();
+    server.serve(input.as_slice(), &mut output).unwrap();
+    serde_json::from_slice::<Value>(&output).unwrap()["result"].take()
+}
+
+fn tool_error(result: Value, reason: &str) {
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(reason),
+        "{result}"
+    );
+    assert!(result.get("structuredContent").is_none());
+}
+
+#[test]
+fn variance_tool_requires_numeric_lines_and_nonnegative_tolerance() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = au_fpa_pack::McpServer::open(dir.path()).unwrap();
+    let variance = |args| tool(&server, "variance_summary", args);
+    for (args, reason) in [
+        (json!({"model":[]}), "model must be an object"),
+        (
+            json!({"model":{"Sales":"9"}}),
+            "model line 'Sales' must be a number",
+        ),
+        (
+            json!({"model":{}, "actual":{"Cost":true}}),
+            "actual line 'Cost' must be a number",
+        ),
+        (
+            json!({"tolerance":-0.1}),
+            "tolerance must be a finite number",
+        ),
+        (
+            json!({"tolerance":"0.1"}),
+            "tolerance must be a finite number",
+        ),
+    ] {
+        tool_error(variance(args), reason);
+    }
+    let report = variance(json!({"model":{"Sales":10}, "actual":{"Sales":9}, "tolerance":0.2}));
+    assert_eq!(
+        report["structuredContent"]["lines"][0]["line"], "Sales",
+        "{report}"
+    );
+}
+
+#[test]
+fn workbook_tool_checks_exports_and_destinations_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let saved =
+        "opening_cash: 100\nweeks: 3\nreceipts: [{name: Sales, start_week: 1, amount: 50}]\n";
+    fs::write(folder.join("saved.yaml"), saved).unwrap();
+    let server = au_fpa_pack::McpServer::open(folder).unwrap();
+    let workbook = |args| tool(&server, "cash13_workbook", args);
+    for (args, reason) in [
+        (
+            json!({"config":"saved.yaml","out":"book.txt"}),
+            "out must name an .xlsx file",
+        ),
+        (
+            json!({"config":"book.xlsx","out":"book.xlsx"}),
+            "overwrite the configuration",
+        ),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","scenarios":"book.xlsx"}),
+            "overwrite the scenarios",
+        ),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","export":{}}),
+            "config already exists",
+        ),
+        (
+            json!({"config":"cash.txt","out":"book.xlsx","export":{}}),
+            "must be written to a .yaml",
+        ),
+        (
+            json!({"config":"cash.yaml","out":"book.xlsx","export":{"z":1,"a":2}}),
+            "unknown keys: ['a', 'z']",
+        ),
+    ] {
+        tool_error(workbook(args), reason);
+    }
+    let export = |extra: Value| {
+        let mut input = json!({"window_start":"2026-10-01", "balance_sheet":"balance.csv","bank_accounts":["090"]});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        workbook(json!({"config":"cash.yaml","out":"book.xlsx","export":input}))
+    };
+    for (overrides, reason) in [
+        (json!({"weeks":true}), "weeks must be a whole number"),
+        (
+            json!({"bank_accounts":[]}),
+            "export.bank_accounts must be a list",
+        ),
+        (
+            json!({"bas_accounts":[1]}),
+            "export.bas_accounts must be a list",
+        ),
+        (
+            json!({"balance_sheet":"book.xlsx"}),
+            "overwrite an export file",
+        ),
+        (
+            json!({"receivables":"book.xlsx"}),
+            "overwrite an export file",
+        ),
+        (json!({"payables":"book.xlsx"}), "overwrite an export file"),
+    ] {
+        tool_error(export(overrides), reason);
+    }
+    assert_eq!(
+        fs::read_to_string(folder.join("saved.yaml")).unwrap(),
+        saved
+    );
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    fs::write(
+        folder.join("scenarios.yaml"),
+        include_str!("scenarios.yaml"),
+    )
+    .unwrap();
+    let result =
+        workbook(json!({"config":"saved.yaml","scenarios":"scenarios.yaml","out":"book.xlsx"}));
+    let data = &result["structuredContent"];
+    assert_eq!(data["closing_cash"], 150.0, "{result}");
+    assert_eq!(data["scenarios"].as_array().unwrap().len(), 2);
+    assert!(folder.join("book.xlsx").is_file());
+}
+
+#[test]
 fn mcp_cli_recovers_and_preserves_the_actuals_order() {
     let dir = tempfile::tempdir().unwrap();
     let payload = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}

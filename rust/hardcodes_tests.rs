@@ -1,6 +1,85 @@
 use super::*;
 use rust_xlsxwriter::Workbook;
 
+// Excel stores shared formulas and cached values separately. The model writer
+// emits individual formulas, so supply the worksheet XML for these cases.
+fn saved_sheet(path: &Path, rows: Option<&str>) {
+    use std::io::{Cursor, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    let mut book = Workbook::new();
+    book.add_worksheet().set_name("Model").unwrap();
+    let mut input = ZipArchive::new(Cursor::new(book.save_to_buffer().unwrap())).unwrap();
+    let mut output = ZipWriter::new(std::fs::File::create(path).unwrap());
+    for index in 0..input.len() {
+        let file = input.by_index(index).unwrap();
+        const SHEET: &str = "xl/worksheets/sheet1.xml";
+        if file.name().unwrap() != SHEET {
+            output.raw_copy_file(file).unwrap();
+        } else if let Some(rows) = rows {
+            output
+                .start_file(SHEET, SimpleFileOptions::default())
+                .unwrap();
+            write!(output, r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#).unwrap();
+        }
+    }
+    output.finish().unwrap();
+}
+
+#[test]
+fn shared_formulas_use_the_expression_once_per_cell_even_with_cached_numbers() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("model.xlsx");
+    saved_sheet(
+        &path,
+        Some(
+            r#"
+        <row r="1"><c r="B1"><v>1</v></c><c r="C1"><v>2</v></c><c r="D1"/><c r="E1" t="str"><v>Later</v></c></row>
+        <row r="2"><c r="A2"><f>A9</f><v>8</v></c>
+          <c r="B2"><f t="shared" ref="B2:C2" si="0">B9*2</f><v>600</v></c>
+          <c r="C2"><f t="shared" si="0"/><v>700</v></c><c r="E2"><v>999</v></c></row>
+        <row r="3"><c r="A3" t="e"><v>#N/A</v></c><c r="B3"><v>4</v></c></row>"#,
+        ),
+    );
+    let report = hardcode_report(&path, "Model", KERNEL_LITERALS).unwrap();
+    assert_eq!(report.cells_checked, 3);
+    let hits: Vec<_> = report
+        .hardcodes
+        .iter()
+        .map(|h| (h.cell.as_str(), h.line.as_str(), h.value, h.in_formula))
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            ("B2", "=A9", 2.0, true),
+            ("C2", "=A9", 2.0, true),
+            ("B3", "#N/A", 4.0, false)
+        ]
+    );
+}
+
+#[test]
+fn broken_worksheets_never_return_a_partial_clean_report() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("model.xlsx");
+    let check = || hardcode_report(&path, "Model", KERNEL_LITERALS);
+    saved_sheet(&path, None);
+    assert!(check().is_err());
+    for (cell, reason) in [
+        (r#"<c r="A2"><v>2</v></c>"#, "unordered cell"),
+        (r#"<c r="B2"><v>1e999</v></c>"#, "B2 is not a finite number"),
+        (r#"<c r="B2"><f>A2*1e999</f></c>"#, "B2: formula literal"),
+        (r#"<c r="B2" t="n"><v>invalid</v></c>"#, ""),
+    ] {
+        let rows = format!(
+            r#"<row r="1"><c r="B1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c>{cell}</row>"#
+        );
+        saved_sheet(&path, Some(&rows));
+        let error = check().unwrap_err();
+        assert!(!error.is_empty() && error.contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn literal_order_signs_and_percentages_follow_excel_model_conventions() {
     for (formula, expected) in [

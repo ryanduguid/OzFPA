@@ -634,6 +634,14 @@ fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
         );
         assert!(!config.exists());
     };
+    let malformed = run(&[&args[..], &["--balance-sheet-date", "2026-09-31"]].concat());
+    assert_eq!(malformed.status.code(), Some(2));
+    assert!(malformed.stdout.is_empty() && !config.exists());
+    let usage: Value = serde_json::from_slice(&malformed.stderr).unwrap();
+    assert_eq!(
+        usage["error"]["message"],
+        "argument --balance-sheet-date: invalid fromisoformat value: '2026-09-31'"
+    );
     invalid(
         &["--balance-sheet-date", "2026-09-29"],
         "needs balances as at 2026-09-30",

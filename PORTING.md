@@ -247,6 +247,14 @@ The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
 The checkout and wheel comparisons run the same 654 cases, including
 surrounding spaces on a scheduled flow name.
+The wheel comparison checks 7 older tax and payment amounts explicitly
+before comparing the corrected amounts. The checkout uses the corrections
+directly.
+
+The formula check in both source implementations recognises numeric table
+headings, Unicode names, quoted sheet names, Excel errors, signed array
+entries and percentage powers. Python 0.11.0 can report different literals
+in these cases. Custom allowed constants match either sign in both sources.
 
 Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
 Rust generates the cases and sends them to Python in one batch for the

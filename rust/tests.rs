@@ -999,6 +999,11 @@ fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
 
 #[test]
 fn exported_model_passes_the_formula_check_and_accepts_a_narrower_list() {
+    let help = run(&["hardcode-report", "--help"]);
+    assert!(help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--allowed"));
+    let missing = run(&["hardcode-report"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Usage:"));
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("forecast.xlsx");
     au_fpa_pack::model_to_excel(include_str!("model.yaml"), &path, None).unwrap();
@@ -1028,6 +1033,7 @@ fn exported_model_passes_the_formula_check_and_accepts_a_narrower_list() {
     for options in [
         &["--sheet", "missing"][..],
         &["--allowed", "NaN"],
+        &["--allowed", "1,bad"],
         &["--allowed"],
         &["--other", "1"],
     ] {

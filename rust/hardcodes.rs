@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::LazyLock};
 
-use calamine::{DataRef, Xlsx, XlsxError, open_workbook};
+use calamine::{DataRef, DataType, Xlsx, XlsxError, open_workbook};
 use regex::Regex;
 use rust_xlsxwriter::row_col_to_cell;
 use serde::Serialize;
@@ -174,10 +174,13 @@ pub fn hardcode_report(
         } else {
             match cell.value {
                 DataRef::Empty | DataRef::Bool(_) => continue,
-                DataRef::Int(value) => record(value as f64, false),
-                DataRef::Float(value) if value.is_finite() => record(value, false),
-                DataRef::Float(_) => {
-                    return Err(format!("{} is not a finite number", coordinate()));
+                DataRef::Int(_) | DataRef::Float(_) => {
+                    let value = cell
+                        .value
+                        .as_f64()
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(|| format!("{} is not a finite number", coordinate()))?;
+                    record(value, false);
                 }
                 _ => {}
             }
