@@ -3,7 +3,7 @@ use rust_xlsxwriter::Workbook;
 
 // Excel stores shared formulas and cached values separately. The model writer
 // emits individual formulas, so supply the worksheet XML for these cases.
-fn saved_sheet(path: &Path, rows: Option<&str>) {
+fn saved_sheet(path: &Path, xml: Option<&str>) {
     use std::io::{Cursor, Write};
     use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -16,11 +16,11 @@ fn saved_sheet(path: &Path, rows: Option<&str>) {
         const SHEET: &str = "xl/worksheets/sheet1.xml";
         if file.name().unwrap() != SHEET {
             output.raw_copy_file(file).unwrap();
-        } else if let Some(rows) = rows {
+        } else if let Some(xml) = xml {
             output
                 .start_file(SHEET, SimpleFileOptions::default())
                 .unwrap();
-            write!(output, r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
         }
     }
     output.finish().unwrap();
@@ -33,12 +33,13 @@ fn shared_formulas_use_the_expression_once_per_cell_even_with_cached_numbers() {
     saved_sheet(
         &path,
         Some(
-            r#"
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
         <row r="1"><c r="B1"><v>1</v></c><c r="C1"><v>2</v></c><c r="D1"/><c r="E1" t="str"><v>Later</v></c></row>
         <row r="2"><c r="A2"><f>A9</f><v>8</v></c>
           <c r="B2"><f t="shared" ref="B2:C2" si="0">B9*2</f><v>600</v></c>
           <c r="C2"><f t="shared" si="0"/><v>700</v></c><c r="E2"><v>999</v></c></row>
-        <row r="3"><c r="A3" t="e"><v>#N/A</v></c><c r="B3"><v>4</v></c></row>"#,
+        <row r="3"><c r="A3" t="e"><v>#N/A</v></c><c r="B3"><v>4</v></c></row>
+        </sheetData></worksheet>"#,
         ),
     );
     let report = hardcode_report(&path, "Model", KERNEL_LITERALS).unwrap();
@@ -65,6 +66,8 @@ fn broken_worksheets_never_return_a_partial_clean_report() {
     let check = || hardcode_report(&path, "Model", KERNEL_LITERALS);
     saved_sheet(&path, None);
     assert!(check().is_err());
+    saved_sheet(&path, Some("<worksheet/>"));
+    assert!(check().is_err());
     for (cell, reason) in [
         (r#"<c r="A2"><v>2</v></c>"#, "unordered cell"),
         (r#"<c r="B2"><v>1e999</v></c>"#, "B2 is not a finite number"),
@@ -74,7 +77,12 @@ fn broken_worksheets_never_return_a_partial_clean_report() {
         let rows = format!(
             r#"<row r="1"><c r="B1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c>{cell}</row>"#
         );
-        saved_sheet(&path, Some(&rows));
+        saved_sheet(
+            &path,
+            Some(&format!(
+                "<worksheet><sheetData>{rows}</sheetData></worksheet>"
+            )),
+        );
         let error = check().unwrap_err();
         assert!(!error.is_empty() && error.contains(reason), "{error}");
     }

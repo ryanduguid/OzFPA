@@ -263,6 +263,7 @@ def initialize_workspace(
 
 
 def _initialize(opened: Workspace, business_name: str) -> tuple[Path, bool]:
+    opened.assert_safe_existing_chain(opened.memory)
     opened.root.mkdir(parents=True, exist_ok=True)
     with open_directory(opened.root) as company:
         created = company.mkdir(opened.memory.name)
