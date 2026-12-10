@@ -43,7 +43,7 @@ from pyfpa.au.rates import load_public_holidays, load_super_guarantee_data
 from pyfpa.au.super_guarantee import super_due_rule
 from pyfpa.cash13.schemas import WeeklyFlow, non_empty_name, require_int, require_number
 
-_STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
+_STRICT = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 

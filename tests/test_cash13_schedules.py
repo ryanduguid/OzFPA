@@ -363,3 +363,21 @@ def test_payroll_pre_review_2025_payday_omission_is_disclosed():
     assert flows == []
     assert summary["super_guarantee_total"] == 0.0
     assert any("Pre-review super omission: paydays before 2026-01-01 for YearEndRun" in text for text in assumptions)
+
+
+def test_schedules_are_immutable_against_post_construction_mutation():
+    initial = _payroll(
+        name="InitialStaff",
+        net_wages=1000.0,
+        super_guarantee=120.0,
+        payg_withholding=0.0,
+        cadence="weekly",
+        first_payday=date(2026, 7, 1),
+        end_date=date(2026, 7, 1),
+        payday_super_kind="initial_contribution",
+    )
+    with pytest.raises(ValidationError, match="frozen"):
+        initial.end_date = None
+    loan = _loan(name="FixedLoan", amount=500.0, recurrence="monthly", first_payment_date=date(2026, 7, 15))
+    with pytest.raises(ValidationError, match="frozen"):
+        loan.amount = 0.0
