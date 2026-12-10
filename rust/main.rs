@@ -97,8 +97,11 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
+       au-fpa-pack fy-summary MONTHS.yaml [--by fy|half|quarter]
+       au-fpa-pack pl-csv FILE.csv
        au-fpa-pack reconcile CONFIG.yaml
        au-fpa-pack variance-summary CONFIG.yaml
+       au-fpa-pack variance-summary --csv MODEL.csv ACTUAL.csv [--tolerance FRACTION]
        au-fpa-pack segment-pnl CONFIG.yaml
        au-fpa-pack segment-rollup CONFIG.yaml
        au-fpa-pack segment-channels CONFIG.yaml
@@ -230,6 +233,34 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             return output_manifest_cli::run(command == "manifest-write", rest);
         }
         [command, rest @ ..] if command == "xero-report" => xero_files_cli::report(rest)?,
+        [command, file, rest @ ..] if command == "fy-summary" => {
+            let by = match rest {
+                [] => "fy",
+                [flag, value] if flag == "--by" => value.to_str().ok_or(USAGE)?,
+                _ => return Err(USAGE.into()),
+            };
+            serde_json::to_string(&au_fpa_pack::fy_summary_from_config(
+                &read(file.as_ref())?,
+                by,
+            )?)?
+        }
+        [command, flag, model, actual, rest @ ..]
+            if command == "variance-summary" && flag == "--csv" =>
+        {
+            let tolerance = match rest {
+                [] => 0.01,
+                [option, value] if option == "--tolerance" => {
+                    python_text::parse_float(value.to_str().ok_or(USAGE)?)
+                        .ok_or("tolerance must be a number")?
+                }
+                _ => return Err(USAGE.into()),
+            };
+            serde_json::to_string(&au_fpa_pack::variance_summary(
+                &au_fpa_pack::read_pl_csv(model.as_ref())?,
+                &au_fpa_pack::read_pl_csv(actual.as_ref())?,
+                tolerance,
+            )?)?
+        }
         [command, rest @ ..] if command == "hardcode-report" => hardcode_report(rest)?,
         [command, rest @ ..] if command == "xero-budget" => xero_files_cli::budget(rest)?,
         [command, rest @ ..] if command == "xero-reimport" => xero_files_cli::reimport(rest)?,
@@ -324,6 +355,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
                 Some("net-debt-to-ebitda") => calculate(file, au_fpa_pack::net_debt_to_ebitda)?,
                 Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
+                Some("pl-csv") => serde_json::to_string(&au_fpa_pack::read_pl_csv(file)?)?,
                 Some("reconcile") => calculate(file, au_fpa_pack::reconcile_from_config)?,
                 Some("variance-summary") => {
                     calculate(file, au_fpa_pack::variance_summary_from_config)?

@@ -138,6 +138,8 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `excel/verify.py` | Formula literals and a read-only check for numbers entered in labelled monthly rows. The native check reads saved cells in row order and ignores cached formula results. Formula evaluation stays in Python. |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
+| `io/pl_csv.py` | Account amounts from flat profit and loss files and direct comparison of 2 files. The native reader also refuses unfinished quoted fields and trailing text after a closing quote. |
+| `au/calendar.py` | Australian financial year, half and quarter labels, month ranges, display dates and grouped totals for rectangular numeric monthly tables |
 | `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
 | `analysis/sku.py` | Product profitability, stable revenue ranking and cumulative shares with a configurable Pareto breakpoint |
 | `analysis/divestiture.py` | A transformed saved forecast, exact cash roll-forward and net debt over annualised EBITDA |
@@ -246,11 +248,17 @@ Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
-The checkout and wheel comparisons run the same 661 cases, including
+The checkout and wheel comparisons run the same 663 cases, including
 surrounding spaces on a scheduled flow name.
 The wheel comparison checks 7 older tax and payment amounts explicitly
 before comparing the corrected amounts. The checkout uses the corrections
 directly.
+
+Single-period reconciliation now sums each mapped target with the same
+precision as monthly actuals. The Python checkout and Rust also retain small
+amounts when opposing monthly flows cancel in a financial year summary.
+The released 0.11.0 wheel can lose a posting or reach a different control
+decision in these cases. Check the installed version before comparing results.
 
 The formula check in both source implementations recognises numeric table
 headings, Unicode names, quoted sheet names, Excel errors, signed array

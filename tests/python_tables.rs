@@ -157,7 +157,7 @@ fn python_cases(wheel: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let inputs = cases::inputs();
-    assert_eq!(inputs.len(), 661);
+    assert_eq!(inputs.len(), 663);
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())

@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
 use crate::{
-    depreciation_json::quote, entity::finite, inputs::parse, python_text::decimal_digit, score::sum,
+    entity::finite,
+    inputs::parse,
+    python_text::{parse_float, quote},
+    score::sum,
 };
 
 #[derive(Debug, Serialize)]
@@ -154,25 +157,6 @@ impl Default for ReconciliationInput {
     }
 }
 
-fn float_text(text: &str) -> Option<f64> {
-    let text = text.trim();
-    if text.is_ascii() && !text.contains('_') {
-        return text.parse().ok();
-    }
-    let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars().map(decimal_digit).peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '_' {
-            plain.push(ch);
-        } else if !plain.as_bytes().last().is_some_and(u8::is_ascii_digit)
-            || !chars.peek().is_some_and(char::is_ascii_digit)
-        {
-            return None;
-        }
-    }
-    plain.parse().ok()
-}
-
 fn read_amounts(data: Value, label: &str, strict: bool) -> Result<IndexMap<String, f64>, String> {
     let Value::Mapping(rows) = data else {
         return Err(format!("{label} must be an object of line name to amount"));
@@ -184,7 +168,7 @@ fn read_amounts(data: Value, label: &str, strict: bool) -> Result<IndexMap<Strin
             };
             let number = match &value {
                 Value::Bool(flag) if !strict => Some(if *flag { 1.0 } else { 0.0 }),
-                Value::String(text) if !strict => float_text(text),
+                Value::String(text) if !strict => parse_float(text),
                 _ => value.as_f64(),
             };
             if strict && number.is_none() {

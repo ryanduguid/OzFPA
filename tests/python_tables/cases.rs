@@ -464,5 +464,15 @@ pub fn inputs() -> Vec<Value> {
     payroll::dates(&mut rows);
     revenue_bridges(&mut rows);
     receipts(&mut rows);
+    rows.push(json!(["fy-summary", {
+        "2027-01":{"sales":10.5,"units":4},
+        "2026-06":{"sales":-0.25,"units":2},
+        "2026-07":{"sales":null,"units":7}
+    }, null]));
+    rows.push(json!([
+        "pl-csv",
+        "\u{feff}Account,Amount\nSales,\"$1,025.50\"\nCosts,(200)\nFees,-\n",
+        null
+    ]));
     rows
 }

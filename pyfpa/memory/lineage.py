@@ -11,6 +11,7 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from pyfpa._totals import finite_sum
 from pyfpa.io.loaders import read_optional_yaml, write_yaml
 from pyfpa.io.pl_csv import _parse_amount
 
@@ -317,12 +318,7 @@ def flat_actuals_table(
             amounts[rule.target, period].append(amount)
     actuals = {target: dict.fromkeys(months, 0.0) for target in targets}
     for (target, period), values in amounts.items():
-        # fsum is exact, so a total does not depend on row order or lose a small amount.
-        try:
-            total = math.fsum(values)
-        except OverflowError:
-            total = math.inf
-        actuals[target][period] = _finite_reconciliation_value(total, f"{period} total for {target!r}")
+        actuals[target][period] = finite_sum(values, f"{period} total for {target!r}")
     return {
         "source_id": source_id,
         "path": str(path),
@@ -350,6 +346,9 @@ def reconcile_account_table(
 ) -> dict[str, Any]:
     """Check mapping coverage and optional totals.
 
+    Sum the original postings for each target before rounding to a float.
+    The mapped total sums those reported target amounts.
+
     A target agrees when its variance is within abs_tolerance, in currency units
     (half a cent by default, so float noise passes and a one-cent gap does not),
     or within tolerance, a relative fraction that is off unless set. A relative
@@ -372,7 +371,7 @@ def reconcile_account_table(
         for _, account, row in _account_rows(path, account_column, (amount_column,))
     ]
 
-    source_total = _finite_reconciliation_value(sum(amount for _, amount in rows), "source total")
+    source_total = finite_sum((amount for _, amount in rows), "source total")
     accounts = [account for account, _ in rows]
     duplicates = sorted(
         account for account, count in Counter(accounts).items() if count > 1
@@ -389,15 +388,17 @@ def reconcile_account_table(
         account for account in accounts
         if account in rules and rules[account].status == "ignored"
     })
-    mapped_totals: dict[str, float] = {}
+    postings: dict[str, list[float]] = defaultdict(list)
     for account, amount in rows:
         rule = rules.get(account)
         if rule is None or rule.status == "ignored":
             continue
-        mapped_totals[rule.target] = _finite_reconciliation_value(
-            mapped_totals.get(rule.target, 0.0) + amount, f"mapped total for {rule.target!r}",
-        )
-    mapped_total = _finite_reconciliation_value(sum(mapped_totals.values()), "mapped total")
+        postings[rule.target].append(amount)
+    mapped_totals = {
+        target: finite_sum(values, f"mapped total for {target!r}")
+        for target, values in postings.items()
+    }
+    mapped_total = finite_sum(mapped_totals.values(), "mapped total")
 
     variances: dict[str, dict[str, float | bool | None]] = {}
     for target in sorted(set(mapped_totals) | set(expected)):

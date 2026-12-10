@@ -73,6 +73,59 @@ def test_fy_summary_rejects_unknown_grouping():
         fy_summary(frame, by="week")
 
 
+def test_fiscal_totals_keep_small_amounts_nulls_and_repeated_line_names():
+    frame = pd.DataFrame(
+        [[2**47, 2**53, None], [0.01, 1, 2.0], [-(2**47), -(2**53), None]],
+        columns=["flow", "flow", "other"], index=pd.period_range("2026-07", periods=3, freq="M"),
+    )
+    for by in ("fy", "half", "quarter"):
+        result = fy_summary(frame, by=by)
+        assert result.columns.tolist() == ["flow", "flow", "other"]
+        assert result.iloc[0].tolist() == [0.01, 1, 2.0]
+
+
+def test_fy_labels_cannot_select_a_column_in_place_of_a_period():
+    frame = pd.DataFrame({"FY2027": [3.0]}, index=pd.period_range("2026-07", periods=1, freq="M"))
+    result = fy_summary(frame)
+    assert result.index.name == "fy"
+    assert result.loc["FY2027", "FY2027"] == 3.0
+
+
+def test_fiscal_totals_preserve_mixed_column_order():
+    frame = pd.DataFrame({"a": [1.0, 2.0], "note": ["A", "B"], "b": [1, 2]}, index=fy_month_range(2027)[:2])
+    result = fy_summary(frame)
+    assert result.columns.equals(frame.columns)
+    assert result.loc["FY2027"].tolist() == [3.0, "AB", 3]
+
+
+def test_fiscal_totals_reject_overflow_when_returning_to_float32():
+    frame = pd.DataFrame({"x": pd.array([3e38, 3e38], dtype="float32")}, index=fy_month_range(2027)[:2])
+    with pytest.warns(RuntimeWarning, match="overflow"), pytest.raises(ValueError, match="finite"):
+        fy_summary(frame)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "Float64"])
+def test_fiscal_totals_keep_the_floating_column_type(dtype):
+    frame = pd.DataFrame({"x": pd.array([1.25, None], dtype=dtype)}, index=fy_month_range(2027)[:2])
+    result = fy_summary(frame)
+    assert result.dtypes.equals(frame.dtypes)
+    assert result.loc["FY2027", "x"] == 1.25
+
+
+def test_integer_totals_widen_without_rounding_or_wrapping():
+    frame = pd.DataFrame({"x": [2**63 - 1, 2]}, index=fy_month_range(2027)[:2])
+    assert int(fy_summary(frame).loc["FY2027", "x"]) == 2**63 + 1
+    frame.loc[pd.Period("2027-07", freq="M")] = [-1]
+    assert fy_summary(frame)["x"].tolist() == [2**63 + 1, -1]
+
+
+@pytest.mark.parametrize("amounts", [[2**64 - 1, 1], [-(2**63), -1], [1e308, 1e308], [float("inf"), 0.0]])
+def test_fiscal_totals_refuse_wrapped_or_nonfinite_results(amounts):
+    frame = pd.DataFrame({"flow": amounts}, index=pd.period_range("2026-07", periods=2, freq="M"))
+    with pytest.raises(ValueError, match="out of range|finite"):
+        fy_summary(frame)
+
+
 @pytest.mark.parametrize("helper", [fy_year, fy_label, fy_quarter_label, fy_half_label])
 @pytest.mark.parametrize("text", ["1/10/2026", "2026"])
 def test_fy_helpers_refuse_text_that_is_not_iso(helper, text):

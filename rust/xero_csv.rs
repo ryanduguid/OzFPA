@@ -11,7 +11,7 @@ use std::{
 
 pub(crate) use crate::python_text::quote as quoted;
 
-use crate::{inputs::space, python_text::decimal_digit, role_payments::decimal_spelling};
+use crate::{inputs::space, python_text::parse_float};
 
 const FIELD_LIMIT: usize = 131_072;
 
@@ -84,22 +84,7 @@ pub(crate) fn amount(raw: &str) -> Option<f64> {
         .strip_prefix('(')
         .and_then(|text| text.strip_suffix(')'));
     let text = enclosed.unwrap_or(&clean);
-    if text.contains('_') {
-        let mut previous_digit = false;
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '_'
-                && !(previous_digit
-                    && chars
-                        .peek()
-                        .is_some_and(|&next| decimal_digit(next).is_ascii_digit()))
-            {
-                return None;
-            }
-            previous_digit = decimal_digit(ch).is_ascii_digit();
-        }
-    }
-    let value: f64 = decimal_spelling(text).parse().ok()?;
+    let value = parse_float(text)?;
     value
         .is_finite()
         .then_some(if enclosed.is_some() { -value } else { value })

@@ -15,6 +15,7 @@ mod model_tests;
 mod monthly_tests;
 mod output_manifest_tests;
 mod portfolio_tests;
+mod reporting_tests;
 mod research_tests;
 mod score_tests;
 mod statement_tests;

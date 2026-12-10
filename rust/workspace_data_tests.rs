@@ -618,6 +618,88 @@ fn reconciliation_refuses_ambiguous_or_unusable_controls() {
 }
 
 #[test]
+fn control_totals_match_the_monthly_ledger_when_large_postings_cancel() {
+    let folder = ledger();
+    let root = folder.path();
+    receipt(
+        &[
+            "mapping-register",
+            root.to_str().unwrap(),
+            "--source-id",
+            "ledger",
+            "--source-value",
+            "Refunds",
+            "--target",
+            "revenue",
+        ],
+        0,
+    );
+    let header = "Account,Period,Amount\n";
+    let postings = [
+        "Sales,2026-07,140737488355328\n",
+        "Online,2026-07,0.01\n",
+        "Refunds,2026-07,-140737488355328\n",
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let csv = format!("{header}{}", order.map(|i| postings[i]).concat());
+        write(root, "actuals.csv", &csv);
+        let monthly = reconcile(root, &["--period-column", "Period"], 0);
+        let cent = &monthly["data"]["actuals"]["revenue"]["2026-07"];
+        assert_eq!(cent, 0.01);
+        for (expected, status) in [(r#"{"revenue":0.01}"#, 0), (r#"{"revenue":0}"#, 1)] {
+            let report = reconcile(root, &["--expected-json", expected], status);
+            let data = &report["data"];
+            assert_eq!(&data["mapped_totals"]["revenue"], cent);
+            assert_eq!(&data["mapped_total"], cent);
+            assert_eq!(&data["source_total"], cent);
+            assert_eq!(data["passed"], status == 0);
+        }
+        assert_eq!(fs::read_to_string(root.join("actuals.csv")).unwrap(), csv);
+    }
+}
+
+#[test]
+fn duplicate_and_overflowing_accounts_cannot_pass_controls() {
+    let folder = ledger();
+    let root = folder.path();
+    write(root, "actuals.csv", "Account,Amount\nSales,20\nSales,-20\n");
+    let duplicate = reconcile(root, &["--expected-json", r#"{"revenue":0}"#], 1);
+    assert_eq!(duplicate["data"]["duplicates"], json!(["Sales"]));
+    write(
+        root,
+        "actuals.csv",
+        "Account,Amount\nSales,1e308\nTransfers,-1e308\nOnline,1e308\n",
+    );
+    let overflow = reconcile(root, &[], 1);
+    assert!(
+        overflow["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("mapped total for 'revenue' must be finite")
+    );
+    assert!(overflow.get("data").is_none());
+    for controls in [
+        au_fpa_pack::ReconciliationControls {
+            tolerance: -0.1,
+            ..Default::default()
+        },
+        au_fpa_pack::ReconciliationControls {
+            abs_tolerance: -0.1,
+            ..Default::default()
+        },
+    ] {
+        assert!(controls.validate_tolerances().is_err());
+    }
+}
+
+#[test]
 fn monthly_source_reconciliation_preserves_partial_evidence_and_precise_sums() {
     let folder = ledger();
     let root = folder.path();
@@ -633,6 +715,17 @@ fn monthly_source_reconciliation_preserves_partial_evidence_and_precise_sums() {
             json!([]),
             json!({"revenue": {"2025-12": 0.0, "2026-01": 22.0}, "lease_income": {"2025-12": 11.0, "2026-01": 0.0}}),
             0,
+        ),
+        (
+            "only-gap.csv",
+            "Sales,2026-01,100\nSales,2026-03,5\n",
+            json!(["2026-01", "2026-02", "2026-03"]),
+            json!(["2026-02"]),
+            json!([]),
+            json!([]),
+            json!([]),
+            json!({"revenue": {"2026-01": 100.0, "2026-02": 0.0, "2026-03": 5.0}}),
+            1,
         ),
         (
             "gaps.csv",

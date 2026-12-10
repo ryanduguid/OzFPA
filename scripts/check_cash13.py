@@ -415,6 +415,22 @@ def payroll_forecast_reference(config):
 
 
 def compare(command, config, changes):
+    if command == "fy-summary":
+        from pyfpa.au import fy_summary
+
+        frame = pd.DataFrame.from_dict(config, orient="index")
+        frame.index = pd.PeriodIndex(frame.index, freq="M")
+        return {"command": command, "config": json.dumps(config), "expected": fy_summary(frame).to_dict("index")}
+    if command == "pl-csv":
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from pyfpa.io.pl_csv import read_pl_csv
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "amounts.csv"
+            path.write_text(config, encoding="utf-8", newline="")
+            return {"command": command, "config": config, "expected": read_pl_csv(path)}
     if command in ("payroll-forecast", "settlement-events"):
         if isinstance(config, str):
             source, settings = config, yaml.safe_load(config)

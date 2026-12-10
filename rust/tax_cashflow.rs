@@ -501,8 +501,7 @@ pub fn build_tax_cashflow_overlay(config: &str) -> Result<TaxCashflowOverlay, St
     }
     let mut periods = BTreeMap::new();
     for (month, operating_cashflow) in operating {
-        let (year, quarter) = gst::financial_quarter(month_start(&month)?);
-        let fy_label = format!("FY{year}");
+        let day = month_start(&month)?;
         let mut taxes = buckets.remove(&month).unwrap_or_default();
         let mut total = TaxCash::default();
         for key in TYPES {
@@ -518,8 +517,8 @@ pub fn build_tax_cashflow_overlay(config: &str) -> Result<TaxCashflowOverlay, St
                 total_tax_cashflow: total,
                 net_cashflow_after_tax: net,
                 closing_cash: running,
-                fy_quarter: format!("Q{quarter} {fy_label}"),
-                fy_label,
+                fy_quarter: crate::fy_quarter_label(day),
+                fy_label: crate::fy_label(day),
             },
         );
     }

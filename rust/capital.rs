@@ -32,7 +32,7 @@ pub(crate) struct WorkingCapital {
 
 // Match math.fsum. Keep each addition's exact residual so large opposing
 // amounts cannot erase small cash flows before the final rounding.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PreciseSum(Vec<f64>);
 
 impl PreciseSum {

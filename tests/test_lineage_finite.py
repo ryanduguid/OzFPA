@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from itertools import permutations
 
 import pytest
 
@@ -39,6 +40,16 @@ def reconcile(tmp_path, amounts, targets, expected=None, **options):
         )
     finally:
         assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("amounts", list(permutations([2**47, 0.01, -(2**47)])))
+def test_control_keeps_a_cent_between_opposing_postings(tmp_path, amounts):
+    targets = ["revenue"] * 3
+    for expected in (0, 0.01):
+        result = reconcile(tmp_path, amounts, targets, {"revenue": expected})
+        assert result["source_total"] == result["mapped_total"] == 0.01
+        assert result["mapped_totals"] == {"revenue": 0.01}
+        assert result["passed"] is (expected == 0.01)
 
 
 @pytest.mark.parametrize("amounts,targets,expected", [

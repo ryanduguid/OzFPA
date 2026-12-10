@@ -5,6 +5,7 @@ mod actions;
 mod actuals;
 mod assumptions;
 mod bands;
+mod calendar;
 mod capital;
 mod cash13_exports;
 mod cash13_workbook;
@@ -81,6 +82,10 @@ mod xero_report;
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
+pub use calendar::{
+    FiscalSummary, format_au_date, fy_half_label, fy_label, fy_month_range, fy_quarter_label,
+    fy_summary, fy_summary_from_config, fy_year,
+};
 pub use cash13_exports::{
     Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTotal,
     cash13_config_from_exports,
@@ -154,7 +159,7 @@ pub use sku::{
 };
 pub use source_reconciliation::{
     AccountColumns, AccountReconciliation, ControlVariance, FlatActuals, MappingCoverage,
-    ReconciliationControls, flat_actuals_table, reconcile_account_table,
+    ReconciliationControls, flat_actuals_table, read_pl_csv, reconcile_account_table,
 };
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use table_profile::{TableProfile, profile_table};

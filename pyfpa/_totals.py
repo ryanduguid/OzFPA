@@ -6,9 +6,20 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 FLOW_TOLERANCE = 1e-6
+
+
+def finite_sum(values: Iterable[float], label: str) -> float:
+    """Retain small postings across cancelling balances and refuse overflow."""
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be finite") from exc
+    if not math.isfinite(total):
+        raise ValueError(f"{label} must be finite")
+    return total
 
 
 def cash_sum(terms: Sequence[float]) -> float:

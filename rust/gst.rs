@@ -79,13 +79,8 @@ pub(crate) fn reviewed_until() -> NaiveDate {
     rules().reviewed_until
 }
 
-pub(crate) fn financial_quarter(month: NaiveDate) -> (i32, u32) {
-    let m = month.month();
-    (month.year() + i32::from(m > 6), (m + 5) % 12 / 3 + 1)
-}
-
 pub(crate) fn quarter_label(month: NaiveDate) -> String {
-    let (year, quarter) = financial_quarter(month);
+    let (year, quarter) = crate::calendar::financial_quarter(month);
     format!("{year}Q{quarter}")
 }
 

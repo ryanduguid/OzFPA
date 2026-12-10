@@ -874,12 +874,45 @@ returns a JSON list of missing, changed and extra files, grouped in that order.
 An empty list exits 0. Reported mismatches exit 1. Unsafe or unreadable inputs
 exit 2.
 
+## Summarise flows for a June year end
+
+Save monthly flows as `months.yaml`. Each row needs the same line names.
+
+```yaml
+2026-06: {sales: 90, costs: -50}
+2026-07: {sales: 100, costs: -55}
+2026-08: {sales: 120, costs: -60}
+```
+
+Run `au-fpa-pack fy-summary months.yaml --by quarter`. The sales totals
+are 90 for Q4 FY2026 and 220 for Q1 FY2027. Use `--by half` for halves or
+omit the option for financial years. Results follow calendar order. Only
+months present contribute. An explicit null contributes zero. Select flows
+before summing. Closing balances, margins and rates need different treatment.
+
+In Rust, pass a `MonthlyTable` to `fy_summary`. The label and date helpers
+take a calendar date. `fy_month_range(2027)` returns July 2026 to June 2027.
+Whole number columns keep integer precision. Totals must fit a signed or
+unsigned 64-bit integer. A decimal or null anywhere in a column selects
+floating point. The reader refuses a whole number that would lose precision
+in that conversion. Floating sums retain small postings across cancelling
+balances. Decimal inputs still have binary floating point precision.
+
 ## Reconcile model and actual amounts
 
 ```text
 au-fpa-pack reconcile rust/reconciliation.yaml
 au-fpa-pack variance-summary rust/reconciliation.yaml
+au-fpa-pack pl-csv actual.csv
+au-fpa-pack variance-summary --csv plan.csv actual.csv --tolerance 0.01
 ```
+
+Use `pl-csv` or `read_pl_csv` for a flat UTF-8 export with `Account` and
+`Amount` headers. Each account must be unique after trimming. Quote amounts
+with commas. Parentheses indicate a negative amount. A blank field or a dash
+means zero. Missing fields, malformed quoted records, repeated accounts and
+non-finite amounts stop the import. The Python reader accepts some malformed
+quotes. Use `xero-report` for report headings or tracking columns.
 
 Give `model` and `actual` the same line names. Rows follow the order of
 `actual`. A percentage divides the variance by the absolute actual, so it
@@ -888,6 +921,13 @@ zero percentage. A non-zero model against a zero actual produces JSON
 `null`. The default tolerance is 0.01. The summary expects numeric amounts
 and a finite, non-negative tolerance. It returns the lines outside tolerance,
 the first line with the largest absolute variance and the net variance.
+
+For mapped ledgers, `reconcile-source` adds the postings for each target
+before rounding the result to floating point. This matches the monthly
+import. The mapped total sums those reported target amounts. The source
+total sums all original amounts, including ignored and unmapped rows.
+The control tolerances are unchanged. A small posting that used to disappear
+between large amounts can now change whether the control passes.
 
 ## Report segment and product profitability
 

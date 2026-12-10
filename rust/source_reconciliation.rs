@@ -1,4 +1,4 @@
-//! Account mapping and control evidence for registered CSV sources.
+//! Account amounts, mapping and control evidence from CSV sources.
 
 use std::{
     borrow::Cow,
@@ -7,16 +7,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, map::Entry};
 use serde::Serialize;
 
 use crate::{
     MappingRule,
-    capital::PreciseSum,
+    capital::{PreciseSum, precise_sum},
     entity::finite,
     inputs::space,
-    score,
-    xero_csv::{amount, file_error, quoted, quoted_list, records},
+    xero_csv::{Row, amount, file_error, quoted, quoted_list, records},
 };
 
 /// Case-sensitive header names in a source CSV.
@@ -151,6 +150,38 @@ fn month_number(value: &str, line: usize) -> Result<u32, String> {
     Ok(year * 12 + month - 1)
 }
 
+/// Read a profit and loss CSV in posting order. Blank amounts mean zero.
+/// A missing field, malformed quoted record or repeated account fails the import.
+pub fn read_pl_csv(path: &Path) -> Result<IndexMap<String, f64>, String> {
+    let text = fs::read_to_string(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("P&L CSV not found: {}", path.display())
+        } else {
+            file_error(path, error)
+        }
+    })?;
+    let mut amounts = IndexMap::new();
+    visit_accounts(
+        records(path, &text, true),
+        AccountColumns::default(),
+        None,
+        "P&L",
+        |account, _, raw, line| {
+            let Entry::Vacant(slot) = amounts.entry(account.to_owned()) else {
+                return Err(format!("duplicate account in P&L CSV: {}", quoted(account)));
+            };
+            slot.insert(posting_amount(raw).map_err(|e| format!("{e} in P&L CSV row {line}"))?);
+            Ok(())
+        },
+    )?;
+    Ok(amounts)
+}
+
+fn posting_amount(raw: Option<&str>) -> Result<f64, String> {
+    let raw = raw.ok_or("missing amount field")?;
+    amount(raw).ok_or_else(|| format!("invalid or non-finite amount {}", quoted(raw)))
+}
+
 fn account_rows(
     path: &Path,
     contents: Option<&str>,
@@ -167,7 +198,31 @@ fn account_rows(
         Some(text) => Cow::Borrowed(text),
         None => Cow::Owned(fs::read_to_string(path).map_err(|error| file_error(path, error))?),
     };
-    let mut rows = records(path, &text, false);
+    let mut result = Vec::new();
+    visit_accounts(
+        records(path, &text, false),
+        columns,
+        period,
+        "source",
+        |account, month, raw, _| {
+            result.push(AccountRow {
+                account: account.into(),
+                month,
+                amount: posting_amount(raw)?,
+            });
+            Ok(())
+        },
+    )?;
+    Ok(result)
+}
+
+fn visit_accounts(
+    mut rows: impl Iterator<Item = Result<Row, String>>,
+    columns: AccountColumns<'_>,
+    period: Option<&str>,
+    kind: &str,
+    mut visit: impl FnMut(&str, Option<u32>, Option<&str>, usize) -> Result<(), String>,
+) -> Result<(), String> {
     let headers = rows
         .next()
         .transpose()?
@@ -195,19 +250,18 @@ fn account_rows(
         .iter()
         .any(|name| name.trim_matches(space).is_empty())
     {
-        return Err("unnamed source CSV columns".into());
+        return Err(format!("unnamed {kind} CSV columns"));
     }
     if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
-        return Err("duplicate source CSV columns".into());
+        return Err(format!("duplicate {kind} CSV columns"));
     }
     let account_index = indices[0];
     let amount_index = indices[indices.len() - 1];
     let period_index = period.map(|_| indices[1]);
-    let mut result = Vec::new();
     for row in rows {
         let row = row?;
         if row.cells.len() > headers.len() {
-            return Err(format!("extra fields in source CSV row {}", row.line));
+            return Err(format!("extra fields in {kind} CSV row {}", row.line));
         }
         let account = row
             .cells
@@ -220,7 +274,7 @@ fn account_rows(
                 .iter()
                 .any(|value| !value.trim_matches(space).is_empty())
             {
-                return Err(format!("missing account in source CSV row {}", row.line));
+                return Err(format!("missing account in {kind} CSV row {}", row.line));
             }
             continue;
         }
@@ -235,16 +289,14 @@ fn account_rows(
                 )
             })
             .transpose()?;
-        let raw = row.cells.get(amount_index).ok_or("missing amount field")?;
-        let amount =
-            amount(raw).ok_or_else(|| format!("invalid or non-finite amount {}", quoted(raw)))?;
-        result.push(AccountRow {
-            account: account.into(),
+        visit(
+            account,
             month,
-            amount,
-        });
+            row.cells.get(amount_index).map(String::as_str),
+            row.line,
+        )?;
     }
-    Ok(result)
+    Ok(())
 }
 
 fn source_rules<'a>(
@@ -354,38 +406,38 @@ pub(crate) fn reconcile_account_csv(
         finite(value, &format!("expected total for {}", quoted(target)))?;
     }
     let rows = account_rows(path, contents, columns, None)?;
-    let source_total = score::sum(rows.iter().map(|row| row.amount));
-    finite(source_total, "source total")?;
+    let source_total = precise_sum(rows.iter().map(|row| row.amount), "source total")?;
     let rules = source_rules(source_id, mappings);
     let coverage = mapping_coverage(&rows, &rules);
-    let mut mapped = IndexMap::new();
+    let mut postings = IndexMap::<_, PreciseSum>::new();
     for row in &rows {
         if let Some(rule) = rules
             .get(row.account.as_str())
             .filter(|rule| rule.status == "mapped")
         {
-            let total = mapped.entry(rule.target.as_str()).or_insert(0.0);
-            *total += row.amount;
-            if !total.is_finite() {
-                return Err(format!(
-                    "mapped total for {} must be finite",
-                    quoted(&rule.target)
-                ));
-            }
+            postings
+                .entry(rule.target.as_str())
+                .or_default()
+                .add(row.amount, "mapped total")
+                .map_err(|_| format!("mapped total for {} must be finite", quoted(&rule.target)))?;
         }
     }
-    let mapped_total = score::sum(mapped.values().copied());
-    finite(mapped_total, "mapped total")?;
-    let targets: BTreeSet<_> = mapped
-        .keys()
-        .copied()
-        .chain(expected.keys().map(String::as_str))
-        .collect();
+    let mut mapped_totals = BTreeMap::new();
+    let mut target_order = Vec::with_capacity(postings.len());
+    let mut combined = PreciseSum::default();
+    for (name, postings) in postings {
+        let total = postings.total();
+        combined.add(total, "mapped total")?;
+        target_order.push(name.to_owned());
+        mapped_totals.insert(name.to_owned(), total);
+    }
+    let mapped_total = combined.total();
+    let targets: BTreeSet<_> = mapped_totals.keys().chain(expected.keys()).collect();
     let mut variances = BTreeMap::new();
     for target in targets {
         let line = control_variance(
             target,
-            mapped.get(target).copied(),
+            mapped_totals.get(target).copied(),
             expected.get(target).copied(),
             controls,
         )?;
@@ -395,17 +447,13 @@ pub(crate) fn reconcile_account_csv(
     let passed = coverage.duplicates.is_empty()
         && coverage.unmapped.is_empty()
         && (!expected_provided || variances.values().all(|line| line.within_tolerance));
-    let target_order = mapped.keys().map(|&target| target.to_owned()).collect();
     let reconciliation = AccountReconciliation {
         source_id: source_id.into(),
         path: path.into(),
         row_count: rows.len(),
         source_total,
         mapped_total,
-        mapped_totals: mapped
-            .into_iter()
-            .map(|(target, total)| (target.into(), total))
-            .collect(),
+        mapped_totals,
         coverage,
         expected_provided,
         variances,
