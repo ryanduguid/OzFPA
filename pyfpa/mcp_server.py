@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -78,6 +79,26 @@ def _account_names(export: Mapping[str, Any], key: str, *, required: bool) -> li
     return names
 
 
+def _optional_bool(export: Mapping[str, Any], key: str) -> bool:
+    value = export.get(key, False)
+    if not isinstance(value, bool):
+        raise ToolError(f"export.{key} must be a boolean")
+    return value
+
+
+def _optional_schedule_list(export: Mapping[str, Any], key: str) -> list[Any] | None:
+    if key not in export:
+        return None
+    value = export[key]
+    if not isinstance(value, list):
+        raise ToolError(f"export.{key} must be a list of schedule objects")
+    return value
+
+
+def _overwrites_any(out: Path, sources: Iterable[Path]) -> bool:
+    return any(out == src or (out.exists() and src.exists() and os.path.samefile(out, src)) for src in sources)
+
+
 def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple[Cash13Config, dict[str, Any]]:
     """Derive the config from the export files without writing ``config`` yet."""
     if not isinstance(export, dict):
@@ -92,16 +113,34 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple
     weeks = export.get("weeks", 13)
     if isinstance(weeks, bool) or not isinstance(weeks, int):
         raise ToolError("export.weeks must be a whole number")
-    aged = {key: confined_path(root, export[key], label=f"export.{key}")
-            for key in ("receivables", "payables") if key in export}
+    file_inputs = {
+        key: confined_path(root, export[key], label=f"export.{key}")
+        for key in ("receivables", "payables", "paid_invoices", "paid_receipts")
+        if key in export
+    }
     balance_sheet = confined_path(root, export.get("balance_sheet"), label="export.balance_sheet")
-    if out in (balance_sheet, *aged.values()):
+    if _overwrites_any(out, (balance_sheet, *file_inputs.values())):
         raise ToolError("out must not overwrite an export file")
+    bas_cycle = export.get("bas_cycle", "quarterly")
+    lodgment_channel = export.get("lodgment_channel", "original")
+    paygw_withholder = export.get("paygw_withholder")
     return cash13_config_from_exports(
         balance_sheet=balance_sheet,
         bank_accounts=_account_names(export, "bank_accounts", required=True),
         bas_accounts=_account_names(export, "bas_accounts", required=False),
-        window_start=window_start, weeks=weeks, balance_sheet_date=balance_sheet_date, **aged)
+        paygw_accounts=_account_names(export, "paygw_accounts", required=False),
+        window_start=window_start,
+        weeks=weeks,
+        balance_sheet_date=balance_sheet_date,
+        bas_cycle=bas_cycle,
+        lodgment_channel=lodgment_channel,
+        december_agent_date=_optional_bool(export, "december_agent_date"),
+        paygw_withholder=paygw_withholder,
+        deferred_bas_payer=_optional_bool(export, "deferred_bas_payer"),
+        payroll=_optional_schedule_list(export, "payroll"),
+        loans=_optional_schedule_list(export, "loans"),
+        **file_inputs,
+    )
 
 
 def _export_date(export: Mapping[str, Any], key: str) -> date:
@@ -198,6 +237,34 @@ def _variance_summary(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any
 _PATH = {"type": "string", "description": "Path relative to the server folder."}
 _AMOUNTS = {"type": "object", "additionalProperties": {"type": "number"}}
 _NAMES = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_PAYROLL_ITEM = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "net_wages": {"type": "number", "minimum": 0},
+        "super_guarantee": {"type": "number", "minimum": 0},
+        "payg_withholding": {"type": "number", "minimum": 0, "default": 0},
+        "cadence": {"type": "string", "enum": ["weekly", "biweekly", "monthly"]},
+        "first_payday": {"type": "string", "format": "date"},
+        "end_date": {"type": "string", "format": "date"},
+        "clearing_house_business_days": {"type": "integer", "minimum": 0, "default": 0},
+        "payday_super_kind": {"type": "string", "enum": ["usual", "initial_contribution"], "default": "usual"},
+    },
+    "required": ["name", "net_wages", "super_guarantee", "cadence", "first_payday"],
+    "additionalProperties": False,
+}
+_LOAN_ITEM = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "amount": {"type": "number", "exclusiveMinimum": 0},
+        "recurrence": {"type": "string", "enum": ["weekly", "biweekly", "monthly", "quarterly"]},
+        "first_payment_date": {"type": "string", "format": "date"},
+        "end_date": {"type": "string", "format": "date"},
+    },
+    "required": ["name", "amount", "recurrence", "first_payment_date"],
+    "additionalProperties": False,
+}
 _EXPORT_PROPERTIES = {
     "balance_sheet": _PATH,
     "bank_accounts": {**_NAMES, "minItems": 1, "description": "Bank account codes or names to sum."},
@@ -208,7 +275,17 @@ _EXPORT_PROPERTIES = {
                                           "the report layout prints its own."},
     "receivables": _PATH,
     "payables": _PATH,
+    "paid_invoices": _PATH,
+    "paid_receipts": _PATH,
     "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},
+    "bas_cycle": {"type": "string", "enum": ["quarterly", "monthly"], "default": "quarterly"},
+    "lodgment_channel": {"type": "string", "enum": ["original", "online", "agent"], "default": "original"},
+    "december_agent_date": {"type": "boolean", "default": False},
+    "paygw_accounts": {**_NAMES, "description": "Opening PAYG withholding account codes or names, disjoint from bas_accounts."},
+    "paygw_withholder": {"type": "string", "enum": ["small", "medium"]},
+    "deferred_bas_payer": {"type": "boolean", "default": False},
+    "payroll": {"type": "array", "items": _PAYROLL_ITEM},
+    "loans": {"type": "array", "items": _LOAN_ITEM},
     "weeks": {"type": "integer", "minimum": 1, "maximum": 52, "default": 13},
 }
 _EXPORT = {

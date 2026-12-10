@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 from datetime import date, timedelta
@@ -587,3 +588,498 @@ def test_mcp_export_never_replaces_an_existing_config(folder):
     assert result["isError"] is True
     assert (folder / "c.yaml").read_text(encoding="utf-8") == "opening_cash: 1\n"
     assert not (folder / "c.xlsx").exists()
+
+
+def test_monthly_bas_due_dates_refunds_nil_and_december_agent(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10000\n820,GST,-4000\n821,Refund,2000\n822,Nil,0\n", "bs.csv")
+    # Regular month-end 2026-10-31 -> due 2026-11-23 (21 Nov 2026 is Sat -> Mon 23 Nov, week 4).
+    config, summary = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2026, 11, 1),
+        balance_sheet_date=date(2026, 10, 31),
+        bas_accounts=["820"],
+        bas_cycle="monthly",
+    )
+    assert _flows(config.disbursements) == [("BAS month ending 2026-10-31", 4000.0, 4, "once")]
+    assert summary["bas"] == {"period_end": "2026-10-31", "due_date": "2026-11-23", "amount": 4000.0, "week": 4}
+    assert any("monthly BAS for the month ending 2026-10-31, paid on its monthly due date 2026-11-23." in a for a in summary["assumptions"])
+
+    # Monthly refund and nil, plus outside window (weeks=2).
+    cfg_ref, sum_ref = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=date(2026, 11, 1),
+        balance_sheet_date=date(2026, 10, 31), bas_accounts=["821"], bas_cycle="monthly", weeks=2,
+    )
+    assert cfg_ref.receipts == [] and sum_ref["bas"]["week"] is None
+    assert "after week 2, so it is left out." in sum_ref["assumptions"][-2]
+
+    cfg_nil, sum_nil = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=date(2026, 11, 1),
+        balance_sheet_date=date(2026, 10, 31), bas_accounts=["822"], bas_cycle="monthly",
+    )
+    assert cfg_nil.disbursements == [] and "is nil, so no monthly BAS" in sum_nil["assumptions"][-2]
+
+    # December agent date: 2026-12-31 -> nominal 2027-02-21 (Sun) -> effective 2027-02-22 (week 8 from 2027-01-01).
+    cfg_dec, sum_dec = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2027, 1, 1),
+        balance_sheet_date=date(2026, 12, 31),
+        bas_accounts=["820"],
+        bas_cycle="monthly",
+        lodgment_channel="agent",
+        december_agent_date=True,
+    )
+    assert sum_dec["bas"] == {"period_end": "2026-12-31", "due_date": "2027-02-22", "amount": 4000.0, "week": 8}
+    assert "its December agent due date 2027-02-22." in sum_dec["assumptions"][-2]
+
+    # Non-month-end refused; horizon beyond 2027-06-30 refused.
+    with pytest.raises(ValueError, match="monthly BAS accounts need a balance sheet at a month end"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=date(2026, 11, 15),
+            balance_sheet_date=date(2026, 11, 14), bas_accounts=["820"], bas_cycle="monthly",
+        )
+    with pytest.raises(ValueError, match="verified only to 2027-06-30"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=date(2027, 8, 1),
+            balance_sheet_date=date(2027, 7, 31), bas_accounts=["820"], bas_cycle="monthly",
+        )
+
+
+def test_quarterly_bas_lodgment_channel_and_boolean_flag_validation(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10000\n820,GST,-3000\n", "bs.csv")
+    _, sum_online = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+        bas_accounts=["820"], lodgment_channel="online",
+    )
+    assert sum_online["bas"]["due_date"] == "2026-11-11"
+    assert "its online lodgment due date 2026-11-11." in sum_online["assumptions"][-2]
+
+    with pytest.raises(ValueError, match="december_agent_date must be a boolean"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+            december_agent_date="yes",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="deferred_bas_payer must be a boolean"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+            deferred_bas_payer=1,  # type: ignore[arg-type]
+        )
+
+
+def test_opening_paygw_separation_and_disjoint_validation(tmp_path):
+    sheet = _csv(
+        tmp_path,
+        "Code,Account,Amount\n090,Bank,50000\n820,GST,-12600\n826,PAYG Withholdings Payable,-5000\n827,PAYGW Nil,0\n828,PAYGW Credit,300\n",
+        "bs.csv",
+    )
+    # Small withholder (not deferred): Q1 PAYGW due 21 Oct 2026 (week 3); quarterly BAS due 28 Oct 2026 (week 4).
+    config, summary = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=START,
+        balance_sheet_date=date(2026, 9, 30),
+        bas_accounts=["820"],
+        paygw_accounts=["826"],
+        paygw_withholder="small",
+    )
+    assert _flows(config.disbursements) == [
+        ("BAS quarter ending 2026-09-30", 12600.0, 4, "once"),
+        ("Opening PAYG withholding as at 2026-09-30 (due 2026-10-21)", 5000.0, 3, "once"),
+    ]
+    assert summary["paygw"] == {"as_at": "2026-09-30", "due_date": "2026-10-21", "amount": 5000.0, "week": 3}
+
+    # Nil PAYGW, credit PAYGW (receipt), and outside-window PAYGW.
+    _, sum_nil = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+        paygw_accounts=["827"], paygw_withholder="small",
+    )
+    assert "no opening PAYG withholding is paid or refunded" in sum_nil["assumptions"][-2]
+
+    cfg_cr, sum_cr = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+        paygw_accounts=["828"], paygw_withholder="small",
+    )
+    assert _flows(cfg_cr.receipts) == [("Opening PAYG withholding as at 2026-09-30 (due 2026-10-21)", 300.0, 3, "once")]
+    assert "refunded and banked" in sum_cr["assumptions"][-2]
+
+    _, sum_out = cash13_config_from_exports(
+        balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+        paygw_accounts=["826"], paygw_withholder="small", weeks=2,
+    )
+    assert sum_out["paygw"]["week"] is None and "after week 2, so it is left out." in sum_out["assumptions"][-2]
+
+    # Missing withholder and overlapping account (by code vs name) refused.
+    with pytest.raises(ValueError, match="paygw_accounts requires paygw_withholder"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+            paygw_accounts=["826"],
+        )
+    with pytest.raises(ValueError, match="cannot appear in both bas_accounts and paygw_accounts"):
+        cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=START, balance_sheet_date=date(2026, 9, 30),
+            bas_accounts=["826"], paygw_accounts=["PAYG Withholdings Payable"], paygw_withholder="small",
+        )
+
+
+def test_read_aged_export_optional_and_required_invoice_date(tmp_path):
+    good = _csv(tmp_path, "Contact,Invoice,Invoice Date,Due Date,Amount Due\nA,INV-1,01/09/2026,15/10/2026,100\n")
+    assert read_aged_export(good, require_invoice_date=True) == [
+        {"contact": "A", "number": "INV-1", "due": date(2026, 10, 15), "amount": 100.0, "issued": date(2026, 9, 1)}
+    ]
+    no_inv_date = _csv(tmp_path, "Contact,Invoice,Due Date,Amount Due\nA,INV-1,15/10/2026,100\n")
+    with pytest.raises(ValueError, match="has no 'invoice date' column"):
+        read_aged_export(no_inv_date, require_invoice_date=True)
+    dup_inv_date = _csv(tmp_path, "Contact,Invoice,Invoice Date,Issue Date,Due Date,Amount Due\nA,INV-1,2026-09-01,2026-09-01,2026-10-15,100\n")
+    with pytest.raises(ValueError, match="has 2 'invoice date' columns"):
+        read_aged_export(dup_inv_date)
+    bad_order = _csv(tmp_path, "Contact,Invoice,Invoice Date,Due Date,Amount Due\nA,INV-1,2026-10-20,2026-10-15,100\n")
+    with pytest.raises(ValueError, match="due date 2026-10-15 precedes invoice date 2026-10-20"):
+        read_aged_export(bad_order)
+
+
+def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_fallback_customer: bool = True) -> tuple[Path, Path]:
+    inv_rows = ["invoice,customer,issued_on,due_on,amount" if include_due_on else "invoice,customer,issued_on,amount"]
+    rec_rows = ["invoice,received_on,amount"]
+    for i, late in enumerate([2, 4, 6, 8, 10, 12]):
+        issued = date(2026, 3, 1) + timedelta(days=7 * i)
+        due = issued + timedelta(days=14)
+        cleared = due + timedelta(days=late)
+        if include_due_on:
+            inv_rows.append(f"P-V-{i},Varrock,{issued.isoformat()},{due.isoformat()},1000.00")
+        else:
+            inv_rows.append(f"P-V-{i},Varrock,{issued.isoformat()},1000.00")
+        rec_rows.append(f"P-V-{i},{cleared.isoformat()},1000.00")
+    if include_fallback_customer:
+        # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
+        pass
+    inv_path = tmp_path / "paid_invoices.csv"
+    rec_path = tmp_path / "paid_receipts.csv"
+    inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
+    rec_path.write_text("\n".join(rec_rows) + "\n", encoding="utf-8")
+    return inv_path, rec_path
+
+
+def test_paid_history_receivables_prediction_and_validation(tmp_path):
+    paid_inv, paid_rec = _write_paid_history(tmp_path)
+    aged = _csv(
+        tmp_path,
+        "Contact,Invoice Number,Invoice Date,Due Date,Amount Due\n"
+        "Varrock,OPEN-V,2026-09-20,2026-10-04,4000\n"  # Varrock median +6 days -> 2026-10-10 (week 2)
+        "Falador,OPEN-F,2026-08-01,2026-09-01,2500\n",  # Overdue 30 days > max(12) -> fallback week 1
+        "aged-rec.csv",
+    )
+    config, summary = _lumbridge(receivables=aged, payables=None, bas_accounts=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
+    assert [(f.amount, f.start_week) for f in config.receipts] == [(4000.0, 2), (2500.0, 1)]
+    pred = summary["receivables_prediction"]
+    assert pred["mode"] == "days_late"
+    assert pred["customer_predicted_count"] == 1
+    assert pred["fallback_receipt_count"] == 1
+    assert pred["fallback_receipt_amount"] == 2500.0
+    assert pred["fallback_reason"] == "insufficient_conditional_history"
+    assert any("Receivables fallback assumption (insufficient_conditional_history)" in a for a in summary["assumptions"])
+
+    # Zero-fallback case: only Varrock open invoice.
+    aged_no_fb = _csv(tmp_path, "Contact,Invoice Number,Invoice Date,Due Date,Amount Due\nVarrock,OPEN-V,2026-09-20,2026-10-04,4000\n", "aged-ok.csv")
+    _, sum_ok = _lumbridge(receivables=aged_no_fb, payables=None, bas_accounts=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
+    assert sum_ok["receivables_prediction"]["fallback_receipt_count"] == 0
+    assert sum_ok["receivables_prediction"]["fallback_reason"] is None
+
+    # Validation errors for paid_invoices / paid_receipts wiring and CSV parsing.
+    with pytest.raises(ValueError, match="must be supplied together"):
+        _lumbridge(paid_invoices=paid_inv)
+    with pytest.raises(ValueError, match="require a receivables export"):
+        _lumbridge(receivables=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
+    no_due_inv, _ = _write_paid_history(tmp_path / "nodue" if False else tmp_path, include_due_on=False)
+    with pytest.raises(ValueError, match="paid_invoices needs a due_on column"):
+        _lumbridge(receivables=aged_no_fb, paid_invoices=no_due_inv, paid_receipts=paid_rec)
+    empty_csv = _csv(tmp_path, "", "empty.csv")
+    with pytest.raises(ValueError, match="empty.csv is empty"):
+        _lumbridge(receivables=aged_no_fb, paid_invoices=empty_csv, paid_receipts=paid_rec)
+    bad_width = _csv(tmp_path, "invoice,customer,issued_on,due_on,amount\n1,A,2026-09-01\n", "width.csv")
+    with pytest.raises(ValueError, match="3 fields under 5 headings"):
+        _lumbridge(receivables=aged_no_fb, paid_invoices=bad_width, paid_receipts=paid_rec)
+    stray_quote = _csv(tmp_path, 'invoice,customer,issued_on,due_on,amount\n1,"A,2026-09-01,2026-09-15,10\n', "quote.csv")
+    with pytest.raises(ValueError, match="quote.csv line 2"):
+        _lumbridge(receivables=aged_no_fb, paid_invoices=stray_quote, paid_receipts=paid_rec)
+
+
+def test_payroll_and_loans_integration_and_dynamic_not_derived_assumptions(tmp_path):
+    payroll_yaml = tmp_path / "payroll.yaml"
+    payroll_yaml.write_text(
+        "- name: Staff\n  net_wages: 5000\n  super_guarantee: 600\n  payg_withholding: 1200\n"
+        "  cadence: monthly\n  first_payday: '2026-10-15'\n",
+        encoding="utf-8",
+    )
+    loans_yaml = tmp_path / "loans.yaml"
+    loans_yaml.write_text(
+        "- name: Equip\n  amount: 1000\n  recurrence: monthly\n  first_payment_date: '2026-10-20'\n",
+        encoding="utf-8",
+    )
+    # Payroll only
+    _, sum_p = _lumbridge(receivables=None, payables=None, bas_accounts=None, payroll=payroll_yaml, paygw_withholder="medium")
+    assert sum_p["assumptions"][-1].startswith("Loan repayments and other unscheduled recurring costs are not derived")
+    assert sum_p["payroll"]["schedules"] == 1
+    # Loans only
+    _, sum_l = _lumbridge(receivables=None, payables=None, bas_accounts=None, loans=loans_yaml)
+    assert sum_l["assumptions"][-1].startswith("Payroll, super guarantee and other unscheduled recurring costs are not derived")
+    assert sum_l["loans"]["count"] == 3
+    # Both payroll (in-memory) and loans (in-memory)
+    _, sum_both = _lumbridge(
+        receivables=None,
+        payables=None,
+        bas_accounts=None,
+        payroll=[{"name": "Staff", "net_wages": 5000, "super_guarantee": 600, "cadence": "monthly", "first_payday": "2026-10-15"}],
+        loans=[{"name": "Equip", "amount": 1000, "recurrence": "monthly", "first_payment_date": "2026-10-20"}],
+    )
+    assert sum_both["assumptions"][-1].startswith("Other unscheduled recurring costs")
+
+
+def test_cli_cash13_from_export_with_new_flags_and_bad_yaml(tmp_path, run_cli):
+    payroll_yaml = tmp_path / "payroll.yaml"
+    payroll_yaml.write_text(
+        "- name: Staff\n  net_wages: 5000\n  super_guarantee: 600\n  cadence: monthly\n  first_payday: '2026-10-15'\n",
+        encoding="utf-8",
+    )
+    loans_yaml = tmp_path / "loans.yaml"
+    loans_yaml.write_text(
+        "- name: LoanA\n  amount: 1000\n  recurrence: monthly\n  first_payment_date: '2026-10-20'\n",
+        encoding="utf-8",
+    )
+    paid_inv, paid_rec = _write_paid_history(tmp_path)
+    out = tmp_path / "out.yaml"
+    res = run_cli(
+        "cash13-from-export", str(tmp_path),
+        "--balance-sheet", str(DATA / "xero_bs.csv"),
+        "--bank-account", "090",
+        "--window-start", "2026-10-01",
+        "--balance-sheet-date", "2026-09-30",
+        "--receivables", str(DATA / "aged-receivables.csv"),
+        "--paid-invoices", str(paid_inv),
+        "--paid-receipts", str(paid_rec),
+        "--bas-account", "820",
+        "--paygw-account", "826",
+        "--paygw-withholder", "small",
+        "--payroll", str(payroll_yaml),
+        "--loans", str(loans_yaml),
+        "--out", str(out),
+    )
+    assert res.returncode == 0, res.stdout
+    payload = json.loads(res.stdout)["data"]
+    assert payload["paygw"]["due_date"] == "2026-10-21"
+    assert payload["payroll"]["schedules"] == 1
+    assert payload["loans"]["schedules"] == 1
+    assert payload["receivables_prediction"]["mode"] == "days_late"
+
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text(": [unclosed\n", encoding="utf-8")
+    fail = run_cli(
+        "cash13-from-export", str(tmp_path),
+        "--balance-sheet", str(DATA / "xero_bs.csv"),
+        "--bank-account", "090",
+        "--window-start", "2026-10-01",
+        "--balance-sheet-date", "2026-09-30",
+        "--payroll", str(bad_yaml),
+        "--out", str(tmp_path / "out2.yaml"),
+    )
+    assert fail.returncode == 1
+
+
+def test_mcp_export_new_features_validation_and_overwrite_protection(folder):
+    paid_inv, paid_rec = _write_paid_history(folder)
+    export = {
+        **EXPORT,
+        "bas_accounts": ["820"],
+        "paygw_accounts": ["826"],
+        "paygw_withholder": "small",
+        "paid_invoices": paid_inv.name,
+        "paid_receipts": paid_rec.name,
+        "payroll": [
+            {
+                "name": "Staff",
+                "net_wages": 2000,
+                "super_guarantee": 240,
+                "payg_withholding": 500,
+                "cadence": "monthly",
+                "first_payday": "2026-10-15",
+            }
+        ],
+        "loans": [
+            {
+                "name": "Equip",
+                "amount": 500,
+                "recurrence": "monthly",
+                "first_payment_date": "2026-10-20",
+            }
+        ],
+    }
+    res = _call(folder, "cash13_workbook", {"config": "w18.yaml", "out": "w18.xlsx", "export": export})
+    assert "isError" not in res
+    derived = res["structuredContent"]["derived"]
+    assert derived["paygw"]["due_date"] == "2026-10-21"
+    assert derived["payroll"]["schedules"] == 1
+    assert derived["loans"]["count"] == 3
+    assert derived["receivables_prediction"]["mode"] == "days_late"
+
+    # Bad boolean / non-list schedule types rejected cleanly.
+    for bad_field, expected_msg in (
+        ({"december_agent_date": "yes"}, "export.december_agent_date must be a boolean"),
+        ({"deferred_bas_payer": 1}, "export.deferred_bas_payer must be a boolean"),
+        ({"payroll": {}}, "export.payroll must be a list of schedule objects"),
+        ({"loans": "loans.yaml"}, "export.loans must be a list of schedule objects"),
+    ):
+        err = _call(folder, "cash13_workbook", {"config": "bad.yaml", "out": "bad.xlsx", "export": {**EXPORT, **bad_field}})
+        assert err["isError"] is True
+        assert expected_msg in err["content"][0]["text"]
+
+    # Output overwrite protection covers paid_invoices and paid_receipts.
+    for source_key, source_file in (("paid_invoices", paid_inv), ("paid_receipts", paid_rec)):
+        target = folder / f"{source_key}.xlsx"
+        shutil.copy(source_file, target)
+        other = paid_rec.name if source_key == "paid_invoices" else paid_inv.name
+        other_key = "paid_receipts" if source_key == "paid_invoices" else "paid_invoices"
+        err = _call(
+            folder,
+            "cash13_workbook",
+            {
+                "config": "ow.yaml",
+                "out": target.name,
+                "export": {**EXPORT, source_key: target.name, other_key: other},
+            },
+        )
+        assert err["isError"] is True
+        assert "out must not overwrite an export file" in err["content"][0]["text"]
+
+
+def test_monthly_bas_with_deferred_bas_payer_refused_across_api_cli_and_mcp(folder, run_cli):
+    sheet = folder / "xero_bs.csv"
+    with pytest.raises(ValueError, match="deferred_bas_payer cannot be True with a monthly BAS cycle"):
+        cash13_config_from_exports(
+            balance_sheet=sheet,
+            bank_accounts=["090"],
+            window_start=date(2026, 11, 1),
+            balance_sheet_date=date(2026, 10, 31),
+            bas_cycle="monthly",
+            deferred_bas_payer=True,
+        )
+    cli_res = run_cli(
+        "cash13-from-export", str(folder),
+        "--balance-sheet", str(sheet),
+        "--bank-account", "090",
+        "--window-start", "2026-11-01",
+        "--balance-sheet-date", "2026-10-31",
+        "--bas-cycle", "monthly",
+        "--deferred-bas-payer",
+        "--out", str(folder / "bad-monthly.yaml"),
+    )
+    assert cli_res.returncode == 1
+    assert "deferred_bas_payer cannot be True with a monthly BAS cycle" in json.loads(cli_res.stdout)["error"]["message"]
+
+    mcp_res = _call(
+        folder,
+        "cash13_workbook",
+        {
+            "config": "bad-monthly.yaml",
+            "out": "bad-monthly.xlsx",
+            "export": {
+                **EXPORT,
+                "window_start": "2026-11-01",
+                "balance_sheet_date": "2026-10-31",
+                "bas_cycle": "monthly",
+                "deferred_bas_payer": True,
+            },
+        },
+    )
+    assert mcp_res["isError"] is True
+    assert "deferred_bas_payer cannot be True with a monthly BAS cycle" in mcp_res["content"][0]["text"]
+
+
+def test_opening_paygw_discloses_no_arrears_and_no_bas_assumption_reflects_paygw(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,20000\n826,PAYGW,-4500\n", "bs.csv")
+    # Balance sheet dated 2026-10-31 (after September's 21 Oct due date); medium withholder assigns 23 Nov due date
+    # and explicitly discloses that no prior-period arrears are modelled separately.
+    _, summary = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2026, 11, 1),
+        balance_sheet_date=date(2026, 10, 31),
+        paygw_accounts=["826"],
+        paygw_withholder="medium",
+    )
+    assert summary["paygw"]["due_date"] == "2026-11-23"
+    assert any("no prior-period arrears" in a for a in summary["assumptions"])
+    assert "No BAS accounts were named, so the config holds no opening BAS payment." in summary["assumptions"]
+    assert "No BAS accounts were named, so the config holds no GST or PAYG payment." not in summary["assumptions"]
+
+    # Payroll PAYGW without bas_accounts also avoids claiming no PAYG payment exists.
+    _, sum_pr = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2026, 10, 1),
+        balance_sheet_date=date(2026, 9, 30),
+        paygw_withholder="medium",
+        payroll=[{
+            "name": "Staff", "net_wages": 1000, "super_guarantee": 120, "payg_withholding": 300,
+            "cadence": "monthly", "first_payday": "2026-10-15",
+        }],
+    )
+    assert "No BAS accounts were named, so the config holds no opening BAS payment." in sum_pr["assumptions"]
+
+
+def test_legacy_aged_export_allows_blank_optional_invoice_date(tmp_path):
+    aged = _csv(
+        tmp_path,
+        "Contact,Invoice,Invoice Date,Due Date,Amount Due\n"
+        "Alpha,INV-1,,2026-10-14,1000\n"
+        "Beta,INV-2,2026-09-25,2026-10-21,2000\n",
+        "legacy-blank-inv-date.csv",
+    )
+    rows = read_aged_export(aged)
+    assert rows == [
+        {"contact": "Alpha", "number": "INV-1", "due": date(2026, 10, 14), "amount": 1000.0},
+        {"contact": "Beta", "number": "INV-2", "due": date(2026, 10, 21), "amount": 2000.0, "issued": date(2026, 9, 25)},
+    ]
+    config, _ = _lumbridge(receivables=aged, payables=None, bas_accounts=None)
+    assert len(config.receipts) == 2
+    with pytest.raises(ValueError, match="no invoice date"):
+        read_aged_export(aged, require_invoice_date=True)
+
+
+def test_overdue_loan_and_pre_window_super_reconciliation_with_aged_payables(tmp_path):
+    payables = _csv(
+        tmp_path,
+        "Supplier,Bill,Due Date,Amount Due\n"
+        "Lender,LOAN-SEP,2026-09-15,1500\n",
+        "payables.csv",
+    )
+    config, summary = _lumbridge(
+        receivables=None,
+        payables=payables,
+        bas_accounts=None,
+        loans=[{"name": "Term loan", "amount": 1500, "recurrence": "monthly", "first_payment_date": "2026-09-15"}],
+        payroll=[{
+            "name": "Weekly staff", "net_wages": 5000, "super_guarantee": 600,
+            "cadence": "weekly", "first_payday": "2026-09-25", "end_date": "2026-10-02",
+        }],
+    )
+    names = [flow.name for flow in config.disbursements]
+    assert "LOAN-SEP Lender (due 2026-09-15)" in names
+    assert "Term loan (2026-10-15)" in names
+    assert any("payday 2026-09-25" in name for name in names)
+    assert any("exclude only future scheduled loan instalments from aged payables" in a for a in summary["assumptions"])
+    assert any("pre-window scheduled super contributions landing in the forecast window should not also appear in aged payables" in a for a in summary["assumptions"])
+
+
+def test_mcp_hard_link_output_alias_cannot_overwrite_export_file(folder):
+    source = folder / "xero_bs.csv"
+    original = source.read_bytes()
+    alias = folder / "hardlink-alias.xlsx"
+    try:
+        os.link(source, alias)
+    except OSError:
+        pytest.skip("host filesystem does not allow hard links")
+    err = _call(folder, "cash13_workbook", {"config": "hl.yaml", "out": alias.name, "export": EXPORT})
+    assert err["isError"] is True
+    assert "out must not overwrite an export file" in err["content"][0]["text"]
+    assert source.read_bytes() == original
+    assert not (folder / "hl.yaml").exists()
