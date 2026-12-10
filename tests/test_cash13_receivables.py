@@ -228,3 +228,113 @@ def test_cash_in_never_exceeds_what_is_owed_and_the_ledger_reconciles(seed):
         assert row.expected_on >= START
         assert row.sample_size >= MIN_SAMPLE
         assert row.days_to_pay >= row.age_days
+
+
+def _days_late_history(paid_late: dict[str, list[int]], *, terms: int = 30) -> tuple[pd.DataFrame, pd.DataFrame]:
+    invoices, receipts = [], []
+    for customer, all_late in paid_late.items():
+        for number, late in enumerate(all_late):
+            invoice = f"{customer}-dl-{number}"
+            issued = date(2026, 3, 1) + timedelta(days=7 * number)
+            due = issued + timedelta(days=terms)
+            cleared = due + timedelta(days=late)
+            invoices.append(
+                {
+                    "invoice": invoice,
+                    "customer": customer,
+                    "issued_on": issued.isoformat(),
+                    "due_on": due.isoformat(),
+                    "amount": 1000.0,
+                }
+            )
+            # Partial receipts: full settlement is the latest receipt date.
+            receipts.append({"invoice": invoice, "received_on": issued.isoformat(), "amount": 250.0})
+            receipts.append({"invoice": invoice, "received_on": cleared.isoformat(), "amount": 750.0})
+    return pd.DataFrame(invoices), pd.DataFrame(receipts)
+
+
+def _open_with_due(*rows) -> pd.DataFrame:
+    return pd.DataFrame(rows, columns=["invoice", "customer", "issued_on", "due_on", "amount"])
+
+
+def test_days_late_conditional_survival_customer_pooled_and_fallback():
+    # EarlyPay pays early (-5 to +2), SlowPay pays late (+10 to +30), MixCo has 5 >= 0 and 10 < 0.
+    history = _days_late_history(
+        {
+            "EarlyPay": [-5, -3, -2, -1, 0, 2],
+            "SlowPay": [10, 12, 15, 20, 25, 30],
+            "MixCo": [-10, -8, -6, -4, -2, 0, 1, 2, 3, 4],
+        }
+    )
+    open_df = _open_with_due(
+        # Due in 10 days (a = -10): all 6 of EarlyPay have L >= -10 -> median 3rd of 6 = -2 -> expected 10 Nov (week 2).
+        # Not floored at START even though historical payments are early!
+        ("E-1", "EarlyPay", "2026-10-13", "2026-11-12", 1000.0),
+        # Due today (a = 0): MixCo has only 5 observations >= 0 (< 6), so falls back to pooled >= 0!
+        # Pooled >= 0: EarlyPay [0, 2], SlowPay [10, 12, 15, 20, 25, 30], MixCo [0, 1, 2, 3, 4] -> 13 values.
+        # Sorted: [0, 0, 1, 2, 2, 3, 4, 10, 12, 15, 20, 25, 30]; 7th of 13 = 4 days -> 6 Nov (week 1).
+        ("M-1", "MixCo", "2026-10-03", "2026-11-02", 2000.0),
+        # Overdue by 10 days (a = +10): SlowPay has exactly 6 observations >= 10 -> median 3rd of 6 = 15 -> 7 Nov (week 1).
+        ("S-1", "SlowPay", "2026-09-23", "2026-10-23", 3000.0),
+        # Overdue by 40 days (a = +40): 0 observations >= 40 -> fallback to week 1 (START).
+        ("S-2", "SlowPay", "2026-08-24", "2026-09-23", 4000.0),
+        # Not-yet-due invoice with insufficient history when pooled has < 6: test separately below.
+    )
+    predicted = predicted_receipts(*history, open_df, START)
+    assert "days_late" in predicted.columns
+    assert "days_to_pay" not in predicted.columns
+    assert predicted["days_overdue"].tolist() == [-10, 0, 10, 40]
+    assert predicted["basis"].tolist() == ["customer", "all customers", "customer", "none"]
+    assert predicted["sample_size"].tolist() == [6, 13, 6, 0]
+    assert predicted["days_late"].tolist() == [-2, 4, 15, pd.NA]
+    assert predicted["expected_on"].tolist() == [date(2026, 11, 10), date(2026, 11, 6), date(2026, 11, 7), START]
+    assert predicted["week"].tolist() == [2, 1, 1, 1]
+    assert predicted["fallback_reason"].isna().tolist() == [True, True, True, False]
+    assert predicted["fallback_reason"].iloc[3] == "insufficient_conditional_history"
+
+    flows = predicted_receipt_flows(predicted)
+    assert len(flows) == 4
+    assert "E-1 EarlyPay: -2 days late, the median of 6 paid invoices from EarlyPay with lateness >= -10 days" == flows[0].name
+    assert "all customers" in flows[1].name
+    assert flows[3].name == "S-2 SlowPay: due-date fallback (insufficient_conditional_history; due 2026-09-23)"
+
+
+def test_days_late_fallback_not_yet_due_uses_due_date_and_respects_window():
+    # Only 3 paid invoices total -> insufficient history for every open invoice.
+    history = _days_late_history({"Tiny": [0, 5, 10]})
+    open_df = _open_with_due(
+        ("T-1", "Tiny", "2026-10-20", date(2026, 11, 19), 500.0),  # due week 3 -> placed in week 3
+        ("T-2", "Tiny", "2026-10-20", "2027-03-01", 800.0),  # due after 13-week window -> week is NA
+    )
+    predicted = predicted_receipts(*history, open_df, START, weeks=13)
+    assert predicted["basis"].tolist() == ["none", "none"]
+    assert predicted["expected_on"].tolist() == [date(2026, 11, 19), date(2027, 3, 1)]
+    assert predicted["week"].tolist() == [3, pd.NA]
+    flows = predicted_receipt_flows(predicted)
+    assert len(flows) == 1
+    assert flows[0].start_week == 3
+    assert "due 2026-11-19" in flows[0].name
+
+
+@pytest.mark.parametrize(
+    ("bad_invoices", "bad_open", "match"),
+    [
+        # Missing due_on in open_invoices when invoices has due_on
+        (None, _open(("A-1", "Alpha", "2026-10-01", 100.0)), "open_invoices needs columns.*due_on"),
+        # NaN due_on in invoices
+        ({"due_on": None}, _open_with_due(("A-1", "Alpha", "2026-10-01", "2026-10-31", 100.0)), "every invoices row needs a due_on"),
+        # due_on < issued_on in invoices
+        ({"due_on": "2026-02-01"}, _open_with_due(("A-1", "Alpha", "2026-10-01", "2026-10-31", 100.0)), "an invoice has due_on before issued_on"),
+        # NaN due_on in open_invoices
+        (None, _open_with_due(("A-1", "Alpha", "2026-10-01", None, 100.0)), "every open_invoices row needs a due_on"),
+        # due_on < issued_on in open_invoices
+        (None, _open_with_due(("A-1", "Alpha", "2026-10-15", "2026-10-10", 100.0)), "an open invoice has due_on before issued_on"),
+    ],
+)
+def test_days_late_validation_errors(bad_invoices, bad_open, match):
+    invoices, receipts = _days_late_history({"Alpha": [0] * 6})
+    if bad_invoices:
+        for col, val in bad_invoices.items():
+            invoices.loc[0, col] = val
+    with pytest.raises(ValueError, match=match):
+        predicted_receipts(invoices, receipts, bad_open, START)

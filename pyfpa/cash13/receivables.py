@@ -38,6 +38,18 @@ from pyfpa.models.working_capital import _dates, _paid_history
 MIN_SAMPLE = 6
 PERCENTILE = 50
 FORECAST_COLUMNS = ["age_days", "basis", "sample_size", "percentile", "days_to_pay", "expected_on", "week"]
+DAYS_LATE_FORECAST_COLUMNS = [
+    "age_days",
+    "days_overdue",
+    "basis",
+    "sample_size",
+    "percentile",
+    "days_late",
+    "expected_on",
+    "week",
+    "fallback_reason",
+]
+FALLBACK_REASON_INSUFFICIENT_HISTORY = "insufficient_conditional_history"
 
 
 def _any_bool(values: pd.Series) -> bool:
@@ -62,12 +74,23 @@ def _require_distinct_customers(names: set[str]) -> None:
         raise ValueError(f"customer names differ only in case or spacing: {clashes}; use one spelling")
 
 
-def _validated_open(open_invoices: pd.DataFrame, paid: set[str], window_start: date) -> tuple[pd.Series, pd.Series]:
-    """The open invoices' amounts and issue dates, once each row can be placed without guessing."""
-    missing = {"invoice", "customer", "issued_on", "amount"} - set(open_invoices.columns)
+def _validated_open(
+    open_invoices: pd.DataFrame,
+    paid: set[object],
+    window_start: date,
+    *,
+    forecast_columns: list[str] = FORECAST_COLUMNS,
+    require_due_on: bool = False,
+) -> tuple[pd.Series, pd.Series, pd.Series | None]:
+    """The open invoices' amounts, issue dates and optional due dates, once each row can be placed without guessing."""
+    required = {"invoice", "customer", "issued_on", "amount"}
+    if require_due_on:
+        required = required | {"due_on"}
+    missing = required - set(open_invoices.columns)
     if missing:
-        raise ValueError(f"open_invoices needs columns invoice, customer, issued_on and amount; missing {sorted(missing)}")
-    taken = [column for column in FORECAST_COLUMNS if column in open_invoices.columns]
+        needed = "invoice, customer, issued_on, due_on and amount" if require_due_on else "invoice, customer, issued_on and amount"
+        raise ValueError(f"open_invoices needs columns {needed}; missing {sorted(missing)}")
+    taken = [column for column in forecast_columns if column in open_invoices.columns]
     if taken:
         raise ValueError(f"open_invoices already has columns {taken}, which the forecast adds; rename or drop them first")
     if not open_invoices.index.is_unique:
@@ -92,7 +115,92 @@ def _validated_open(open_invoices: pd.DataFrame, paid: set[str], window_start: d
     late = sorted(open_invoices.loc[issued.to_numpy() > window_start, "invoice"], key=str)
     if late:
         raise ValueError(f"open invoices issued after window_start would be a negative number of days old: {late}")
-    return amounts.astype(float), issued
+    due: pd.Series | None = None
+    if require_due_on:
+        if open_invoices["due_on"].isna().any():
+            raise ValueError("every open_invoices row needs a due_on date")
+        due = _dates(open_invoices["due_on"], "due_on").dt.date
+        if (due.to_numpy() < issued.to_numpy()).any():
+            raise ValueError("an open invoice has due_on before issued_on")
+    return amounts.astype(float), issued, due
+
+
+def _predict_days_late(
+    invoices: pd.DataFrame,
+    cleared: pd.DataFrame,
+    customer_of: dict[object, str],
+    open_invoices: pd.DataFrame,
+    window_start: date,
+    weeks: int,
+) -> pd.DataFrame:
+    if invoices["due_on"].isna().any():
+        raise ValueError("every invoices row needs a due_on date")
+    paid_issued = pd.Series(_dates(invoices["issued_on"], "issued_on").to_numpy(), index=invoices["invoice"])
+    paid_due = pd.Series(_dates(invoices["due_on"], "due_on").to_numpy(), index=invoices["invoice"])
+    if (paid_due.to_numpy() < paid_issued.to_numpy()).any():
+        raise ValueError("an invoice has due_on before issued_on")
+    due_of = dict(zip(invoices["invoice"], paid_due, strict=True))
+    cleared_due = pd.to_datetime([due_of[invoice] for invoice in cleared.index])
+    history = pd.DataFrame(
+        {
+            "customer": [customer_of[invoice] for invoice in cleared.index],
+            "days_late": (cleared["cleared"] - cleared_due).dt.days.to_numpy(),
+        }
+    )
+    amounts, issued, open_due = _validated_open(
+        open_invoices,
+        set(customer_of),
+        window_start,
+        forecast_columns=DAYS_LATE_FORECAST_COLUMNS,
+        require_due_on=True,
+    )
+    assert open_due is not None
+    _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
+
+    rows: list[dict[str, object]] = []
+    for customer, issued_on, due_on in zip(open_invoices["customer"], issued, open_due, strict=True):
+        age = (window_start - issued_on).days
+        days_overdue = (window_start - due_on).days
+        comparable = history[history["days_late"] >= days_overdue]
+        own = sorted(comparable.loc[comparable["customer"] == customer, "days_late"])
+        pooled = sorted(comparable["days_late"])
+        basis, sample = ("customer", own) if len(own) >= MIN_SAMPLE else ("all customers", pooled)
+        if len(sample) < MIN_SAMPLE:
+            expected = due_on if due_on >= window_start else window_start
+            week = (expected - window_start).days // 7 + 1
+            rows.append(
+                {
+                    "age_days": age,
+                    "days_overdue": days_overdue,
+                    "basis": "none",
+                    "sample_size": len(sample),
+                    "percentile": pd.NA,
+                    "days_late": pd.NA,
+                    "expected_on": expected,
+                    "week": week if week <= weeks else pd.NA,
+                    "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY,
+                }
+            )
+            continue
+        lateness = int(sample[math.ceil(len(sample) * PERCENTILE / 100) - 1])
+        expected = due_on + timedelta(days=lateness)
+        week = (expected - window_start).days // 7 + 1
+        rows.append(
+            {
+                "age_days": age,
+                "days_overdue": days_overdue,
+                "basis": basis,
+                "sample_size": len(sample),
+                "percentile": PERCENTILE,
+                "days_late": lateness,
+                "expected_on": expected,
+                "week": week if week <= weeks else pd.NA,
+                "fallback_reason": None,
+            }
+        )
+    forecast = pd.DataFrame(rows, index=open_invoices.index, columns=DAYS_LATE_FORECAST_COLUMNS)
+    integers = {"percentile": "Int64", "days_late": "Int64", "week": "Int64"}
+    return open_invoices.assign(amount=amounts).join(forecast.astype(integers))
 
 
 def predicted_receipts(
@@ -106,22 +214,14 @@ def predicted_receipts(
 
     `invoices` and `receipts` are the paid history `collection_profile_from_history`
     takes, checked the same way, with a customer column on `invoices`.
-    `open_invoices` has invoice, customer, issued_on and amount (the amount still
-    owed, taken as a number); other columns are kept. Adds age_days (days old
-    at `window_start`), basis ("customer", "all customers" or "none"),
-    sample_size (the paid invoices the median came from, or the most there were
-    when basis is "none"), percentile, days_to_pay, expected_on and week (1 to
-    `weeks`; missing when expected after the window or when basis is "none").
-    A datetime `window_start` counts from its date.
-    Every open invoice keeps one row, so the amounts still add up to the
-    receivables ledger. Pass the result to `predicted_receipt_flows` for the
-    forecast's receipts.
-
-    Refuses a receipt before its invoice, an open invoice issued after
-    `window_start`, an invoice both paid and open, a repeated open invoice or
-    index label, an open invoice with no invoice or customer, an amount of True
-    or False, customer names that differ only in case or spacing, and
-    open_invoices that already have a column the forecast adds.
+    When `invoices` has no `due_on` column, the forecast measures days to pay
+    from `issued_on` (`age_days`, `basis`, `sample_size`, `percentile`,
+    `days_to_pay`, `expected_on`, `week`). When `invoices` includes `due_on`,
+    `open_invoices` must also include `due_on` and the forecast conditions
+    historical days late (`L = cleared_on - due_on`) on `L >= window_start - due_on`,
+    exposing `days_overdue`, `days_late` and `fallback_reason`, falling back to
+    due date (or week 1 when already overdue) when fewer than `MIN_SAMPLE`
+    comparable paid invoices exist.
     """
     if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
         raise ValueError("weeks must be a whole number of at least 1")
@@ -131,9 +231,11 @@ def predicted_receipts(
     paid = _paid_history(invoices, receipts)
     customer_of = dict(zip(invoices["invoice"], invoices["customer"], strict=True))
     cleared = paid.groupby("invoice").agg(issued=("issued", "first"), cleared=("received", "max"))
+    if "due_on" in invoices.columns:
+        return _predict_days_late(invoices, cleared, customer_of, open_invoices, window_start, weeks)
     history = pd.DataFrame({"customer": [customer_of[invoice] for invoice in cleared.index],
                             "days": (cleared["cleared"] - cleared["issued"]).dt.days.to_numpy()})
-    amounts, issued = _validated_open(open_invoices, set(customer_of), window_start)
+    amounts, issued, _ = _validated_open(open_invoices, set(customer_of), window_start)
     _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
 
     rows: list[dict[str, object]] = []
@@ -160,10 +262,21 @@ def predicted_receipts(
 def predicted_receipt_flows(predicted: pd.DataFrame) -> list[WeeklyFlow]:
     """One receipt per invoice `predicted_receipts` places in the window, named with its basis."""
     flows: list[WeeklyFlow] = []
+    days_late_mode = "days_late" in predicted.columns
     for row in predicted[predicted["week"].notna()].itertuples(index=False):
-        source = row.customer if row.basis == "customer" else "all customers"
-        flows.append(WeeklyFlow(
-            name=(f"{row.invoice} {row.customer}: {row.days_to_pay} days, the median of "
-                  f"{row.sample_size} paid invoices from {source} that took {row.age_days} days or more"),
-            amount=float(row.amount), start_week=int(row.week)))
+        if days_late_mode:
+            if row.basis == "none":
+                due_text = row.due_on.isoformat() if isinstance(row.due_on, date) else str(row.due_on)
+                name = f"{row.invoice} {row.customer}: due-date fallback ({row.fallback_reason}; due {due_text})"
+            else:
+                source = row.customer if row.basis == "customer" else "all customers"
+                name = (
+                    f"{row.invoice} {row.customer}: {row.days_late} days late, the median of "
+                    f"{row.sample_size} paid invoices from {source} with lateness >= {row.days_overdue} days"
+                )
+        else:
+            source = row.customer if row.basis == "customer" else "all customers"
+            name = (f"{row.invoice} {row.customer}: {row.days_to_pay} days, the median of "
+                    f"{row.sample_size} paid invoices from {source} that took {row.age_days} days or more")
+        flows.append(WeeklyFlow(name=name, amount=float(row.amount), start_week=int(row.week)))
     return flows
