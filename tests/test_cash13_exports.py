@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 from datetime import date, timedelta
@@ -948,3 +949,137 @@ def test_mcp_export_new_features_validation_and_overwrite_protection(folder):
         )
         assert err["isError"] is True
         assert "out must not overwrite an export file" in err["content"][0]["text"]
+
+
+def test_monthly_bas_with_deferred_bas_payer_refused_across_api_cli_and_mcp(folder, run_cli):
+    sheet = folder / "xero_bs.csv"
+    with pytest.raises(ValueError, match="deferred_bas_payer cannot be True with a monthly BAS cycle"):
+        cash13_config_from_exports(
+            balance_sheet=sheet,
+            bank_accounts=["090"],
+            window_start=date(2026, 11, 1),
+            balance_sheet_date=date(2026, 10, 31),
+            bas_cycle="monthly",
+            deferred_bas_payer=True,
+        )
+    cli_res = run_cli(
+        "cash13-from-export", str(folder),
+        "--balance-sheet", str(sheet),
+        "--bank-account", "090",
+        "--window-start", "2026-11-01",
+        "--balance-sheet-date", "2026-10-31",
+        "--bas-cycle", "monthly",
+        "--deferred-bas-payer",
+        "--out", str(folder / "bad-monthly.yaml"),
+    )
+    assert cli_res.returncode == 1
+    assert "deferred_bas_payer cannot be True with a monthly BAS cycle" in json.loads(cli_res.stdout)["error"]["message"]
+
+    mcp_res = _call(
+        folder,
+        "cash13_workbook",
+        {
+            "config": "bad-monthly.yaml",
+            "out": "bad-monthly.xlsx",
+            "export": {
+                **EXPORT,
+                "window_start": "2026-11-01",
+                "balance_sheet_date": "2026-10-31",
+                "bas_cycle": "monthly",
+                "deferred_bas_payer": True,
+            },
+        },
+    )
+    assert mcp_res["isError"] is True
+    assert "deferred_bas_payer cannot be True with a monthly BAS cycle" in mcp_res["content"][0]["text"]
+
+
+def test_opening_paygw_discloses_no_arrears_and_no_bas_assumption_reflects_paygw(tmp_path):
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,20000\n826,PAYGW,-4500\n", "bs.csv")
+    # Balance sheet dated 2026-10-31 (after September's 21 Oct due date); medium withholder assigns 23 Nov due date
+    # and explicitly discloses that no prior-period arrears are modelled separately.
+    _, summary = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2026, 11, 1),
+        balance_sheet_date=date(2026, 10, 31),
+        paygw_accounts=["826"],
+        paygw_withholder="medium",
+    )
+    assert summary["paygw"]["due_date"] == "2026-11-23"
+    assert any("no prior-period arrears" in a for a in summary["assumptions"])
+    assert "No BAS accounts were named, so the config holds no opening BAS payment." in summary["assumptions"]
+    assert "No BAS accounts were named, so the config holds no GST or PAYG payment." not in summary["assumptions"]
+
+    # Payroll PAYGW without bas_accounts also avoids claiming no PAYG payment exists.
+    _, sum_pr = cash13_config_from_exports(
+        balance_sheet=sheet,
+        bank_accounts=["090"],
+        window_start=date(2026, 10, 1),
+        balance_sheet_date=date(2026, 9, 30),
+        paygw_withholder="medium",
+        payroll=[{
+            "name": "Staff", "net_wages": 1000, "super_guarantee": 120, "payg_withholding": 300,
+            "cadence": "monthly", "first_payday": "2026-10-15",
+        }],
+    )
+    assert "No BAS accounts were named, so the config holds no opening BAS payment." in sum_pr["assumptions"]
+
+
+def test_legacy_aged_export_allows_blank_optional_invoice_date(tmp_path):
+    aged = _csv(
+        tmp_path,
+        "Contact,Invoice,Invoice Date,Due Date,Amount Due\n"
+        "Alpha,INV-1,,2026-10-14,1000\n"
+        "Beta,INV-2,2026-09-25,2026-10-21,2000\n",
+        "legacy-blank-inv-date.csv",
+    )
+    rows = read_aged_export(aged)
+    assert rows == [
+        {"contact": "Alpha", "number": "INV-1", "due": date(2026, 10, 14), "amount": 1000.0},
+        {"contact": "Beta", "number": "INV-2", "due": date(2026, 10, 21), "amount": 2000.0, "issued": date(2026, 9, 25)},
+    ]
+    config, _ = _lumbridge(receivables=aged, payables=None, bas_accounts=None)
+    assert len(config.receipts) == 2
+    with pytest.raises(ValueError, match="no invoice date"):
+        read_aged_export(aged, require_invoice_date=True)
+
+
+def test_overdue_loan_and_pre_window_super_reconciliation_with_aged_payables(tmp_path):
+    payables = _csv(
+        tmp_path,
+        "Supplier,Bill,Due Date,Amount Due\n"
+        "Lender,LOAN-SEP,2026-09-15,1500\n",
+        "payables.csv",
+    )
+    config, summary = _lumbridge(
+        receivables=None,
+        payables=payables,
+        bas_accounts=None,
+        loans=[{"name": "Term loan", "amount": 1500, "recurrence": "monthly", "first_payment_date": "2026-09-15"}],
+        payroll=[{
+            "name": "Weekly staff", "net_wages": 5000, "super_guarantee": 600,
+            "cadence": "weekly", "first_payday": "2026-09-25", "end_date": "2026-10-02",
+        }],
+    )
+    names = [flow.name for flow in config.disbursements]
+    assert "LOAN-SEP Lender (due 2026-09-15)" in names
+    assert "Term loan (2026-10-15)" in names
+    assert any("payday 2026-09-25" in name for name in names)
+    assert any("exclude only future scheduled loan instalments from aged payables" in a for a in summary["assumptions"])
+    assert any("pre-window scheduled super contributions landing in the forecast window should not also appear in aged payables" in a for a in summary["assumptions"])
+
+
+def test_mcp_hard_link_output_alias_cannot_overwrite_export_file(folder):
+    source = folder / "xero_bs.csv"
+    original = source.read_bytes()
+    alias = folder / "hardlink-alias.xlsx"
+    try:
+        os.link(source, alias)
+    except OSError:
+        pytest.skip("host filesystem does not allow hard links")
+    err = _call(folder, "cash13_workbook", {"config": "hl.yaml", "out": alias.name, "export": EXPORT})
+    assert err["isError"] is True
+    assert "out must not overwrite an export file" in err["content"][0]["text"]
+    assert source.read_bytes() == original
+    assert not (folder / "hl.yaml").exists()

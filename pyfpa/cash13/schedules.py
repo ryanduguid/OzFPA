@@ -120,6 +120,16 @@ class PayrollSchedule(BaseModel):
     def _end_after_first(self) -> PayrollSchedule:
         if self.end_date is not None and self.end_date < self.first_payday:
             raise ValueError("end_date must be on or after first_payday")
+        if self.payday_super_kind is PaydaySuperKind.INITIAL_CONTRIBUTION:
+            payday_super_from: date = load_super_guarantee_data()["payday_super_from"]
+            if self.first_payday < payday_super_from:
+                raise ValueError(
+                    f"initial_contribution Payday Super applies only from {payday_super_from.isoformat()}"
+                )
+            if self.end_date is None or self.end_date != self.first_payday:
+                raise ValueError(
+                    "initial_contribution schedules must cover a single payday (set end_date equal to first_payday)"
+                )
         return self
 
 
@@ -321,8 +331,10 @@ def _super_flows(
     window_start: date,
     window_end: date,
     cal: AuBusinessCalendar,
-) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]]]:
+) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]], bool]:
     lower = _super_payday_lower_bound(window_start, schedule.payday_super_kind, cal)
+    reviewed_from: date = load_public_holidays()["reviewed_from"]
+    clamped_pre_review = lower == reviewed_from and schedule.first_payday < reviewed_from
     super_paydays = scheduled_dates(
         schedule.first_payday, schedule.cadence, lower, window_end, end_date=schedule.end_date
     )
@@ -354,7 +366,7 @@ def _super_flows(
             amount=schedule.super_guarantee,
             start_week=(deadline.cash_initiation_date - window_start).days // 7 + 1,
         ))
-    return events, flows, total, breach_risks
+    return events, flows, total, breach_risks, clamped_pre_review
 
 
 def _paygw_events(
@@ -382,13 +394,15 @@ def _payroll_assumptions(
     super_total: Decimal,
     paygw_total: Decimal,
     breach_risks: Sequence[Mapping[str, str]],
+    pre_review_omitted: Sequence[str],
 ) -> list[str]:
     assumptions = [
         (
             f"Scheduled payroll ({schedule_count} schedule(s)): net wages {net_wages_total:.2f}, "
-            f"super guarantee {super_total:.2f} (dated by statutory deadline and clearing-house lead days) and "
-            f"post-opening PAYG withholding {paygw_total:.2f} (grouped by statutory due date; pre-window PAYGW "
-            "stays in opening liabilities). Paydays are used as supplied without public-holiday shifting."
+            f"super guarantee {super_total:.2f} (dated by statutory deadline and clearing-house lead days; "
+            "pre-window scheduled super contributions landing in the forecast window should not also appear in aged "
+            f"payables) and post-opening PAYG withholding {paygw_total:.2f} (grouped by statutory due date; "
+            "pre-window PAYGW stays in opening liabilities). Paydays are used as supplied without public-holiday shifting."
         )
     ]
     if breach_risks:
@@ -398,6 +412,13 @@ def _payroll_assumptions(
         assumptions.append(
             f"Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for "
             f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the statutory due date."
+        )
+    if pre_review_omitted:
+        reviewed_from: date = load_public_holidays()["reviewed_from"]
+        assumptions.append(
+            f"Pre-review super omission: paydays before {reviewed_from.isoformat()} for "
+            f"{', '.join(pre_review_omitted)} fall outside the public_holidays.yaml review window and are excluded "
+            "even if quarterly super settles inside the forecast."
         )
     return assumptions
 
@@ -432,6 +453,7 @@ def payroll_schedule_flows(
     paygw_by_due: dict[date, Decimal] = {}
     net_wages_total, super_total = Decimal(0), Decimal(0)
     breach_risks: list[dict[str, str]] = []
+    pre_review_omitted: list[str] = []
     for schedule in schedules:
         in_window = scheduled_dates(schedule.first_payday, schedule.cadence, window_start, window_end, end_date=schedule.end_date)
         if schedule.net_wages > 0:
@@ -440,22 +462,23 @@ def payroll_schedule_flows(
             flows.extend(w_flows)
             net_wages_total += w_total
         if schedule.super_guarantee > 0:
-            s_events, s_flows, s_total, s_risks = _super_flows(schedule, window_start, window_end, cal)
+            s_events, s_flows, s_total, s_risks, clamped = _super_flows(schedule, window_start, window_end, cal)
             events.extend(s_events)
             flows.extend(s_flows)
             super_total += s_total
             breach_risks.extend(s_risks)
+            if clamped:
+                pre_review_omitted.append(schedule.name)
         if schedule.payg_withholding > 0 and paygw_rule is not None:
             events.extend(_paygw_events(schedule, in_window, window_start, window_end, paygw_rule, paygw_by_due))
     paygw_flows, paygw_total = _paygw_disbursements(paygw_by_due, window_start)
     flows.extend(paygw_flows)
-    assumptions = _payroll_assumptions(len(schedules), net_wages_total, super_total, paygw_total, breach_risks)
-    summary = {
+    assumptions = _payroll_assumptions(len(schedules), net_wages_total, super_total, paygw_total, breach_risks, pre_review_omitted)
+    return flows, {
         "schedules": len(schedules), "events": len(events), "net_wages_total": float(net_wages_total),
         "super_guarantee_total": float(super_total), "payg_withholding_total": float(paygw_total),
         "statutory_breach_risk": bool(breach_risks), "breach_risk_events": breach_risks,
-    }
-    return flows, summary, assumptions
+    }, assumptions
 
 
 def loan_schedule_flows(
@@ -482,8 +505,8 @@ def loan_schedule_flows(
             )
     sentence = (
         f"Scheduled loan repayments ({len(schedules)} schedule(s), {len(flows)} payment(s) totalling {total:.2f}) "
-        "are placed on their stated dates without public-holiday shifting; exclude loan instalments from aged "
-        "payables to avoid double-counting."
+        "are placed on their stated dates without public-holiday shifting; exclude only future scheduled loan "
+        "instalments from aged payables and retain any overdue pre-window instalments in aged payables."
     )
     summary = {"schedules": len(schedules), "count": len(flows), "total": float(total)}
     return flows, summary, sentence

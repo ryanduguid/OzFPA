@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -94,6 +95,10 @@ def _optional_schedule_list(export: Mapping[str, Any], key: str) -> list[Any] | 
     return value
 
 
+def _overwrites_any(out: Path, sources: Iterable[Path]) -> bool:
+    return any(out == src or (out.exists() and src.exists() and os.path.samefile(out, src)) for src in sources)
+
+
 def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple[Cash13Config, dict[str, Any]]:
     """Derive the config from the export files without writing ``config`` yet."""
     if not isinstance(export, dict):
@@ -114,7 +119,7 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple
         if key in export
     }
     balance_sheet = confined_path(root, export.get("balance_sheet"), label="export.balance_sheet")
-    if out in (balance_sheet, *file_inputs.values()):
+    if _overwrites_any(out, (balance_sheet, *file_inputs.values())):
         raise ToolError("out must not overwrite an export file")
     bas_cycle = export.get("bas_cycle", "quarterly")
     lodgment_channel = export.get("lodgment_channel", "original")

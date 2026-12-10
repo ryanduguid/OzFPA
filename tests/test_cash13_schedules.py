@@ -60,6 +60,12 @@ def _loan(**overrides: Any) -> LoanSchedule:
         ({"end_date": "2026-10-01"}, "end_date must be on or after first_payday"),
         ({"end_date": 20261001}, "end_date must be a YYYY-MM-DD date"),
         ({"extra_key": 1}, "Extra inputs are not permitted"),
+        ({"payday_super_kind": "initial_contribution", "first_payday": date(2026, 6, 30), "end_date": date(2026, 6, 30)},
+         "initial_contribution Payday Super applies only from 2026-07-01"),
+        ({"payday_super_kind": "initial_contribution", "first_payday": date(2026, 7, 1), "end_date": None},
+         "initial_contribution schedules must cover a single payday"),
+        ({"payday_super_kind": "initial_contribution", "first_payday": date(2026, 7, 1), "end_date": date(2026, 8, 1)},
+         "initial_contribution schedules must cover a single payday"),
     ],
 )
 def test_payroll_schedule_rejects_invalid_inputs(overrides, match):
@@ -337,4 +343,23 @@ def test_loan_schedule_flows_all_recurrences_without_holiday_shifting():
         ("QuarterLoan (2026-10-31)", 3000.0, 5),
     ]
     assert summary == {"schedules": 2, "count": 3, "total": 5000.0}
-    assert "without public-holiday shifting" in sentence
+    assert "exclude only future scheduled loan instalments from aged payables" in sentence
+    assert "retain any overdue pre-window instalments in aged payables" in sentence
+
+
+def test_payroll_pre_review_2025_payday_omission_is_disclosed():
+    # A 31 December 2025 payday under quarterly super would settle in January 2026,
+    # but falls before public_holidays.yaml reviewed_from (2026-01-01) and is excluded with an explicit assumption.
+    dec_2025 = _payroll(
+        name="YearEndRun",
+        net_wages=0.0,
+        super_guarantee=800.0,
+        payg_withholding=0.0,
+        cadence="monthly",
+        first_payday=date(2025, 12, 31),
+        end_date=date(2026, 1, 31),
+    )
+    flows, summary, assumptions = payroll_schedule_flows([dec_2025], date(2026, 1, 1), 6)
+    assert flows == []
+    assert summary["super_guarantee_total"] == 0.0
+    assert any("Pre-review super omission: paydays before 2026-01-01 for YearEndRun" in text for text in assumptions)

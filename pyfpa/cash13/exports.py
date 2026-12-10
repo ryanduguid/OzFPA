@@ -125,11 +125,16 @@ def _parse_aged_row(
     heading_count: int,
     where: str,
     numbers: set[tuple[str, str]],
+    *,
+    require_invoice_date: bool = False,
 ) -> dict[str, Any]:
     if len(row) != heading_count:
         raise ValueError(f"{where}: {len(row)} fields under {heading_count} headings")
     cells = {field: row[i].strip() for field, i in columns.items()}
-    blank = [field for field, cell in cells.items() if not cell]
+    blank = [
+        field for field, cell in cells.items()
+        if not cell and (require_invoice_date or field != "invoice date")
+    ]
     if blank:
         raise ValueError(f"{where}: no {', '.join(blank)}; remove title and total rows")
     try:
@@ -147,7 +152,7 @@ def _parse_aged_row(
     numbers.add(key)
     due = _parse_date(cells["due date"], where, "due date")
     entry: dict[str, Any] = {"contact": cells["contact"], "number": cells["number"], "due": due, "amount": amount}
-    if "invoice date" in cells:
+    if cells.get("invoice date"):
         issued = _parse_date(cells["invoice date"], where, "invoice date")
         if due < issued:
             raise ValueError(f"{where}: due date {due.isoformat()} precedes invoice date {issued.isoformat()}")
@@ -170,7 +175,10 @@ def read_aged_export(path: str | Path, *, require_invoice_date: bool = False) ->
     # A bill number is unique only within its contact: 2 suppliers may both send INV-0012.
     numbers: set[tuple[str, str]] = set()
     return [
-        _parse_aged_row(row, columns, len(headings), f"{path.name} line {line_num}", numbers)
+        _parse_aged_row(
+            row, columns, len(headings), f"{path.name} line {line_num}", numbers,
+            require_invoice_date=require_invoice_date,
+        )
         for line_num, row in records[1:]
         if any(cell.strip() for cell in row)
     ]
@@ -470,6 +478,7 @@ def _opening_paygw_sentence(
         f"The balance of {', '.join(accounts)} is opening PAYG withholding as at {balance_date.isoformat()}, "
         f"{settled} on {due.isoformat()} ({paygw_withholder} withholder)"
         + ("." if inside else f", after week {weeks}, so it is left out.")
+        + " Assumes the opening balance represents the current withholding period with no prior-period arrears."
     )
 
 
@@ -569,6 +578,8 @@ def cash13_config_from_exports(
         lodgment_channel=LodgmentChannel(lodgment_channel),
         december_agent_date=december_agent_date,
     )
+    if gst_assumptions.bas_cycle is BasCycle.MONTHLY and deferred_bas_payer:
+        raise ValueError("deferred_bas_payer cannot be True with a monthly BAS cycle")
     if (paid_invoices is None) != (paid_receipts is None):
         raise ValueError("paid_invoices and paid_receipts must be supplied together")
     if paid_invoices is not None and receivables is None:
@@ -603,13 +614,15 @@ def cash13_config_from_exports(
 
     bas: dict[str, Any] | None = None
     bas_identities: set[tuple[str, str]] = set()
+    no_bas_index: int | None = None
     if bas_accounts:
         bas, flow, sentence, bas_identities = _bas(report, bas_accounts, window_start, weeks, gst_assumptions)
         if flow is not None:
             (disbursements if bas["amount"] > 0 else receipts).append(flow)
         assumptions.append(sentence)
     else:
-        assumptions.append("No BAS accounts were named, so the config holds no GST or PAYG payment.")
+        no_bas_index = len(assumptions)
+        assumptions.append("")
 
     paygw: dict[str, Any] | None = None
     if paygw_accounts:
@@ -645,6 +658,14 @@ def cash13_config_from_exports(
         )
         disbursements.extend(payroll_flows)
         assumptions.extend(payroll_assumptions)
+
+    if no_bas_index is not None:
+        has_paygw = bool(paygw_accounts) or (payroll_summary is not None and payroll_summary["payg_withholding_total"] > 0)
+        assumptions[no_bas_index] = (
+            "No BAS accounts were named, so the config holds no opening BAS payment."
+            if has_paygw
+            else "No BAS accounts were named, so the config holds no GST or PAYG payment."
+        )
 
     loans_summary: dict[str, Any] | None = None
     if loans is not None:
