@@ -398,6 +398,9 @@ def scaffold_connector_bundle(
         (staging / "fixtures").mkdir()
         shutil.copyfile(fixture, staging / manifest.fixture_path)
         save_connector_manifest(manifest, staging)
+        saved = load_connector_manifest(staging)
+        if not _check_fixture(staging / manifest.fixture_path, saved, mappings)["passed"]:
+            raise ValueError("fixture does not reconcile against the saved control totals")
         (staging / "connector.py").write_text(
             _connector_module(
                 account_column=account_column,
@@ -414,6 +417,20 @@ def scaffold_connector_bundle(
         build_fn=build_bundle,
     )
     return manifest, reconciliation
+
+
+def _check_fixture(
+    fixture: Path, manifest: ConnectorManifest, mappings: MappingRegistry,
+) -> dict[str, Any]:
+    return reconcile_account_table(
+        fixture,
+        source_id=manifest.source_id,
+        mappings=mappings,
+        account_column=manifest.source_account_column,
+        amount_column=manifest.source_amount_column,
+        expected=manifest.expected_totals,
+        tolerance=0.0,
+    )
 
 
 def validate_connector_bundle(
@@ -447,15 +464,7 @@ def validate_connector_bundle(
     fixture = fixture_path.resolve(strict=True)
     if not fixture.is_relative_to(bundle.resolve(strict=True)):
         raise ValueError("fixture path escapes connector bundle")
-    reconciliation = reconcile_account_table(
-        fixture,
-        source_id=manifest.source_id,
-        mappings=mappings,
-        account_column=manifest.source_account_column,
-        amount_column=manifest.source_amount_column,
-        expected=manifest.expected_totals,
-        tolerance=0.0,
-    )
+    reconciliation = _check_fixture(fixture, manifest, mappings)
     return {
         "manifest": manifest.model_dump(),
         "adapter": manifest.fixture_adapter,

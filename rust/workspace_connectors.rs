@@ -258,11 +258,12 @@ impl CompanyWorkspace {
         let raw = fs::read(fixture).map_err(|error| file_error(fixture, error))?;
         let text =
             std::str::from_utf8(&raw).map_err(|error| format!("{}: {error}", fixture.display()))?;
+        let mappings = self.mappings()?;
         let (reconciliation, order) = reconcile_account_csv(
             fixture,
             Some(text),
             options.source_id,
-            &self.mappings()?,
+            &mappings,
             options.columns,
             ReconciliationControls::default(),
         )?;
@@ -298,6 +299,14 @@ impl CompanyWorkspace {
                 let fixtures = storage::folder(bundle, &["fixtures"], true)?;
                 write_new(&fixtures, "source.csv", &raw)?;
                 write_text(bundle, MANIFEST, &manifest.yaml(&order))?;
+                let checked = check_bundle(bundle, &bundle_path, options.name, &mappings)
+                    .map_err(io::Error::other)?;
+                if !checked.passed {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "fixture does not reconcile against the saved control totals",
+                    ));
+                }
                 write_text(
                     bundle,
                     "connector.py",
@@ -341,38 +350,7 @@ impl CompanyWorkspace {
                 print_error(error)
             }
         })?;
-        let manifest = read_manifest(&bundle, &path, name)?;
-        let components: Vec<_> = manifest.fixture_path.split('/').collect();
-        let fixture = components.iter().fold(path, |path, part| path.join(part));
-        let (filename, parents) = components
-            .split_last()
-            .expect("a manifest has a fixture name");
-        let text = storage::read(&bundle, parents, filename)
-            .map_err(print_error)?
-            .ok_or_else(|| format!("connector fixture not found: {}", fixture.display()))?;
-        let (reconciliation, _) = reconcile_account_csv(
-            &fixture,
-            Some(&text),
-            &manifest.source_id,
-            &mappings,
-            AccountColumns {
-                account: &manifest.source_account_column,
-                amount: &manifest.source_amount_column,
-            },
-            ReconciliationControls {
-                expected: Some(&manifest.expected_totals),
-                ..ReconciliationControls::default()
-            },
-        )?;
-        let passed = reconciliation.passed;
-        Ok(ConnectorValidation {
-            manifest,
-            adapter: ADAPTER,
-            command: ["builtin:account-amount-csv"],
-            returncode: 0,
-            reconciliation,
-            passed,
-        })
+        check_bundle(&bundle, &path, name, &mappings)
     }
 
     fn connector_path(&self, name: &str) -> PathBuf {
@@ -386,6 +364,48 @@ impl CompanyWorkspace {
 fn check_name(name: &str) -> Result<(), String> {
     check_source_id(name)
         .map_err(|_| "connector name must use lowercase letters, numbers, and hyphens".into())
+}
+
+fn check_bundle(
+    bundle: &Dir,
+    path: &Path,
+    name: &str,
+    mappings: &[crate::MappingRule],
+) -> Result<ConnectorValidation, String> {
+    let manifest = read_manifest(bundle, path, name)?;
+    let components: Vec<_> = manifest.fixture_path.split('/').collect();
+    let fixture = components
+        .iter()
+        .fold(path.to_owned(), |path, part| path.join(part));
+    let (filename, parents) = components
+        .split_last()
+        .expect("a manifest has a fixture name");
+    let text = storage::read(bundle, parents, filename)
+        .map_err(print_error)?
+        .ok_or_else(|| format!("connector fixture not found: {}", fixture.display()))?;
+    let (reconciliation, _) = reconcile_account_csv(
+        &fixture,
+        Some(&text),
+        &manifest.source_id,
+        mappings,
+        AccountColumns {
+            account: &manifest.source_account_column,
+            amount: &manifest.source_amount_column,
+        },
+        ReconciliationControls {
+            expected: Some(&manifest.expected_totals),
+            ..ReconciliationControls::default()
+        },
+    )?;
+    let passed = reconciliation.passed;
+    Ok(ConnectorValidation {
+        manifest,
+        adapter: ADAPTER,
+        command: ["builtin:account-amount-csv"],
+        returncode: 0,
+        reconciliation,
+        passed,
+    })
 }
 
 fn read_manifest(bundle: &Dir, path: &Path, name: &str) -> Result<ConnectorManifest, String> {

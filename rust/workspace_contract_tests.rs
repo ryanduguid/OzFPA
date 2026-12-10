@@ -95,6 +95,49 @@ fn ready(workspace: &CompanyWorkspace) {
 }
 
 #[test]
+fn scaffold_checks_saved_controls_before_install_or_overwrite() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    source(root);
+    let fixture = company.path().join("actuals.csv");
+    let bundle = company.path().join("connectors/generated/ledger");
+    let wide = "Account,Amount\nRevenue,140737488355328.01\n";
+    let mut args = scaffold(root).to_vec();
+    let refused = |args: &[&str]| {
+        let output = run(args);
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            report["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("saved control totals"),
+            "{report}"
+        );
+    };
+    fs::write(&fixture, wide).unwrap();
+    refused(&args);
+    assert!(!bundle.exists());
+    let valid = "Account,Amount\nRevenue,10000000.005\n";
+    fs::write(&fixture, valid).unwrap();
+    assert!(run(&args).status.success());
+    let manifest = fs::read(bundle.join("connector.yaml")).unwrap();
+    fs::write(&fixture, wide).unwrap();
+    args.push("--overwrite");
+    refused(&args);
+    assert_eq!(fs::read(bundle.join("connector.yaml")).unwrap(), manifest);
+    assert_eq!(
+        fs::read_to_string(bundle.join("fixtures/source.csv")).unwrap(),
+        valid
+    );
+    assert!(
+        run(&["connector-validate", root, "--name", "ledger"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
     let company = tempfile::tempdir().unwrap();
     let root = company.path().to_str().unwrap();

@@ -385,6 +385,12 @@ its expected mapped totals and the editable companion files. Use
 `--overwrite` to replace an existing bundle. Validation uses the built-in CSV
 adapter and reports changes against the saved totals.
 
+Scaffolding runs that check before installing the bundle. A large balance
+can lose more than half a cent when stored in the manifest. If the saved
+control fails, the command refuses the new bundle and keeps the previous
+one intact. Use a smaller synthetic fixture that preserves the amounts you
+need to test.
+
 ## Render onboarding documents and inspect workspace health
 
 ```sh

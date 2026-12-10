@@ -207,3 +207,29 @@ def test_connector_scaffold_refuses_overflow_before_creating_a_bundle(
             account_column="Account", amount_column="Amount", mappings=mappings,
         )
     assert not bundle.exists()
+
+
+def test_scaffold_checks_saved_controls_before_install_or_overwrite(tmp_path, cli_workspace):
+    path, mappings = cli_workspace
+    bundle = tmp_path / "connectors/generated/fabricated-aud"
+
+    def scaffold(overwrite=False):
+        return scaffold_connector_bundle(
+            tmp_path, name="fabricated-aud", source_id="fabricated-aud",
+            description="Synthetic fixture", auth_method="host_environment", fixture=path,
+            account_column="Account", amount_column="Amount", mappings=mappings, overwrite=overwrite,
+        )
+
+    wide = "Account,Amount\n001,140737488355328.01\n"
+    path.write_text(wide, encoding="utf-8")
+    with pytest.raises(ValueError, match="saved control totals"):
+        scaffold()
+    assert not bundle.exists()
+    path.write_text("Account,Amount\n001,10000000.005\n", encoding="utf-8")
+    scaffold()
+    saved = {f: f.read_bytes() for f in bundle.rglob("*") if f.is_file()}
+    assert saved
+    path.write_text(wide, encoding="utf-8")
+    with pytest.raises(ValueError, match="saved control totals"):
+        scaffold(overwrite=True)
+    assert saved == {f: f.read_bytes() for f in bundle.rglob("*") if f.is_file()}
