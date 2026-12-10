@@ -1,3 +1,25 @@
+# v0.12.0
+
+Includes PRs #417-#418.
+
+Added:
+
+- Monthly BAS (`bas_cycle` of `quarterly` or `monthly`, entity-level `lodgment_channel` and `december_agent_date`
+  validated via `GstAssumptions`) and opening PAYG withholding separation (`paygw_accounts`, `paygw_withholder` and
+  `deferred_bas_payer`) in `openfpa cash13-from-export` and MCP `cash13_workbook`, preserving existing quarterly
+  defaults (#418).
+- Recurring payroll, Payday Super and loan schedules (`pyfpa/cash13/schedules.py`) via optional `--payroll` and
+  `--loans` YAML files on the CLI and strict `export.payroll` and `export.loans` arrays on MCP, converting scheduled
+  paydays into dated settlement events with `payday_super_deadline` and `paygw_due_rule`, surfacing
+  `statutory_breach_risk` in assumptions and emitting dated loan `WeeklyFlow` disbursements (#418).
+- Customer median days-late receivable predictions (`pyfpa/cash13/receivables.py`) via optional `--paid-invoices`
+  and `--paid-receipts` on the CLI and `export.paid_invoices` and `export.paid_receipts` on MCP, conditioning
+  `cleared_on - due_on` with `MIN_SAMPLE = 6` and explicit fallback counts, amounts and reasons (#418).
+- Static structure guards in `verify_structure` (`pyfpa/excel/structure.py`) rejecting non-builtin sheet-scoped
+  defined names on any worksheet (whilst ignoring the 7 OOXML built-in metadata names case-insensitively and
+  reporting workbook-scoped name shadowing directly) and rejecting what-if Data Table cells (`DataTableFormula`)
+  across all worksheets (#417).
+
 # v0.11.0
 
 Includes PRs #410-#415.
