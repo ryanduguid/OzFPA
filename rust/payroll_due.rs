@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::gst::{Channel, Cycle, activity_statement_nominal};
 use crate::inputs::{date, parse};
-use crate::tax_dates::{Due, next_business_day};
+use crate::tax_dates::{Due, next_business_day, reviewed_holiday};
 
 /// Determines the business days and coverage for super guarantee deadlines.
 pub trait PayrollBusinessCalendar {
@@ -27,15 +27,30 @@ pub struct PayrollHolidayCalendar {
     pub reviewed_from: NaiveDate,
     #[serde(deserialize_with = "date")]
     pub reviewed_until: NaiveDate,
+    #[serde(deserialize_with = "holiday_dates")]
     pub holidays: BTreeSet<NaiveDate>,
 }
 
+fn holiday_dates<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeSet<NaiveDate>, D::Error> {
+    let days: Vec<String> = crate::inputs::non_null(input)?;
+    days.into_iter()
+        .map(|text| crate::inputs::parse_date(&text).map_err(serde::de::Error::custom))
+        .collect()
+}
+
 impl PayrollHolidayCalendar {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.reviewed_from > self.reviewed_until {
             return Err("super calendar reviewed_from must not follow reviewed_until".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn is_business_day(&self, day: NaiveDate) -> Result<bool, String> {
+        self.check_horizon(day)?;
+        Ok(day.weekday().number_from_monday() <= 5 && !self.holidays.contains(&day))
     }
 }
 
@@ -45,8 +60,7 @@ impl PayrollBusinessCalendar for PayrollHolidayCalendar {
             day = day
                 .succ_opt()
                 .ok_or("super due date is outside the calendar")?;
-            self.check_horizon(day)?;
-            if day.weekday().number_from_monday() <= 5 && !self.holidays.contains(&day) {
+            if self.is_business_day(day)? {
                 count -= 1;
             }
         }
@@ -85,6 +99,14 @@ pub fn super_guarantee_due_date(
     payday: NaiveDate,
     calendar: &dyn PayrollBusinessCalendar,
 ) -> Result<NaiveDate, String> {
+    Ok(super_dates(payday, calendar, false)?.0)
+}
+
+pub(crate) fn super_dates(
+    payday: NaiveDate,
+    calendar: &dyn PayrollBusinessCalendar,
+    initial: bool,
+) -> Result<(NaiveDate, u32, NaiveDate), String> {
     static RULES: LazyLock<SuperRules> = LazyLock::new(|| {
         parse(include_str!("../pyfpa/au/data/super_guarantee.yaml"))
             .expect("bundled super guarantee dates")
@@ -92,18 +114,26 @@ pub fn super_guarantee_due_date(
     if payday > RULES.reviewed_until {
         return Err(format!("{payday} exceeds reviewed super guarantee dates"));
     }
-    let due = if payday >= RULES.payday_super_from {
-        calendar.add_business_days(payday, RULES.usual_period_business_days)?
+    let (due, days) = if payday >= RULES.payday_super_from {
+        let days = if initial {
+            20
+        } else {
+            RULES.usual_period_business_days
+        };
+        (calendar.add_business_days(payday, days)?, days)
     } else {
+        if initial {
+            return Err("initial_contribution requires the Payday Super regime".into());
+        }
         let period = quarter_end(month_start(payday));
         let nominal = RULES.quarterly_due[&period.format("%m").to_string()].after(period);
         let prior = nominal
             .pred_opt()
             .ok_or("super due date is outside the calendar")?;
-        calendar.add_business_days(prior, 1)?
+        (calendar.add_business_days(prior, 1)?, 0)
     };
     calendar.check_horizon(due)?;
-    Ok(due)
+    Ok((due, days, RULES.reviewed_until))
 }
 
 #[derive(Deserialize)]
@@ -114,6 +144,7 @@ struct PayrollTaxRules {
 
 #[derive(Deserialize)]
 struct PayrollTaxDates {
+    source_url: String,
     monthly_day: u32,
     december_day: Option<u32>,
     june_day: Option<u32>,
@@ -121,6 +152,17 @@ struct PayrollTaxDates {
     june_weekend_days_moved: Option<Vec<Weekday>>,
     #[serde(default)]
     dated: BTreeMap<String, NaiveDate>,
+}
+
+impl PayrollTaxDates {
+    fn weekend(&self, month: NaiveDate) -> &[Weekday] {
+        if month.month() == 6
+            && let Some(days) = &self.june_weekend_days_moved
+        {
+            return days;
+        }
+        &self.weekend_days_moved
+    }
 }
 
 fn payroll_tax_rule(jurisdiction: &str) -> Result<(NaiveDate, &'static PayrollTaxDates), String> {
@@ -142,6 +184,14 @@ pub fn payroll_tax_due_date(
     obligation: NaiveDate,
 ) -> Result<NaiveDate, String> {
     let (reviewed_until, rule) = payroll_tax_rule(jurisdiction)?;
+    payroll_nominal(obligation, reviewed_until, rule)
+}
+
+fn payroll_nominal(
+    obligation: NaiveDate,
+    reviewed_until: NaiveDate,
+    rule: &PayrollTaxDates,
+) -> Result<NaiveDate, String> {
     let month = month_start(obligation);
     let following = month
         .checked_add_months(Months::new(1))
@@ -161,13 +211,7 @@ pub fn payroll_tax_due_date(
         _ => None,
     }
     .unwrap_or(rule.monthly_day);
-    let weekend = if month.month() == 6 {
-        rule.june_weekend_days_moved
-            .as_ref()
-            .unwrap_or(&rule.weekend_days_moved)
-    } else {
-        &rule.weekend_days_moved
-    };
+    let weekend = rule.weekend(month);
     let mut due = following
         .with_day(day)
         .ok_or("invalid bundled payroll tax due day")?;
@@ -175,6 +219,51 @@ pub fn payroll_tax_due_date(
         due = due + Days::new(1);
     }
     Ok(due)
+}
+
+fn applies(label: &str, state: &str) -> bool {
+    label.split(';').any(|part| {
+        let Some((qualifier, _)) = part
+            .split_once('(')
+            .and_then(|(_, tail)| tail.split_once(')'))
+        else {
+            return !part.trim().eq_ignore_ascii_case("Western Australia Day") || state == "WA";
+        };
+        let listed = qualifier
+            .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .any(|word| word == state);
+        listed != qualifier.to_ascii_lowercase().contains("excluding")
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn holiday_qualifiers_are_local_to_each_part_of_the_label() {
+    let mixed = "Reconciliation Day (ACT); Western Australia Day";
+    assert!(applies(mixed, "ACT"));
+    assert!(applies(mixed, "WA"));
+    assert!(!applies(mixed, "SA"));
+    assert!(!applies("King's Birthday (excluding WA and QLD)", "QLD"));
+    assert!(applies("King's Birthday (excluding WA and QLD)", "NT"));
+    assert!(applies("Good Friday", "VIC"));
+}
+
+pub(crate) fn payroll_dates(
+    state: &str,
+    month: NaiveDate,
+) -> Result<(NaiveDate, NaiveDate, NaiveDate, &'static str), String> {
+    let (reviewed, rule) = payroll_tax_rule(state)?;
+    let nominal = payroll_nominal(month, reviewed, rule)?;
+    let mut due = nominal;
+    loop {
+        let holiday = reviewed_holiday(due)?;
+        if !rule.weekend(month).contains(&due.weekday())
+            && !holiday.is_some_and(|label| applies(label, state))
+        {
+            return Ok((nominal, due, reviewed, &rule.source_url));
+        }
+        due = due + Days::new(1);
+    }
 }
 
 /// The entity's PAYG withholding reporting category.
@@ -221,6 +310,10 @@ impl PaygDueRule {
 
     /// Find the effective activity statement date for withholding on the given payday.
     pub fn due_date(&self, payday: NaiveDate) -> Result<NaiveDate, String> {
+        next_business_day(self.nominal(payday)?)
+    }
+
+    pub(crate) fn nominal(&self, payday: NaiveDate) -> Result<NaiveDate, String> {
         self.validate()?;
         let month = month_start(payday);
         let quarter = quarter_end(month);
@@ -234,9 +327,7 @@ impl PaygDueRule {
         } else {
             Cycle::Monthly
         };
-        let nominal =
-            activity_statement_nominal(period, cycle, self.channel, self.december_agent_date)?;
-        next_business_day(nominal)
+        activity_statement_nominal(period, cycle, self.channel, self.december_agent_date)
     }
 }
 

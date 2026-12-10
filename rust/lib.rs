@@ -31,6 +31,7 @@ mod model;
 mod model_registry;
 mod monthly;
 mod output_manifest;
+mod payday_super;
 mod payg_instalments;
 mod payment_plan;
 mod payroll_due;
@@ -54,6 +55,7 @@ mod snapshot;
 mod source_reconciliation;
 mod statements;
 mod table_profile;
+mod tax_cashflow;
 mod tax_dates;
 mod tax_report;
 mod workbook;
@@ -105,6 +107,7 @@ pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use model_registry::{ModelApproval, ModelRegistry, ModelVersion, PromotionRecord};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use output_manifest::{OutputManifest, verify_output_manifest, write_output_manifest};
+pub use payday_super::{PaydaySuperDeadline, PaydaySuperKind, payday_super_deadline};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};
 pub use payment_plan::{
     PaymentPlanEstimate, PlanPayment, payment_plan_estimate, payment_plan_weekly_flows,
@@ -155,6 +158,9 @@ pub use source_reconciliation::{
 };
 pub use statements::{ThreeWayForecast, three_way_from_config};
 pub use table_profile::{TableProfile, profile_table};
+pub use tax_cashflow::{
+    TaxCash, TaxCashflowOverlay, TaxObligation, TaxPeriod, build_tax_cashflow_overlay,
+};
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
 pub use workbook_output::{ModelExport, model_export, model_to_excel};

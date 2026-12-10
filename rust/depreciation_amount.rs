@@ -175,7 +175,19 @@ impl Decimal {
             .map_err(|_| CentsError::TooWide)
     }
 
+    pub(crate) fn cash_cents(&self) -> Option<(i128, bool)> {
+        let cents = self.half_up(false)?;
+        Some((
+            cents,
+            cents == 0 && (self.negative_zero || self.is_negative()),
+        ))
+    }
+
     pub(crate) fn rounded_cents_half_up(&self) -> Option<i128> {
+        self.half_up(true)
+    }
+
+    fn half_up(&self, round_significant_digits: bool) -> Option<i128> {
         let exponent = adjusted(&self.value);
         if self.value.is_zero() || exponent < -3 {
             return Some(0);
@@ -184,9 +196,15 @@ impl Decimal {
             return None;
         }
         // The figure checker first multiplies by 100 in the 28-digit Decimal
-        // context. Shifting the decimal point preserves significant digits.
-        let (value, _) = round(self.value.clone()).ok()?;
-        let cents = value.value.with_scale_round(2, RoundingMode::HalfUp);
+        // context. Cash rounds directly, so a near tie stays on its own side.
+        let rounded;
+        let value = if round_significant_digits {
+            rounded = round(self.value.clone()).ok()?.0;
+            &rounded.value
+        } else {
+            &self.value
+        };
+        let cents = value.with_scale_round(2, RoundingMode::HalfUp);
         if cents.digits() > PRECISION as u64 {
             return None;
         }

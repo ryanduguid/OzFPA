@@ -155,6 +155,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `au/fbt.py` | Annual settlements and weekly cash flows using caller-supplied refund receipt dates |
 | `au/company_tax.py` and `au/individual_trust_tax.py` | Recorded payment dates and the caller's tax amount, with the individual and trust notice and staggered-date rules |
 | `au/tax_report.py` | Dated schedules with grouped payroll taxes and super |
+| `au/payday_super.py` and `au/tax_cashflow.py` | Fund receipt deadlines and all 8 cash categories, with original dates, source references, breach flags and out-of-window obligations |
 | `au/payment_plan.py` | Estimated ATO instalments, daily interest and weekly scenario disbursements |
 
 The cash flow command returns the same forecast columns as
@@ -245,7 +246,7 @@ Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
-The checkout and wheel comparisons run the same 654 cases, including
+The checkout and wheel comparisons run the same 661 cases, including
 surrounding spaces on a scheduled flow name.
 The wheel comparison checks 7 older tax and payment amounts explicitly
 before comparing the corrected amounts. The checkout uses the corrections

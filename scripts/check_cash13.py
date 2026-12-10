@@ -6,6 +6,7 @@ import json
 import sys
 from dataclasses import asdict
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pandas as pd
 import yaml
@@ -278,6 +279,55 @@ def statement_reference(command, config):
     return {key: by_month(getattr(result, key)) for key in ("profit_and_loss", "balance_sheet", "cash_flow")}
 
 
+def instalment_inputs(config):
+    from pyfpa.au.payg_instalments import NotifiedAmount
+
+    config = dict(config, instalment_income=monthly_series(config["instalment_income"]))
+    if config.get("notified_amounts") is not None:
+        config["notified_amounts"] = {
+            month: NotifiedAmount(row["amount"], date.fromisoformat(str(row["notified_on"])))
+            for month, row in config["notified_amounts"].items()
+        }
+    return config
+
+
+def tax_cashflow_reference(command, config):
+    from pyfpa.au import tax_cashflow as tax
+    from pyfpa.au.gst import GstAssumptions
+
+    def dates(row):
+        return {key: date.fromisoformat(str(value)) if key in ("payday", "returned_on", "resubmitted_on")
+                and value is not None else value for key, value in row.items()}
+
+    calendar = PayrollReferenceCalendar(**config.pop("calendar")) if config.get("calendar") else None
+    if command == "payday-super-deadline":
+        return asdict(tax.payday_super_deadline(**dates(config), calendar=calendar))
+    operating = pd.Series({pd.Period(k, freq="M"): Decimal(v) for k, v in config.pop("operating_cashflow").items()},
+                          dtype=object)
+    opening = Decimal(config.pop("opening_cash", 0))
+    if "bas_net_gst" in config:
+        config["bas_net_gst"] = monthly_series(config["bas_net_gst"])
+    if "gst_assumptions" in config:
+        config["gst_assumptions"] = GstAssumptions(**config["gst_assumptions"])
+    if "payg_instalments" in config:
+        config["payg_instalments"] = tax.PaygInstalmentInput(**instalment_inputs(config["payg_instalments"]))
+    for key, entry in (("payg_withholding", tax.PaygWithholdingEntry), ("payday_super", tax.PaydaySuperEntry),
+                       ("payroll_tax", tax.PayrollTaxEntry), ("company_tax", tax.CompanyTaxEntry),
+                       ("fbt_returns", tax.FbtReturnEntry), ("fbt_instalments", tax.FbtInstalmentEntry)):
+        rows = []
+        for raw in config.get(key, []):
+            row = dates(raw)
+            row["amount"] = Decimal(row["amount"])
+            for field in ("month", "quarter_end"):
+                if field in row:
+                    row[field] = pd.Period(row[field], freq="M")
+            rows.append(entry(**row))
+        config[key] = rows
+    result = tax.build_tax_cashflow_overlay(operating, tax.TaxOverlayInputs(**config), opening_cash=opening, calendar=calendar)
+    return {"periods": by_month(result.periods), "obligations": [asdict(row) for row in result.obligations],
+            "unmapped_obligations": [asdict(row) for row in result.unmapped_obligations]}
+
+
 TAX_SCHEDULES = ("payg-instalment-schedule", "fbt-schedule", "fbt-weekly-flows",
                  "company-tax-schedule", "individual-trust-tax-schedule", "income-tax-payment",
                  "payments-by-month", "tax-report")
@@ -288,21 +338,13 @@ def tax_reference(command, config):
     from pyfpa.au.fbt import fbt_schedule, fbt_weekly_flows
     from pyfpa.au.individual_trust_tax import individual_trust_tax_schedule
     from pyfpa.au.payg_instalments import (
-        NotifiedAmount,
         payg_instalment_schedule,
         payments_by_month,
     )
     from pyfpa.au.tax_report import tax_report
 
     if command == "payg-instalment-schedule":
-        config = dict(config)
-        config["instalment_income"] = monthly_series(config["instalment_income"])
-        if config.get("notified_amounts") is not None:
-            config["notified_amounts"] = {
-                month: NotifiedAmount(row["amount"], date.fromisoformat(str(row["notified_on"])))
-                for month, row in config["notified_amounts"].items()
-            }
-        return records(payg_instalment_schedule(**config))
+        return records(payg_instalment_schedule(**instalment_inputs(config)))
     if command == "fbt-weekly-flows":
         expected = config.get("expected_receipt_on")
         receipts, payments = fbt_weekly_flows(
@@ -392,6 +434,10 @@ def compare(command, config, changes):
         source = as_yaml(config)
         expected = statement_reference(command, yaml.safe_load(source))
         return {"command": command, "config": source, "expected": expected}
+    if command in ("payday-super-deadline", "tax-cashflow-overlay"):
+        source = as_yaml(config)
+        result = tax_cashflow_reference(command, yaml.safe_load(source))
+        return {"command": command, "config": source, "expected": json.loads(json.dumps(result, default=str))}
     if command in TAX_SCHEDULES:
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": tax_reference(command, yaml.safe_load(source))}

@@ -31,30 +31,31 @@ struct Input {
 pub fn fbt_schedule(config: &str) -> Result<Vec<TaxPayment>, String> {
     let input: Input = parse(config)?;
     finite(input.amount, "FBT amount")?;
-    if !(1..=9999).contains(&input.fbt_year) {
+    let (nominal, _) = return_date(input.fbt_year, input.channel)?;
+    Ok(vec![TaxPayment::scheduled(
+        input.fbt_year.to_string(),
+        nominal,
+        input.amount,
+    )?])
+}
+
+pub(crate) fn return_date(year: i32, channel: Channel) -> Result<(NaiveDate, NaiveDate), String> {
+    if !(1..=9999).contains(&year) {
         return Err("fbt_year must be in years 1 to 9999".into());
     }
     static RULES: LazyLock<Rules> = LazyLock::new(|| {
         yaml_serde::from_str(include_str!("../pyfpa/au/data/fbt.yaml")).expect("bundled FBT rules")
     });
-    let year_end = NaiveDate::from_ymd_opt(input.fbt_year, 3, 31).expect("checked year");
+    let year_end = NaiveDate::from_ymd_opt(year, 3, 31).expect("checked year");
     if year_end > RULES.reviewed_until {
-        return Err(format!(
-            "FBT year {} exceeds reviewed dates",
-            input.fbt_year
-        ));
+        return Err(format!("FBT year {year} exceeds reviewed dates"));
     }
-    let rule = if input.channel == Channel::Agent {
+    let rule = if channel == Channel::Agent {
         &RULES.agent_due
     } else {
         &RULES.return_due
     };
-    let payment = TaxPayment::scheduled(
-        input.fbt_year.to_string(),
-        rule.in_year(input.fbt_year),
-        input.amount,
-    )?;
-    Ok(vec![payment])
+    Ok((rule.in_year(year), RULES.reviewed_until))
 }
 
 #[derive(Deserialize)]

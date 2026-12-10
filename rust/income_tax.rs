@@ -12,6 +12,7 @@ type Program = BTreeMap<i32, BTreeMap<String, NaiveDate>>;
 
 #[derive(Deserialize)]
 struct CompanyDates {
+    reviewed_until: NaiveDate,
     payment_due: Program,
 }
 
@@ -80,12 +81,19 @@ fn program_date(program: &Program, year: i32, category: &str) -> Result<NaiveDat
 /// date for the category and income year.
 pub fn company_tax_schedule(config: &str) -> Result<Vec<TaxPayment>, String> {
     let input: CompanyInput = parse(config)?;
+    let (nominal, _) = company_date(input.income_year, &input.category)?;
+    payment(input.income_year, input.amount, nominal)
+}
+
+pub(crate) fn company_date(year: i32, category: &str) -> Result<(NaiveDate, NaiveDate), String> {
     static DATES: LazyLock<CompanyDates> = LazyLock::new(|| {
         yaml_serde::from_str(include_str!("../pyfpa/au/data/company_tax.yaml"))
             .expect("bundled company income tax dates")
     });
-    let nominal = program_date(&DATES.payment_due, input.income_year, &input.category)?;
-    payment(input.income_year, input.amount, nominal)
+    Ok((
+        program_date(&DATES.payment_due, year, category)?,
+        DATES.reviewed_until,
+    ))
 }
 
 /// Schedule the caller's individual or trust income tax amount using the

@@ -81,6 +81,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack monthly-gst CONFIG.yaml
        au-fpa-pack bas-schedule CONFIG.yaml
        au-fpa-pack gst-weekly-flows CONFIG.yaml
+       au-fpa-pack payday-super-deadline CONFIG.yaml
        au-fpa-pack payg-instalment-schedule CONFIG.yaml
        au-fpa-pack fbt-schedule CONFIG.yaml
        au-fpa-pack fbt-weekly-flows CONFIG.yaml
@@ -106,6 +107,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack depreciation-evidence EVIDENCE.json
        au-fpa-pack depreciation-schedule EVIDENCE.json CONFIG.yaml
        au-fpa-pack payments-by-month CONFIG.yaml
+       au-fpa-pack tax-cashflow-overlay CONFIG.yaml
        au-fpa-pack tax-report CONFIG.yaml
        au-fpa-pack three-way CONFIG.yaml
        au-fpa-pack cashflow CONFIG.yaml [--delay FROM_MONTH TO_MONTH AMOUNT]";
@@ -291,6 +293,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Some("bas-schedule") => calculate(file, au_fpa_pack::bas_schedule)?,
                 Some("monthly-gst") => calculate(file, au_fpa_pack::monthly_gst)?,
                 Some("gst-weekly-flows") => calculate(file, au_fpa_pack::gst_weekly_flows)?,
+                Some("payday-super-deadline") => {
+                    calculate(file, au_fpa_pack::payday_super_deadline)?
+                }
                 Some("payg-instalment-schedule") => {
                     calculate(file, au_fpa_pack::payg_instalment_schedule)?
                 }
@@ -336,6 +341,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     serde_json::to_string(&au_fpa_pack::load_depreciation_evidence(file)?)?
                 }
                 Some("payments-by-month") => calculate(file, au_fpa_pack::payments_by_month)?,
+                Some("tax-cashflow-overlay") => {
+                    calculate(file, au_fpa_pack::build_tax_cashflow_overlay)?
+                }
                 Some("tax-report") => calculate(file, au_fpa_pack::tax_report)?,
                 Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
                 Some("payroll-forecast") => {

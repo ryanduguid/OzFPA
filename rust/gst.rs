@@ -31,24 +31,28 @@ pub enum Channel {
     Agent,
 }
 
-fn whole() -> f64 {
-    1.0
-}
-
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Assumptions {
-    #[serde(default)]
     bas_cycle: Cycle,
-    #[serde(default)]
     lodgment_channel: Channel,
-    #[serde(default)]
     december_agent_date: bool,
-    #[serde(default = "whole")]
     pub taxable_sales_pct: f64,
-    #[serde(default = "whole")]
     pub creditable_purchases_pct: f64,
     pub gst_rate: Option<f64>,
+}
+
+impl Default for Assumptions {
+    fn default() -> Self {
+        Self {
+            bas_cycle: Cycle::Quarterly,
+            lodgment_channel: Channel::Original,
+            december_agent_date: false,
+            taxable_sales_pct: 1.0,
+            creditable_purchases_pct: 1.0,
+            gst_rate: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -71,10 +75,18 @@ fn rules() -> &'static Rules {
     &RULES
 }
 
-pub(crate) fn quarter_label(month: NaiveDate) -> String {
+pub(crate) fn reviewed_until() -> NaiveDate {
+    rules().reviewed_until
+}
+
+pub(crate) fn financial_quarter(month: NaiveDate) -> (i32, u32) {
     let m = month.month();
-    let year = month.year() + i32::from(m > 6);
-    format!("{year}Q{}", (m + 5) % 12 / 3 + 1)
+    (month.year() + i32::from(m > 6), (m + 5) % 12 / 3 + 1)
+}
+
+pub(crate) fn quarter_label(month: NaiveDate) -> String {
+    let (year, quarter) = financial_quarter(month);
+    format!("{year}Q{quarter}")
 }
 
 // Callers supply the first day of a month, at quarter end for quarterly rules.
@@ -198,10 +210,17 @@ struct Input {
 /// remains outstanding. All dates are limited by the bundled review periods.
 pub fn bas_schedule(config: &str) -> Result<Vec<BasPayment>, String> {
     let input: Input = parse(config)?;
-    let mut calendar = Calendar::new(input.gst)?;
+    schedule(input.net_gst, input.gst)
+}
+
+pub(crate) fn schedule(
+    net_gst: BTreeMap<String, f64>,
+    gst: Assumptions,
+) -> Result<Vec<BasPayment>, String> {
+    let mut calendar = Calendar::new(gst)?;
     let mut next = None;
     let mut payments = Vec::new();
-    for (key, net) in input.net_gst {
+    for (key, net) in net_gst {
         let month = month_start(&key)?;
         if next.is_some_and(|expected| month != expected) {
             return Err(format!("missing GST month before {key}"));

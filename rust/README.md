@@ -668,6 +668,41 @@ events. It groups PAYG withholding, super and payroll tax by component and
 due date. Each schedule's nominal date, when supplied, is kept. The result
 is sorted by due date, obligation and period.
 
+### Monthly cash after tax and super
+
+Run `au-fpa-pack tax-cashflow-overlay rust/tax-cashflow.yaml` or call
+`build_tax_cashflow_overlay`. Supply consecutive months of operating cash
+before these payments. The opening balance defaults to zero. Choose the
+applicable categories, lodgment arrangements and amounts for the entity.
+
+The example combines BAS, PAYG withholding and instalments, super, state
+payroll tax, company tax and FBT returns and instalments. The company
+payment moves from 28 February to 2 March. The first super payment leaves
+cash in February although receipt falls due in March. The July FBT
+instalment appears in `unmapped_obligations` and stays out of June cash.
+Each obligation carries the rule source and the table's review date.
+For payroll tax, the nominal date already includes the state's weekend
+rule. The effective date also accounts for applicable public holidays.
+
+Quote fractional opening balances, operating cash and individual payments,
+such as `'200.10'`. Quote large integers too. Bare integers must fit the
+YAML reader's signed or unsigned 64-bit range. The BAS net GST and PAYG
+instalment inputs use the existing numeric schedules. Each resulting
+obligation rounds to cents, with ties away from zero. Refunds increase cash.
+Results use decimal strings. Rust callers can read signed integer cents
+with `TaxCash::cents`. The command rejects amounts or running totals over
+28 digits including cents.
+
+Run `au-fpa-pack payday-super-deadline rust/payday-super.yaml` or call
+`payday_super_deadline` to check one payday. Set `kind: initial_contribution`
+only when applicable. A return keeps the receipt deadline. A resubmission
+moves forecast cash to its own date. A rejection without resubmission keeps
+the planned cash date and flags a risk with no expected receipt date.
+Both commands use the bundled holidays for super unless you supply
+`calendar` with `reviewed_from`, `reviewed_until` and a list of `holidays`.
+That override affects only super. Check the dates and assumptions against
+the entity's notices before relying on a forecast.
+
 ### Proposed payment plans
 
 Run `au-fpa-pack payment-plan-estimate rust/payment-plan.yaml` for a

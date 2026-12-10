@@ -24,23 +24,33 @@ impl Due {
 }
 
 #[derive(Deserialize)]
-struct Holidays {
-    reviewed_from: NaiveDate,
-    reviewed_until: NaiveDate,
-    holidays: BTreeMap<NaiveDate, String>,
+pub(crate) struct Holidays {
+    pub reviewed_from: NaiveDate,
+    pub reviewed_until: NaiveDate,
+    pub holidays: BTreeMap<NaiveDate, String>,
 }
 
-pub(crate) fn next_business_day(mut day: NaiveDate) -> Result<NaiveDate, String> {
+pub(crate) fn holidays() -> &'static Holidays {
     static HOLIDAYS: LazyLock<Holidays> = LazyLock::new(|| {
         yaml_serde::from_str(include_str!("../pyfpa/au/data/public_holidays.yaml"))
             .expect("bundled holiday calendar")
     });
-    while day.weekday().number_from_monday() > 5 || HOLIDAYS.holidays.contains_key(&day) {
-        day = day + Days::new(1);
-    }
-    if !(HOLIDAYS.reviewed_from..=HOLIDAYS.reviewed_until).contains(&day) {
+    &HOLIDAYS
+}
+
+pub(crate) fn reviewed_holiday(day: NaiveDate) -> Result<Option<&'static str>, String> {
+    let calendar = holidays();
+    if !(calendar.reviewed_from..=calendar.reviewed_until).contains(&day) {
         return Err(format!("{day} falls outside reviewed holidays"));
     }
+    Ok(calendar.holidays.get(&day).map(String::as_str))
+}
+
+pub(crate) fn next_business_day(mut day: NaiveDate) -> Result<NaiveDate, String> {
+    while day.weekday().number_from_monday() > 5 || holidays().holidays.contains_key(&day) {
+        day = day + Days::new(1);
+    }
+    reviewed_holiday(day)?;
     Ok(day)
 }
 

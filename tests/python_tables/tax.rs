@@ -4,6 +4,14 @@ pub(super) fn schedules(rows: &mut Vec<Value>) {
     let start = rows.len();
     for (command, source) in [
         (
+            "payday-super-deadline",
+            include_str!("../../rust/payday-super.yaml"),
+        ),
+        (
+            "tax-cashflow-overlay",
+            include_str!("../../rust/tax-cashflow.yaml"),
+        ),
+        (
             "payg-instalment-schedule",
             include_str!("../../rust/payg-instalments.yaml"),
         ),
@@ -116,7 +124,26 @@ pub(super) fn schedules(rows: &mut Vec<Value>) {
     let extreme = [f64::MAX, part, part, -f64::MAX]
         .map(|amount| json!({"amount":amount,"due_date":"2027-03-02"}));
     rows.push(json!(["payments-by-month", {"schedule":extreme}, null]));
-    assert_eq!(rows.len() - start, 46);
+    for terms in [
+        json!({"payday":"2026-06-30","clearing_house_business_days":1}),
+        json!({"payday":"2026-07-01","kind":"initial_contribution"}),
+        json!({"payday":"2026-12-23","rejected_payment":true}),
+        json!({"payday":"2026-07-01","clearing_house_business_days":9,
+            "calendar":{"reviewed_from":"2026-07-01","reviewed_until":"2026-08-31","holidays":["2026-07-03"]}}),
+    ] {
+        rows.push(json!(["payday-super-deadline", terms, null]));
+    }
+    rows.push(json!(["tax-cashflow-overlay", {
+        "operating_cashflow":{"2026-07":"9007199254740992.01","2026-08":"-0.005"},
+        "opening_cash":"-0.015",
+        "payroll_tax":[{"month":"2026-01","jurisdiction":"NSW","amount":18}],
+        "payday_super":[{"payday":"2026-07-01","amount":"0.01"}],
+        "payg_instalments":{"instalment_income":{"2026-07":1,"2026-08":2,"2026-09":3},
+            "notified_amounts":{"2026-09":{"amount":44,"notified_on":"2026-10-12"}}},
+        "fbt_instalments":[{"quarter_end":"2026-12","amount":50,"deferred_bas_payer":false,
+            "channel":"agent","december_agent_date":true}]
+    }, null]));
+    assert_eq!(rows.len() - start, 53);
 }
 
 pub(super) fn payment_plans(rows: &mut Vec<Value>) {

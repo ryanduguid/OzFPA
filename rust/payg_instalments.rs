@@ -22,10 +22,11 @@ struct Notice {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
+pub(crate) struct Input {
     #[serde(deserialize_with = "non_null")]
     instalment_income: BTreeMap<String, f64>,
-    deferred_bas_payer: bool,
+    #[serde(default, deserialize_with = "non_null")]
+    deferred_bas_payer: Option<bool>,
     rate: Option<f64>,
     notified_amounts: Option<BTreeMap<String, Notice>>,
     #[serde(default)]
@@ -47,22 +48,47 @@ pub struct PaygInstalment {
 /// for every completed quarter. Amounts and lodgment eligibility come from
 /// the caller.
 pub fn payg_instalment_schedule(config: &str) -> Result<Vec<PaygInstalment>, String> {
-    let input: Input = parse(config)?;
-    if input.rate.is_some() == input.notified_amounts.is_some() {
-        return Err("give either rate or notified_amounts".into());
-    }
-    if input.december_agent_date && (input.deferred_bas_payer || input.channel != Channel::Agent) {
+    Ok(schedule(parse(config)?, None)?
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect())
+}
+
+pub(crate) fn instalment_cycle(
+    deferred: bool,
+    channel: Channel,
+    december: bool,
+) -> Result<Cycle, String> {
+    if december && (deferred || channel != Channel::Agent) {
         return Err(
             "the December agent date requires agent lodgment and a non-deferred BAS payer".into(),
         );
     }
-    if input.channel != Channel::Original && !input.deferred_bas_payer && !input.december_agent_date
-    {
+    if channel != Channel::Original && !deferred && !december {
         return Err(
             "a lodgment channel applies only to a deferred BAS payer, or with december_agent_date"
                 .into(),
         );
     }
+    Ok(if deferred {
+        Cycle::Quarterly
+    } else {
+        Cycle::Monthly
+    })
+}
+
+pub(crate) fn schedule(
+    input: Input,
+    default_deferred: Option<bool>,
+) -> Result<Vec<(NaiveDate, PaygInstalment)>, String> {
+    if input.rate.is_some() == input.notified_amounts.is_some() {
+        return Err("give either rate or notified_amounts".into());
+    }
+    let deferred = input
+        .deferred_bas_payer
+        .or(default_deferred)
+        .ok_or("missing field `deferred_bas_payer`")?;
+    let cycle = instalment_cycle(deferred, input.channel, input.december_agent_date)?;
     if let Some(rate) = input.rate {
         fraction(rate, "instalment rate")?;
     }
@@ -75,11 +101,6 @@ pub fn payg_instalment_schedule(config: &str) -> Result<Vec<PaygInstalment>, Str
         return Err("instalment_income must start at the beginning of a quarter".into());
     }
     months(&input.instalment_income, true)?;
-    let cycle = if input.deferred_bas_payer {
-        Cycle::Quarterly
-    } else {
-        Cycle::Monthly
-    };
     let mut income = [0.0; 3];
     let mut notices = input.notified_amounts.unwrap_or_default();
     let mut result = Vec::new();
@@ -91,7 +112,7 @@ pub fn payg_instalment_schedule(config: &str) -> Result<Vec<PaygInstalment>, Str
         if index != 2 {
             continue;
         }
-        let nominal =
+        let mut nominal =
             activity_statement_nominal(month, cycle, input.channel, input.december_agent_date)?;
         let mut due_date = next_business_day(nominal)?;
         let amount = if let Some(rate) = input.rate {
@@ -101,16 +122,20 @@ pub fn payg_instalment_schedule(config: &str) -> Result<Vec<PaygInstalment>, Str
                 format!("notified_amounts has no amount for the quarter ending {key}")
             })?;
             if notice.notified_on > month + Months::new(1) - Days::new(1) {
-                due_date = next_business_day(notice.notified_on + Days::new(21))?;
+                nominal = notice.notified_on + Days::new(21);
+                due_date = next_business_day(nominal)?;
             }
             notice.amount
         };
         magnitude(amount, "PAYG instalment")?;
-        result.push(PaygInstalment {
-            quarter: quarter_label(month),
-            due_date,
-            amount,
-        });
+        result.push((
+            nominal,
+            PaygInstalment {
+                quarter: quarter_label(month),
+                due_date,
+                amount,
+            },
+        ));
     }
     if !notices.is_empty() {
         return Err(format!(
