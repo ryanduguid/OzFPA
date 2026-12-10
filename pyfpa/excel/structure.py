@@ -19,12 +19,22 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
+from openpyxl.worksheet.formula import DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
 
 from pyfpa.excel.toolkit import INPUT_FONT_COLOR
 
 _ALLOWED_FUNCTIONS = frozenset({"SUM", "MIN", "MAX", "IF"})
+_BUILTIN_SHEET_NAMES = frozenset({
+    "_xlnm.print_area",
+    "_xlnm.print_titles",
+    "_xlnm._filterdatabase",
+    "_xlnm.criteria",
+    "_xlnm.extract",
+    "_xlnm.consolidate_area",
+    "_xlnm.sheet_title",
+})
 _FUNCTION_CALL = re.compile(r"([A-Za-z][A-Za-z0-9._]*)\s*\(")
 _CELL_REF = re.compile(r"(?:((?:'[^']*'|[A-Za-z_][A-Za-z0-9_.]*))!)?\$?[A-Za-z]{1,3}\$?(\d+)")
 _REQUIRED_SHEETS = ("Assumptions", "Model")
@@ -120,6 +130,43 @@ def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
     return failures, checks
 
 
+def _sheet_defined_name_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
+    """Reject non-builtin sheet-scoped defined names that shadow or bypass drivers."""
+    failures: list[str] = []
+    global_names = {name.lower() for name in wb.defined_names}
+    for ws in wb.worksheets:
+        checks += 1
+        for name in ws.defined_names:
+            if name.lower() in _BUILTIN_SHEET_NAMES:
+                continue
+            if name.lower() in global_names:
+                failures.append(
+                    f"{ws.title}: sheet-scoped defined name {name!r} shadows "
+                    f"a workbook-scoped defined name"
+                )
+            else:
+                failures.append(
+                    f"{ws.title}: sheet-scoped defined name {name!r} is not allowed; "
+                    f"drivers must be workbook-scoped on the Assumptions sheet"
+                )
+    return failures, checks
+
+
+def _data_table_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
+    """Reject what-if Data Table cells across all worksheets."""
+    failures: list[str] = []
+    for ws in wb.worksheets:
+        checks += 1
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, DataTableFormula):
+                    failures.append(
+                        f"{ws.title}!{cell.coordinate}: what-if Data Table "
+                        f"formula is not allowed"
+                    )
+    return failures, checks
+
+
 def verify_structure(path: str | Path) -> StructureReport:
     """Check a model workbook's layout contract. No formulas are evaluated."""
     wb = load_workbook(Path(path))
@@ -200,5 +247,11 @@ def verify_structure(path: str | Path) -> StructureReport:
 
     check_counter, checks = _named_input_failures(wb, checks)
     failures.extend(check_counter)
+
+    sheet_name_failures, checks = _sheet_defined_name_failures(wb, checks)
+    failures.extend(sheet_name_failures)
+
+    data_table_failures, checks = _data_table_failures(wb, checks)
+    failures.extend(data_table_failures)
 
     return StructureReport(passed=not failures, failures=failures, checks_run=checks)
