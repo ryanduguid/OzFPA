@@ -5,15 +5,16 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from pyfpa._totals import finite_sum
 from pyfpa.io.loaders import read_optional_yaml, write_yaml
-from pyfpa.io.pl_csv import _parse_amount
+from pyfpa.io.pl_csv import _posting
 
 
 def required_text(value: str) -> str:
@@ -259,15 +260,43 @@ def _account_rows(
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 
 
+def _ledger_amount(raw: str | None) -> Fraction:
+    value, text, negative = _posting(raw)
+    # Preserve small postings whilst bounding expansion of short exponents
+    # that already round the input to binary zero.
+    if not value:
+        digits, _, exponent = text.lower().partition("e")
+        if not Decimal(digits):
+            return Fraction()
+        if exponent and Decimal(exponent) < -1024:
+            raise ValueError("control amount out of range")
+    amount = Fraction(Decimal(text))
+    return -amount if negative else amount
+
+
+def _reported(amount: Fraction, label: str) -> float:
+    try:
+        return float(amount)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be finite") from exc
+
+
+def _add(total: Fraction, amount: Fraction, label: str) -> Fraction:
+    result = total + amount
+    # Retain the refusal of intermediate overflow even on cancellation.
+    _reported(result, label)
+    return result
+
+
 def _flat_rows(
     path: Path, account_column: str, period_column: str, amount_column: str,
-) -> list[tuple[str, str, float]]:
-    rows: list[tuple[str, str, float]] = []
+) -> list[tuple[str, str, Fraction]]:
+    rows: list[tuple[str, str, Fraction]] = []
     for line, account, row in _account_rows(path, account_column, (period_column, amount_column)):
         period = (row.get(period_column) or "").strip()
         if not _MONTH.fullmatch(period):
             raise ValueError(f"period in source CSV row {line} must be a month written YYYY-MM, got {period!r}")
-        rows.append((account, period, _parse_amount(row.get(amount_column))))
+        rows.append((account, period, _ledger_amount(row.get(amount_column))))
     if not rows:
         raise ValueError("source CSV has no account rows")
     return rows
@@ -311,14 +340,15 @@ def flat_actuals_table(
         rules[account].target for account in accounts
         if account in rules and rules[account].status == "mapped"
     })
-    amounts: dict[tuple[str, str], list[float]] = defaultdict(list)
+    amounts: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
     for account, period, amount in rows:
         rule = rules.get(account)
         if rule is not None and rule.status == "mapped":
-            amounts[rule.target, period].append(amount)
+            key = (rule.target, period)
+            amounts[key] = _add(amounts[key], amount, f"{period} total for {rule.target!r}")
     actuals = {target: dict.fromkeys(months, 0.0) for target in targets}
-    for (target, period), values in amounts.items():
-        actuals[target][period] = finite_sum(values, f"{period} total for {target!r}")
+    for (target, period), total in amounts.items():
+        actuals[target][period] = float(total)
     return {
         "source_id": source_id,
         "path": str(path),
@@ -347,8 +377,11 @@ def reconcile_account_table(
     """Check mapping coverage and optional totals.
 
     Sum the original postings for each target before rounding to a float.
-    The mapped total sums those reported target amounts.
+    Sum the unrounded target amounts for the combined mapped total.
 
+    Variance compares the original decimal postings against the decimal spelling
+    of the supplied control. Reported balances remain floats, so subtracting the
+    displayed balances can lose a difference that the control retains.
     A target agrees when its variance is within abs_tolerance, in currency units
     (half a cent by default, so float noise passes and a one-cent gap does not),
     or within tolerance, a relative fraction that is off unless set. A relative
@@ -366,21 +399,29 @@ def reconcile_account_table(
         for target, amount in (expected or {}).items()
     }
     path = Path(path)
-    rows = [
-        (account, _parse_amount(row.get(amount_column)))
-        for _, account, row in _account_rows(path, account_column, (amount_column,))
-    ]
-
-    source_total = finite_sum((amount for _, amount in rows), "source total")
-    accounts = [account for account, _ in rows]
-    duplicates = sorted(
-        account for account, count in Counter(accounts).items() if count > 1
-    )
     rules = {
         item.source_value: item
         for item in mappings.mappings
         if item.source_id == source_id
     }
+    postings: dict[str, Fraction] = defaultdict(Fraction)
+    source = Fraction()
+    rows = [
+        (account, _ledger_amount(row.get(amount_column)))
+        for _, account, row in _account_rows(path, account_column, (amount_column,))
+    ]
+    accounts = [account for account, _ in rows]
+    for account, amount in rows:
+        source = _add(source, amount, "source total")
+        rule = rules.get(account)
+        if rule is not None and rule.status == "mapped":
+            target = rule.target
+            postings[target] = _add(postings[target], amount, f"mapped total for {target!r}")
+
+    source_total = float(source)
+    duplicates = sorted(
+        account for account, count in Counter(accounts).items() if count > 1
+    )
     unmapped = sorted({
         account for account in accounts if account not in rules
     })
@@ -388,35 +429,27 @@ def reconcile_account_table(
         account for account in accounts
         if account in rules and rules[account].status == "ignored"
     })
-    postings: dict[str, list[float]] = defaultdict(list)
-    for account, amount in rows:
-        rule = rules.get(account)
-        if rule is None or rule.status == "ignored":
-            continue
-        postings[rule.target].append(amount)
-    mapped_totals = {
-        target: finite_sum(values, f"mapped total for {target!r}")
-        for target, values in postings.items()
-    }
-    mapped_total = finite_sum(mapped_totals.values(), "mapped total")
+    combined = Fraction()
+    for total in postings.values():
+        combined = _add(combined, total, "mapped total")
+    mapped_total = float(combined)
+    mapped_totals = {target: float(total) for target, total in postings.items()}
 
     variances: dict[str, dict[str, float | bool | None]] = {}
+    absolute = Fraction(str(float(abs_tolerance)))
+    relative = Fraction(str(float(tolerance)))
     for target in sorted(set(mapped_totals) | set(expected)):
-        mapped = float(mapped_totals[target]) if target in mapped_totals else None
-        expected_value = float(expected[target]) if target in expected else None
-        variance = mapped - expected_value if mapped is not None and expected_value is not None else None
-        # Divide by the size of the expected value so a negative line keeps the variance's sign.
-        variance_pct = variance / abs(expected_value) if expected_value and variance is not None else None
-        if variance is not None:
-            _finite_reconciliation_value(variance, f"variance for {target!r}")
-        if variance_pct is not None:
-            _finite_reconciliation_value(variance_pct, f"relative variance for {target!r}")
-        # Rounded to 9 places so float representation error cannot push an
-        # exact boundary difference, such as half a cent, outside the limit.
-        within = variance is not None and (
-            round(abs(variance), 9) <= abs_tolerance
-            or (tolerance > 0 and variance_pct is not None and abs(variance_pct) <= tolerance)
-        )
+        mapped = mapped_totals.get(target)
+        expected_value = expected.get(target)
+        variance = variance_pct = None
+        within = False
+        if mapped is not None and expected_value is not None:
+            reference = Fraction(str(expected_value))
+            gap = postings[target] - reference
+            within = abs(gap) <= max(absolute, relative * abs(reference))
+            variance = _reported(gap, f"variance for {target!r}")
+            if reference:
+                variance_pct = _reported(gap / abs(reference), f"relative variance for {target!r}")
         variances[target] = {
             "mapped": mapped,
             "expected": expected_value,
@@ -432,7 +465,7 @@ def reconcile_account_table(
     return {
         "source_id": source_id,
         "path": str(path),
-        "row_count": len(rows),
+        "row_count": len(accounts),
         "source_total": source_total,
         "mapped_total": mapped_total,
         "mapped_totals": mapped_totals,

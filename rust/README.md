@@ -352,6 +352,26 @@ each mapped target a value for each month and reports repeated account months
 and gaps in the date range. Both modes report unmapped and deliberately ignored
 accounts. Reconciliation reads the workspace and CSV without changing them.
 
+Single-period controls use the decimal amounts in the CSV. A difference
+of exactly half a cent passes at the default tolerance. For example,
+10,000,000.005 passes against 10,000,000. A larger difference fails unless
+you allow it. A zero tolerance requires equality. With a relative tolerance,
+either limit can pass.
+
+Supply expected totals and tolerances that fit a floating point number.
+The check uses the shortest decimal spelling of each parsed control. It
+cannot restore digits lost when reading that control. Even a posting that
+displays as zero counts towards an exact control. To bound memory use, the
+ledger reader refuses a nonzero posting that underflows to zero with an
+exponent below −1,024. A short field with a much larger exponent could
+otherwise require an enormous denominator.
+
+Both monthly and single-period ledger totals use the original decimals.
+Balances, combined totals and variances round separately for display as
+floating point numbers. Adding or subtracting the displayed balances can
+therefore give a different answer. Use `within_tolerance` for each target
+and `passed` for the whole reconciliation.
+
 ## Scaffold and validate a connector
 
 ```sh
@@ -924,9 +944,9 @@ the first line with the largest absolute variance and the net variance.
 
 For mapped ledgers, `reconcile-source` adds the postings for each target
 before rounding the result to floating point. This matches the monthly
-import. The mapped total sums those reported target amounts. The source
+import. The mapped total sums the unrounded target amounts. The source
 total sums all original amounts, including ignored and unmapped rows.
-The control tolerances are unchanged. A small posting that used to disappear
+The default tolerances are unchanged. A small posting that used to disappear
 between large amounts can now change whether the control passes.
 
 ## Report segment and product profitability

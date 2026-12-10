@@ -42,6 +42,55 @@ def reconcile(tmp_path, amounts, targets, expected=None, **options):
         assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize("amounts,expected,gap,passed", [
+    (["10000000.005"], 10000000, 0.005, True),
+    (['"($10,000,000.05)"', "(٥e-3)"], -10000000.05, -0.005, True),
+    (["20000000.10", "-10000000.045"], 10000000.05, 0.005, True),
+    (["10000000.00500000001"], 10000000, 0.00500000001, False),
+    (["140737488355328.01"], 2**47, 0.01, False),
+    (["0.1", "0.2", "-0.3"], 0, 0, True),
+])
+def test_controls_compare_original_postings(tmp_path, amounts, expected, gap, passed):
+    result = reconcile(tmp_path, amounts, ["a"] * len(amounts), {"a": expected})
+    assert result["passed"] is passed
+    assert result["variances"]["a"]["variance"] == gap
+
+
+def test_control_tolerances_include_only_the_exact_boundary(tmp_path):
+    def passed(amount, **options):
+        return reconcile(tmp_path, [amount], ["a"], {"a": -10}, abs_tolerance=0, **options)["passed"]
+
+    assert passed("-10.00000000001") is False
+    assert passed("-10.1", tolerance=0.01) is True
+    assert passed("-10.100000000000000000001", tolerance=0.01) is False
+    small = reconcile(tmp_path, ["0.0000001"], ["a"], {"a": 0})
+    assert small["mapped_totals"]["a"] != 0 and small["passed"] is True
+    with pytest.raises(ValueError, match="out of range"):
+        passed("1e-1000000000")
+    assert reconcile(tmp_path, ["1e-324"], ["a"], {"a": 0})["passed"] is True
+    assert reconcile(tmp_path, ["1e-324"], ["a"], {"a": 0}, abs_tolerance=0)["passed"] is False
+    result = reconcile(tmp_path, ["1e-324", "-1e-324"], ["a", "a"], {"a": 0}, abs_tolerance=0)
+    assert result["passed"] is True
+
+
+def test_total_rounds_after_cancellation_across_targets(tmp_path):
+    amounts = ["140737488355328.01", "-140737488355328"]
+    split = reconcile(tmp_path, amounts, ["a", "b"])
+    assert split["source_total"] == split["mapped_total"] == 0.01
+    same = reconcile(tmp_path, amounts, ["a", "a"], {"a": 0.01}, abs_tolerance=0)
+    assert same["mapped_totals"]["a"] == 0.01
+    assert same["passed"] is True
+
+
+def test_relative_control_uses_unrounded_gap_and_accepts_zero_at_any_scale(tmp_path):
+    result = reconcile(
+        tmp_path, ["7e-324", "0e-999999999999999999999"], ["a", "a"],
+        {"a": 5e-324}, abs_tolerance=0, tolerance=0.39,
+    )
+    assert result["passed"] is False
+    assert result["variances"]["a"]["variance_pct"] == 0.4
+
+
 @pytest.mark.parametrize("amounts", list(permutations([2**47, 0.01, -(2**47)])))
 def test_control_keeps_a_cent_between_opposing_postings(tmp_path, amounts):
     targets = ["revenue"] * 3

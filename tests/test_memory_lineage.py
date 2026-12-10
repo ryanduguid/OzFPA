@@ -242,8 +242,7 @@ def test_amounts_cross_mapped_between_targets_fail_by_default(tmp_path):
     assert _reconcile(path, expected, tolerance=0.01)["passed"] is True
 
 
-def test_float_noise_on_a_nil_target_passes(tmp_path):
-    # 0.10 + 0.20 - 0.30 is 5.55e-17 in floats, which an exact nil check failed.
+def test_decimal_cancellation_on_a_nil_target_is_exact(tmp_path):
     path = tmp_path / "gl.csv"
     path.write_text("Account,Amount\nClearing A,0.10\nClearing B,0.20\nClearing C,-0.30\n")
     mappings = MappingRegistry(mappings=[
@@ -254,7 +253,7 @@ def test_float_noise_on_a_nil_target_passes(tmp_path):
         path, source_id="gl", mappings=mappings, account_column="Account",
         amount_column="Amount", expected={"clearing": 0},
     )
-    assert result["mapped_totals"]["clearing"] != 0
+    assert result["mapped_totals"]["clearing"] == 0
     assert result["passed"] is True
 
 

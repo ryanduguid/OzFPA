@@ -5,22 +5,7 @@ use std::{borrow::Cow, fmt::Write};
 // Python float() accepts Unicode decimal digits and single underscores between
 // digits. Callers decide whether a non-finite result is meaningful.
 pub(crate) fn parse_float(text: &str) -> Option<f64> {
-    let text = text.trim();
-    if text.is_ascii() && !text.contains('_') {
-        return text.parse().ok();
-    }
-    let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars().map(decimal_digit).peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '_' {
-            plain.push(ch);
-        } else if !plain.as_bytes().last().is_some_and(u8::is_ascii_digit)
-            || !chars.peek().is_some_and(char::is_ascii_digit)
-        {
-            return None;
-        }
-    }
-    plain.parse().ok()
+    numeric_text(text)?.parse().ok()
 }
 
 use chrono::{Datelike, NaiveDate};

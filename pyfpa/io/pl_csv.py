@@ -5,20 +5,24 @@ from math import isfinite
 from pathlib import Path
 
 
-def _parse_amount(raw: str | None) -> float:
-    """Parse an accounting-style amount: $, thousands commas, (parens)=negative."""
+def _posting(raw: str | None) -> tuple[float, str, bool]:
+    """Keep the validated decimal text for controls that need the original amount."""
     if raw is None:
         raise ValueError("missing amount field")
     s = raw.strip().replace("$", "").replace(",", "")
     if s in ("", "-"):
-        return 0.0
+        return 0.0, "0", False
     negative = s.startswith("(") and s.endswith(")")
     if negative:
         s = s[1:-1]
     value = float(s)
     if not isfinite(value):
         raise ValueError("amount must be finite")
-    return -value if negative else value
+    return (-value if negative else value), s, negative
+
+
+def _parse_amount(raw: str | None) -> float:
+    return _posting(raw)[0]
 
 
 def read_pl_csv(path: str | Path) -> dict[str, float]:

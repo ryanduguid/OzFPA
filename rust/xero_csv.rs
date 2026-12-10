@@ -11,7 +11,7 @@ use std::{
 
 pub(crate) use crate::python_text::quote as quoted;
 
-use crate::{inputs::space, python_text::parse_float};
+use crate::{inputs::space, python_text::numeric_text};
 
 const FIELD_LIMIT: usize = 131_072;
 
@@ -71,6 +71,11 @@ pub(crate) fn file_error(path: &Path, error: io::Error) -> String {
 }
 
 pub(crate) fn amount(raw: &str) -> Option<f64> {
+    with_amount(raw, |value, _, _| value)
+}
+
+/// Give a control access to the original digits before binary rounding.
+pub(crate) fn with_amount<T>(raw: &str, read: impl FnOnce(f64, &str, bool) -> T) -> Option<T> {
     let text = raw.trim_matches(space);
     let clean = if text.contains(['$', ',']) {
         Cow::Owned(text.replace(['$', ','], ""))
@@ -78,16 +83,18 @@ pub(crate) fn amount(raw: &str) -> Option<f64> {
         Cow::Borrowed(text)
     };
     if clean.is_empty() || clean == "-" {
-        return Some(0.0);
+        return Some(read(0.0, "0", false));
     }
     let enclosed = clean
         .strip_prefix('(')
         .and_then(|text| text.strip_suffix(')'));
     let text = enclosed.unwrap_or(&clean);
-    let value = parse_float(text)?;
+    let text = numeric_text(text)?;
+    let value = text.parse::<f64>().ok()?;
+    let negative = enclosed.is_some();
     value
         .is_finite()
-        .then_some(if enclosed.is_some() { -value } else { value })
+        .then(|| read(if negative { -value } else { value }, &text, negative))
 }
 
 pub(crate) fn quoted_list<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {

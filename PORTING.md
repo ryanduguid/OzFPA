@@ -260,6 +260,17 @@ amounts when opposing monthly flows cancel in a financial year summary.
 The released 0.11.0 wheel can lose a posting or reach a different control
 decision in these cases. Check the installed version before comparing results.
 
+Both ledger readers now sum the original decimal postings before converting
+each result to a floating point number. This also preserves small differences
+between large postings assigned to different targets. Unlike the ledger
+reader, the fiscal summary accepts numbers already converted by its caller.
+For single-period controls both implementations compare the original
+decimal postings with the parsed expected amount before rounding. This
+keeps an exact half-cent difference inside the default limit even on large
+balances. It also rejects differences just outside the limit that previously
+rounded away. Recheck saved controls, especially those with zero tolerance.
+The [command notes](rust/README.md) explain the precision of returned values.
+
 The formula check in both source implementations recognises numeric table
 headings, Unicode names, quoted sheet names, Excel errors, signed array
 entries and percentage powers. Python 0.11.0 can report different literals

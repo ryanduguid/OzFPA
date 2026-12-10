@@ -7,15 +7,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use bigdecimal::BigDecimal;
 use indexmap::{IndexMap, map::Entry};
 use serde::Serialize;
 
 use crate::{
     MappingRule,
-    capital::{PreciseSum, precise_sum},
     entity::finite,
     inputs::space,
-    xero_csv::{Row, amount, file_error, quoted, quoted_list, records},
+    xero_csv::{Row, file_error, quoted, quoted_list, records, with_amount},
 };
 
 /// Case-sensitive header names in a source CSV.
@@ -79,6 +79,7 @@ pub struct MappingCoverage {
 pub struct ControlVariance {
     pub mapped: Option<f64>,
     pub expected: Option<f64>,
+    /// Original decimal postings less the control, rounded once for display.
     pub variance: Option<f64>,
     pub variance_pct: Option<f64>,
     pub within_tolerance: bool,
@@ -115,7 +116,7 @@ pub struct FlatActuals {
 struct AccountRow {
     account: String,
     month: Option<u32>,
-    amount: f64,
+    amount: BigDecimal,
 }
 
 fn month_label(month: u32) -> String {
@@ -170,16 +171,22 @@ pub fn read_pl_csv(path: &Path) -> Result<IndexMap<String, f64>, String> {
             let Entry::Vacant(slot) = amounts.entry(account.to_owned()) else {
                 return Err(format!("duplicate account in P&L CSV: {}", quoted(account)));
             };
-            slot.insert(posting_amount(raw).map_err(|e| format!("{e} in P&L CSV row {line}"))?);
+            slot.insert(
+                posting_amount(raw, |value, _, _| value)
+                    .map_err(|e| format!("{e} in P&L CSV row {line}"))?,
+            );
             Ok(())
         },
     )?;
     Ok(amounts)
 }
 
-fn posting_amount(raw: Option<&str>) -> Result<f64, String> {
+fn posting_amount<T>(
+    raw: Option<&str>,
+    read: impl FnOnce(f64, &str, bool) -> T,
+) -> Result<T, String> {
     let raw = raw.ok_or("missing amount field")?;
-    amount(raw).ok_or_else(|| format!("invalid or non-finite amount {}", quoted(raw)))
+    with_amount(raw, read).ok_or_else(|| format!("invalid or non-finite amount {}", quoted(raw)))
 }
 
 fn account_rows(
@@ -208,7 +215,7 @@ fn account_rows(
             result.push(AccountRow {
                 account: account.into(),
                 month,
-                amount: posting_amount(raw)?,
+                amount: posting_amount(raw, ledger_amount)??,
             });
             Ok(())
         },
@@ -342,32 +349,73 @@ fn mapping_coverage(rows: &[AccountRow], rules: &BTreeMap<&str, &MappingRule>) -
     }
 }
 
+fn decimal(value: f64) -> BigDecimal {
+    ryu::Buffer::new()
+        .format_finite(value)
+        .parse()
+        .expect("finite decimal")
+}
+
+fn ledger_amount(value: f64, text: &str, negative: bool) -> Result<BigDecimal, String> {
+    let bad = || "control amount out of range".to_string();
+    // Keep tiny postings for zero-tolerance controls. Limit how many zeroes
+    // a short exponent can add when the input already rounds to binary zero.
+    if value == 0.0 {
+        let (digits, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+        if !digits.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+            return Ok(BigDecimal::default());
+        }
+        if exponent.parse::<i64>().map_err(|_| bad())? < -1024 {
+            return Err(bad());
+        }
+    }
+    let amount: BigDecimal = text.parse().map_err(|_| bad())?;
+    Ok(if negative { -amount } else { amount })
+}
+
+fn display(amount: &BigDecimal) -> f64 {
+    amount.to_string().parse().expect("decimal amount")
+}
+
+// The halfway point from the largest finite binary64 value to 2^1024.
+// Retain the existing refusal of intermediate overflow even on cancellation.
+fn add(total: &mut BigDecimal, amount: &BigDecimal) -> Result<(), ()> {
+    use bigdecimal::num_bigint::BigInt;
+    use std::sync::LazyLock;
+    static OVERFLOW: LazyLock<BigDecimal> = LazyLock::new(|| {
+        BigDecimal::from((BigInt::from(1) << 1024usize) - (BigInt::from(1) << 970usize))
+    });
+    *total += amount;
+    if total.abs() >= *OVERFLOW {
+        return Err(());
+    }
+    Ok(())
+}
+
 fn control_variance(
     target: &str,
     mapped: Option<f64>,
     expected: Option<f64>,
+    posted: Option<&BigDecimal>,
     controls: ReconciliationControls<'_>,
 ) -> Result<ControlVariance, String> {
-    let variance = mapped
-        .zip(expected)
-        .map(|(actual, expected)| actual - expected);
-    let variance_pct = variance
-        .zip(expected)
-        .filter(|(_, expected)| *expected != 0.0)
-        .map(|(gap, expected)| gap / expected.abs());
+    let (variance, variance_pct, within_tolerance) =
+        if let Some((actual, expected)) = posted.zip(expected) {
+            let reference = decimal(expected);
+            let gap = actual - &reference;
+            let limit =
+                decimal(controls.abs_tolerance).max(decimal(controls.tolerance) * reference.abs());
+            let ratio = (expected != 0.0).then(|| display(&(&gap / reference.abs())));
+            (Some(display(&gap)), ratio, gap.abs() <= limit)
+        } else {
+            (None, None, false)
+        };
     if let Some(gap) = variance {
         finite(gap, &format!("variance for {}", quoted(target)))?;
     }
     if let Some(gap) = variance_pct {
         finite(gap, &format!("relative variance for {}", quoted(target)))?;
     }
-    let within_tolerance = variance.is_some_and(|gap| {
-        format!("{:.9}", gap.abs())
-            .parse::<f64>()
-            .is_ok_and(|rounded| rounded <= controls.abs_tolerance)
-            || (controls.tolerance > 0.0
-                && variance_pct.is_some_and(|value| value.abs() <= controls.tolerance))
-    });
     Ok(ControlVariance {
         mapped,
         expected,
@@ -406,32 +454,33 @@ pub(crate) fn reconcile_account_csv(
         finite(value, &format!("expected total for {}", quoted(target)))?;
     }
     let rows = account_rows(path, contents, columns, None)?;
-    let source_total = precise_sum(rows.iter().map(|row| row.amount), "source total")?;
     let rules = source_rules(source_id, mappings);
     let coverage = mapping_coverage(&rows, &rules);
-    let mut postings = IndexMap::<_, PreciseSum>::new();
+    let mut source = BigDecimal::default();
+    let mut postings = IndexMap::<_, BigDecimal>::new();
     for row in &rows {
+        add(&mut source, &row.amount).map_err(|_| "source total must be finite")?;
         if let Some(rule) = rules
             .get(row.account.as_str())
             .filter(|rule| rule.status == "mapped")
         {
-            postings
-                .entry(rule.target.as_str())
-                .or_default()
-                .add(row.amount, "mapped total")
-                .map_err(|_| format!("mapped total for {} must be finite", quoted(&rule.target)))?;
+            add(
+                postings.entry(rule.target.as_str()).or_default(),
+                &row.amount,
+            )
+            .map_err(|_| format!("mapped total for {} must be finite", quoted(&rule.target)))?;
         }
     }
+    let source_total = display(&source);
     let mut mapped_totals = BTreeMap::new();
     let mut target_order = Vec::with_capacity(postings.len());
-    let mut combined = PreciseSum::default();
-    for (name, postings) in postings {
-        let total = postings.total();
-        combined.add(total, "mapped total")?;
+    let mut combined = BigDecimal::default();
+    for (&name, total) in &postings {
+        add(&mut combined, total).map_err(|_| "mapped total must be finite")?;
         target_order.push(name.to_owned());
-        mapped_totals.insert(name.to_owned(), total);
+        mapped_totals.insert(name.to_owned(), display(total));
     }
-    let mapped_total = combined.total();
+    let mapped_total = display(&combined);
     let targets: BTreeSet<_> = mapped_totals.keys().chain(expected.keys()).collect();
     let mut variances = BTreeMap::new();
     for target in targets {
@@ -439,6 +488,7 @@ pub(crate) fn reconcile_account_csv(
             target,
             mapped_totals.get(target).copied(),
             expected.get(target).copied(),
+            postings.get(target.as_str()),
             controls,
         )?;
         variances.insert(target.to_owned(), line);
@@ -481,31 +531,30 @@ pub fn flat_actuals_table(
         .collect();
     let rules = source_rules(source_id, mappings);
     let coverage = mapping_coverage(&rows, &rules);
-    let mut totals = IndexMap::<_, PreciseSum>::new();
+    let mut totals = IndexMap::<_, BigDecimal>::new();
     for row in &rows {
         if let Some((rule, month)) = rules
             .get(row.account.as_str())
             .zip(row.month)
             .filter(|(rule, _)| rule.status == "mapped")
         {
-            totals
-                .entry((rule.target.as_str(), month))
-                .or_default()
-                .add(row.amount, "monthly total")
-                .map_err(|_| {
-                    format!(
-                        "{} total for {} must be finite",
-                        month_label(month),
-                        quoted(&rule.target)
-                    )
-                })?;
+            add(
+                totals.entry((rule.target.as_str(), month)).or_default(),
+                &row.amount,
+            )
+            .map_err(|_| {
+                format!(
+                    "{} total for {} must be finite",
+                    month_label(month),
+                    quoted(&rule.target)
+                )
+            })?;
         }
     }
     let mut actuals = BTreeMap::new();
     for ((target, month), sum) in totals {
-        let total = sum.total();
+        let total = display(&sum);
         let label = month_label(month);
-        finite(total, &format!("{label} total for {}", quoted(target)))?;
         actuals
             .entry(target.to_owned())
             .or_insert_with(|| {

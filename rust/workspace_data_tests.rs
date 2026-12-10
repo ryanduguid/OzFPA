@@ -666,6 +666,174 @@ fn control_totals_match_the_monthly_ledger_when_large_postings_cancel() {
 }
 
 #[test]
+fn controls_compare_original_postings_before_rounding() {
+    let folder = ledger();
+    let root = folder.path();
+    for (rows, expected, gap, status) in [
+        ("Sales,10000000.005", "10000000", 0.005, 0),
+        (
+            "Sales,\"($10,000,000.05)\"\nOnline,(٥e-3)",
+            "-10000000.05",
+            -0.005,
+            0,
+        ),
+        (
+            "Sales,20000000.10\nOnline,-10000000.045",
+            "10000000.05",
+            0.005,
+            0,
+        ),
+        ("Sales,10000000.00500000001", "10000000", 0.00500000001, 1),
+        ("Sales,140737488355328.01", "140737488355328", 0.01, 1),
+    ] {
+        write(root, "actuals.csv", format!("Account,Amount\n{rows}\n"));
+        let control = format!(r#"{{"revenue":{expected}}}"#);
+        let report = reconcile(root, &["--expected-json", &control], status);
+        assert_eq!(report["data"]["passed"], status == 0);
+        assert_eq!(report["data"]["variances"]["revenue"]["variance"], gap);
+    }
+}
+
+#[test]
+fn exact_control_limits_include_equality_and_refuse_underflow() {
+    let folder = ledger();
+    let root = folder.path();
+    for (amount, tolerance, status) in [
+        ("-10.00000000001", "0", 1),
+        ("-10.1", "0.01", 0),
+        ("-10.100000000000000000001", "0.01", 1),
+        ("1e-1000000000", "0", 1),
+    ] {
+        write(
+            root,
+            "actuals.csv",
+            format!("Account,Amount\nSales,{amount}\n"),
+        );
+        let report = reconcile(
+            root,
+            &[
+                "--expected-json",
+                r#"{"revenue":-10}"#,
+                "--abs-tolerance",
+                "0",
+                "--tolerance",
+                tolerance,
+            ],
+            status,
+        );
+        if amount.starts_with("1e") {
+            assert!(report.to_string().contains("control amount out of range"));
+        } else {
+            assert_eq!(report["data"]["passed"], status == 0);
+        }
+    }
+}
+
+#[test]
+fn ledger_totals_round_after_cancelling_postings() {
+    let folder = ledger();
+    let root = folder.path();
+    write(
+        root,
+        "actuals.csv",
+        "Account,Period,Amount\nSales,2026-07,140737488355328.01\nOnline,2026-07,-140737488355328\n",
+    );
+    let report = reconcile(
+        root,
+        &[
+            "--expected-json",
+            r#"{"revenue":0.01}"#,
+            "--abs-tolerance",
+            "0",
+        ],
+        0,
+    );
+    for key in ["source_total", "mapped_total"] {
+        assert_eq!(report["data"][key], 0.01);
+    }
+    assert_eq!(report["data"]["mapped_totals"]["revenue"], 0.01);
+    let monthly = reconcile(root, &["--period-column", "Period"], 0);
+    assert_eq!(monthly["data"]["actuals"]["revenue"]["2026-07"], 0.01);
+}
+
+#[test]
+fn combined_ledger_totals_round_only_once_and_refuse_overflow() {
+    let folder = ledger();
+    let root = folder.path();
+    write(
+        root,
+        "actuals.csv",
+        "Account,Amount\nSales,140737488355328.01\nRental,-140737488355328\n",
+    );
+    let result = reconcile(
+        root,
+        &[
+            "--expected-json",
+            r#"{"revenue":140737488355328,"lease_income":-140737488355328}"#,
+        ],
+        1,
+    );
+    assert_eq!(result["data"]["mapped_total"], 0.01);
+    for (rows, message) in [
+        ("Sales,1e308\nRental,1e308", "source total"),
+        (
+            "Sales,1e308\nTransfers,-1e308\nRental,1e308",
+            "mapped total",
+        ),
+    ] {
+        write(root, "actuals.csv", format!("Account,Amount\n{rows}\n"));
+        let result = reconcile(root, &[], 1);
+        assert!(
+            result
+                .to_string()
+                .contains(&format!("{message} must be finite"))
+        );
+        assert!(result.get("data").is_none());
+    }
+}
+
+#[test]
+fn exact_controls_retain_tiny_postings_until_comparison() {
+    let folder = ledger();
+    let root = folder.path();
+    let expected = ["--expected-json", r#"{"revenue":0}"#];
+    let exact = [expected[0], expected[1], "--abs-tolerance", "0"];
+    write(root, "actuals.csv", "Account,Amount\nSales,1e-324\n");
+    assert_eq!(reconcile(root, &expected, 0)["data"]["passed"], true);
+    assert_eq!(reconcile(root, &exact, 1)["data"]["passed"], false);
+    write(
+        root,
+        "actuals.csv",
+        "Account,Amount\nSales,1e-324\nOnline,-1e-324\n",
+    );
+    assert_eq!(reconcile(root, &exact, 0)["data"]["passed"], true);
+}
+
+#[test]
+fn relative_control_uses_the_unrounded_gap_and_accepts_zero_at_any_scale() {
+    let folder = ledger();
+    let root = folder.path();
+    write(
+        root,
+        "actuals.csv",
+        "Account,Amount\nSales,7e-324\nOnline,0e-999999999999999999999\n",
+    );
+    let report = reconcile(
+        root,
+        &[
+            "--expected-json",
+            r#"{"revenue":5e-324}"#,
+            "--abs-tolerance",
+            "0",
+            "--tolerance",
+            "0.39",
+        ],
+        1,
+    );
+    assert_eq!(report["data"]["variances"]["revenue"]["variance_pct"], 0.4);
+}
+
+#[test]
 fn duplicate_and_overflowing_accounts_cannot_pass_controls() {
     let folder = ledger();
     let root = folder.path();
