@@ -8,6 +8,8 @@ inputs styled and confined to Assumptions, formula-only Model rows, a
 restricted formula vocabulary, aligned period headers and a checks row.
 """
 
+import pytest
+
 from pyfpa.config.schemas import EntityConfig
 from pyfpa.excel.model_workbook import model_to_excel
 from pyfpa.excel.structure import verify_structure
@@ -309,3 +311,96 @@ def test_a_calculation_cell_whose_font_has_no_colour_passes(tmp_path):
     assert load_workbook(path)["Model"].cell(row=2, column=2).font.color is None  # nosec B101: pytest outcome assertion
     report = verify_structure(path)
     assert report.passed, report.failures  # nosec B101: pytest outcome assertion
+
+
+@pytest.mark.parametrize(
+    "builtin_name",
+    [
+        "_xlnm.Print_Area",
+        "_XLNM.Print_Area",
+        "_xlnm.Print_Titles",
+        "_XLNM.Print_Titles",
+        "_xlnm._FilterDatabase",
+        "_XLNM._FILTERDATABASE",
+        "_xlnm.Criteria",
+        "_XLNM.Criteria",
+        "_xlnm.Database",
+        "_XLNM.DATABASE",
+        "_xlnm.Extract",
+        "_XLNM.Extract",
+        "_xlnm.Consolidate_Area",
+        "_XLNM.Consolidate_Area",
+        "_xlnm.Sheet_Title",
+        "_XLNM.Sheet_Title",
+    ],
+)
+def test_builtin_sheet_scoped_defined_names_pass(tmp_path, builtin_name):
+    from openpyxl import load_workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Assumptions"].print_area = "A1:B5"
+    wb["Assumptions"].print_title_rows = "1:1"
+    wb["Model"].defined_names.add(
+        DefinedName(name=builtin_name, attr_text="'Model'!$A$1:$B$5")
+    )
+    wb.save(path)
+    report = verify_structure(path)
+    assert report.passed, report.failures
+
+
+def test_sheet_scoped_defined_name_shadowing_workbook_name_fails(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    existing = next(iter(wb.defined_names))
+    wb["Model"].defined_names.add(
+        DefinedName(name=existing.upper(), attr_text="'Model'!$B$2")
+    )
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any(
+        "Model" in f and existing.upper() in f and "shadows" in f
+        for f in report.failures
+    )
+
+
+def test_unexpected_sheet_scoped_defined_name_fails(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Assumptions"].defined_names.add(
+        DefinedName(name="local_override", attr_text="'Assumptions'!$B$2")
+    )
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any(
+        "Assumptions" in f and "local_override" in f and "sheet-scoped" in f
+        for f in report.failures
+    )
+
+
+def test_data_table_formula_fails(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.formula import DataTableFormula
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Assumptions"]["E2"] = DataTableFormula(ref="E2:F3", r1="A1", r2="A2")
+    wb["Model"]["C2"] = DataTableFormula(ref="C2:D3", r1="B2")
+    hidden = wb.create_sheet("HiddenCalc")
+    hidden.sheet_state = "hidden"
+    hidden["B4"] = DataTableFormula(ref="B4:C5", r1="A1")
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any("Assumptions!E2" in f and "Data Table" in f for f in report.failures)
+    assert any("Model!C2" in f and "Data Table" in f for f in report.failures)
+    assert any("HiddenCalc!B4" in f and "Data Table" in f for f in report.failures)
