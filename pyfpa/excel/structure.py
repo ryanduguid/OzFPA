@@ -31,6 +31,7 @@ _BUILTIN_SHEET_NAMES = frozenset({
     "_xlnm.print_titles",
     "_xlnm._filterdatabase",
     "_xlnm.criteria",
+    "_xlnm.database",
     "_xlnm.extract",
     "_xlnm.consolidate_area",
     "_xlnm.sheet_title",
