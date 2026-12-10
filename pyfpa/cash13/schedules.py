@@ -38,7 +38,7 @@ from pyfpa.au.payday_super import (
     payday_super_deadline,
 )
 from pyfpa.au.paygw import paygw_due_rule
-from pyfpa.au.payroll_settlement import SettlementEvent
+from pyfpa.au.payroll_settlement import DueRule, SettlementEvent
 from pyfpa.au.rates import load_public_holidays, load_super_guarantee_data
 from pyfpa.au.super_guarantee import super_due_rule
 from pyfpa.cash13.schemas import WeeklyFlow, non_empty_name, require_int, require_number
@@ -272,6 +272,147 @@ def _super_payday_lower_bound(
     return candidate
 
 
+def _resolve_paygw_rule(
+    schedules: Sequence[PayrollSchedule],
+    paygw_withholder: Literal["small", "medium"] | None,
+    deferred_bas_payer: bool,
+    lodgment_channel: LodgmentChannel | str,
+    december_agent_date: bool,
+) -> DueRule | None:
+    if not any(schedule.payg_withholding > 0 for schedule in schedules):
+        return None
+    if paygw_withholder is None:
+        raise ValueError(
+            "payroll schedules with payg_withholding > 0 require paygw_withholder ('small' or 'medium')"
+        )
+    return paygw_due_rule(
+        paygw_withholder,
+        deferred_bas_payer=deferred_bas_payer,
+        channel=lodgment_channel,
+        december_agent_date=december_agent_date,
+    )
+
+
+def _net_wages_flows(
+    schedule: PayrollSchedule,
+    in_window_paydays: Sequence[date],
+    window_start: date,
+) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal]:
+    events: list[SettlementEvent] = []
+    flows: list[WeeklyFlow] = []
+    total = Decimal(0)
+    for payday in in_window_paydays:
+        events.append(
+            SettlementEvent("net_wages", pd.Period(payday, freq="M"), payday, payday, payday, schedule.net_wages)
+        )
+        total += Decimal(str(schedule.net_wages))
+        flows.append(
+            WeeklyFlow(
+                name=f"{schedule.name} net wages ({payday.isoformat()})",
+                amount=schedule.net_wages,
+                start_week=(payday - window_start).days // 7 + 1,
+            )
+        )
+    return events, flows, total
+
+
+def _super_flows(
+    schedule: PayrollSchedule,
+    window_start: date,
+    window_end: date,
+    cal: AuBusinessCalendar,
+) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]]]:
+    lower = _super_payday_lower_bound(window_start, schedule.payday_super_kind, cal)
+    super_paydays = scheduled_dates(
+        schedule.first_payday, schedule.cadence, lower, window_end, end_date=schedule.end_date
+    )
+    events: list[SettlementEvent] = []
+    flows: list[WeeklyFlow] = []
+    total = Decimal(0)
+    breach_risks: list[dict[str, str]] = []
+    for payday in super_paydays:
+        deadline = payday_super_deadline(
+            payday,
+            kind=schedule.payday_super_kind,
+            clearing_house_business_days=schedule.clearing_house_business_days,
+            calendar=cal,
+        )
+        if not (window_start <= deadline.cash_initiation_date < window_end):
+            continue
+        events.append(SettlementEvent(
+            "super_guarantee", pd.Period(payday, freq="M"), payday,
+            deadline.due_date, deadline.cash_initiation_date, schedule.super_guarantee,
+        ))
+        total += Decimal(str(schedule.super_guarantee))
+        if deadline.statutory_breach_risk:
+            breach_risks.append({
+                "schedule": schedule.name, "payday": payday.isoformat(),
+                "due_date": deadline.due_date.isoformat(), "expected_receipt_date": str(deadline.expected_receipt_date),
+            })
+        flows.append(WeeklyFlow(
+            name=f"{schedule.name} super guarantee (payday {payday.isoformat()}, due {deadline.due_date.isoformat()})",
+            amount=schedule.super_guarantee,
+            start_week=(deadline.cash_initiation_date - window_start).days // 7 + 1,
+        ))
+    return events, flows, total, breach_risks
+
+
+def _paygw_events(
+    schedule: PayrollSchedule,
+    in_window_paydays: Sequence[date],
+    window_start: date,
+    window_end: date,
+    paygw_rule: DueRule,
+    paygw_by_due: dict[date, Decimal],
+) -> list[SettlementEvent]:
+    events: list[SettlementEvent] = []
+    for payday in in_window_paydays:
+        due = paygw_rule(payday)
+        if window_start <= due < window_end:
+            events.append(
+                SettlementEvent("payg_withholding", pd.Period(payday, freq="M"), payday, due, due, schedule.payg_withholding)
+            )
+            paygw_by_due[due] = paygw_by_due.get(due, Decimal(0)) + Decimal(str(schedule.payg_withholding))
+    return events
+
+
+def _payroll_assumptions(
+    schedule_count: int,
+    net_wages_total: Decimal,
+    super_total: Decimal,
+    paygw_total: Decimal,
+    breach_risks: Sequence[Mapping[str, str]],
+) -> list[str]:
+    assumptions = [
+        (
+            f"Scheduled payroll ({schedule_count} schedule(s)): net wages {net_wages_total:.2f}, "
+            f"super guarantee {super_total:.2f} (dated by statutory deadline and clearing-house lead days) and "
+            f"post-opening PAYG withholding {paygw_total:.2f} (grouped by statutory due date; pre-window PAYGW "
+            "stays in opening liabilities). Paydays are used as supplied without public-holiday shifting."
+        )
+    ]
+    if breach_risks:
+        affected = ", ".join(
+            f"{item['schedule']} payday {item['payday']} (due {item['due_date']})" for item in breach_risks
+        )
+        assumptions.append(
+            f"Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for "
+            f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the statutory due date."
+        )
+    return assumptions
+
+
+def _paygw_disbursements(paygw_by_due: Mapping[date, Decimal], window_start: date) -> tuple[list[WeeklyFlow], Decimal]:
+    flows: list[WeeklyFlow] = []
+    total = Decimal(0)
+    for due, amount in sorted(paygw_by_due.items()):
+        total += amount
+        flows.append(
+            WeeklyFlow(name=f"PAYG withholding (due {due.isoformat()})", amount=float(amount), start_week=(due - window_start).days // 7 + 1)
+        )
+    return flows, total
+
+
 def payroll_schedule_flows(
     schedules: Sequence[PayrollSchedule],
     window_start: date,
@@ -284,142 +425,35 @@ def payroll_schedule_flows(
 ) -> tuple[list[WeeklyFlow], dict[str, Any], list[str]]:
     """Turn payroll schedules into dated settlement events and 13-week disbursement flows."""
     window_end = window_start + timedelta(days=weeks * 7)
-    has_paygw = any(schedule.payg_withholding > 0 for schedule in schedules)
-    paygw_rule = None
-    if has_paygw:
-        if paygw_withholder is None:
-            raise ValueError(
-                "payroll schedules with payg_withholding > 0 require paygw_withholder ('small' or 'medium')"
-            )
-        paygw_rule = paygw_due_rule(
-            paygw_withholder,
-            deferred_bas_payer=deferred_bas_payer,
-            channel=lodgment_channel,
-            december_agent_date=december_agent_date,
-        )
-
+    paygw_rule = _resolve_paygw_rule(schedules, paygw_withholder, deferred_bas_payer, lodgment_channel, december_agent_date)
     cal = AuBusinessCalendar()
     flows: list[WeeklyFlow] = []
     events: list[SettlementEvent] = []
     paygw_by_due: dict[date, Decimal] = {}
-    net_wages_total = Decimal(0)
-    super_total = Decimal(0)
+    net_wages_total, super_total = Decimal(0), Decimal(0)
     breach_risks: list[dict[str, str]] = []
-
     for schedule in schedules:
-        in_window_paydays = scheduled_dates(
-            schedule.first_payday, schedule.cadence, window_start, window_end, end_date=schedule.end_date
-        )
+        in_window = scheduled_dates(schedule.first_payday, schedule.cadence, window_start, window_end, end_date=schedule.end_date)
         if schedule.net_wages > 0:
-            for payday in in_window_paydays:
-                events.append(
-                    SettlementEvent(
-                        "net_wages", pd.Period(payday, freq="M"), payday, payday, payday, schedule.net_wages
-                    )
-                )
-                net_wages_total += Decimal(str(schedule.net_wages))
-                flows.append(
-                    WeeklyFlow(
-                        name=f"{schedule.name} net wages ({payday.isoformat()})",
-                        amount=schedule.net_wages,
-                        start_week=(payday - window_start).days // 7 + 1,
-                    )
-                )
+            w_events, w_flows, w_total = _net_wages_flows(schedule, in_window, window_start)
+            events.extend(w_events)
+            flows.extend(w_flows)
+            net_wages_total += w_total
         if schedule.super_guarantee > 0:
-            lower = _super_payday_lower_bound(window_start, schedule.payday_super_kind, cal)
-            super_paydays = scheduled_dates(
-                schedule.first_payday, schedule.cadence, lower, window_end, end_date=schedule.end_date
-            )
-            for payday in super_paydays:
-                deadline = payday_super_deadline(
-                    payday,
-                    kind=schedule.payday_super_kind,
-                    clearing_house_business_days=schedule.clearing_house_business_days,
-                    calendar=cal,
-                )
-                if window_start <= deadline.cash_initiation_date < window_end:
-                    events.append(
-                        SettlementEvent(
-                            "super_guarantee",
-                            pd.Period(payday, freq="M"),
-                            payday,
-                            deadline.due_date,
-                            deadline.cash_initiation_date,
-                            schedule.super_guarantee,
-                        )
-                    )
-                    super_total += Decimal(str(schedule.super_guarantee))
-                    if deadline.statutory_breach_risk:
-                        assert deadline.expected_receipt_date is not None
-                        breach_risks.append(
-                            {
-                                "schedule": schedule.name,
-                                "payday": payday.isoformat(),
-                                "due_date": deadline.due_date.isoformat(),
-                                "expected_receipt_date": deadline.expected_receipt_date.isoformat(),
-                            }
-                        )
-                    flows.append(
-                        WeeklyFlow(
-                            name=(
-                                f"{schedule.name} super guarantee "
-                                f"(payday {payday.isoformat()}, due {deadline.due_date.isoformat()})"
-                            ),
-                            amount=schedule.super_guarantee,
-                            start_week=(deadline.cash_initiation_date - window_start).days // 7 + 1,
-                        )
-                    )
-        if schedule.payg_withholding > 0:
-            assert paygw_rule is not None
-            for payday in in_window_paydays:
-                due = paygw_rule(payday)
-                if window_start <= due < window_end:
-                    events.append(
-                        SettlementEvent(
-                            "payg_withholding",
-                            pd.Period(payday, freq="M"),
-                            payday,
-                            due,
-                            due,
-                            schedule.payg_withholding,
-                        )
-                    )
-                    paygw_by_due[due] = paygw_by_due.get(due, Decimal(0)) + Decimal(str(schedule.payg_withholding))
-
-    paygw_total = Decimal(0)
-    for due, amount in sorted(paygw_by_due.items()):
-        paygw_total += amount
-        flows.append(
-            WeeklyFlow(
-                name=f"PAYG withholding (due {due.isoformat()})",
-                amount=float(amount),
-                start_week=(due - window_start).days // 7 + 1,
-            )
-        )
-
-    assumptions = [
-        (
-            f"Scheduled payroll ({len(schedules)} schedule(s)): net wages {net_wages_total:.2f}, "
-            f"super guarantee {super_total:.2f} (dated by statutory deadline and clearing-house lead days) and "
-            f"post-opening PAYG withholding {paygw_total:.2f} (grouped by statutory due date; pre-window PAYGW "
-            "stays in opening liabilities). Paydays are used as supplied without public-holiday shifting."
-        )
-    ]
-    if breach_risks:
-        affected = ", ".join(f"{item['schedule']} payday {item['payday']} (due {item['due_date']})" for item in breach_risks)
-        assumptions.append(
-            f"Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for "
-            f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the statutory due date."
-        )
-
+            s_events, s_flows, s_total, s_risks = _super_flows(schedule, window_start, window_end, cal)
+            events.extend(s_events)
+            flows.extend(s_flows)
+            super_total += s_total
+            breach_risks.extend(s_risks)
+        if schedule.payg_withholding > 0 and paygw_rule is not None:
+            events.extend(_paygw_events(schedule, in_window, window_start, window_end, paygw_rule, paygw_by_due))
+    paygw_flows, paygw_total = _paygw_disbursements(paygw_by_due, window_start)
+    flows.extend(paygw_flows)
+    assumptions = _payroll_assumptions(len(schedules), net_wages_total, super_total, paygw_total, breach_risks)
     summary = {
-        "schedules": len(schedules),
-        "events": len(events),
-        "net_wages_total": float(net_wages_total),
-        "super_guarantee_total": float(super_total),
-        "payg_withholding_total": float(paygw_total),
-        "statutory_breach_risk": bool(breach_risks),
-        "breach_risk_events": breach_risks,
+        "schedules": len(schedules), "events": len(events), "net_wages_total": float(net_wages_total),
+        "super_guarantee_total": float(super_total), "payg_withholding_total": float(paygw_total),
+        "statutory_breach_risk": bool(breach_risks), "breach_risk_events": breach_risks,
     }
     return flows, summary, assumptions
 
