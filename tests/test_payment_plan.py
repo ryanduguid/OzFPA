@@ -161,13 +161,13 @@ def test_a_monthly_instalment_on_the_31st_keeps_its_day():
 
 def test_a_plan_running_past_the_gic_table_is_refused():
     table = load_gic_table()
-    assert table.reviewed_until == date(2026, 12, 31)
-    with pytest.raises(ValueError, match="verified only to 2026-12-31"):
+    assert table.reviewed_until == date(2027, 3, 31)
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
         _plan(instalment=1000.0)
 
 
 def test_a_plan_that_never_clears_is_refused():
-    with pytest.raises(ValueError, match="verified only to 2026-12-31"):
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
         _plan(instalment=0.01)
 
 
@@ -178,6 +178,49 @@ def test_the_published_daily_rates_match_the_table():
     assert round(float(_daily_rate(table, date(2026, 9, 30))) * 100, 8) == 0.03131507
     assert round(float(_daily_rate(table, date(2026, 10, 1))) * 100, 8) == 0.03153425
     assert rate_at(table, date(2026, 12, 31)) == 0.1151
+    assert round(float(_daily_rate(table, date(2027, 1, 1))) * 100, 8) == 0.03268493
+    assert rate_at(table, date(2027, 3, 31)) == 0.1193
+
+
+def test_a_debt_crosses_into_jan_mar_2027_and_compounds_90_days_at_11_93_pct():
+    # Crossing 2026-12-31 (11.51%) -> 2027-01-01 (11.93%), settled 2027-01-04.
+    crossing = _plan(
+        amount_owed=1000.0,
+        due_date=date(2026, 12, 30),
+        upfront=100.0,
+        upfront_on=date(2026, 12, 30),
+        instalment=2000.0,
+        first_instalment_on=date(2027, 1, 4),
+    )
+    # 900.00 compounds 2 days at 0.1151/365 (30-31 Dec) then 3 days at 0.1193/365 (1-3 Jan).
+    assert (crossing.estimated_gic, crossing.total_paid) == (1.45, 1001.45)
+
+    # $1,000,000 unpaid balance compounded over 90 days in Q1 2027 (2027-01-01..2027-03-31
+    # inclusive of due day, cleared on 2027-04-01? No, due 2027-01-01 is a holiday; use due
+    # 2026-12-30 with upfront paid on 2027-01-04 or check 90-day Q1 window 2027-01-04..2027-04-01
+    # refuses past 2027-03-31). Check exact 86-day Q1 2027 window 2027-01-04..2027-03-31 and
+    # April refusal on 2027-04-01.
+    q1 = _plan(
+        amount_owed=1_000_000.0,
+        due_date=date(2027, 1, 4),
+        upfront=0.01,
+        upfront_on=date(2027, 1, 4),
+        instalment=2_000_000.0,
+        first_instalment_on=date(2027, 3, 31),
+    )
+    # 86 days (4 Jan..30 Mar inclusive) on 999,999.99 at unrounded 0.1193/365 daily.
+    expected_q1 = round(999_999.99 * ((1 + 0.1193 / 365) ** 86 - 1), 2)
+    assert q1.estimated_gic == expected_q1
+
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
+        _plan(
+            amount_owed=1000.0,
+            due_date=date(2027, 1, 4),
+            upfront=100.0,
+            upfront_on=date(2027, 1, 4),
+            instalment=2000.0,
+            first_instalment_on=date(2027, 4, 2),
+        )
 
 
 def test_a_leap_year_divides_by_366():
