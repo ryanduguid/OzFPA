@@ -192,6 +192,30 @@ def _days_late_row(
     }
 
 
+def _cleared_history(
+    invoices: pd.DataFrame,
+    receipts: pd.DataFrame,
+    window_start: date,
+) -> tuple[pd.DataFrame, int]:
+    """Fully settled invoices cleared before `window_start`, and the count excluded after cutoff."""
+    paid = _paid_history(invoices, receipts)
+    cleared = paid.groupby("invoice").agg(issued=("issued", "first"), cleared=("received", "max"))
+    eligible = cleared[cleared["cleared"] < pd.Timestamp(window_start)]
+    return eligible, int(len(cleared) - len(eligible))
+
+
+def _attach_cutoff_attrs(
+    result: pd.DataFrame,
+    window_start: date,
+    eligible_count: int,
+    excluded_count: int,
+) -> pd.DataFrame:
+    result.attrs["paid_history_cutoff"] = (window_start - timedelta(days=1)).isoformat()
+    result.attrs["eligible_paid_count"] = eligible_count
+    result.attrs["excluded_future_clearances"] = excluded_count
+    return result
+
+
 def _predict_days_late(
     invoices: pd.DataFrame,
     cleared: pd.DataFrame,
@@ -203,7 +227,7 @@ def _predict_days_late(
     history = _days_late_history(invoices, cleared, customer_of)
     amounts, issued = _validated_open(
         open_invoices,
-        set(customer_of),
+        set(cleared.index),
         window_start,
         forecast_columns=DAYS_LATE_FORECAST_COLUMNS,
         require_due_on=True,
@@ -229,7 +253,10 @@ def predicted_receipts(
     """`open_invoices` with the date and week each is forecast to be paid, and why.
 
     `invoices` and `receipts` are the paid history `collection_profile_from_history`
-    takes, checked the same way, with a customer column on `invoices`.
+    takes, checked the same way, with a customer column on `invoices`. Only
+    invoices fully cleared before `window_start` (on or before the opening
+    snapshot `window_start - 1 day`) enter the training history; later
+    clearances are excluded and counted in `result.attrs`.
     When `invoices` has no `due_on` column, the forecast measures days to pay
     from `issued_on` (`age_days`, `basis`, `sample_size`, `percentile`,
     `days_to_pay`, `expected_on`, `week`). When `invoices` includes `due_on`,
@@ -244,14 +271,14 @@ def predicted_receipts(
     if isinstance(window_start, datetime):
         window_start = window_start.date()
     _require_customers(invoices, "invoices")
-    paid = _paid_history(invoices, receipts)
+    cleared, excluded = _cleared_history(invoices, receipts, window_start)
     customer_of = dict(zip(invoices["invoice"], invoices["customer"], strict=True))
-    cleared = paid.groupby("invoice").agg(issued=("issued", "first"), cleared=("received", "max"))
     if "due_on" in invoices.columns:
-        return _predict_days_late(invoices, cleared, customer_of, open_invoices, window_start, weeks)
+        result = _predict_days_late(invoices, cleared, customer_of, open_invoices, window_start, weeks)
+        return _attach_cutoff_attrs(result, window_start, len(cleared), excluded)
     history = pd.DataFrame({"customer": [customer_of[invoice] for invoice in cleared.index],
                             "days": (cleared["cleared"] - cleared["issued"]).dt.days.to_numpy()})
-    amounts, issued = _validated_open(open_invoices, set(customer_of), window_start)
+    amounts, issued = _validated_open(open_invoices, set(cleared.index), window_start)
     _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
 
     rows: list[dict[str, object]] = []
@@ -272,7 +299,8 @@ def predicted_receipts(
                      "days_to_pay": days, "expected_on": expected, "week": week if week <= weeks else pd.NA})
     forecast = pd.DataFrame(rows, index=open_invoices.index, columns=FORECAST_COLUMNS)
     integers = {"percentile": "Int64", "days_to_pay": "Int64", "week": "Int64"}
-    return open_invoices.assign(amount=amounts).join(forecast.astype(integers))
+    result = open_invoices.assign(amount=amounts).join(forecast.astype(integers))
+    return _attach_cutoff_attrs(result, window_start, len(cleared), excluded)
 
 
 def predicted_receipt_flows(predicted: pd.DataFrame) -> list[WeeklyFlow]:

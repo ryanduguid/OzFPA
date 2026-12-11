@@ -318,6 +318,12 @@ def _prediction_assumptions(total_lines: int, summary: dict[str, Any], weeks: in
             "lacked 6 conditional paid observations and are placed on their due date (or week 1 if already "
             "overdue) as a cashflow assumption rather than a statistical prediction."
         )
+    if summary["excluded_future_clearances"] > 0:
+        assumptions.append(
+            f"Paid-history cutoff ({summary['paid_history_cutoff']}): "
+            f"{summary['excluded_future_clearances']} paid invoice(s) fully cleared after "
+            f"{summary['paid_history_cutoff']} were excluded from training history."
+        )
     return assumptions
 
 
@@ -340,6 +346,9 @@ def _predicted_receivables_flows(
     fallback_count = int(len(fallbacks))
     summary = {
         "mode": "days_late",
+        "paid_history_cutoff": predicted.attrs["paid_history_cutoff"],
+        "eligible_paid_count": int(predicted.attrs["eligible_paid_count"]),
+        "excluded_future_clearances": int(predicted.attrs["excluded_future_clearances"]),
         "customer_predicted_count": int((predicted["basis"] == "customer").sum()),
         "pooled_predicted_count": int((predicted["basis"] == "all customers").sum()),
         "after_window_count": int(predicted["week"].isna().sum()),

@@ -338,3 +338,168 @@ def test_days_late_validation_errors(bad_invoices, bad_open, match):
             invoices.loc[0, col] = val
     with pytest.raises(ValueError, match=match):
         predicted_receipts(invoices, receipts, bad_open, START)
+
+
+def _cutoff_fixture(
+    sixth_receipts: list[tuple[str, float]] | None = None,
+    sixth_due: date = date(2026, 10, 13),
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """5 pre-cutoff comparable invoices at +21 days late, plus an optional 6th invoice."""
+    invoices: list[dict[str, object]] = []
+    receipts: list[dict[str, object]] = []
+    for i in range(5):
+        issued = date(2026, 6, 1) + timedelta(days=14 * i)
+        due = issued + timedelta(days=14)
+        cleared = due + timedelta(days=21)
+        inv_id = f"D-{i + 1}"
+        invoices.append(
+            {"invoice": inv_id, "customer": "Draynor", "issued_on": issued.isoformat(),
+             "due_on": due.isoformat(), "amount": 1000.0}
+        )
+        receipts.append({"invoice": inv_id, "received_on": cleared.isoformat(), "amount": 1000.0})
+    if sixth_receipts is not None:
+        sixth_issued = sixth_due - timedelta(days=14)
+        invoices.append(
+            {"invoice": "D-6", "customer": "Draynor", "issued_on": sixth_issued.isoformat(),
+             "due_on": sixth_due.isoformat(), "amount": 1000.0}
+        )
+        for received_on, amount in sixth_receipts:
+            receipts.append({"invoice": "D-6", "received_on": received_on, "amount": amount})
+    open_df = _open_with_due(("OPEN-D", "Draynor", "2026-10-01", "2026-10-31", 5000.0))
+    return pd.DataFrame(invoices), pd.DataFrame(receipts), open_df
+
+
+def test_days_late_paid_history_cutoff_excludes_post_snapshot_and_boundary_clearances():
+    # Baseline: 5 comparable pre-cutoff paid invoices (< MIN_SAMPLE) -> fallback week 1.
+    base = predicted_receipts(*_cutoff_fixture(), START)
+    assert base["week"].tolist() == [1]
+    assert base["basis"].tolist() == ["none"]
+    assert base["sample_size"].tolist() == [5]
+    assert base.attrs["paid_history_cutoff"] == "2026-11-01"
+    assert base.attrs["eligible_paid_count"] == 5
+    assert base.attrs["excluded_future_clearances"] == 0
+
+    # 6th comparable invoice clears after cutoff (2026-11-03) -> excluded, still week 1.
+    after = predicted_receipts(*_cutoff_fixture([("2026-11-03", 1000.0)], date(2026, 10, 13)), START)
+    assert after["week"].tolist() == [1]
+    assert after["basis"].tolist() == ["none"]
+    assert after["sample_size"].tolist() == [5]
+    assert after.attrs["eligible_paid_count"] == 5
+    assert after.attrs["excluded_future_clearances"] == 1
+
+    # 6th comparable invoice clears on window_start (2026-11-02, after opening snapshot 2026-11-01) -> excluded.
+    on_start = predicted_receipts(*_cutoff_fixture([("2026-11-02", 1000.0)], date(2026, 10, 12)), START)
+    assert on_start["week"].tolist() == [1]
+    assert on_start["basis"].tolist() == ["none"]
+    assert on_start["sample_size"].tolist() == [5]
+    assert on_start.attrs["eligible_paid_count"] == 5
+    assert on_start.attrs["excluded_future_clearances"] == 1
+
+    # 6th comparable invoice clears on the opening snapshot cutoff (2026-11-01) -> included, median at week 3.
+    on_cutoff = predicted_receipts(*_cutoff_fixture([("2026-11-01", 1000.0)], date(2026, 10, 11)), START)
+    assert on_cutoff["week"].tolist() == [3]
+    assert on_cutoff["basis"].tolist() == ["customer"]
+    assert on_cutoff["sample_size"].tolist() == [6]
+    assert on_cutoff["expected_on"].tolist() == [date(2026, 11, 21)]
+    assert on_cutoff.attrs["eligible_paid_count"] == 6
+    assert on_cutoff.attrs["excluded_future_clearances"] == 0
+
+    # Pre-cutoff instalment + post-cutoff final receipt -> NOT fully settled before cutoff, still week 1.
+    instalments = predicted_receipts(
+        *_cutoff_fixture([("2026-10-20", 400.0), ("2026-11-03", 600.0)], date(2026, 10, 13)), START
+    )
+    assert instalments["week"].tolist() == [1]
+    assert instalments["basis"].tolist() == ["none"]
+    assert instalments["sample_size"].tolist() == [5]
+    assert instalments.attrs["eligible_paid_count"] == 5
+    assert instalments.attrs["excluded_future_clearances"] == 1
+
+
+def test_days_to_pay_cutoff_and_open_invoice_cleared_later_allowed():
+    inv, rec, _ = _cutoff_fixture([("2026-11-03", 1000.0)], date(2026, 10, 13))
+    inv_no_due = inv.drop(columns="due_on")
+    # Also include an invoice that was open at the snapshot and paid after window_start.
+    inv_with_later = pd.concat(
+        [inv_no_due, pd.DataFrame([{"invoice": "OPEN-D", "customer": "Draynor", "issued_on": "2026-10-01", "amount": 5000.0}])],
+        ignore_index=True,
+    )
+    rec_with_later = pd.concat(
+        [rec, pd.DataFrame([{"invoice": "OPEN-D", "received_on": "2026-11-05", "amount": 5000.0}])],
+        ignore_index=True,
+    )
+    open_no_due = _open(("OPEN-D", "Draynor", "2026-10-01", 5000.0))
+    predicted = predicted_receipts(inv_with_later, rec_with_later, open_no_due, START)
+    assert predicted["basis"].tolist() == ["none"]
+    assert predicted["sample_size"].tolist() == [5]
+    assert predicted.attrs["eligible_paid_count"] == 5
+    assert predicted.attrs["excluded_future_clearances"] == 2
+
+
+def test_days_late_cross_cutoff_overlap_and_pre_cutoff_rejection():
+    # A $1,000 invoice receives $400 before cutoff and $600 after cutoff, so $600 remains open at snapshot.
+    inv, rec, _ = _cutoff_fixture([("2026-10-20", 400.0), ("2026-11-05", 600.0)], date(2026, 10, 13))
+    open_partial = _open_with_due(("D-6", "Draynor", "2026-09-29", "2026-10-13", 600.0))
+    predicted = predicted_receipts(inv, rec, open_partial, START)
+    assert predicted["amount"].tolist() == [600.0]
+    assert predicted["basis"].tolist() == ["none"]
+    assert predicted["week"].tolist() == [1]
+    assert predicted.attrs["eligible_paid_count"] == 5
+    assert predicted.attrs["excluded_future_clearances"] == 1
+    flows = predicted_receipt_flows(predicted)
+    assert [(f.start_week, f.amount) for f in flows] == [(1, 600.0)]
+
+    # An invoice already cleared before cutoff must still be rejected as both paid and open.
+    open_pre_cutoff = _open_with_due(("D-1", "Draynor", "2026-06-01", "2026-06-15", 1000.0))
+    with pytest.raises(ValueError, match="invoices are both paid in the history and open"):
+        predicted_receipts(inv, rec, open_pre_cutoff, START)
+
+
+def test_all_history_excluded_after_cutoff_in_both_modes():
+    inv = pd.DataFrame(
+        [
+            {"invoice": "F-1", "customer": "Draynor", "issued_on": "2026-10-01", "due_on": "2026-10-15", "amount": 500.0},
+            {"invoice": "F-2", "customer": "Draynor", "issued_on": "2026-10-05", "due_on": "2026-10-19", "amount": 750.0},
+        ]
+    )
+    rec = pd.DataFrame(
+        [
+            {"invoice": "F-1", "received_on": "2026-11-02", "amount": 500.0},
+            {"invoice": "F-2", "received_on": "2026-11-06", "amount": 750.0},
+        ]
+    )
+    open_due = _open_with_due(("OPEN-1", "Draynor", "2026-10-20", "2026-11-16", 1200.0))
+    days_late = predicted_receipts(inv, rec, open_due, START)
+    assert days_late["basis"].tolist() == ["none"]
+    assert days_late["sample_size"].tolist() == [0]
+    assert days_late["fallback_reason"].tolist() == ["insufficient_conditional_history"]
+    assert days_late["expected_on"].tolist() == [date(2026, 11, 16)]
+    assert days_late["week"].tolist() == [3]
+    assert days_late.attrs["paid_history_cutoff"] == "2026-11-01"
+    assert days_late.attrs["eligible_paid_count"] == 0
+    assert days_late.attrs["excluded_future_clearances"] == 2
+
+    open_no_due = _open(("OPEN-1", "Draynor", "2026-10-20", 1200.0))
+    days_to_pay = predicted_receipts(inv.drop(columns="due_on"), rec, open_no_due, START)
+    assert days_to_pay["basis"].tolist() == ["none"]
+    assert days_to_pay["sample_size"].tolist() == [0]
+    assert days_to_pay["week"].isna().all()
+    assert days_to_pay["expected_on"].tolist() == [None]
+    assert days_to_pay.attrs["paid_history_cutoff"] == "2026-11-01"
+    assert days_to_pay.attrs["eligible_paid_count"] == 0
+    assert days_to_pay.attrs["excluded_future_clearances"] == 2
+
+
+def test_customer_spelling_validation_ignores_excluded_future_history_only():
+    inv, rec, open_df = _cutoff_fixture([("2026-11-05", 1000.0)], date(2026, 10, 13))
+    # Spelling clash solely inside an excluded post-cutoff invoice does not fail under snapshot semantics.
+    inv_excluded_clash = inv.copy()
+    inv_excluded_clash.loc[inv_excluded_clash["invoice"] == "D-6", "customer"] = "draynor"
+    predicted = predicted_receipts(inv_excluded_clash, rec, open_df, START)
+    assert predicted.attrs["eligible_paid_count"] == 5
+    assert predicted.attrs["excluded_future_clearances"] == 1
+
+    # Spelling clash inside eligible pre-cutoff history still fails.
+    inv_eligible_clash = inv.copy()
+    inv_eligible_clash.loc[inv_eligible_clash["invoice"] == "D-1", "customer"] = "draynor"
+    with pytest.raises(ValueError, match="customer names differ only in case or spacing"):
+        predicted_receipts(inv_eligible_clash, rec, open_df, START)

@@ -1083,3 +1083,149 @@ def test_mcp_hard_link_output_alias_cannot_overwrite_export_file(folder):
     assert "out must not overwrite an export file" in err["content"][0]["text"]
     assert source.read_bytes() == original
     assert not (folder / "hl.yaml").exists()
+
+
+def _write_cutoff_csvs(
+    directory: Path,
+    sixth_receipts: list[tuple[str, float]] | None,
+    sixth_due: date = date(2026, 10, 13),
+    tag: str = "case",
+) -> tuple[Path, Path, Path]:
+    aged = _csv(
+        directory,
+        "Contact,Invoice Number,Invoice Date,Due Date,Amount Due\n"
+        "Draynor,OPEN-D,2026-10-01,2026-10-31,5000\n",
+        f"aged-{tag}.csv",
+    )
+    inv_rows = ["invoice,customer,issued_on,due_on,amount"]
+    rec_rows = ["invoice,received_on,amount"]
+    for i in range(5):
+        issued = date(2026, 6, 1) + timedelta(days=14 * i)
+        due = issued + timedelta(days=14)
+        cleared = due + timedelta(days=21)
+        inv_rows.append(f"D-{i + 1},Draynor,{issued.isoformat()},{due.isoformat()},1000.00")
+        rec_rows.append(f"D-{i + 1},{cleared.isoformat()},1000.00")
+    if sixth_receipts is not None:
+        sixth_issued = sixth_due - timedelta(days=14)
+        inv_rows.append(f"D-6,Draynor,{sixth_issued.isoformat()},{sixth_due.isoformat()},1000.00")
+        for received_on, amount in sixth_receipts:
+            rec_rows.append(f"D-6,{received_on},{amount:.2f}")
+    inv_path = _csv(directory, "\n".join(inv_rows) + "\n", f"paid-inv-{tag}.csv")
+    rec_path = _csv(directory, "\n".join(rec_rows) + "\n", f"paid-rec-{tag}.csv")
+    return aged, inv_path, rec_path
+
+
+def test_paid_history_cutoff_across_csv_exports_cli_and_mcp(folder, run_cli):
+    start = date(2026, 11, 2)
+    bs_date = date(2026, 11, 1)
+
+    # 1. Post-cutoff 6th clearance (2026-11-03): excluded, forecast stays week 1.
+    aged_after, inv_after, rec_after = _write_cutoff_csvs(folder, [("2026-11-03", 1000.0)], date(2026, 10, 13), "after")
+    cfg_after, sum_after = _lumbridge(
+        window_start=start,
+        balance_sheet_date=bs_date,
+        receivables=aged_after,
+        payables=None,
+        bas_accounts=None,
+        paid_invoices=inv_after,
+        paid_receipts=rec_after,
+    )
+    assert [(f.amount, f.start_week) for f in cfg_after.receipts] == [(5000.0, 1)]
+    pred_after = sum_after["receivables_prediction"]
+    assert pred_after["paid_history_cutoff"] == "2026-11-01"
+    assert pred_after["eligible_paid_count"] == 5
+    assert pred_after["excluded_future_clearances"] == 1
+    assert pred_after["fallback_receipt_count"] == 1
+    assert any(
+        "Paid-history cutoff (2026-11-01): 1 paid invoice(s) fully cleared after 2026-11-01" in a
+        for a in sum_after["assumptions"]
+    )
+
+    # CLI and MCP agree with the Python CSV path.
+    cli_out = folder / "cutoff-after-cli.yaml"
+    cli_res = run_cli(
+        "cash13-from-export", str(folder),
+        "--balance-sheet", str(folder / "xero_bs.csv"),
+        "--bank-account", "090",
+        "--window-start", "2026-11-02",
+        "--balance-sheet-date", "2026-11-01",
+        "--receivables", str(aged_after),
+        "--paid-invoices", str(inv_after),
+        "--paid-receipts", str(rec_after),
+        "--out", str(cli_out),
+    )
+    assert cli_res.returncode == 0, cli_res.stdout
+    cli_data = json.loads(cli_res.stdout)["data"]
+    assert cli_data["receivables_prediction"] == pred_after
+    assert load_cash13_config(cli_out).receipts[0].start_week == 1
+
+    mcp_res = _call(
+        folder,
+        "cash13_workbook",
+        {
+            "config": "cutoff-after-mcp.yaml",
+            "out": "cutoff-after-mcp.xlsx",
+            "export": {
+                "balance_sheet": "xero_bs.csv",
+                "bank_accounts": ["090"],
+                "window_start": "2026-11-02",
+                "balance_sheet_date": "2026-11-01",
+                "receivables": aged_after.name,
+                "paid_invoices": inv_after.name,
+                "paid_receipts": rec_after.name,
+            },
+        },
+    )
+    assert "isError" not in mcp_res
+    assert mcp_res["structuredContent"]["derived"]["receivables_prediction"] == pred_after
+    assert load_cash13_config(folder / "cutoff-after-mcp.yaml").receipts[0].start_week == 1
+
+    # 2. Clearance exactly on window_start (2026-11-02, outside opening snapshot 2026-11-01): excluded.
+    aged_ws, inv_ws, rec_ws = _write_cutoff_csvs(folder, [("2026-11-02", 1000.0)], date(2026, 10, 12), "ws")
+    cfg_ws, sum_ws = _lumbridge(
+        window_start=start,
+        balance_sheet_date=bs_date,
+        receivables=aged_ws,
+        payables=None,
+        bas_accounts=None,
+        paid_invoices=inv_ws,
+        paid_receipts=rec_ws,
+    )
+    assert [(f.amount, f.start_week) for f in cfg_ws.receipts] == [(5000.0, 1)]
+    assert sum_ws["receivables_prediction"]["eligible_paid_count"] == 5
+    assert sum_ws["receivables_prediction"]["excluded_future_clearances"] == 1
+
+    # 3. Clearance on the opening snapshot cutoff (2026-11-01): included, median moves open invoice to week 3.
+    aged_on, inv_on, rec_on = _write_cutoff_csvs(folder, [("2026-11-01", 1000.0)], date(2026, 10, 11), "on")
+    cfg_on, sum_on = _lumbridge(
+        window_start=start,
+        balance_sheet_date=bs_date,
+        receivables=aged_on,
+        payables=None,
+        bas_accounts=None,
+        paid_invoices=inv_on,
+        paid_receipts=rec_on,
+    )
+    assert [(f.amount, f.start_week) for f in cfg_on.receipts] == [(5000.0, 3)]
+    assert sum_on["receivables_prediction"]["eligible_paid_count"] == 6
+    assert sum_on["receivables_prediction"]["excluded_future_clearances"] == 0
+    assert sum_on["receivables_prediction"]["customer_predicted_count"] == 1
+    assert sum_on["receivables_prediction"]["fallback_receipt_count"] == 0
+    assert not any("Paid-history cutoff" in a for a in sum_on["assumptions"])
+
+    # 4. Pre-cutoff instalment + post-cutoff final receipt: excluded, forecast stays week 1.
+    aged_part, inv_part, rec_part = _write_cutoff_csvs(
+        folder, [("2026-10-20", 400.0), ("2026-11-03", 600.0)], date(2026, 10, 13), "part"
+    )
+    cfg_part, sum_part = _lumbridge(
+        window_start=start,
+        balance_sheet_date=bs_date,
+        receivables=aged_part,
+        payables=None,
+        bas_accounts=None,
+        paid_invoices=inv_part,
+        paid_receipts=rec_part,
+    )
+    assert [(f.amount, f.start_week) for f in cfg_part.receipts] == [(5000.0, 1)]
+    assert sum_part["receivables_prediction"]["eligible_paid_count"] == 5
+    assert sum_part["receivables_prediction"]["excluded_future_clearances"] == 1
