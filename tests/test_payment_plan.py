@@ -182,8 +182,8 @@ def test_the_published_daily_rates_match_the_table():
     assert rate_at(table, date(2027, 3, 31)) == 0.1193
 
 
-def test_a_debt_crosses_into_jan_mar_2027_and_compounds_90_days_at_11_93_pct():
-    # Crossing 2026-12-31 (11.51%) -> 2027-01-01 (11.93%), settled 2027-01-04.
+def test_a_debt_crosses_from_december_2026_into_january_2027():
+    # 900.00 compounds 2 days at 11.51%/365 (30-31 Dec) then 3 days at 11.93%/365 (1-3 Jan).
     crossing = _plan(
         amount_owed=1000.0,
         due_date=date(2026, 12, 30),
@@ -192,26 +192,25 @@ def test_a_debt_crosses_into_jan_mar_2027_and_compounds_90_days_at_11_93_pct():
         instalment=2000.0,
         first_instalment_on=date(2027, 1, 4),
     )
-    # 900.00 compounds 2 days at 0.1151/365 (30-31 Dec) then 3 days at 0.1193/365 (1-3 Jan).
     assert (crossing.estimated_gic, crossing.total_paid) == (1.45, 1001.45)
 
-    # $1,000,000 unpaid balance compounded over 90 days in Q1 2027 (2027-01-01..2027-03-31
-    # inclusive of due day, cleared on 2027-04-01? No, due 2027-01-01 is a holiday; use due
-    # 2026-12-30 with upfront paid on 2027-01-04 or check 90-day Q1 window 2027-01-04..2027-04-01
-    # refuses past 2027-03-31). Check exact 86-day Q1 2027 window 2027-01-04..2027-03-31 and
-    # April refusal on 2027-04-01.
-    q1 = _plan(
-        amount_owed=1_000_000.0,
-        due_date=date(2027, 1, 4),
-        upfront=0.01,
-        upfront_on=date(2027, 1, 4),
-        instalment=2_000_000.0,
-        first_instalment_on=date(2027, 3, 31),
-    )
-    # 86 days (4 Jan..30 Mar inclusive) on 999,999.99 at unrounded 0.1193/365 daily.
-    expected_q1 = round(999_999.99 * ((1 + 0.1193 / 365) ** 86 - 1), 2)
-    assert q1.estimated_gic == expected_q1
 
+def test_full_q1_2027_compounds_at_unrounded_daily_rate():
+    # 1,200,000.00 compounds 2 days in Dec 2026 (11.51%/365) plus all 90 days of Q1 2027
+    # (11.93%/365), clearing on 1 April with no April accrual: $36,597.65 unrounded vs $36,597.64
+    # if using the published rounded daily display rate (0.03268493%).
+    plan = _plan(
+        amount_owed=1_200_100.0,
+        due_date=date(2026, 12, 30),
+        upfront=100.0,
+        upfront_on=date(2026, 12, 30),
+        instalment=2_000_000.0,
+        first_instalment_on=date(2027, 4, 1),
+    )
+    assert plan.estimated_gic == 36_597.65
+
+
+def test_a_plan_needing_april_2027_is_refused():
     with pytest.raises(ValueError, match="verified only to 2027-03-31"):
         _plan(
             amount_owed=1000.0,
