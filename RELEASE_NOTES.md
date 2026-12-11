@@ -1,3 +1,19 @@
+# v0.12.1
+
+Includes PRs #420-#421.
+
+Fixed:
+
+- `cash13` paid-invoice history now cuts off at the opening snapshot date so post-opening receipts do not leak into
+  opening-date receivable predictions (#420).
+
+Updated:
+
+- ATO general interest charge (GIC) rate table (`pyfpa/au/rates/gic.yaml`) extended through 31 March 2027 with the
+  published January-March 2027 rate of 11.93% p.a. (0.03268493% daily, ATO page last updated 7 December 2026), with
+  regression tests covering the December 2026 to January 2027 boundary, unrounded daily compounding over Q1 2027 and
+  refusal past 31 March 2027 (#421).
+
 # v0.12.0
 
 Includes PRs #417-#418.
