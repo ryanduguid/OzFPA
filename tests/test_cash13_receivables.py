@@ -433,3 +433,73 @@ def test_days_to_pay_cutoff_and_open_invoice_cleared_later_allowed():
     assert predicted["sample_size"].tolist() == [5]
     assert predicted.attrs["eligible_paid_count"] == 5
     assert predicted.attrs["excluded_future_clearances"] == 2
+
+
+def test_days_late_cross_cutoff_overlap_and_pre_cutoff_rejection():
+    # A $1,000 invoice receives $400 before cutoff and $600 after cutoff, so $600 remains open at snapshot.
+    inv, rec, _ = _cutoff_fixture([("2026-10-20", 400.0), ("2026-11-05", 600.0)], date(2026, 10, 13))
+    open_partial = _open_with_due(("D-6", "Draynor", "2026-09-29", "2026-10-13", 600.0))
+    predicted = predicted_receipts(inv, rec, open_partial, START)
+    assert predicted["amount"].tolist() == [600.0]
+    assert predicted["basis"].tolist() == ["none"]
+    assert predicted["week"].tolist() == [1]
+    assert predicted.attrs["eligible_paid_count"] == 5
+    assert predicted.attrs["excluded_future_clearances"] == 1
+    flows = predicted_receipt_flows(predicted)
+    assert [(f.start_week, f.amount) for f in flows] == [(1, 600.0)]
+
+    # An invoice already cleared before cutoff must still be rejected as both paid and open.
+    open_pre_cutoff = _open_with_due(("D-1", "Draynor", "2026-06-01", "2026-06-15", 1000.0))
+    with pytest.raises(ValueError, match="invoices are both paid in the history and open"):
+        predicted_receipts(inv, rec, open_pre_cutoff, START)
+
+
+def test_all_history_excluded_after_cutoff_in_both_modes():
+    inv = pd.DataFrame(
+        [
+            {"invoice": "F-1", "customer": "Draynor", "issued_on": "2026-10-01", "due_on": "2026-10-15", "amount": 500.0},
+            {"invoice": "F-2", "customer": "Draynor", "issued_on": "2026-10-05", "due_on": "2026-10-19", "amount": 750.0},
+        ]
+    )
+    rec = pd.DataFrame(
+        [
+            {"invoice": "F-1", "received_on": "2026-11-02", "amount": 500.0},
+            {"invoice": "F-2", "received_on": "2026-11-06", "amount": 750.0},
+        ]
+    )
+    open_due = _open_with_due(("OPEN-1", "Draynor", "2026-10-20", "2026-11-16", 1200.0))
+    days_late = predicted_receipts(inv, rec, open_due, START)
+    assert days_late["basis"].tolist() == ["none"]
+    assert days_late["sample_size"].tolist() == [0]
+    assert days_late["fallback_reason"].tolist() == ["insufficient_conditional_history"]
+    assert days_late["expected_on"].tolist() == [date(2026, 11, 16)]
+    assert days_late["week"].tolist() == [3]
+    assert days_late.attrs["paid_history_cutoff"] == "2026-11-01"
+    assert days_late.attrs["eligible_paid_count"] == 0
+    assert days_late.attrs["excluded_future_clearances"] == 2
+
+    open_no_due = _open(("OPEN-1", "Draynor", "2026-10-20", 1200.0))
+    days_to_pay = predicted_receipts(inv.drop(columns="due_on"), rec, open_no_due, START)
+    assert days_to_pay["basis"].tolist() == ["none"]
+    assert days_to_pay["sample_size"].tolist() == [0]
+    assert days_to_pay["week"].isna().all()
+    assert days_to_pay["expected_on"].tolist() == [None]
+    assert days_to_pay.attrs["paid_history_cutoff"] == "2026-11-01"
+    assert days_to_pay.attrs["eligible_paid_count"] == 0
+    assert days_to_pay.attrs["excluded_future_clearances"] == 2
+
+
+def test_customer_spelling_validation_ignores_excluded_future_history_only():
+    inv, rec, open_df = _cutoff_fixture([("2026-11-05", 1000.0)], date(2026, 10, 13))
+    # Spelling clash solely inside an excluded post-cutoff invoice does not fail under snapshot semantics.
+    inv_excluded_clash = inv.copy()
+    inv_excluded_clash.loc[inv_excluded_clash["invoice"] == "D-6", "customer"] = "draynor"
+    predicted = predicted_receipts(inv_excluded_clash, rec, open_df, START)
+    assert predicted.attrs["eligible_paid_count"] == 5
+    assert predicted.attrs["excluded_future_clearances"] == 1
+
+    # Spelling clash inside eligible pre-cutoff history still fails.
+    inv_eligible_clash = inv.copy()
+    inv_eligible_clash.loc[inv_eligible_clash["invoice"] == "D-1", "customer"] = "draynor"
+    with pytest.raises(ValueError, match="customer names differ only in case or spacing"):
+        predicted_receipts(inv_eligible_clash, rec, open_df, START)
