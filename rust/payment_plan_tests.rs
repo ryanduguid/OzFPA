@@ -109,13 +109,29 @@ fn reject_invalid_rates_and_handle_fortnightly_dates() {
 }
 
 #[test]
-fn clearing_day_needs_no_rate_beyond_the_reviewed_period() {
+fn year_end_uses_each_quarters_rate_before_rounding() {
     let input = "amount_owed: 10000\ndue_date: 2026-12-30\nupfront: 2000\nupfront_on: 2026-12-30\n\
                  instalment: 9000\nfirst_instalment_on: 2027-01-01\n";
     let estimate = payment_plan_estimate(input).unwrap();
     assert_eq!(estimate.total_paid, 10005.05);
-    let error = payment_plan_estimate(&input.replace("9000", "3000")).unwrap_err();
-    assert!(error.contains("verified only to 2026-12-31"), "{error}");
+    let crossing = "amount_owed: 1000\ndue_date: 2026-12-30\nupfront: 100\nupfront_on: 2026-12-30\n\
+                    instalment: 2000\nfirst_instalment_on: 2027-01-04\n";
+    let plan = payment_plan_estimate(crossing).unwrap();
+    assert_eq!((plan.estimated_gic, plan.total_paid), (1.45, 1001.45));
+}
+
+#[test]
+fn clearing_day_needs_no_rate_beyond_the_reviewed_period() {
+    // Two days in December and all 90 days of the March quarter. Using the
+    // rounded daily display rate instead of the annual rate loses a cent.
+    let input = "amount_owed: 1200100\ndue_date: 2026-12-30\nupfront: 100\nupfront_on: 2026-12-30\n\
+                 instalment: 2000000\nfirst_instalment_on: 2027-04-01\n";
+    assert_eq!(
+        payment_plan_estimate(input).unwrap().estimated_gic,
+        36_597.65
+    );
+    let error = payment_plan_estimate(&input.replace("2027-04-01", "2027-04-02")).unwrap_err();
+    assert!(error.contains("verified only to 2027-03-31"), "{error}");
 }
 
 #[test]
