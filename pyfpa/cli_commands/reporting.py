@@ -76,11 +76,27 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
     root = _root(args.path)
     try:
         config, summary = cash13_config_from_exports(
-            balance_sheet=args.balance_sheet, bank_accounts=args.bank_account,
-            window_start=args.window_start, receivables=args.receivables, payables=args.payables,
-            bas_accounts=args.bas_account, weeks=args.weeks, balance_sheet_date=args.balance_sheet_date)
+            balance_sheet=args.balance_sheet,
+            bank_accounts=args.bank_account,
+            window_start=args.window_start,
+            receivables=args.receivables,
+            payables=args.payables,
+            bas_accounts=args.bas_account,
+            weeks=args.weeks,
+            balance_sheet_date=args.balance_sheet_date,
+            bas_cycle=args.bas_cycle,
+            lodgment_channel=args.lodgment_channel,
+            december_agent_date=args.december_agent_date,
+            paygw_accounts=args.paygw_account,
+            paygw_withholder=args.paygw_withholder,
+            deferred_bas_payer=args.deferred_bas_payer,
+            payroll=args.payroll,
+            loans=args.loans,
+            paid_invoices=args.paid_invoices,
+            paid_receipts=args.paid_receipts,
+        )
         write_cash13_config(args.out, config, summary["assumptions"])
-    except (OSError, ValueError, OverflowError) as exc:
+    except (OSError, ValueError, OverflowError, yaml.YAMLError) as exc:
         return _failure("cash13-from-export", root, "invalid_export", str(exc))
     return _success("cash13-from-export", root, {"config_path": str(_root(args.out)), **summary})
 

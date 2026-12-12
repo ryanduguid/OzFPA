@@ -161,13 +161,13 @@ def test_a_monthly_instalment_on_the_31st_keeps_its_day():
 
 def test_a_plan_running_past_the_gic_table_is_refused():
     table = load_gic_table()
-    assert table.reviewed_until == date(2026, 12, 31)
-    with pytest.raises(ValueError, match="verified only to 2026-12-31"):
+    assert table.reviewed_until == date(2027, 3, 31)
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
         _plan(instalment=1000.0)
 
 
 def test_a_plan_that_never_clears_is_refused():
-    with pytest.raises(ValueError, match="verified only to 2026-12-31"):
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
         _plan(instalment=0.01)
 
 
@@ -178,6 +178,48 @@ def test_the_published_daily_rates_match_the_table():
     assert round(float(_daily_rate(table, date(2026, 9, 30))) * 100, 8) == 0.03131507
     assert round(float(_daily_rate(table, date(2026, 10, 1))) * 100, 8) == 0.03153425
     assert rate_at(table, date(2026, 12, 31)) == 0.1151
+    assert round(float(_daily_rate(table, date(2027, 1, 1))) * 100, 8) == 0.03268493
+    assert rate_at(table, date(2027, 3, 31)) == 0.1193
+
+
+def test_a_debt_crosses_from_december_2026_into_january_2027():
+    # 900.00 compounds 2 days at 11.51%/365 (30-31 Dec) then 3 days at 11.93%/365 (1-3 Jan).
+    crossing = _plan(
+        amount_owed=1000.0,
+        due_date=date(2026, 12, 30),
+        upfront=100.0,
+        upfront_on=date(2026, 12, 30),
+        instalment=2000.0,
+        first_instalment_on=date(2027, 1, 4),
+    )
+    assert (crossing.estimated_gic, crossing.total_paid) == (1.45, 1001.45)
+
+
+def test_full_q1_2027_compounds_at_unrounded_daily_rate():
+    # 1,200,000.00 compounds 2 days in Dec 2026 (11.51%/365) plus all 90 days of Q1 2027
+    # (11.93%/365), clearing on 1 April with no April accrual: $36,597.65 unrounded vs $36,597.64
+    # if using the published rounded daily display rate (0.03268493%).
+    plan = _plan(
+        amount_owed=1_200_100.0,
+        due_date=date(2026, 12, 30),
+        upfront=100.0,
+        upfront_on=date(2026, 12, 30),
+        instalment=2_000_000.0,
+        first_instalment_on=date(2027, 4, 1),
+    )
+    assert plan.estimated_gic == 36_597.65
+
+
+def test_a_plan_needing_april_2027_is_refused():
+    with pytest.raises(ValueError, match="verified only to 2027-03-31"):
+        _plan(
+            amount_owed=1000.0,
+            due_date=date(2027, 1, 4),
+            upfront=100.0,
+            upfront_on=date(2027, 1, 4),
+            instalment=2000.0,
+            first_instalment_on=date(2027, 4, 2),
+        )
 
 
 def test_a_leap_year_divides_by_366():
