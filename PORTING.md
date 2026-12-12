@@ -282,7 +282,7 @@ reference tables. The Rust test runs the command in an empty directory for
 each case and checks the output and files.
 
 For the wheel comparison, activate a separate Python 3.14 environment containing
-`au-fpa-pack==0.11.0`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
+`au-fpa-pack==0.12.1`. Check that `python -I -c "import pyfpa; print(pyfpa.__file__)"`
 points into that environment. Run
 `cargo test --locked --release --test python_tables wheel -- --ignored`.
 Both comparisons need Python, so ordinary Cargo tests leave them out. CI

@@ -523,6 +523,31 @@ fn roll_from_actual_cash_preserving_recurrences_and_the_order_of_invoices() {
 }
 
 #[test]
+fn a_future_clearance_cannot_remove_an_invoice_from_a_rolled_forecast() {
+    let mut input = closing();
+    input["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["received_on"] = json!("2026-03-09");
+    assert!(
+        reforecast_from_actuals(&input.to_string())
+            .unwrap_err()
+            .contains("neither open nor paid")
+    );
+    let open = input["invoices"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    input["open_invoices"].as_array_mut().unwrap().push(open);
+    let result = reforecast_from_actuals(&input.to_string()).unwrap();
+    assert_eq!(result.history.excluded_future_clearances, 1);
+    assert_ne!(result.changes[0].change, "paid");
+}
+
+#[test]
 fn invoice_identity_across_snapshots_uses_the_printed_label() {
     let mut input = closing();
     input["predicted"][2]["invoice"] = json!(17);

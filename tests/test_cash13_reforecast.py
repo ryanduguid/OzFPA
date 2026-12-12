@@ -145,6 +145,16 @@ def test_an_invoice_that_is_neither_open_nor_paid_is_refused():
         reforecast_from_actuals(CONFIG, CLOSED, PREDICTED, *_history(), _open(STILL_OPEN))
 
 
+def test_clearance_on_the_new_opening_day_cannot_remove_an_open_invoice():
+    first_day = (START + timedelta(weeks=len(CLOSED))).isoformat()
+    future = [(*PAID_SINCE[0][:-1], first_day)]
+    with pytest.raises(ValueError, match="neither open nor paid"):
+        reforecast_from_actuals(CONFIG, CLOSED, PREDICTED, *_history(future), _open(STILL_OPEN))
+    result = reforecast_from_actuals(CONFIG, CLOSED, PREDICTED, *_history(future), _open(OPEN))
+    assert result.receivables.attrs["excluded_future_clearances"] == 1
+    assert "Q-1" in result.receivables["invoice"].tolist()
+
+
 def test_actuals_are_refused_as_the_weekly_score_refuses_them():
     gap = {label: week for label, week in CLOSED.items() if label != "2026-11-09"}
     with pytest.raises(ValueError, match=r"actuals are missing for weeks \[2\], before week 4"):

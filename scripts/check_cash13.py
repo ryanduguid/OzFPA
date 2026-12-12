@@ -75,7 +75,7 @@ def receipt_reference(case, closed):
     prior = predicted_receipts(*ledger(case), start, case["weeks"])
     flows = [flow.model_dump(mode="json") for flow in predicted_receipt_flows(prior)]
     if closed is None:
-        return case, {"receivables": records(prior), "receipts": flows}
+        return case, {**prior.attrs, "receivables": records(prior), "receipts": flows}
 
     # Use the Python placements as the starting forecast for both engines.
     config = closed["forecast"]
@@ -85,6 +85,7 @@ def receipt_reference(case, closed):
     )
     closed["predicted"] = records(prior)
     return closed, {
+        **result.receivables.attrs,
         "config": result.config.model_dump(mode="json"),
         "receivables": records(result.receivables),
         "changes": records(result.changes),

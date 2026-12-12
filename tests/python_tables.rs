@@ -254,7 +254,7 @@ fn checkout() {
 }
 
 #[test]
-#[ignore = "requires a separate Python environment with au-fpa-pack 0.11.0"]
+#[ignore = "requires a separate Python environment with au-fpa-pack 0.12.1"]
 fn wheel() {
     check(true, "wheel");
 }
