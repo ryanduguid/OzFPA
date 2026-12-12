@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import math
 import re
 from collections import Counter, defaultdict
@@ -14,7 +13,7 @@ import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from pyfpa.io.loaders import read_optional_yaml, write_yaml
-from pyfpa.io.pl_csv import _posting
+from pyfpa.io.pl_csv import _account_csv, _posting
 
 
 def required_text(value: str) -> str:
@@ -235,8 +234,7 @@ def _account_rows(
     """
     if path.suffix.casefold() != ".csv":
         raise ValueError("reconcile-source currently supports CSV files")
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
+    with _account_csv(path) as reader:
         fields = reader.fieldnames or []
         required = (account_column, *columns)
         if any(column not in fields for column in required):

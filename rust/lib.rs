@@ -83,8 +83,8 @@ pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
 pub use calendar::{
-    FiscalSummary, format_au_date, fy_half_label, fy_label, fy_month_range, fy_quarter_label,
-    fy_summary, fy_summary_from_config, fy_year,
+    FiscalSummary, complete_fy_summary_from_config, format_au_date, fy_half_label, fy_label,
+    fy_month_range, fy_quarter_label, fy_summary, fy_summary_from_config, fy_year,
 };
 pub use cash13_exports::{
     Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTotal,

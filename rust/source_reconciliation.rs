@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -207,7 +207,7 @@ fn account_rows(
     };
     let mut result = Vec::new();
     visit_accounts(
-        records(path, &text, false),
+        records(path, &text, true),
         columns,
         period,
         "source",
@@ -306,20 +306,19 @@ fn visit_accounts(
     Ok(())
 }
 
-fn source_rules<'a>(
+fn apply_rules<'a>(
+    rows: &[AccountRow],
     source_id: &str,
     mappings: &'a [MappingRule],
-) -> BTreeMap<&'a str, &'a MappingRule> {
-    mappings
+    mut post: impl FnMut(&AccountRow, Option<&'a str>) -> Result<(), String>,
+) -> Result<MappingCoverage, String> {
+    let rules: HashMap<_, _> = mappings
         .iter()
         .filter(|rule| rule.source_id == source_id)
         .map(|rule| (rule.source_value.as_str(), rule))
-        .collect()
-}
-
-fn mapping_coverage(rows: &[AccountRow], rules: &BTreeMap<&str, &MappingRule>) -> MappingCoverage {
+        .collect();
     let (mut seen, mut duplicates, mut unmapped, mut ignored) = (
-        BTreeSet::new(),
+        HashSet::with_capacity(rows.len()),
         BTreeSet::new(),
         BTreeSet::new(),
         BTreeSet::new(),
@@ -332,24 +331,29 @@ fn mapping_coverage(rows: &[AccountRow], rules: &BTreeMap<&str, &MappingRule>) -
                 |month| format!("{account} {}", month_label(month)),
             ));
         }
-        match rules.get(account) {
+        let target = match rules.get(account) {
             None => {
                 unmapped.insert(account);
+                None
             }
             Some(rule) if rule.status == "ignored" => {
                 ignored.insert(account);
+                None
             }
-            Some(_) => {}
-        }
+            Some(rule) if rule.status == "mapped" => Some(rule.target.as_str()),
+            Some(_) => None,
+        };
+        post(row, target)?;
     }
-    MappingCoverage {
+    Ok(MappingCoverage {
         duplicates: duplicates.into_iter().collect(),
         unmapped: unmapped.into_iter().map(str::to_owned).collect(),
         ignored: ignored.into_iter().map(str::to_owned).collect(),
-    }
+    })
 }
 
 fn decimal(value: f64) -> BigDecimal {
+    // Match Python's str(float): closest shortest decimal, even last digit on a tie.
     ryu::Buffer::new()
         .format_finite(value)
         .parse()
@@ -382,11 +386,13 @@ fn display(amount: &BigDecimal) -> f64 {
 fn add(total: &mut BigDecimal, amount: &BigDecimal) -> Result<(), ()> {
     use bigdecimal::num_bigint::BigInt;
     use std::sync::LazyLock;
-    static OVERFLOW: LazyLock<BigDecimal> = LazyLock::new(|| {
-        BigDecimal::from((BigInt::from(1) << 1024usize) - (BigInt::from(1) << 970usize))
+    static OVERFLOW: LazyLock<(BigDecimal, BigDecimal)> = LazyLock::new(|| {
+        let limit =
+            BigDecimal::from((BigInt::from(1) << 1024usize) - (BigInt::from(1) << 970usize));
+        (-&limit, limit)
     });
     *total += amount;
-    if total.abs() >= *OVERFLOW {
+    if *total <= OVERFLOW.0 || *total >= OVERFLOW.1 {
         return Err(());
     }
     Ok(())
@@ -454,23 +460,16 @@ pub(crate) fn reconcile_account_csv(
         finite(value, &format!("expected total for {}", quoted(target)))?;
     }
     let rows = account_rows(path, contents, columns, None)?;
-    let rules = source_rules(source_id, mappings);
-    let coverage = mapping_coverage(&rows, &rules);
     let mut source = BigDecimal::default();
     let mut postings = IndexMap::<_, BigDecimal>::new();
-    for row in &rows {
+    let coverage = apply_rules(&rows, source_id, mappings, |row, target| {
         add(&mut source, &row.amount).map_err(|_| "source total must be finite")?;
-        if let Some(rule) = rules
-            .get(row.account.as_str())
-            .filter(|rule| rule.status == "mapped")
-        {
-            add(
-                postings.entry(rule.target.as_str()).or_default(),
-                &row.amount,
-            )
-            .map_err(|_| format!("mapped total for {} must be finite", quoted(&rule.target)))?;
+        if let Some(target) = target {
+            add(postings.entry(target).or_default(), &row.amount)
+                .map_err(|_| format!("mapped total for {} must be finite", quoted(target)))?;
         }
-    }
+        Ok(())
+    })?;
     let source_total = display(&source);
     let mut mapped_totals = BTreeMap::new();
     let mut target_order = Vec::with_capacity(postings.len());
@@ -529,28 +528,19 @@ pub fn flat_actuals_table(
         .filter(|month| !seen.contains(month))
         .map(month_label)
         .collect();
-    let rules = source_rules(source_id, mappings);
-    let coverage = mapping_coverage(&rows, &rules);
     let mut totals = IndexMap::<_, BigDecimal>::new();
-    for row in &rows {
-        if let Some((rule, month)) = rules
-            .get(row.account.as_str())
-            .zip(row.month)
-            .filter(|(rule, _)| rule.status == "mapped")
-        {
-            add(
-                totals.entry((rule.target.as_str(), month)).or_default(),
-                &row.amount,
-            )
-            .map_err(|_| {
+    let coverage = apply_rules(&rows, source_id, mappings, |row, target| {
+        if let Some((target, month)) = target.zip(row.month) {
+            add(totals.entry((target, month)).or_default(), &row.amount).map_err(|_| {
                 format!(
                     "{} total for {} must be finite",
                     month_label(month),
-                    quoted(&rule.target)
+                    quoted(target)
                 )
             })?;
         }
-    }
+        Ok(())
+    })?;
     let mut actuals = BTreeMap::new();
     for ((target, month), sum) in totals {
         let total = display(&sum);

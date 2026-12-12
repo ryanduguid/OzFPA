@@ -41,6 +41,14 @@ def test_read_ridgeline_sample():
     assert result["Cost of Goods Sold"] == -2_940_000.0
 
 
+@pytest.mark.parametrize("text", ['Account,"Amount', 'Account,Amount\nA,"12', 'Account,Amount\n"A"x,1'])
+def test_read_pl_csv_refuses_broken_quotes(tmp_path, text):
+    path = tmp_path / "quotes.csv"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="malformed CSV"):
+        read_pl_csv(path)
+
+
 def test_duplicate_accounts_raise(tmp_path):
     path = tmp_path / "duplicate.csv"
     path.write_text("Account,Amount\nRevenue,100\nRevenue,200\n")

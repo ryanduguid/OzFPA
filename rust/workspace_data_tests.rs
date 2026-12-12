@@ -670,6 +670,10 @@ fn controls_compare_original_postings_before_rounding() {
     let folder = ledger();
     let root = folder.path();
     for (rows, expected, gap, status) in [
+        ("Sales,1000000000000000.2", "1000000000000000.25", 0.0, 0),
+        ("Sales,1000000000000000.3", "1000000000000000.25", 0.1, 1),
+        ("Sales,0.005\nOnline,1e-1024", "0", 0.005, 1),
+        ("Sales,0.005\nOnline,-1e-1024", "0", 0.005, 0),
         ("Sales,10000000.005", "10000000", 0.005, 0),
         (
             "Sales,\"($10,000,000.05)\"\nOnline,(٥e-3)",
@@ -968,6 +972,18 @@ fn source_reconciliation_requires_complete_controls_and_rejects_malformed_inputs
     assert_eq!(fs::read_to_string(root.join("actuals.csv")).unwrap(), valid);
 
     for (name, csv, period, message) in [
+        (
+            "truncated.csv",
+            "Account,Amount\nSales,\"12",
+            false,
+            "unexpected end of data",
+        ),
+        (
+            "trailing.csv",
+            "Account,Period,Amount\n\"Sales\"x,2026-07,12\n",
+            true,
+            "expected after",
+        ),
         (
             "missing.csv",
             "Account,Amount\nSales\n",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Iterator
+from contextlib import contextmanager
 from math import isfinite
 from pathlib import Path
 
@@ -25,14 +27,23 @@ def _parse_amount(raw: str | None) -> float:
     return _posting(raw)[0]
 
 
+@contextmanager
+def _account_csv(path: Path) -> Iterator[csv.DictReader[str]]:
+    """Refuse broken quotes in headers and rows before returning any totals."""
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        try:
+            yield csv.DictReader(handle, strict=True)
+        except csv.Error as error:
+            raise ValueError(f"malformed CSV in {path}: {error}") from error
+
+
 def read_pl_csv(path: str | Path) -> dict[str, float]:
     """Parse a 2-column (Account, Amount) P&L export into {account: amount}."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"P&L CSV not found: {p}")
     result: dict[str, float] = {}
-    with p.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
+    with _account_csv(p) as reader:
         fields = reader.fieldnames or []
         if "Account" not in fields or "Amount" not in fields:
             raise ValueError(

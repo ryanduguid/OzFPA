@@ -136,7 +136,10 @@ impl MappingRule {
             &mut self.target,
             &mut self.rationale,
         ] {
-            *value = value.trim_matches(space).to_owned();
+            let trimmed = value.trim_matches(space);
+            if trimmed.len() != value.len() {
+                *value = trimmed.to_owned();
+            }
         }
         if self.source_value.is_empty() {
             return Err("source_value must not be empty".into());
@@ -272,9 +275,33 @@ impl Default for MappingRegistry {
 
 impl MappingRegistry {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let mut registry = parse_optional::<Self>(text)?;
+        let mut registry = match Self::plain_rows(text) {
+            Some(registry) => registry,
+            None => parse_optional::<Self>(text)?,
+        };
         Self::validate_rules(&mut registry.mappings)?;
         Ok(registry)
+    }
+
+    // Avoid building a YAML tree for the writer's fixed, plain records.
+    // Any variation, including a quoted value other than '', goes through YAML.
+    fn plain_rows(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next()? != "schema_version: 1" || lines.next()? != "mappings:" {
+            return None;
+        }
+        let mut registry = Self::default();
+        while let Some(first) = lines.next() {
+            let mut value = |prefix: &str| plain_value(lines.next()?, prefix);
+            registry.mappings.push(MappingRule {
+                source_id: plain_value(first, "- source_id: ")?,
+                source_value: value("  source_value: ")?,
+                target: value("  target: ")?,
+                status: value("  status: ")?,
+                rationale: value("  rationale: ")?,
+            });
+        }
+        (!registry.mappings.is_empty()).then_some(registry)
     }
 
     pub(crate) fn validate_rules(mappings: &mut [MappingRule]) -> Result<(), String> {
@@ -367,17 +394,22 @@ pub(crate) fn sequence(out: &mut String, key: &str, items: &[String]) {
     }
 }
 
-pub(crate) fn scalar(text: &str) -> String {
-    if text.is_empty() {
-        return "''".into();
+fn plain_value(line: &str, prefix: &str) -> Option<String> {
+    let text = line.strip_prefix(prefix)?;
+    if text == "''" {
+        return Some(String::new());
     }
+    plain_scalar(text).then(|| text.to_owned())
+}
+
+fn plain_scalar(text: &str) -> bool {
     let period = text.len() == 7
         && text.as_bytes()[4] == b'-'
         && text
             .bytes()
             .enumerate()
             .all(|(i, byte)| i == 4 || byte.is_ascii_digit());
-    if (period || text.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+    (period || text.starts_with(|ch: char| ch.is_ascii_alphabetic()))
         && !text.ends_with(' ')
         && text
             .bytes()
@@ -386,7 +418,12 @@ pub(crate) fn scalar(text: &str) -> String {
             text.to_ascii_lowercase().as_str(),
             "y" | "n" | "yes" | "no" | "on" | "off" | "true" | "false" | "null"
         )
-    {
+}
+
+pub(crate) fn scalar(text: &str) -> String {
+    if text.is_empty() {
+        "''".into()
+    } else if plain_scalar(text) {
         text.into()
     } else {
         yaml_label(text)
@@ -396,6 +433,48 @@ pub(crate) fn scalar(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_mappings_use_the_same_strings_and_checks_as_yaml() {
+        let row = "- source_id: ledger\n  source_value: Sales (AU)\n  target: revenue\n  status: mapped\n  rationale: ''\n";
+        let input = format!("schema_version: 1\nmappings:\n{row}");
+        for text in [&input, &input.replace('\n', "\r\n")] {
+            let decoded = MappingRegistry::plain_rows(text).unwrap();
+            assert_eq!(
+                decoded.yaml(),
+                parse_optional::<MappingRegistry>(text).unwrap().yaml()
+            );
+            assert_eq!(MappingRegistry::parse(text).unwrap().yaml(), input);
+        }
+        assert!(
+            MappingRegistry::parse(&format!("{input}{row}"))
+                .unwrap_err()
+                .contains("duplicate mapping")
+        );
+        for other in [
+            "123",
+            "null",
+            "true",
+            "'quoted'",
+            "income # note",
+            " ",
+            "收入",
+        ] {
+            let text = input.replace("revenue", other);
+            assert!(MappingRegistry::plain_rows(&text).is_none());
+            assert_eq!(
+                MappingRegistry::parse(&text).map(|r| r.yaml()),
+                parse_optional::<MappingRegistry>(&text).map(|r| r.yaml())
+            );
+        }
+        assert!(
+            MappingRegistry::parse("schema_version: 1\nmappings:\n")
+                .unwrap()
+                .mappings
+                .is_empty()
+        );
+        assert!(MappingRegistry::parse(&input.replace("  rationale: ''\n", "")).is_ok());
+    }
 
     #[test]
     fn registry_merges_yaml_defaults_and_validates_the_resolved_scalar_types() {

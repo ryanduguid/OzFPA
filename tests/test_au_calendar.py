@@ -66,6 +66,20 @@ def test_fy_summary_groups_quarters_in_calendar_order():
     assert quarters["revenue"].tolist() == [300.0, 300.0, 300.0, 300.0]
 
 
+@pytest.mark.parametrize("by,width", [("fy", 12), ("half", 6), ("quarter", 3)])
+def test_complete_periods_require_every_month_once(by, width):
+    months = pd.period_range("2026-07", periods=2 * width + 1, freq="M")
+    frame = pd.DataFrame({"flow": 1}, index=months)
+    complete = frame.iloc[:width]
+    pd.testing.assert_frame_equal(
+        fy_summary(complete.iloc[::-1], by, require_complete=True), fy_summary(complete, by)
+    )
+    for rows in (frame.iloc[:0], complete.iloc[1:], frame.iloc[1:width + 1],
+                 frame.drop(months[1]), complete.iloc[[0] * width]):
+        with pytest.raises(ValueError, match="complete"):
+            fy_summary(rows, by, require_complete=True)
+
+
 def test_fy_summary_rejects_unknown_grouping():
     months = fy_month_range(2027)
     frame = pd.DataFrame({"x": [1.0] * 12}, index=months)

@@ -103,6 +103,47 @@ fn refuse(args: &[&str], reason: &str) {
 }
 
 #[test]
+fn complete_periods_refuse_gaps_partial_ends_and_empty_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("flow.yaml");
+    let path = file.to_str().unwrap();
+    let months: Vec<_> = fy_month_range(2027)
+        .unwrap()
+        .into_iter()
+        .map(|key| format!("{key}: {{flow: 1}}\n"))
+        .collect();
+    for (by, width) in [("fy", 12), ("half", 6), ("quarter", 3)] {
+        fs::write(&file, months[..width].concat()).unwrap();
+        let ordinary = command(&["fy-summary", path, "--by", by]);
+        assert_eq!(
+            command(&["fy-summary", path, "--require-complete", "--by", by]),
+            ordinary
+        );
+        fs::write(&file, months[1..width].concat()).unwrap();
+        refuse(
+            &["fy-summary", path, "--by", by, "--require-complete"],
+            "complete",
+        );
+    }
+    fs::write(&file, months[1..4].concat()).unwrap();
+    refuse(
+        &["fy-summary", path, "--by", "quarter", "--require-complete"],
+        "complete",
+    );
+    fs::write(
+        &file,
+        [months[..3].concat(), months[6..9].concat()].concat(),
+    )
+    .unwrap();
+    refuse(
+        &["fy-summary", path, "--by", "quarter", "--require-complete"],
+        "missing month",
+    );
+    fs::write(&file, "{}").unwrap();
+    refuse(&["fy-summary", path, "--require-complete"], "complete");
+}
+
+#[test]
 fn summary_command_reads_plain_month_tables_without_changing_the_input() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("months.json");

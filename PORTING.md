@@ -138,7 +138,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `excel/verify.py` | Formula literals and a read-only check for numbers entered in labelled monthly rows. The native check reads saved cells in row order and ignores cached formula results. Formula evaluation stays in Python. |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
-| `io/pl_csv.py` | Account amounts from flat profit and loss files and direct comparison of 2 files. The native reader also refuses unfinished quoted fields and trailing text after a closing quote. |
+| `io/pl_csv.py` | Account amounts from flat profit and loss files and direct comparison of 2 files. Both languages refuse unfinished quoted fields and trailing text after a closing quote, including in mapped ledgers. |
 | `au/calendar.py` | Australian financial year, half and quarter labels, month ranges, display dates and grouped totals for rectangular numeric monthly tables |
 | `analysis/segments.py` | Ordered segment profit lines, accurately summed adjusted EBITDA and weighted margin, and forecast revenue channels |
 | `analysis/sku.py` | Product profitability, stable revenue ranking and cumulative shares with a configurable Pareto breakpoint |

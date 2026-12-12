@@ -42,7 +42,17 @@ def reconcile(tmp_path, amounts, targets, expected=None, **options):
         assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize("bad", ['"12', '"12"3'])
+def test_controls_refuse_broken_quotes_after_valid_rows(tmp_path, bad):
+    with pytest.raises(ValueError, match="malformed CSV"):
+        reconcile(tmp_path, ["10", bad], ["a", "a"])
+
+
 @pytest.mark.parametrize("amounts,expected,gap,passed", [
+    (["1000000000000000.2"], 1000000000000000.25, 0, True),
+    (["1000000000000000.3"], 1000000000000000.25, 0.1, False),
+    (["0.005", "1e-1024"], 0, 0.005, False),
+    (["0.005", "-1e-1024"], 0, 0.005, True),
     (["10000000.005"], 10000000, 0.005, True),
     (['"($10,000,000.05)"', "(٥e-3)"], -10000000.05, -0.005, True),
     (["20000000.10", "-10000000.045"], 10000000.05, 0.005, True),

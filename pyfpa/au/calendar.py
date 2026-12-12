@@ -88,13 +88,14 @@ def format_au_date(value: pd.Timestamp | str) -> str:
     return str(pd.Timestamp(value).strftime("%d/%m/%Y"))
 
 
-def fy_summary(frame: pd.DataFrame, by: str = "fy") -> pd.DataFrame:
+def fy_summary(frame: pd.DataFrame, by: str = "fy", *, require_complete: bool = False) -> pd.DataFrame:
     """Sum a monthly frame (PeriodIndex rows) into FY, FY-quarter or FY-half rows.
 
     `by` is one of 'fy', 'quarter', 'half'. Row order follows the calendar.
     Supply flow columns. Missing amounts contribute zero. Floating totals
     retain small postings across cancelling balances. Integer totals must
-    fit a signed or unsigned 64-bit value.
+    fit a signed or unsigned 64-bit value. Labels group the supplied months
+    only. Set require_complete to refuse partial periods or gaps.
     """
     # groupby(sort=False) below orders groups by first appearance, so sort the
     # periods first. Sorting the labels instead would not work: "FY2027 Q1"
@@ -108,6 +109,17 @@ def fy_summary(frame: pd.DataFrame, by: str = "fy") -> pd.DataFrame:
         keys = [fy_half_label(p) for p in frame.index]
     else:
         raise ValueError(f"by must be 'fy', 'quarter' or 'half', got {by!r}")
+    if require_complete:
+        width = {"fy": 12, "half": 6, "quarter": 3}[by]
+        index = frame.index
+        if (
+            not isinstance(index, pd.PeriodIndex)
+            or index.freqstr != "M"
+            or not keys
+            or len(keys) != width * len(set(keys))
+            or not index.equals(pd.period_range(index[0], periods=len(index), freq="M"))
+        ):
+            raise ValueError(f"expected complete {by} periods of {width} months")
     # Group by the supplied labels even if one is also a column name. Work by
     # position so repeated names stay distinct. Sum floats once with fsum.
     groups = frame.set_axis(range(frame.shape[1]), axis=1).groupby(pd.Index(keys, name=by), sort=False)

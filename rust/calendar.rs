@@ -146,11 +146,32 @@ impl Total {
 /// Read a month-keyed YAML or JSON table. Refuse null rows before YAML can
 /// silently turn them into empty mappings.
 pub fn fy_summary_from_config(config: &str, by: &str) -> Result<FiscalSummary, String> {
+    fy_summary(&read_months(config)?, by)
+}
+
+/// Require an unbroken series of complete financial years, halves or quarters.
+/// As in `fy_summary`, an explicit null is a supplied amount of zero.
+pub fn complete_fy_summary_from_config(config: &str, by: &str) -> Result<FiscalSummary, String> {
+    let frame = read_months(config)?;
+    crate::monthly::months(&frame, true)?;
+    let summary = fy_summary(&frame, by)?;
+    let width = match by {
+        "quarter" => 3,
+        "half" => 6,
+        _ => 12,
+    };
+    if frame.is_empty() || frame.len() != width * summary.len() {
+        return Err(format!("expected complete {by} periods of {width} months"));
+    }
+    Ok(summary)
+}
+
+fn read_months(config: &str) -> Result<MonthlyTable, String> {
     let value: Value = yaml_serde::from_str(config).map_err(|e| e.to_string())?;
     if let Some(rows) = value.as_mapping()
         && rows.values().any(|row| !row.is_mapping())
     {
         return Err("each month needs a mapping of line names to amounts".into());
     }
-    fy_summary(&parse_mapping(value)?, by)
+    parse_mapping(value)
 }

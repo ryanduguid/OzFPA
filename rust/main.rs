@@ -97,7 +97,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
-       au-fpa-pack fy-summary MONTHS.yaml [--by fy|half|quarter]
+       au-fpa-pack fy-summary MONTHS.yaml [--by fy|half|quarter] [--require-complete]
        au-fpa-pack pl-csv FILE.csv
        au-fpa-pack reconcile CONFIG.yaml
        au-fpa-pack variance-summary CONFIG.yaml
@@ -234,15 +234,22 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         [command, rest @ ..] if command == "xero-report" => xero_files_cli::report(rest)?,
         [command, file, rest @ ..] if command == "fy-summary" => {
+            let (rest, complete) = match rest {
+                [flag, tail @ ..] if flag == "--require-complete" => (tail, true),
+                [head @ .., flag] if flag == "--require-complete" => (head, true),
+                _ => (rest, false),
+            };
             let by = match rest {
                 [] => "fy",
                 [flag, value] if flag == "--by" => value.to_str().ok_or(USAGE)?,
                 _ => return Err(USAGE.into()),
             };
-            serde_json::to_string(&au_fpa_pack::fy_summary_from_config(
-                &read(file.as_ref())?,
-                by,
-            )?)?
+            let summarise = if complete {
+                au_fpa_pack::complete_fy_summary_from_config
+            } else {
+                au_fpa_pack::fy_summary_from_config
+            };
+            serde_json::to_string(&summarise(&read(file.as_ref())?, by)?)?
         }
         [command, flag, model, actual, rest @ ..]
             if command == "variance-summary" && flag == "--csv" =>

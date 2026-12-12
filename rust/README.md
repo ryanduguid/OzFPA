@@ -359,8 +359,10 @@ you allow it. A zero tolerance requires equality. With a relative tolerance,
 either limit can pass.
 
 Supply expected totals and tolerances that fit a floating point number.
-The check uses the shortest decimal spelling of each parsed control. It
-cannot restore digits lost when reading that control. Even a posting that
+The check uses the closest shortest decimal spelling that parses back to
+the same value. Ties go to an even last digit. For example, a control of
+1000000000000000.25 is compared as 1000000000000000.2 in both languages.
+The check cannot restore digits lost when reading a control. Even a posting that
 displays as zero counts towards an exact control. To bound memory use, the
 ledger reader refuses a nonzero posting that underflows to zero with an
 exponent below −1,024. A short field with a much larger exponent could
@@ -910,10 +912,13 @@ Save monthly flows as `months.yaml`. Each row needs the same line names.
 2026-08: {sales: 120, costs: -60}
 ```
 
-Run `au-fpa-pack fy-summary months.yaml --by quarter`. The sales totals
-are 90 for Q4 FY2026 and 220 for Q1 FY2027. Use `--by half` for halves or
-omit the option for financial years. Results follow calendar order. Only
-months present contribute. An explicit null contributes zero. Select flows
+Run `au-fpa-pack fy-summary months.yaml --by quarter`. Both groups are
+partial. June contributes 90 to Q4 FY2026. July and August contribute 220
+to Q1 FY2027. A label alone says nothing about how many months are present.
+Add `--require-complete` to reject an empty table, gaps or partial periods.
+In Python use `fy_summary(frame, by="quarter", require_complete=True)`.
+Use `--by half` for halves or omit `--by` for financial years. Results follow
+calendar order. An explicit null contributes zero. Select flows
 before summing. Closing balances, margins and rates need different treatment.
 
 In Rust, pass a `MonthlyTable` to `fy_summary`. The label and date helpers
@@ -937,8 +942,9 @@ Use `pl-csv` or `read_pl_csv` for a flat UTF-8 export with `Account` and
 `Amount` headers. Each account must be unique after trimming. Quote amounts
 with commas. Parentheses indicate a negative amount. A blank field or a dash
 means zero. Missing fields, malformed quoted records, repeated accounts and
-non-finite amounts stop the import. The Python reader accepts some malformed
-quotes. Use `xero-report` for report headings or tracking columns.
+non-finite amounts stop the import. Both Python and Rust reject an unfinished
+quoted field or extra characters after its closing quote. This also applies
+to mapped ledger files. Use `xero-report` for report headings or tracking columns.
 
 Give `model` and `actual` the same line names. Rows follow the order of
 `actual`. A percentage divides the variance by the absolute actual, so it

@@ -190,6 +190,19 @@ fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
     let receipt: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert_eq!(receipt["data"]["connector_count"], 1);
 
+    fs::remove_file(&fixture).unwrap();
+    let missing = run(&["connector-validate", root, "--name", "ledger"]);
+    assert!(!missing.status.success());
+    let receipt: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert!(
+        receipt["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("connector fixture not found")
+    );
+    assert_eq!(fs::read(&manifest).unwrap(), initial);
+    assert!(!fixture.exists());
+
     fs::write(&fixture, "Account,Amount\nRevenue,15\nRent,(25)\n").unwrap();
     let failed = run(&["connector-validate", root, "--name", "ledger"]);
     assert_eq!(failed.status.code(), Some(1));
