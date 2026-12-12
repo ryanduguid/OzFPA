@@ -10,7 +10,7 @@ use super::{amount, decimal, read_aged};
 use crate::{
     Flow,
     inputs::{parse_date, space},
-    receivables::{FALLBACK, Id, Invoice, Ledger, PaidHistory, Receipt},
+    receivables::{FALLBACK, Id, Invoice, Ledger, MIN_SAMPLE, PaidHistory, Receipt},
     xero_csv,
 };
 
@@ -181,7 +181,7 @@ pub(super) fn predict(
         assumptions.push(format!(
             "Receivables fallback assumption ({FALLBACK}): \
              {fallback} invoice(s) totalling {fallback_amount:.2} \
-             lacked 6 conditional paid observations and are placed on their due date (or week 1 if already \
+             lacked {MIN_SAMPLE} conditional paid observations and are placed on their due date (or week 1 if already \
              overdue) as a cashflow assumption rather than a statistical prediction."
         ));
     }

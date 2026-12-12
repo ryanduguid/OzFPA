@@ -14,7 +14,7 @@ use crate::inputs::{
 };
 use crate::monthly::ordinal;
 
-const MIN_SAMPLE: usize = 6;
+pub(crate) const MIN_SAMPLE: usize = 6;
 pub(crate) const FALLBACK: &str = "insufficient_conditional_history";
 
 /// Preserve the original invoice label in reports, including leading zeroes in text.

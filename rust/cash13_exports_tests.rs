@@ -119,6 +119,32 @@ fn earlier_super_lands_inside_the_window_but_prior_withholding_is_only_paid_once
 }
 
 #[test]
+fn opening_and_in_window_withholding_can_share_a_payment_date() {
+    let tax = Cash13TaxOptions {
+        paygw_accounts: vec!["826".into()],
+        paygw_withholder: Some(PaygWithholder::Medium),
+        ..Default::default()
+    };
+    let payroll = json!([{
+        "name":"Staff","net_wages":0,"super_guarantee":0,"payg_withholding":90,
+        "cadence":"monthly","first_payday":"2026-10-21","end_date":"2026-10-21"
+    }]);
+    let export = scheduled("2026-10-19", 6, payroll, Value::Null, &tax).unwrap();
+    let receipt = export.full_receipt();
+    assert_eq!(receipt.payroll.unwrap().payg_withholding_total, 90.0);
+    assert_eq!(receipt.base.disbursements.total, 270.0);
+    assert_eq!(
+        export
+            .config()
+            .disbursements
+            .iter()
+            .map(|f| (f.amount, f.start_week))
+            .collect::<Vec<_>>(),
+        [(180., 6), (90., 6)]
+    );
+}
+
+#[test]
 fn payg_is_grouped_by_due_date_and_never_paid_on_the_exclusive_end() {
     let tax = Cash13TaxOptions {
         paygw_withholder: Some(PaygWithholder::Medium),

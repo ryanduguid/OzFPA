@@ -102,9 +102,10 @@ fn tax_option<T: serde::de::DeserializeOwned + Default>(
 ) -> Result<T, String> {
     match export.get(key) {
         None => Ok(T::default()),
-        Some(value) => {
+        Some(value) if value.get().starts_with('"') || matches!(value.get(), "true" | "false") => {
             serde_json::from_str(value.get()).map_err(|err| format!("export.{key}: {err}"))
         }
+        Some(_) => Err(format!("export.{key}: invalid value")),
     }
 }
 
@@ -238,13 +239,8 @@ fn derive(
         lodgment_channel: tax_option(&export, "lodgment_channel")?,
         december_agent_date: tax_option(&export, "december_agent_date")?,
         paygw_accounts: account_names(&export, "paygw_accounts", false)?,
-        paygw_withholder: export
-            .get("paygw_withholder")
-            .map(|v| {
-                serde_json::from_str(v.get())
-                    .map_err(|_| "export.paygw_withholder must be small or medium")
-            })
-            .transpose()?,
+        paygw_withholder: tax_option(&export, "paygw_withholder")
+            .map_err(|_| "export.paygw_withholder must be small or medium")?,
         deferred_bas_payer: tax_option(&export, "deferred_bas_payer")?,
     };
     let options = Cash13ExportOptions {

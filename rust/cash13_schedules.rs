@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use bigdecimal::{BigDecimal, Zero};
 use chrono::{Datelike, Days, NaiveDate};
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error, IntoDeserializer},
+};
 
 use super::{Cash13TaxOptions, amount, decimal, two_places};
 use crate::{
@@ -19,6 +22,11 @@ fn schedule_name<'de, D: Deserializer<'de>>(de: D) -> Result<String, D::Error> {
     name(&String::deserialize(de)?)
         .map(str::to_owned)
         .map_err(D::Error::custom)
+}
+
+// Serde also accepts an externally tagged object for a unit variant.
+fn choice<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
+    T::deserialize(String::deserialize(de)?.into_deserializer())
 }
 
 fn day<'de, D: Deserializer<'de>>(de: D) -> Result<NaiveDate, D::Error> {
@@ -41,6 +49,7 @@ pub(crate) struct Payroll {
     super_guarantee: f64,
     #[serde(default)]
     payg_withholding: f64,
+    #[serde(deserialize_with = "choice")]
     cadence: Recurrence,
     #[serde(deserialize_with = "day")]
     first_payday: NaiveDate,
@@ -48,7 +57,7 @@ pub(crate) struct Payroll {
     end_date: Option<NaiveDate>,
     #[serde(default)]
     clearing_house_business_days: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "choice")]
     payday_super_kind: PaydaySuperKind,
 }
 
@@ -58,6 +67,7 @@ pub(crate) struct Loan {
     #[serde(deserialize_with = "schedule_name")]
     name: String,
     amount: f64,
+    #[serde(deserialize_with = "choice")]
     recurrence: Recurrence,
     #[serde(deserialize_with = "day")]
     first_payment_date: NaiveDate,
