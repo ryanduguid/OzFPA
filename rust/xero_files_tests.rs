@@ -638,6 +638,16 @@ fn export_separates_opening_withholding_and_bas_without_double_counting() {
             1,
         ),
         (vec!["--december-agent-date"], 1),
+        (
+            vec![
+                "--lodgment-channel",
+                "agent",
+                "--december-agent-date",
+                "--bas-cycle",
+                "quarterly",
+            ],
+            1,
+        ),
         (vec!["--december-agent-date=false"], 2),
         (vec!["--paygw-withholder", "large"], 2),
         (vec!["--bas-cycle", "weekly"], 2),
@@ -651,6 +661,8 @@ fn export_separates_opening_withholding_and_bas_without_double_counting() {
         &[
             args.as_slice(),
             &[
+                "--bas-cycle=quarterly",
+                "--lodgment-channel=original",
                 "--bas-account",
                 "GST",
                 "--paygw-account=826",

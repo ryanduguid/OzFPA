@@ -600,6 +600,12 @@ fn old_issue_forecasts_can_omit_unavailable_medians_but_not_supply_null_overdue_
         .unwrap()
         .remove("days_to_pay");
     assert!(reforecast_from_actuals(&input.to_string()).is_ok());
+    input["predicted"][2]["days_late"] = json!(4);
+    assert!(reforecast_from_actuals(&input.to_string()).is_err());
+    input["predicted"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("days_late");
     input["predicted"][2]["days_overdue"] = Value::Null;
     assert!(reforecast_from_actuals(&input.to_string()).is_err());
 }

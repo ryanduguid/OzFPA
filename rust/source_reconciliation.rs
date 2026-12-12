@@ -312,11 +312,17 @@ fn apply_rules<'a>(
     mappings: &'a [MappingRule],
     mut post: impl FnMut(&AccountRow, Option<&'a str>) -> Result<(), String>,
 ) -> Result<MappingCoverage, String> {
-    let rules: HashMap<_, _> = mappings
-        .iter()
-        .filter(|rule| rule.source_id == source_id)
-        .map(|rule| (rule.source_value.as_str(), rule))
-        .collect();
+    crate::lineage_registry::check_source_id(source_id)?;
+    let mut rules = HashMap::new();
+    for rule in mappings.iter().filter(|rule| rule.source_id == source_id) {
+        let (account, target) = rule.checked_mapping()?;
+        if rules.insert(account, target).is_some() {
+            return Err(format!(
+                "duplicate mapping key: {source_id}:{}",
+                quoted(account)
+            ));
+        }
+    }
     let (mut seen, mut duplicates, mut unmapped, mut ignored) = (
         HashSet::with_capacity(rows.len()),
         BTreeSet::new(),
@@ -336,12 +342,11 @@ fn apply_rules<'a>(
                 unmapped.insert(account);
                 None
             }
-            Some(rule) if rule.status == "ignored" => {
+            Some(None) => {
                 ignored.insert(account);
                 None
             }
-            Some(rule) if rule.status == "mapped" => Some(rule.target.as_str()),
-            Some(_) => None,
+            Some(target) => *target,
         };
         post(row, target)?;
     }

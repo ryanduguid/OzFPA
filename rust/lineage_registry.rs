@@ -141,15 +141,24 @@ impl MappingRule {
                 *value = trimmed.to_owned();
             }
         }
-        if self.source_value.is_empty() {
+        self.checked_mapping().map(|_| ())
+    }
+
+    // Public library callers can construct a MappingRule without reading a registry.
+    // Borrow the normalised keys so direct checks need no copies of the registry.
+    pub(crate) fn checked_mapping(&self) -> Result<(&str, Option<&str>), String> {
+        let account = self.source_value.trim_matches(space);
+        let target = self.target.trim_matches(space);
+        if account.is_empty() {
             return Err("source_value must not be empty".into());
         }
         match self.status.as_str() {
-            "mapped" if self.target.is_empty() => Err("mapped rules require a target".into()),
-            "ignored" if self.rationale.is_empty() => {
+            "mapped" if target.is_empty() => Err("mapped rules require a target".into()),
+            "ignored" if self.rationale.trim_matches(space).is_empty() => {
                 Err("ignored rules require a rationale".into())
             }
-            "mapped" | "ignored" => Ok(()),
+            "mapped" => Ok((account, Some(target))),
+            "ignored" => Ok((account, None)),
             status => Err(format!("unknown mapping status: {status}")),
         }
     }
@@ -433,6 +442,24 @@ pub(crate) fn scalar(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_rules_trim_names_before_matching_duplicate_keys() {
+        let input = "schema_version: 1\nmappings:\n- source_id: books\n  source_value: ' Rent '\n  target: ' cost '\n  rationale: ' rule '\n";
+        let rules = MappingRegistry::parse(input).unwrap();
+        let row = &rules.mappings[0];
+        assert_eq!(
+            (&*row.source_value, &*row.target, &*row.rationale),
+            ("Rent", "cost", "rule")
+        );
+        let duplicate =
+            format!("{input}- source_id: books\n  source_value: Rent\n  target: other\n");
+        assert!(
+            MappingRegistry::parse(&duplicate)
+                .unwrap_err()
+                .contains("duplicate mapping keys")
+        );
+    }
 
     #[test]
     fn plain_mappings_use_the_same_strings_and_checks_as_yaml() {

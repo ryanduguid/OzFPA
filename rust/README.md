@@ -227,7 +227,11 @@ for the next confirmation round.
 
 Registration saves provenance and exact mapping rules. Source locations
 are metadata. Registration requires `--overwrite` to replace a record.
-A mapping marked `ignored` requires a rationale.
+A mapping marked `ignored` requires a rationale. Direct callers of
+`reconcile_account_table` and `flat_actuals_table` can pass `MappingRule`
+values without saving a registry. For the selected source, both functions
+trim account and target names and refuse duplicate accounts, unknown
+statuses, missing targets and unexplained exclusions.
 
 `entrypoint-register` records a command and its declared file paths in
 `.fpa/models/entrypoints.yaml`. `entrypoint-list` returns saved commands and

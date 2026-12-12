@@ -571,6 +571,64 @@ fn registry_help_and_usage_errors_need_no_workspace() {
 }
 
 #[test]
+fn direct_ledger_calls_validate_rule_values_even_without_a_saved_registry() {
+    use au_fpa_pack::{MappingRule, flat_actuals_table, reconcile_account_table};
+
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("sales.csv");
+    fs::write(&file, "Account,Amount,Period\nSales,12.50,2026-07\n").unwrap();
+    let check = |rules: &[MappingRule]| {
+        reconcile_account_table(
+            &file,
+            "ledger",
+            rules,
+            Default::default(),
+            Default::default(),
+        )
+    };
+    assert!(
+        reconcile_account_table(&file, "", &[], Default::default(), Default::default()).is_err()
+    );
+    let monthly = |rules: &[MappingRule]| {
+        flat_actuals_table(&file, "ledger", rules, Default::default(), "Period")
+    };
+    let rule = MappingRule {
+        source_id: "ledger".into(),
+        source_value: "Sales".into(),
+        target: "sales".into(),
+        status: "mapped".into(),
+        rationale: String::new(),
+    };
+    let padded = MappingRule {
+        source_value: " Sales ".into(),
+        target: " sales ".into(),
+        ..rule.clone()
+    };
+    let mut invalid = vec![
+        vec![rule.clone(), padded.clone()],
+        vec![MappingRule {
+            source_value: " ".into(),
+            ..rule.clone()
+        }],
+    ];
+    for (status, target) in [("pending", "sales"), ("ignored", ""), ("mapped", " ")] {
+        invalid.push(vec![MappingRule {
+            status: status.into(),
+            target: target.into(),
+            ..rule.clone()
+        }]);
+    }
+    for rules in invalid {
+        assert!(check(&rules).is_err(), "{rules:?}");
+        assert!(monthly(&rules).is_err(), "{rules:?}");
+    }
+    let result = check(std::slice::from_ref(&padded)).unwrap();
+    assert!(result.passed);
+    assert_eq!(result.mapped_totals["sales"], 12.5);
+    assert!(monthly(&[padded]).unwrap().passed);
+}
+
+#[test]
 fn reconciliation_refuses_ambiguous_or_unusable_controls() {
     let folder = ledger();
     let root = folder.path();

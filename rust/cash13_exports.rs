@@ -818,19 +818,7 @@ fn balance_date_origin(
 pub fn cash13_config_from_exports(
     options: Cash13ExportOptions<'_>,
 ) -> Result<Cash13Export, String> {
-    let mut import = cash13_config_from_exports_with_tax(options, &Cash13TaxOptions::default())?;
-    if let Some(tax) = import.bas {
-        let Cash13TaxPeriod::QuarterEnd(quarter_end) = tax.period else {
-            return Err("expected a quarterly BAS balance".into());
-        };
-        import.weekly.receipt.bas = Some(Cash13ExportBas {
-            quarter_end,
-            due_date: tax.due_date,
-            amount: tax.amount,
-            week: tax.week,
-        });
-    }
-    Ok(import.weekly)
+    Ok(cash13_config_from_exports_with_tax(options, &Cash13TaxOptions::default())?.weekly)
 }
 
 /// Set the BAS cycle and lodgment channel and optionally settle separate withholding accounts.
@@ -948,7 +936,20 @@ pub(crate) fn from_exports(
         weeks,
         receipts: total(&receipts, "receipts total")?,
         disbursements: total(&disbursements, "disbursements total")?,
-        bas: None,
+        bas: match &bas {
+            Some(Cash13ExportTax {
+                period: Cash13TaxPeriod::QuarterEnd(day),
+                due_date,
+                amount,
+                week,
+            }) => Some(Cash13ExportBas {
+                quarter_end: *day,
+                due_date: *due_date,
+                amount: *amount,
+                week: *week,
+            }),
+            _ => None,
+        },
         assumptions,
     };
     let config = Config {
