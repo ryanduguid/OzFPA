@@ -1,12 +1,17 @@
 //! Emit the same live formulas as the Python monthly workbook.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError, column_number_to_name};
 use serde::Deserialize;
 
 use crate::assumptions::model_yaml;
 use crate::entity::{DebtKind, Entity, ExpenseKind};
 use crate::model::run_cashflow;
+
+#[path = "workbook_checks.rs"]
+mod checks;
+#[path = "workbook_inputs.rs"]
+mod inputs;
 
 pub(crate) const SHEETS: [&str; 3] = ["Assumptions", "Model", "Checks"];
 pub(crate) const INPUT_COLOUR: u32 = 0x0000FF;
@@ -48,7 +53,7 @@ fn render(
     inputs_updated: Option<NaiveDate>,
 ) -> Result<Workbook, XlsxError> {
     let mut workbook = Workbook::new();
-    let season_rows = assumptions(&mut workbook, cfg, days, inputs_updated)?;
+    let season_rows = inputs::assumptions(&mut workbook, cfg, days, inputs_updated)?;
     let columns: Vec<_> = (1..=months.len() as u16)
         .map(column_number_to_name)
         .collect();
@@ -71,113 +76,8 @@ fn render(
         first_month,
         &season_rows,
     )?;
-    checks_sheet(&mut workbook, &columns, checks)?;
+    checks::write(&mut workbook, &columns, checks)?;
     Ok(workbook)
-}
-
-fn assumptions(
-    workbook: &mut Workbook,
-    cfg: &Entity,
-    [dso, dio, dpo]: [f64; 3],
-    inputs_updated: Option<NaiveDate>,
-) -> Result<Vec<u32>, XlsxError> {
-    let mut sheet = Worksheet::new();
-    sheet.set_name(SHEETS[0])?.set_formula_result_default("");
-    sheet.write_string(0, 0, SHEETS[0])?;
-    sheet.write_formula_with_format(0, 1, CHECK_STATUS, &Format::new().set_bold())?;
-    sheet.write_string(0, 2, "Inputs last updated")?;
-    if let Some(date) = inputs_updated {
-        let epoch = NaiveDate::from_ymd_opt(1899, 12, 30).expect("valid Excel epoch");
-        let days = (date - epoch).num_days();
-        // Excel counts its fictitious 29 February 1900 as a day.
-        let serial = days - i64::from((1..=60).contains(&days));
-        if !(1..=9999).contains(&date.year()) {
-            return Err(XlsxError::ParameterError(
-                "input date is out of range".into(),
-            ));
-        }
-        sheet.write_number_with_format(
-            0,
-            3,
-            serial as f64,
-            &Format::new().set_num_format("dd/mm/yyyy"),
-        )?;
-    } else {
-        sheet.write_string(0, 3, "not given")?;
-    }
-    let blue = Format::new().set_font_color(INPUT_COLOUR);
-    let money = blue.clone().set_num_format("#,##0");
-    let percentage = blue.clone().set_num_format("0.0%");
-    let day = blue.clone().set_num_format("0.0");
-    let mut next = 2;
-    let mut input = |name: &str, values: &[f64], format: &Format| {
-        let row = next;
-        next += 1;
-        sheet.write_string(row - 1, 0, name)?;
-        for (index, value) in values.iter().enumerate() {
-            sheet.write_number_with_format(row - 1, index as u16 + 1, *value, format)?;
-        }
-        let mut range = format!("'Assumptions'!$B${row}");
-        if values.len() > 1 {
-            let last = column_number_to_name(values.len() as u16);
-            range.push_str(&format!(":${last}${row}"));
-        }
-        workbook.define_name(name, &range)?;
-        Ok::<_, XlsxError>(row)
-    };
-    let mut season_rows = Vec::with_capacity(cfg.channels.len());
-    for (index, ch) in cfg.channels.iter().enumerate() {
-        let n = index + 1;
-        input(&format!("rev_annual_ch{n}"), &[ch.annual_revenue], &money)?;
-        input(&format!("growth_ch{n}"), &[ch.growth_rate], &percentage)?;
-        input(&format!("cogs_pct_ch{n}"), &[ch.cogs_pct], &percentage)?;
-        season_rows.push(input(
-            &format!("seasonality_ch{n}"),
-            &ch.seasonality,
-            &blue,
-        )?);
-    }
-    for (index, expense) in cfg.opex.iter().enumerate() {
-        let n = index + 1;
-        match expense.kind {
-            ExpenseKind::Fixed => input(
-                &format!("opex_amount_{n}"),
-                &[expense.monthly_amount],
-                &money,
-            )?,
-            ExpenseKind::Variable => input(
-                &format!("opex_pct_{n}"),
-                &[expense.pct_of_revenue],
-                &percentage,
-            )?,
-        };
-    }
-    let opening = &cfg.opening_balances;
-    for (name, value, format) in [
-        ("dso_days", dso, &day),
-        ("dio_days", dio, &day),
-        ("dpo_days", dpo, &day),
-        ("tax_rate", cfg.tax_rate, &percentage),
-        ("da_monthly", cfg.da_monthly, &money),
-        ("capex_monthly", cfg.capex_monthly, &money),
-        ("open_cash", opening.cash, &money),
-        ("open_ar", opening.ar, &money),
-        ("open_ap", opening.ap, &money),
-        ("open_inventory", opening.inventory, &money),
-        ("open_nol", opening.nol, &money),
-    ] {
-        input(name, &[value], format)?;
-    }
-    for (index, debt) in cfg.debt.iter().enumerate() {
-        let n = index + 1;
-        input(&format!("debt_open_{n}"), &[debt.balance], &money)?;
-        input(&format!("debt_rate_{n}"), &[debt.annual_rate], &percentage)?;
-        if matches!(debt.kind, DebtKind::TermLoan) {
-            input(&format!("debt_prin_{n}"), &[debt.monthly_principal], &money)?;
-        }
-    }
-    workbook.push_worksheet(sheet);
-    Ok(season_rows)
 }
 
 struct Month<'a> {
@@ -310,12 +210,41 @@ struct Checks {
     rounding: u32,
 }
 
-fn model(
+struct Operations {
+    channel_rows: Vec<u32>,
+    expense_rows: Vec<u32>,
+    revenue: u32,
+    cogs: u32,
+    gross: u32,
+    opex: u32,
+}
+
+struct Income {
+    interest_parts: Vec<u32>,
+    principal_parts: Vec<u32>,
+    da: u32,
+    interest: u32,
+    principal: u32,
+    pretax: u32,
+    tax: u32,
+    net: u32,
+}
+
+struct CashFlow {
+    ar: u32,
+    ap: u32,
+    stock: u32,
+    capex: u32,
+    change: u32,
+    cash: u32,
+}
+
+fn operations(
     rows: &mut ModelRows<'_>,
     cfg: &Entity,
     first_month: usize,
     season_rows: &[u32],
-) -> Result<Checks, XlsxError> {
+) -> Result<Operations, XlsxError> {
     let mut channel_rows = Vec::with_capacity(season_rows.len());
     for (index, season_row) in season_rows.iter().enumerate() {
         let n = index + 1;
@@ -345,6 +274,22 @@ fn model(
         })?);
     }
     let opex = rows.line("opex", |c| contiguous(&expense_rows, c))?;
+    Ok(Operations {
+        channel_rows,
+        expense_rows,
+        revenue,
+        cogs,
+        gross,
+        opex,
+    })
+}
+
+fn income(
+    rows: &mut ModelRows<'_>,
+    cfg: &Entity,
+    operations: &Operations,
+) -> Result<Income, XlsxError> {
+    let Operations { gross, opex, .. } = *operations;
     let ebitda = rows.line("ebitda", |c| format!("={c}{gross}-{c}{opex}"))?;
     let da = rows.line("da", |_| "=da_monthly".into())?;
     let (interest_parts, principal_parts) = debt_schedule(rows, cfg)?;
@@ -366,6 +311,27 @@ fn model(
         format!("=(MAX(0,{c}{pretax})-{c}{nol_used})*tax_rate")
     })?;
     let net = rows.line("net_income", |c| format!("={c}{pretax}-{c}{tax}"))?;
+    Ok(Income {
+        interest_parts,
+        principal_parts,
+        da,
+        interest,
+        principal,
+        pretax,
+        tax,
+        net,
+    })
+}
+
+fn cash_flow(
+    rows: &mut ModelRows<'_>,
+    operations: &Operations,
+    income: &Income,
+) -> Result<CashFlow, XlsxError> {
+    let Operations { revenue, cogs, .. } = *operations;
+    let Income {
+        net, da, principal, ..
+    } = *income;
     let ar = rows.line("ar_balance", |c| format!("={c}{revenue}*(dso_days/30)"))?;
     let ap = rows.line("ap_balance", |c| format!("={c}{cogs}*(dpo_days/30)"))?;
     let stock = rows.line("inv_balance", |c| format!("={c}{cogs}*(dio_days/30)"))?;
@@ -391,138 +357,24 @@ fn model(
             month.column
         )
     })?;
-
-    let cash_roll = rows.row("check_cash_roll", false, |month, _| {
-        let c = month.column;
-        format!(
-            "={c}{cash}-({}+{c}{change})",
-            month.prior(cash, "open_cash")
-        )
-    })?;
-    let gross_profit = rows.line("check_gross_profit", |c| {
-        format!("={c}{gross}-({c}{revenue}-{c}{cogs})")
-    })?;
-    let net_income = rows.line("check_net_income", |c| {
-        format!("={c}{net}-({c}{pretax}-{c}{tax})")
-    })?;
-    // Reconstruct the cash change from receipts and payments independently
-    // of the profit and working-capital bridge.
-    let direct_cash = rows.row("check_direct_cash", true, |month, _| {
-        let c = month.column;
-        let prior_ar = month.prior(ar, "open_ar");
-        let prior_ap = month.prior(ap, "open_ap");
-        let prior_stock = month.prior(stock, "open_inventory");
-        format!("={c}{change}-({c}{revenue}-({c}{ar}-{prior_ar})-{c}{cogs}-({c}{stock}-{prior_stock})+({c}{ap}-{prior_ap})-{c}{opex}-{c}{interest}-{c}{tax}-{c}{capex}-{c}{principal})")
-    })?;
-    let rounding = rows.row("direct_cash_rounding", true, |month, _| {
-        let c = month.column;
-        // Twice gamma(16) bounds both arithmetic paths. The indirect path
-        // uses D&A twice. Scale each term before summing to avoid overflow.
-        let current = [
-            revenue, cogs, opex, da, da, interest, tax, capex, principal, ar, ap, stock,
-        ]
-        .map(|row| format!("{c}{row}"));
-        let prior = [
-            month.prior(ar, "open_ar"),
-            month.prior(ap, "open_ap"),
-            month.prior(stock, "open_inventory"),
-        ];
-        let leaves = current
-            .into_iter()
-            .chain(prior)
-            .map(|cell| format!("4E-15*MAX({cell},-{cell})"));
-        format!("={}", leaves.collect::<Vec<_>>().join("+"))
-    })?;
-    let mut checks = vec![
-        ("check_cash_roll", cash_roll),
-        ("check_gross_profit", gross_profit),
-        ("check_net_income", net_income),
-        ("check_direct_cash", direct_cash),
-    ];
-    for (label, total, parts, summed) in [
-        ("check_revenue_parts", revenue, channel_rows, false),
-        ("check_opex_parts", opex, expense_rows, false),
-        ("check_interest_parts", interest, interest_parts, true),
-        ("check_principal_parts", principal, principal_parts, true),
-    ] {
-        if !parts.is_empty() {
-            let row = rows.line(label, |c| {
-                if summed {
-                    format!("={c}{total}-SUM({})", terms(&parts, c, ","))
-                } else {
-                    format!("={c}{total}-({})", terms(&parts, c, "+"))
-                }
-            })?;
-            checks.push((label, row));
-        }
-    }
-    Ok(Checks {
-        rows: checks,
-        direct_cash,
-        rounding,
+    Ok(CashFlow {
+        ar,
+        ap,
+        stock,
+        capex,
+        change,
+        cash,
     })
 }
 
-fn checks_sheet(
-    workbook: &mut Workbook,
-    columns: &[String],
-    checks: Checks,
-) -> Result<(), XlsxError> {
-    let sheet = workbook.add_worksheet();
-    sheet.set_name(SHEETS[2])?.set_formula_result_default("");
-    sheet.write_string(0, 0, "Model status")?;
-    sheet.write_string(1, 0, "Each difference is the largest absolute monthly value of its check row, less that month's allowance where it has one.")?;
-    for (column, heading) in ["Check", "Largest difference", "Tolerance", "Status"]
-        .into_iter()
-        .enumerate()
-    {
-        sheet.write_string(2, column as u16, heading)?;
-    }
-    let last = columns.last().expect("at least one forecast month");
-    let span = |sheet: &str, row: u32| format!("'{sheet}'!$B${row}:${last}${row}");
-    let helper = 5 + checks.rows.len() as u32;
-    sheet.write_string(
-        helper - 1,
-        0,
-        "check_direct_cash less direct_cash_rounding, by month",
-    )?;
-    for (index, column) in columns.iter().enumerate() {
-        let check = format!("'Model'!{column}{}", checks.direct_cash);
-        let allowance = format!("'Model'!{column}{}", checks.rounding);
-        sheet.write_formula(
-            helper - 1,
-            index as u16 + 1,
-            format!("=MAX({check},-{check})-{allowance}").as_str(),
-        )?;
-    }
-    let mut status = format!("\"All {} checks pass\"", checks.rows.len());
-    for (index, (label, check)) in checks.rows.into_iter().enumerate().rev() {
-        let row = index as u32 + 4;
-        let largest = if check == checks.direct_cash {
-            format!("=MAX({})", span("Checks", helper))
-        } else {
-            let range = span("Model", check);
-            format!("=MAX(MAX({range}),-MIN({range}))")
-        };
-        sheet.write_string(row - 1, 0, label)?;
-        sheet.write_formula(row - 1, 1, largest.as_str())?;
-        sheet.write_number(row - 1, 2, CHECK_TOLERANCE)?;
-        sheet.write_formula(
-            row - 1,
-            3,
-            format!("=IF(B{row}<=C{row},\"OK\",\"FAIL\")").as_str(),
-        )?;
-        status = format!("IF(D{row}=\"OK\",{status},\"CHECK FAILS: {label}\")");
-    }
-    sheet.write_formula_with_format(
-        0,
-        1,
-        format!("={status}").as_str(),
-        &Format::new().set_bold(),
-    )?;
-    // 32 stored characters at Calibri 11's seven pixels per digit.
-    sheet
-        .set_column_width_pixels(0, 224)?
-        .set_column_width_pixels(1, 224)?;
-    Ok(())
+fn model(
+    rows: &mut ModelRows<'_>,
+    cfg: &Entity,
+    first_month: usize,
+    season_rows: &[u32],
+) -> Result<Checks, XlsxError> {
+    let operations = operations(rows, cfg, first_month, season_rows)?;
+    let income = income(rows, cfg, &operations)?;
+    let flow = cash_flow(rows, &operations, &income)?;
+    checks::evaluate(rows, operations, income, flow)
 }

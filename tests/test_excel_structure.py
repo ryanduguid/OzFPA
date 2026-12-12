@@ -451,6 +451,19 @@ def test_unexpected_sheet_scoped_defined_name_fails(tmp_path):
     )
 
 
+def test_array_formula_cannot_stand_in_for_a_monthly_calculation(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Model"]["C2"] = ArrayFormula(ref="C2", text="=SUM(C3:C4)")
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any("month 2: value is not a formula ('array formula')" in f for f in report.failures)
+
+
 def test_data_table_formula_fails(tmp_path):
     from openpyxl import load_workbook
     from openpyxl.worksheet.formula import DataTableFormula

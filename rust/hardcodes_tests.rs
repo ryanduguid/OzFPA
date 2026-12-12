@@ -11,22 +11,19 @@ fn saved_sheet(path: &Path, xml: Option<&str>) {
     });
 }
 
-#[test]
-fn shared_formulas_use_the_expression_once_per_cell_even_with_cached_numbers() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("model.xlsx");
-    saved_sheet(
-        &path,
-        Some(
-            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+const SHARED_SHEET: &str = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
         <row r="1"><c r="B1"><v>1</v></c><c r="C1"><v>2</v></c><c r="D1"/><c r="E1" t="str"><v>Later</v></c></row>
         <row r="2"><c r="A2"><f>A9</f><v>8</v></c>
           <c r="B2"><f t="shared" ref="B2:C2" si="0">B9*2</f><v>600</v></c>
           <c r="C2"><f t="shared" si="0"/><v>700</v></c><c r="E2"><v>999</v></c></row>
         <row r="3"><c r="A3" t="e"><v>#N/A</v></c><c r="B3"><v>4</v></c></row>
-        </sheetData></worksheet>"#,
-        ),
-    );
+        </sheetData></worksheet>"#;
+
+#[test]
+fn shared_formulas_use_the_expression_once_per_cell_even_with_cached_numbers() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("model.xlsx");
+    saved_sheet(&path, Some(SHARED_SHEET));
     let report = hardcode_report(&path, "Model", KERNEL_LITERALS).unwrap();
     assert_eq!(report.cells_checked, 3);
     let hits: Vec<_> = report

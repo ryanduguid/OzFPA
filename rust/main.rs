@@ -120,28 +120,29 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn forecast(
-    config: &Path,
-    args: &[std::ffi::OsString],
-) -> Result<String, Box<dyn std::error::Error>> {
-    let alternatives = match args {
-        [] => None,
-        [flag, file] if flag == "--scenarios" => Some(read(file.as_ref())?),
-        _ => return Err(USAGE.into()),
-    };
-    let result = au_fpa_pack::cash13(&read(config)?, alternatives.as_deref())?;
-    Ok(serde_json::to_string(&result)?)
+type Report = Result<String, Box<dyn std::error::Error>>;
+
+fn json(report: impl serde::Serialize) -> Report {
+    Ok(serde_json::to_string(&report)?)
 }
 
-fn calculate<T: serde::Serialize>(
-    config: &Path,
-    model: fn(&str) -> Result<T, String>,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let result = model(&read(config)?)?;
-    Ok(serde_json::to_string(&result)?)
+fn option<'a>(args: &'a [OsString], name: &str) -> Result<Option<&'a Path>, &'static str> {
+    match args {
+        [] => Ok(None),
+        [flag, file] if flag == name => Ok(Some(Path::new(file))),
+        _ => Err(USAGE),
+    }
 }
 
-fn hardcode_report(args: &[OsString]) -> Result<String, Box<dyn std::error::Error>> {
+fn forecast(config: &Path, args: &[OsString]) -> Report {
+    let alternatives = option(args, "--scenarios")?.map(read).transpose()?;
+    json(au_fpa_pack::cash13(
+        &read(config)?,
+        alternatives.as_deref(),
+    )?)
+}
+
+fn hardcode_report(args: &[OsString]) -> Report {
     const HELP: &str = "Usage: au-fpa-pack hardcode-report FILE.xlsx [--sheet NAME] [--allowed NUMBERS]\n\
         Inspect the Model sheet by default. Use a comma-separated list to replace the allowed formula constants (0,1,12,30,4e-15). An empty list flags every literal.";
     let Some((file, mut rest)) = args.split_first() else {
@@ -221,199 +222,209 @@ fn mcp_serve(args: &[OsString]) -> Result<ExitCode, Box<dyn std::error::Error>> 
     }
 }
 
-fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let output = match args.as_slice() {
-        [flag] if flag == "--help" || flag == "-h" => USAGE.into(),
-        [flag] if flag == "--version" => concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into(),
-        [command, config, rest @ ..] if command == "cash13" => forecast(config.as_ref(), rest)?,
-        [command, rest @ ..] if command == "cash13-from-export" => {
-            return cash13_export_cli::run(rest);
-        }
-        [command, rest @ ..] if command == "manifest-write" || command == "manifest-verify" => {
-            return output_manifest_cli::run(command == "manifest-write", rest);
-        }
-        [command, rest @ ..] if command == "xero-report" => xero_files_cli::report(rest)?,
-        [command, file, rest @ ..] if command == "fy-summary" => {
-            let (rest, complete) = match rest {
-                [flag, tail @ ..] if flag == "--require-complete" => (tail, true),
-                [head @ .., flag] if flag == "--require-complete" => (head, true),
-                _ => (rest, false),
-            };
-            let by = match rest {
-                [] => "fy",
-                [flag, value] if flag == "--by" => value.to_str().ok_or(USAGE)?,
-                _ => return Err(USAGE.into()),
-            };
-            let summarise = if complete {
-                au_fpa_pack::complete_fy_summary_from_config
-            } else {
-                au_fpa_pack::fy_summary_from_config
-            };
-            serde_json::to_string(&summarise(&read(file.as_ref())?, by)?)?
-        }
-        [command, flag, model, actual, rest @ ..]
-            if command == "variance-summary" && flag == "--csv" =>
-        {
-            let tolerance = match rest {
-                [] => 0.01,
-                [option, value] if option == "--tolerance" => {
-                    python_text::parse_float(value.to_str().ok_or(USAGE)?)
-                        .ok_or("tolerance must be a number")?
-                }
-                _ => return Err(USAGE.into()),
-            };
-            serde_json::to_string(&au_fpa_pack::variance_summary(
-                &au_fpa_pack::read_pl_csv(model.as_ref())?,
-                &au_fpa_pack::read_pl_csv(actual.as_ref())?,
-                tolerance,
-            )?)?
-        }
-        [command, rest @ ..] if command == "hardcode-report" => hardcode_report(rest)?,
-        [command, file] if command == "verify-structure" => {
-            serde_json::to_string(&au_fpa_pack::verify_structure(Path::new(file))?)?
-        }
-        [command, rest @ ..] if command == "xero-budget" => xero_files_cli::budget(rest)?,
-        [command, rest @ ..] if command == "xero-reimport" => xero_files_cli::reimport(rest)?,
-        [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),
-        [command, rest @ ..] if command == "inspect-data" || command == "source-profile" => {
-            return workspace_cli::run(command == "inspect-data", rest);
-        }
-        [command, rest @ ..] if command.to_str().is_some_and(registry_cli::supports) => {
-            return registry_cli::run(command.to_str().expect("supported command is UTF-8"), rest);
-        }
-        [command, rest @ ..] if command.to_str().is_some_and(research_cli::supports) => {
-            research_cli::run(command.to_str().expect("supported command is UTF-8"), rest)?
-        }
-        [command, rest @ ..] if command.to_str().is_some_and(portfolio_cli::supports) => {
-            portfolio_cli::run(command.to_str().expect("supported command is UTF-8"), rest)?
-        }
-        [command, config, output, rest @ ..] if command == "cash13-workbook" => {
-            let scenarios = match rest {
-                [] => None,
-                [flag, file] if flag == "--scenarios" => Some(Path::new(file)),
-                _ => return Err(USAGE.into()),
-            };
-            let report =
-                au_fpa_pack::cash13_workbook(Path::new(config), Path::new(output), scenarios)?;
-            serde_json::to_string(&report)?
-        }
-        [command, config, rest @ ..] if command == "model-assumptions" => {
-            let previous = match rest {
-                [] => None,
-                [flag, file] if flag == "--previous" => Some(read(file.as_ref())?),
-                _ => return Err(USAGE.into()),
-            };
-            let report =
-                au_fpa_pack::model_assumptions(&read(config.as_ref())?, previous.as_deref())?;
-            serde_json::to_string(&report)?
-        }
-        [command, config, output] if command == "model-export" => {
-            let report = au_fpa_pack::model_export(Path::new(config), Path::new(output))?;
-            serde_json::to_string(&report)?
-        }
-        [command, config, flag, from, to, value] if command == "cashflow" && flag == "--delay" => {
-            let rows = au_fpa_pack::cashflow_from_config(&read(config.as_ref())?)?;
-            let shifted = au_fpa_pack::apply_receipt_delay(
-                &rows,
-                from.to_str().ok_or(USAGE)?,
-                to.to_str().ok_or(USAGE)?,
-                value.to_str().ok_or(USAGE)?.parse()?,
-            )?;
-            serde_json::to_string(&shifted)?
-        }
-        [command, evidence, config] if command == "depreciation-schedule" => {
-            let evidence = au_fpa_pack::load_depreciation_evidence(Path::new(evidence))?;
-            let result = au_fpa_pack::depreciation_schedule(&evidence, &read(Path::new(config))?)?;
-            serde_json::to_string(&result)?
-        }
-        [command, config] => {
-            let file = Path::new(config);
-            match command.to_str() {
-                Some("cashflow") => calculate(file, au_fpa_pack::cashflow_from_config)?,
-                Some("schedules") => calculate(file, au_fpa_pack::schedules_from_config)?,
-                Some("bas-schedule") => calculate(file, au_fpa_pack::bas_schedule)?,
-                Some("monthly-gst") => calculate(file, au_fpa_pack::monthly_gst)?,
-                Some("gst-weekly-flows") => calculate(file, au_fpa_pack::gst_weekly_flows)?,
-                Some("payday-super-deadline") => {
-                    calculate(file, au_fpa_pack::payday_super_deadline)?
-                }
-                Some("payg-instalment-schedule") => {
-                    calculate(file, au_fpa_pack::payg_instalment_schedule)?
-                }
-                Some("fbt-schedule") => calculate(file, au_fpa_pack::fbt_schedule)?,
-                Some("fbt-weekly-flows") => calculate(file, au_fpa_pack::fbt_weekly_flows)?,
-                Some("company-tax-schedule") => calculate(file, au_fpa_pack::company_tax_schedule)?,
-                Some("individual-trust-tax-schedule") => {
-                    calculate(file, au_fpa_pack::individual_trust_tax_schedule)?
-                }
-                Some("income-tax-payment") => calculate(file, au_fpa_pack::income_tax_payment)?,
-                Some("payment-plan-estimate") => {
-                    calculate(file, au_fpa_pack::payment_plan_estimate)?
-                }
-                Some("payment-plan-weekly-flows") => {
-                    calculate(file, au_fpa_pack::payment_plan_weekly_flows)?
-                }
-                Some("forecast-review") => calculate(file, au_fpa_pack::review_forecast)?,
-                Some("figure-ties") => {
-                    let problems = au_fpa_pack::figure_ties(&read(file)?)?;
-                    writeln!(io::stdout().lock(), "{}", serde_json::to_string(&problems)?)?;
-                    return Ok(ExitCode::from(u8::from(!problems.is_empty())));
-                }
-                Some("divest") => {
-                    let input = read(file)?;
-                    serde_json::to_string(&au_fpa_pack::divest(&input)?)?
-                }
-                Some("net-debt-to-ebitda") => calculate(file, au_fpa_pack::net_debt_to_ebitda)?,
-                Some("price-volume-mix") => calculate(file, au_fpa_pack::price_volume_mix)?,
-                Some("pl-csv") => serde_json::to_string(&au_fpa_pack::read_pl_csv(file)?)?,
-                Some("reconcile") => calculate(file, au_fpa_pack::reconcile_from_config)?,
-                Some("variance-summary") => {
-                    calculate(file, au_fpa_pack::variance_summary_from_config)?
-                }
-                Some("segment-pnl") => calculate(file, au_fpa_pack::segment_pnl_from_config)?,
-                Some("segment-rollup") => calculate(file, au_fpa_pack::segment_rollup_from_config)?,
-                Some("segment-channels") => {
-                    calculate(file, au_fpa_pack::segment_channels_from_config)?
-                }
-                Some("sku-profitability") => {
-                    calculate(file, au_fpa_pack::sku_profitability_from_config)?
-                }
-                Some("asset-movement") => calculate(file, au_fpa_pack::asset_movement)?,
-                Some("depreciation-evidence") => {
-                    serde_json::to_string(&au_fpa_pack::load_depreciation_evidence(file)?)?
-                }
-                Some("payments-by-month") => calculate(file, au_fpa_pack::payments_by_month)?,
-                Some("tax-cashflow-overlay") => {
-                    calculate(file, au_fpa_pack::build_tax_cashflow_overlay)?
-                }
-                Some("tax-report") => calculate(file, au_fpa_pack::tax_report)?,
-                Some("three-way") => calculate(file, au_fpa_pack::three_way_from_config)?,
-                Some("payroll-forecast") => {
-                    calculate(file, au_fpa_pack::payroll_forecast_from_config)?
-                }
-                Some("settlement-events") => {
-                    calculate(file, au_fpa_pack::settlement_events_from_config)?
-                }
-                Some("monthly-settlement") => calculate(file, au_fpa_pack::monthly_settlement)?,
-                Some("weekly-settlement") => calculate(file, au_fpa_pack::settlement_weekly_flows)?,
-                Some("collections") => calculate(file, au_fpa_pack::collections)?,
-                Some("collection-profile") => {
-                    calculate(file, au_fpa_pack::collection_profile_from_history)?
-                }
-                Some("risk-week-actions") => calculate(file, au_fpa_pack::risk_week_actions)?,
-                Some("predicted-receipts") => calculate(file, au_fpa_pack::predicted_receipts)?,
-                Some("weekly-actuals-score") => calculate(file, au_fpa_pack::weekly_actuals_score)?,
-                Some("monthly-actuals-score") => {
-                    calculate(file, au_fpa_pack::monthly_actuals_score)?
-                }
-                Some("reforecast") => calculate(file, au_fpa_pack::reforecast_from_actuals)?,
-                Some("cash-floor-bands") => calculate(file, au_fpa_pack::cash_floor_bands)?,
-                _ => return Err(USAGE.into()),
-            }
+fn fy_summary(file: &Path, rest: &[OsString]) -> Report {
+    let (rest, complete) = match rest {
+        [flag, tail @ ..] if flag == "--require-complete" => (tail, true),
+        [head @ .., flag] if flag == "--require-complete" => (head, true),
+        _ => (rest, false),
+    };
+    let by = match rest {
+        [] => "fy",
+        [flag, value] if flag == "--by" => value.to_str().ok_or(USAGE)?,
+        _ => return Err(USAGE.into()),
+    };
+    let summarise = if complete {
+        au_fpa_pack::complete_fy_summary_from_config
+    } else {
+        au_fpa_pack::fy_summary_from_config
+    };
+
+    json(summarise(&read(file)?, by)?)
+}
+
+fn csv_variance(model: &Path, actual: &Path, rest: &[OsString]) -> Report {
+    let tolerance = match rest {
+        [] => 0.01,
+        [option, value] if option == "--tolerance" => {
+            python_text::parse_float(value.to_str().ok_or(USAGE)?)
+                .ok_or("tolerance must be a number")?
         }
         _ => return Err(USAGE.into()),
     };
+
+    json(au_fpa_pack::variance_summary(
+        &au_fpa_pack::read_pl_csv(model)?,
+        &au_fpa_pack::read_pl_csv(actual)?,
+        tolerance,
+    )?)
+}
+
+// Each calculation has its own serialisable result type. Expand the common
+// read, calculate and encode steps so borrowed reports can use the same route.
+macro_rules! calculations {
+    ($command:ident, $file:ident; $($name:literal => $model:ident),+ $(,)?) => {
+        match $command {
+            $($name => json(au_fpa_pack::$model(&read($file)?)?),)+
+            _ => Err(USAGE.into()),
+        }
+    };
+}
+
+fn config_report(command: &str, file: &Path) -> Report {
+    calculations! { command, file;
+        "cashflow" => cashflow_from_config,
+        "schedules" => schedules_from_config,
+        "bas-schedule" => bas_schedule,
+        "monthly-gst" => monthly_gst,
+        "gst-weekly-flows" => gst_weekly_flows,
+        "payday-super-deadline" => payday_super_deadline,
+        "payg-instalment-schedule" => payg_instalment_schedule,
+        "fbt-schedule" => fbt_schedule,
+        "fbt-weekly-flows" => fbt_weekly_flows,
+        "company-tax-schedule" => company_tax_schedule,
+        "individual-trust-tax-schedule" => individual_trust_tax_schedule,
+        "income-tax-payment" => income_tax_payment,
+        "payment-plan-estimate" => payment_plan_estimate,
+        "payment-plan-weekly-flows" => payment_plan_weekly_flows,
+        "forecast-review" => review_forecast,
+        "divest" => divest,
+        "net-debt-to-ebitda" => net_debt_to_ebitda,
+        "price-volume-mix" => price_volume_mix,
+        "reconcile" => reconcile_from_config,
+        "variance-summary" => variance_summary_from_config,
+        "segment-pnl" => segment_pnl_from_config,
+        "segment-rollup" => segment_rollup_from_config,
+        "segment-channels" => segment_channels_from_config,
+        "sku-profitability" => sku_profitability_from_config,
+        "asset-movement" => asset_movement,
+        "payments-by-month" => payments_by_month,
+        "tax-cashflow-overlay" => build_tax_cashflow_overlay,
+        "tax-report" => tax_report,
+        "three-way" => three_way_from_config,
+        "payroll-forecast" => payroll_forecast_from_config,
+        "settlement-events" => settlement_events_from_config,
+        "monthly-settlement" => monthly_settlement,
+        "weekly-settlement" => settlement_weekly_flows,
+        "collections" => collections,
+        "collection-profile" => collection_profile_from_history,
+        "risk-week-actions" => risk_week_actions,
+        "predicted-receipts" => predicted_receipts,
+        "weekly-actuals-score" => weekly_actuals_score,
+        "monthly-actuals-score" => monthly_actuals_score,
+        "reforecast" => reforecast_from_actuals,
+        "cash-floor-bands" => cash_floor_bands,
+    }
+}
+
+fn file_report(command: &str, args: &[OsString]) -> Report {
+    match (command, args) {
+        ("verify-structure", [file]) => json(au_fpa_pack::verify_structure(file.as_ref())?),
+        ("cash13-workbook", [config, output, rest @ ..]) => {
+            let scenarios = option(rest, "--scenarios")?;
+            json(au_fpa_pack::cash13_workbook(config, output, scenarios)?)
+        }
+        ("model-assumptions", [config, rest @ ..]) => {
+            let previous = option(rest, "--previous")?.map(read).transpose()?;
+            json(au_fpa_pack::model_assumptions(
+                &read(config.as_ref())?,
+                previous.as_deref(),
+            )?)
+        }
+        ("model-export", [config, output]) => json(au_fpa_pack::model_export(config, output)?),
+        _ => calculation(command, args),
+    }
+}
+
+fn delay(
+    config: &Path,
+    from: &std::ffi::OsStr,
+    to: &std::ffi::OsStr,
+    value: &std::ffi::OsStr,
+) -> Report {
+    let rows = au_fpa_pack::cashflow_from_config(&read(config)?)?;
+    json(au_fpa_pack::apply_receipt_delay(
+        &rows,
+        from.to_str().ok_or(USAGE)?,
+        to.to_str().ok_or(USAGE)?,
+        value.to_str().ok_or(USAGE)?.parse()?,
+    )?)
+}
+
+fn depreciation(evidence: &Path, config: &Path) -> Report {
+    let evidence = au_fpa_pack::load_depreciation_evidence(evidence)?;
+    json(au_fpa_pack::depreciation_schedule(
+        &evidence,
+        &read(config)?,
+    )?)
+}
+
+fn calculation(command: &str, args: &[OsString]) -> Report {
+    match (command, args) {
+        ("cash13", [config, rest @ ..]) => forecast(config.as_ref(), rest),
+        ("cashflow", [config, flag, from, to, value]) if flag == "--delay" => {
+            delay(config.as_ref(), from, to, value)
+        }
+        ("fy-summary", [file, rest @ ..]) => fy_summary(file.as_ref(), rest),
+        ("variance-summary", [flag, model, actual, rest @ ..]) if flag == "--csv" => {
+            csv_variance(model.as_ref(), actual.as_ref(), rest)
+        }
+        ("pl-csv", [file]) => json(au_fpa_pack::read_pl_csv(file.as_ref())?),
+        ("depreciation-evidence", [file]) => {
+            json(au_fpa_pack::load_depreciation_evidence(file.as_ref())?)
+        }
+        ("depreciation-schedule", [evidence, config]) => {
+            depreciation(evidence.as_ref(), config.as_ref())
+        }
+        (_, [config]) => config_report(command, config.as_ref()),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn report(command: &str, args: &[OsString]) -> Report {
+    match command {
+        "--help" | "-h" if args.is_empty() => Ok(USAGE.into()),
+        "--version" if args.is_empty() => {
+            Ok(concat!("au-fpa-pack ", env!("CARGO_PKG_VERSION")).into())
+        }
+        "xero-report" => xero_files_cli::report(args),
+        "xero-budget" => xero_files_cli::budget(args),
+        "xero-reimport" => xero_files_cli::reimport(args),
+        "hardcode-report" => hardcode_report(args),
+        cmd if research_cli::supports(cmd) => research_cli::run(cmd, args),
+        cmd if portfolio_cli::supports(cmd) => portfolio_cli::run(cmd, args),
+        _ => file_report(command, args),
+    }
+}
+
+fn figure_ties(args: &[OsString]) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let [file] = args else {
+        return Err(USAGE.into());
+    };
+    let problems = au_fpa_pack::figure_ties(&read(file.as_ref())?)?;
+    writeln!(io::stdout().lock(), "{}", json(&problems)?)?;
+    Ok(ExitCode::from(u8::from(!problems.is_empty())))
+}
+
+fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut input = env::args_os().skip(1);
+    let name = input.next().ok_or(USAGE)?;
+    let command = name.to_str().ok_or(USAGE)?;
+    let args: Vec<_> = input.collect();
+    let args = args.as_slice();
+    match command {
+        "cash13-from-export" => return cash13_export_cli::run(args),
+        "manifest-write" | "manifest-verify" => {
+            return output_manifest_cli::run(command == "manifest-write", args);
+        }
+        "mcp-serve" => return mcp_serve(args),
+        "inspect-data" | "source-profile" => {
+            return workspace_cli::run(command == "inspect-data", args);
+        }
+        cmd if registry_cli::supports(cmd) => return registry_cli::run(cmd, args),
+        "figure-ties" => return figure_ties(args),
+        _ => {}
+    }
+    let output = report(command, args)?;
     writeln!(io::stdout().lock(), "{output}")?;
     Ok(ExitCode::SUCCESS)
 }
