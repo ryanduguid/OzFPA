@@ -415,11 +415,24 @@ and open invoices. Each invoice needs an ID, customer, issue date and amount.
 Use the amount still owed for open invoices. Each historical receipt needs
 its invoice ID, payment date and amount.
 
-Only fully paid invoices belong in the history. The last instalment sets
-the payment date. For each open invoice the model considers payments that
-took at least as long as its current age. It needs 6 observations. It uses
-the customer's history first, then the history across all customers.
-With fewer than 6 it leaves the expected date and week empty.
+Supply fully paid invoices in the history. The last instalment sets
+the payment date. Only invoices cleared before `window_start` count.
+An invoice cleared on or after that date may still be open in the forecast.
+The result gives the `paid_history_cutoff`, `eligible_paid_count` and
+`excluded_future_clearances`.
+
+Without `due_on` in the paid history, the model considers payments that
+took at least as long as the open invoice's current age. It uses the
+customer's median if there are at least 6 observations, then tries the
+pool across customers. With fewer than 6 it leaves the date and week empty.
+
+To forecast from payment terms, supply `due_on` on every paid and open
+invoice. The model uses the same sample rule for `days_late`, counting
+only payments at least as late as the open invoice's `days_overdue`.
+Negative values mean early payment or time remaining before the due date.
+With fewer than 6 observations, the invoice falls due on its stated date
+or in week 1 if overdue. The row records `insufficient_conditional_history`.
+A date after the last week remains visible and contributes no cash.
 
 The example places A in week 2 and B in week 3. C stays open without an
 estimate. Keep all `receivables` for the next forecast. Append the returned

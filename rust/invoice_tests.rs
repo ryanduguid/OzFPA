@@ -38,6 +38,12 @@ fn instalments_follow_calendar_months_including_empty_months() {
 #[test]
 fn weekly_predictions_reject_ambiguous_ids_and_rounded_overpayments() {
     let aliases = LEDGER.replace("P1", "7").replace("P2", "'7'");
+    let later = aliases.replace("2026-01-08", "2026-03-02");
+    assert!(
+        predicted_receipts(&later)
+            .unwrap_err()
+            .contains("duplicate paid invoice 7")
+    );
     assert!(
         predicted_receipts(&aliases)
             .unwrap_err()
@@ -186,6 +192,111 @@ fn final_instalment_counts_once_and_unplaced_invoices_stay_visible() {
 }
 
 #[test]
+fn only_fully_cleared_invoices_before_the_opening_date_inform_the_forecast() {
+    for (day, eligible) in [("2026-03-01", 6), ("2026-03-02", 5), ("2026-03-03", 5)] {
+        // P3 has 2 instalments. The first never counts as a separate observation.
+        let input = LEDGER.replace("2026-01-15", day);
+        let p = predicted_receipts(&input).unwrap();
+        assert_eq!(p.history.paid_history_cutoff.to_string(), "2026-03-01");
+        assert_eq!(p.history.eligible_paid_count, eligible);
+        assert_eq!(p.history.excluded_future_clearances, 6 - eligible);
+        assert_eq!(p.receivables[0].sample_size, eligible);
+        assert_eq!(p.receipts.is_empty(), eligible < 6);
+        let still_open = input.replace("invoice: A,", "invoice: P3,");
+        assert_eq!(predicted_receipts(&still_open).is_ok(), eligible < 6);
+    }
+    let excluded = LEDGER
+        .replace("2026-01-31", "2026-03-02")
+        .replace("P6, customer: East", "P6, customer: EAST");
+    assert_eq!(
+        predicted_receipts(&excluded)
+            .unwrap()
+            .history
+            .eligible_paid_count,
+        5
+    );
+}
+
+fn due_ledger() -> String {
+    LEDGER.replace(
+        "issued_on: 2026-01-01,",
+        "issued_on: 2026-01-01, due_on: 2026-01-17,",
+    )
+}
+
+#[test]
+fn days_late_can_be_negative_and_fallback_clamps_to_the_window_start() {
+    let ledger = due_ledger();
+    let p = predicted_receipts(&ledger).unwrap();
+    let rows = json!(p.receivables);
+    // Paid invoices cleared -9, -6, -2, 2, 4 and 14 days after the due date.
+    assert_eq!(rows[0]["days_overdue"], 1);
+    assert_eq!(rows[0]["sample_size"], 3);
+    assert_eq!(
+        rows[0]["fallback_reason"],
+        "insufficient_conditional_history"
+    );
+    assert_eq!(rows[0]["expected_on"], "2026-03-02");
+    assert_eq!(rows[0]["week"], 1);
+    assert_eq!(rows[1]["days_overdue"], -18);
+    assert_eq!(rows[1]["basis"], "all customers");
+    assert_eq!(rows[1]["days_late"], -2);
+    assert_eq!(rows[1]["expected_on"], "2026-03-18");
+    assert_eq!(rows[1]["week"], 3);
+    assert!(rows[1].get("days_to_pay").is_none());
+    assert_eq!(
+        p.receipts[0].name,
+        "A East: due-date fallback (insufficient_conditional_history; due 2026-03-01)"
+    );
+    assert_eq!(
+        p.receipts[1].name,
+        "B West: -2 days late, the median of 6 paid invoices from all customers with lateness >= -18 days"
+    );
+    let short = ledger
+        .replace("2026-01-31", "2026-03-02")
+        .replace("weeks: 3", "weeks: 1");
+    let s = predicted_receipts(&short).unwrap();
+    assert_eq!(
+        s.receivables[1].expected_on.unwrap().to_string(),
+        "2026-03-20"
+    );
+    assert_eq!(s.receivables[1].week, None);
+    assert_eq!(s.receipts.len(), 2);
+    let own = ledger.replace("2026-03-01", "2026-03-11");
+    let p = predicted_receipts(&own).unwrap();
+    assert_eq!(p.receivables[0].basis, "customer");
+    assert_eq!(p.receivables[0].week, Some(2));
+}
+
+#[test]
+fn due_dates_are_complete_and_valid_even_for_history_excluded_by_the_cutoff() {
+    let input = due_ledger().replace("2026-01-31", "2026-03-02");
+    for (old, new) in [
+        ("due_on: 2026-01-17,", ""),
+        ("due_on: 2026-01-17,", "due_on: null,"),
+        ("due_on: 2026-03-01", "due_on: 2026-02-22"),
+        ("due_on: 2026-03-01", "due_on: 2026-02-30"),
+        (", due_on: 2026-03-01", ""),
+        ("amount: 200", "amount: 200, days_late: 4"),
+        ("amount: 200", "amount: 200, fallback_reason: null"),
+    ] {
+        assert!(
+            predicted_receipts(&input.replacen(old, new, 1)).is_err(),
+            "{new}"
+        );
+    }
+    let invalid = input.replace(
+        "P6, customer: East, issued_on: 2026-01-01",
+        "P6, customer: East, issued_on: 2026-01-18",
+    );
+    assert!(
+        predicted_receipts(&invalid)
+            .unwrap_err()
+            .contains("due_on before")
+    );
+}
+
+#[test]
 fn predicted_rows_supply_actions_when_they_include_due_dates() {
     let p = predicted_receipts(LEDGER).unwrap();
     let mut actions = json!({
@@ -305,7 +416,9 @@ fn closing() -> Value {
     input["actuals_by_week"] =
         json!({"2026-03-02":{"receipts":200,"disbursements":9,"ending_cash":201}});
     input["predicted"] = json!(p.receivables);
-    let a = input["open_invoices"].as_array_mut().unwrap().remove(0);
+    let mut a = input["open_invoices"].as_array_mut().unwrap().remove(0);
+    // This ledger measures days from issue. All paid rows use that same basis.
+    a.as_object_mut().unwrap().remove("due_on");
     input["invoices"].as_array_mut().unwrap().push(a);
     input["receipts"]
         .as_array_mut()
@@ -317,6 +430,44 @@ fn closing() -> Value {
         .unwrap()
         .push(json!({"invoice":"D","customer":"East","issued_on":"2026-03-09","amount":3}));
     input
+}
+
+#[test]
+fn rolling_a_due_date_forecast_replaces_both_estimates_and_fallbacks_once() {
+    let ledger = due_ledger();
+    let p = predicted_receipts(&ledger).unwrap();
+    let mut input: Value = yaml_serde::from_str(&ledger).unwrap();
+    input.as_object_mut().unwrap().remove("window_start");
+    input.as_object_mut().unwrap().remove("weeks");
+    input["forecast"] =
+        json!({"opening_cash":10, "weeks":3, "window_start":"2026-03-02", "receipts":p.receipts});
+    input["predicted"] = json!(p.receivables);
+    input["actuals_by_week"] =
+        json!({"2026-03-02":{"receipts":0,"disbursements":0,"ending_cash":10}});
+    let rolled = reforecast_from_actuals(&input.to_string()).unwrap();
+    assert_eq!(rolled.history.paid_history_cutoff.to_string(), "2026-03-08");
+    assert_eq!(rolled.config.receipts.len(), 3);
+    assert_eq!(rolled.config.receipts[1].start_week, 2);
+    assert_eq!(
+        rolled.receivables[0].expected_on.unwrap().to_string(),
+        "2026-03-09"
+    );
+    for (key, bad) in [
+        ("days_late", json!(0)),
+        ("days_overdue", json!(-1)),
+        ("fallback_reason", Value::Null),
+        ("days_to_pay", json!(4)),
+        ("due_on", json!("2026-02-28")),
+    ] {
+        let mut changed = input.clone();
+        changed["predicted"][0][key] = bad;
+        assert!(
+            reforecast_from_actuals(&changed.to_string()).is_err(),
+            "{key}"
+        );
+    }
+    input["predicted"][1]["days_late"] = json!(i64::MAX);
+    assert!(reforecast_from_actuals(&input.to_string()).is_err());
 }
 
 #[test]
@@ -414,6 +565,18 @@ fn reject_partial_or_inconsistent_rolls() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn old_issue_forecasts_can_omit_unavailable_medians_but_not_supply_null_overdue_days() {
+    let mut input = closing();
+    input["predicted"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("days_to_pay");
+    assert!(reforecast_from_actuals(&input.to_string()).is_ok());
+    input["predicted"][2]["days_overdue"] = Value::Null;
+    assert!(reforecast_from_actuals(&input.to_string()).is_err());
 }
 
 #[test]

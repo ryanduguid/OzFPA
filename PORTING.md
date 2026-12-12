@@ -128,7 +128,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `bands.py` | Seeded delays, counts below zero and the buffer, and the weekly paths of the first runs at each ranked minimum |
 | `levers.py` | Debtor lateness and the effect of moving one debtor’s receipts at a time |
 | `actions.py` | Up to 3 actions per risk week, matched to the flows already in the forecast |
-| `receivables.py` | One row for every open invoice and one flow for each receipt inside the window |
+| `receivables.py` | Paid history cut-off, conditional medians from issue or due dates, explicit fallback and one flow per invoice inside the window |
 | `reforecast.py` and the closed week checks in `backtest/weekly.py` | Reconciled opening cash, rolled flows, updated placements and invoice changes |
 | `au/depreciation.py` | Verified calculation evidence, asset movement, whole-cent straight-line schedules and separate cash and profit effects |
 | `analysis/forecast_review.py` | Ordered controls for a saved forecast's months, inputs, profit and cash identities and closing cash |

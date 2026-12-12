@@ -9,10 +9,13 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
 
 use crate::capital::{PreciseSum, precise_sum};
-use crate::inputs::{Flow, Recurrence, date, horizon, iso_date, name, non_null, parse, space};
+use crate::inputs::{
+    Flow, Recurrence, date, horizon, iso_date, name, non_null, parse, parse_date, space,
+};
 use crate::monthly::ordinal;
 
 const MIN_SAMPLE: usize = 6;
+const FALLBACK: &str = "insufficient_conditional_history";
 
 /// Preserve the original invoice label in reports, including leading zeroes in text.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +60,24 @@ pub struct Invoice {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Invoice {
+    fn due(&self) -> Result<NaiveDate, String> {
+        let date = self
+            .extra
+            .get("due_on")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("invoice {} needs a due_on date", self.invoice))?;
+        let due = parse_date(date).map_err(|e| format!("invoice {} due_on: {e}", self.invoice))?;
+        if due < self.issued_on {
+            return Err(format!(
+                "invoice {} has due_on before issued_on",
+                self.invoice
+            ));
+        }
+        Ok(due)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -88,8 +109,16 @@ struct Input {
     ledger: Ledger,
 }
 
+/// Paid invoices fully cleared before the opening date inform the estimates.
+#[derive(Debug, Serialize)]
+pub struct PaidHistory {
+    pub paid_history_cutoff: NaiveDate,
+    pub eligible_paid_count: usize,
+    pub excluded_future_clearances: usize,
+}
+
 /// One open invoice, even when there is too little history or payment falls outside the window.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 pub struct Prediction {
     #[serde(flatten)]
     pub invoice: Invoice,
@@ -98,15 +127,55 @@ pub struct Prediction {
     pub sample_size: usize,
     pub percentile: Option<u8>,
     pub days_to_pay: Option<u64>,
+    #[serde(default, deserialize_with = "overdue")]
+    pub days_overdue: Option<i64>,
+    pub days_late: Option<i64>,
+    pub fallback_reason: Option<String>,
     #[serde(deserialize_with = "iso_date")]
     pub expected_on: Option<NaiveDate>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub week: Option<usize>,
 }
 
+// A due-date forecast always has a signed number of days overdue, never null.
+fn overdue<'de, D: Deserializer<'de>>(input: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(input).map(Some)
+}
+
+// Each model writes its own columns. Keep an explicit null for an unavailable median.
+impl Serialize for Prediction {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut row = serializer.serialize_map(None)?;
+        let i = &self.invoice;
+        row.serialize_entry("invoice", &i.invoice)?;
+        row.serialize_entry("customer", &i.customer)?;
+        row.serialize_entry("issued_on", &i.issued_on)?;
+        row.serialize_entry("amount", &i.amount)?;
+        for (key, value) in &i.extra {
+            row.serialize_entry(key, value)?;
+        }
+        row.serialize_entry("age_days", &self.age_days)?;
+        row.serialize_entry("basis", &self.basis)?;
+        row.serialize_entry("sample_size", &self.sample_size)?;
+        row.serialize_entry("percentile", &self.percentile)?;
+        if let Some(overdue) = self.days_overdue {
+            row.serialize_entry("days_overdue", &overdue)?;
+            row.serialize_entry("days_late", &self.days_late)?;
+            row.serialize_entry("fallback_reason", &self.fallback_reason)?;
+        } else {
+            row.serialize_entry("days_to_pay", &self.days_to_pay)?;
+        }
+        row.serialize_entry("expected_on", &self.expected_on)?;
+        row.serialize_entry("week", &self.week)?;
+        row.end()
+    }
+}
 /// All open invoices and only the receipt flows inside the forecast.
 #[derive(Debug, Serialize)]
 pub struct Predictions {
+    #[serde(flatten)]
+    pub history: PaidHistory,
     pub receivables: Vec<Prediction>,
     pub receipts: Vec<Flow>,
 }
@@ -204,23 +273,23 @@ pub fn collection_profile_from_history(config: &str) -> Result<Vec<f64>, String>
 
 #[derive(Default)]
 struct History {
-    all: Vec<u64>,
-    customers: BTreeMap<String, Vec<u64>>,
+    by_due: bool,
+    all: Vec<i64>,
+    customers: BTreeMap<String, Vec<i64>>,
     paid: BTreeSet<String>,
 }
 
-fn check_names(invoices: &[Invoice], open: &[Invoice]) -> Result<(), String> {
+fn check_names<'a>(customers: impl Iterator<Item = &'a String>) -> Result<(), String> {
     let mut spellings = BTreeMap::new();
-    for row in invoices.iter().chain(open) {
-        name(&row.invoice.to_string())?;
-        let words = name(&row.customer)?
+    for customer in customers {
+        let words = name(customer)?
             .split(space)
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>();
         let key = default_case_fold_str(&words.join(" "));
         if spellings
-            .insert(key, &row.customer)
-            .is_some_and(|old| old != &row.customer)
+            .insert(key, customer)
+            .is_some_and(|old| old != customer)
         {
             return Err("customer names differ only in case or spacing".into());
         }
@@ -229,26 +298,44 @@ fn check_names(invoices: &[Invoice], open: &[Invoice]) -> Result<(), String> {
 }
 
 impl Ledger {
-    fn history(&self) -> Result<History, String> {
+    fn history(&self, start: NaiveDate) -> Result<History, String> {
         let invoices = self
             .invoices
             .iter()
             .map(|i| (&i.invoice, i.issued_on, i.amount));
         let payments = paid_invoices(invoices, &self.receipts, |_, _| Ok(()))?;
-        let mut history = History::default();
+        let mut history = History {
+            by_due: self.invoices.iter().any(|i| i.extra.contains_key("due_on")),
+            ..History::default()
+        };
+        let mut excluded = Vec::new();
         for invoice in &self.invoices {
+            name(&invoice.customer)?;
             if !history.paid.insert(invoice.invoice.to_string()) {
                 return Err(format!("duplicate paid invoice {}", invoice.invoice));
             }
             let payment = &payments[&invoice.invoice];
-            let days =
-                (payment.last.expect("checked paid invoice") - payment.issued).num_days() as u64;
+            let anchor = if history.by_due {
+                invoice.due()?
+            } else {
+                payment.issued
+            };
+            let cleared = payment.last.expect("checked paid invoice");
+            if cleared >= start {
+                excluded.push(&invoice.invoice);
+                continue;
+            }
+            let days = (cleared - anchor).num_days();
             history.all.push(days);
             history
                 .customers
                 .entry(invoice.customer.clone())
                 .or_default()
                 .push(days);
+        }
+        // Check printed IDs across the full ledger before allowing later clearances to stay open.
+        for id in excluded {
+            history.paid.remove(&id.to_string());
         }
         history.all.sort_unstable();
         for days in history.customers.values_mut() {
@@ -261,16 +348,30 @@ impl Ledger {
         self,
         start: NaiveDate,
         weeks: usize,
-    ) -> Result<(Vec<Prediction>, BTreeSet<String>), String> {
+    ) -> Result<(Predictions, BTreeSet<String>), String> {
         if weeks == 0 {
             return Err("weeks must be positive".into());
         }
-        check_names(&self.invoices, &self.open_invoices)?;
-        let history = self.history()?;
+        let history = self.history(start)?;
+        check_names(
+            history
+                .customers
+                .keys()
+                .chain(self.open_invoices.iter().map(|i| &i.customer)),
+        )?;
+        let counts = PaidHistory {
+            paid_history_cutoff: start
+                .pred_opt()
+                .filter(|d| d.year() > 0)
+                .ok_or("history cutoff outside calendar")?,
+            eligible_paid_count: history.all.len(),
+            excluded_future_clearances: self.invoices.len() - history.all.len(),
+        };
         let mut seen = BTreeSet::new();
         let mut rows = Vec::with_capacity(self.open_invoices.len());
         for invoice in self.open_invoices {
             let id = invoice.invoice.to_string();
+            name(&id)?;
             if history.paid.contains(&id) || !seen.insert(id.clone()) {
                 return Err(format!("duplicate or already paid open invoice {id}"));
             }
@@ -282,6 +383,9 @@ impl Ledger {
                         | "sample_size"
                         | "percentile"
                         | "days_to_pay"
+                        | "days_overdue"
+                        | "days_late"
+                        | "fallback_reason"
                         | "expected_on"
                         | "week"
                 ) {
@@ -293,7 +397,15 @@ impl Ledger {
             }
             rows.push(history.place(invoice, start, weeks)?);
         }
-        Ok((rows, history.paid))
+        let receipts = rows.iter().filter_map(Prediction::flow).collect();
+        Ok((
+            Predictions {
+                receivables: rows,
+                receipts,
+                history: counts,
+            },
+            history.paid,
+        ))
     }
 }
 
@@ -306,22 +418,8 @@ fn json_value(value: &Value) -> bool {
     }
 }
 
-fn comparable(sorted: &[u64], age: u64) -> &[u64] {
+fn comparable(sorted: &[i64], age: i64) -> &[i64] {
     &sorted[sorted.partition_point(|&days| days < age)..]
-}
-
-fn placement(
-    issued: NaiveDate,
-    days: u64,
-    age: u64,
-    weeks: usize,
-) -> Result<(NaiveDate, Option<usize>), String> {
-    let expected = issued
-        .checked_add_days(Days::new(days))
-        .filter(|d| d.year() <= 9999)
-        .ok_or("expected payment outside calendar")?;
-    let week = (days.checked_sub(age).ok_or("payment before window")? / 7 + 1) as usize;
-    Ok((expected, (week <= weeks).then_some(week)))
 }
 
 impl History {
@@ -331,63 +429,101 @@ impl History {
         start: NaiveDate,
         weeks: usize,
     ) -> Result<Prediction, String> {
-        let age_days = u64::try_from((start - invoice.issued_on).num_days())
+        let age = (start - invoice.issued_on).num_days();
+        let age_days = u64::try_from(age)
             .map_err(|_| format!("invoice {} was issued after window_start", invoice.invoice))?;
+        let threshold = if self.by_due {
+            (start - invoice.due()?).num_days()
+        } else {
+            age
+        };
         let own = self
             .customers
             .get(&invoice.customer)
-            .map_or(&[][..], |days| comparable(days, age_days));
+            .map_or(&[][..], |days| comparable(days, threshold));
         let (basis, sample) = if own.len() >= MIN_SAMPLE {
             ("customer", own)
         } else {
-            ("all customers", comparable(&self.all, age_days))
+            ("all customers", comparable(&self.all, threshold))
         };
         let sample_size = sample.len();
+        // The nearest-rank median is the earlier of the 2 middle dates.
+        let median = (sample_size >= MIN_SAMPLE).then(|| sample[(sample_size - 1) / 2]);
         let mut row = Prediction {
+            days_to_pay: median.filter(|_| !self.by_due).map(|days| days as u64),
+            days_overdue: self.by_due.then_some(threshold),
+            days_late: median.filter(|_| self.by_due),
+            fallback_reason: (self.by_due && median.is_none()).then(|| FALLBACK.into()),
             invoice,
             age_days,
-            basis: "none".into(),
+            basis: if median.is_some() { basis } else { "none" }.into(),
             sample_size,
-            percentile: None,
-            days_to_pay: None,
+            percentile: median.map(|_| 50),
             expected_on: None,
             week: None,
         };
-        if sample_size >= MIN_SAMPLE {
-            // The nearest-rank median is the earlier of the 2 middle dates.
-            let days = sample[(sample_size - 1) / 2];
-            let (expected, week) = placement(row.invoice.issued_on, days, age_days, weeks)?;
-            row.basis = basis.into();
-            row.percentile = Some(50);
-            row.days_to_pay = Some(days);
-            row.expected_on = Some(expected);
-            row.week = week;
-        }
+        (row.expected_on, row.week) = row.placement(start, weeks)?;
         Ok(row)
     }
 }
 
 impl Prediction {
+    fn placement(
+        &self,
+        start: NaiveDate,
+        weeks: usize,
+    ) -> Result<(Option<NaiveDate>, Option<usize>), String> {
+        let enough = self.sample_size >= MIN_SAMPLE;
+        let delay = if let Some(overdue) = self.days_overdue {
+            if self.days_to_pay.is_some()
+                || self.days_late.is_some() != enough
+                || self.fallback_reason.as_deref() != (!enough).then_some(FALLBACK)
+                || overdue != (start - self.invoice.due()?).num_days()
+            {
+                return Err("inconsistent due-date forecast".into());
+            }
+            // Without a median, use the later of the due date and the first day.
+            self.days_late
+                .unwrap_or(overdue.max(0))
+                .checked_sub(overdue)
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or("invalid days late for payment window")?
+        } else {
+            if self.days_late.is_some()
+                || self.fallback_reason.is_some()
+                || self.days_to_pay.is_some() != enough
+            {
+                return Err("inconsistent issue-date forecast".into());
+            }
+            let Some(days) = self.days_to_pay else {
+                return Ok((None, None));
+            };
+            days.checked_sub(self.age_days)
+                .ok_or("payment before window")?
+        };
+        let expected = start
+            .checked_add_days(Days::new(delay))
+            .filter(|d| d.year() <= 9999)
+            .ok_or("expected payment outside calendar")?;
+        let week = (delay / 7 + 1) as usize;
+        Ok((Some(expected), (week <= weeks).then_some(week)))
+    }
+
     pub(crate) fn validate_previous(&self, start: NaiveDate, weeks: usize) -> Result<(), String> {
         let id = self.invoice.invoice.to_string();
         name(&id)?;
         name(&self.invoice.customer)?;
         let age = (start - self.invoice.issued_on).num_days();
-        let valid = if let Some(days) = self.days_to_pay {
-            let (expected, week) = placement(self.invoice.issued_on, days, self.age_days, weeks)?;
-            self.sample_size >= MIN_SAMPLE
-                && matches!(self.basis.as_str(), "customer" | "all customers")
+        let valid = if self.sample_size >= MIN_SAMPLE {
+            matches!(self.basis.as_str(), "customer" | "all customers")
                 && self.percentile == Some(50)
-                && self.expected_on == Some(expected)
-                && self.week == week
         } else {
-            self.sample_size < MIN_SAMPLE
-                && self.basis == "none"
-                && self.percentile.is_none()
-                && self.expected_on.is_none()
-                && self.week.is_none()
+            self.basis == "none" && self.percentile.is_none()
         };
-        if !valid || u64::try_from(age) != Ok(self.age_days) {
+        if !valid
+            || u64::try_from(age) != Ok(self.age_days)
+            || self.placement(start, weeks)? != (self.expected_on, self.week)
+        {
             return Err(format!("inconsistent previous prediction for invoice {id}"));
         }
         Ok(())
@@ -395,17 +531,27 @@ impl Prediction {
 
     pub(crate) fn flow(&self) -> Option<Flow> {
         let week = self.week?;
-        let days = self.days_to_pay?;
+        let id = &self.invoice.invoice;
         let customer = &self.invoice.customer;
         let source = if self.basis == "customer" {
             customer.as_str()
         } else {
             "all customers"
         };
-        let label = format!(
-            "{} {customer}: {days} days, the median of {} paid invoices from {source} that took {} days or more",
-            self.invoice.invoice, self.sample_size, self.age_days
-        );
+        let label = match (self.days_overdue, self.days_late) {
+            (None, _) => format!(
+                "{id} {customer}: {} days, the median of {} paid invoices from {source} that took {} days or more",
+                self.days_to_pay?, self.sample_size, self.age_days
+            ),
+            (Some(overdue), Some(days)) => format!(
+                "{id} {customer}: {days} days late, the median of {} paid invoices from {source} with lateness >= {overdue} days",
+                self.sample_size
+            ),
+            (Some(_), None) => format!(
+                "{id} {customer}: due-date fallback ({FALLBACK}; due {})",
+                self.invoice.extra["due_on"].as_str()?
+            ),
+        };
         Some(Flow {
             name: label.trim_matches(space).into(),
             amount: self.invoice.amount,
@@ -421,10 +567,5 @@ impl Prediction {
 /// contributes one observation regardless of how many instalments it took.
 pub fn predicted_receipts(config: &str) -> Result<Predictions, String> {
     let input: Input = parse(config)?;
-    let (receivables, _) = input.ledger.predict(input.window_start, input.weeks)?;
-    let receipts = receivables.iter().filter_map(Prediction::flow).collect();
-    Ok(Predictions {
-        receivables,
-        receipts,
-    })
+    Ok(input.ledger.predict(input.window_start, input.weeks)?.0)
 }

@@ -134,7 +134,8 @@ pub use portfolio::{
 };
 pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};
 pub use receivables::{
-    Id, Invoice, Prediction, Predictions, collection_profile_from_history, predicted_receipts,
+    Id, Invoice, PaidHistory, Prediction, Predictions, collection_profile_from_history,
+    predicted_receipts,
 };
 pub use reconcile::{
     VarianceLine, VarianceSummary, reconcile, reconcile_from_config, variance_summary,

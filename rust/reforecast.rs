@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actuals::{Actual, reconcile};
 use crate::inputs::{Config, Flow, Recurrence, Scenario, name, non_null, parse};
-use crate::receivables::{Id, Ledger, Prediction};
+use crate::receivables::{Id, Ledger, PaidHistory, Prediction, Predictions};
 
 #[derive(Deserialize)]
 struct Input {
@@ -34,6 +34,8 @@ pub struct InvoiceChange {
 /// The replacement forecast, its invoice placements and the movement by invoice.
 #[derive(Debug, Serialize)]
 pub struct Reforecast {
+    #[serde(flatten)]
+    pub history: PaidHistory,
     pub config: Config,
     pub receivables: Vec<Prediction>,
     pub changes: Vec<InvoiceChange>,
@@ -166,14 +168,21 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
     remove_predictions(&mut cfg, &input.predicted, start)?;
     roll(&mut cfg.receipts, closed);
     roll(&mut cfg.disbursements, closed);
-    let (receivables, paid) = input.ledger.predict(next, cfg.weeks)?;
+    let (
+        Predictions {
+            history,
+            receivables,
+            receipts,
+        },
+        paid,
+    ) = input.ledger.predict(next, cfg.weeks)?;
     let changes = changes(&input.predicted, &receivables, &paid)?;
     cfg.window_start = Some(next);
     cfg.opening_cash = balance;
-    cfg.receipts
-        .extend(receivables.iter().filter_map(Prediction::flow));
+    cfg.receipts.extend(receipts);
     cfg.project(&Scenario::default())?;
     Ok(Reforecast {
+        history,
         config: cfg,
         receivables,
         changes,
