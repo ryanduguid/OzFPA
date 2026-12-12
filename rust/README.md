@@ -938,6 +938,30 @@ to 255 instruments and each formula to 8,192 characters.
 Call `model_export` for a configuration file or `model_to_excel` for YAML
 already in memory and an optional input date.
 
+## Check a saved model
+
+```sh
+au-fpa-pack verify-structure forecast.xlsx
+```
+
+Use `verify_structure` from Rust or run the command above after editing a
+monthly workbook. Read `passed`, `failures` and `checks_run` in the JSON
+report. A completed report exits successfully even when `passed` is false.
+An unreadable workbook or invalid range returns an error.
+
+The check looks for missing or repeated months, calculation cells replaced
+with values and formulas outside the allowed set of `SUM`, `MIN`, `MAX`
+and `IF`. Each `check_` row needs a reference outside the check rows.
+Quoted text never counts as a reference. Named inputs must cover the
+numeric drivers on Assumptions, use blue text and contain values. The
+check also visits hidden sheets for what-if data tables and local names
+that can override a driver.
+
+The command reads the saved cells without changing or recalculating them.
+It checks layout only. To check the amounts against a forecast, use the
+Python `verify_workbook` function. If a sparse worksheet or named range
+would produce more than 10,000 findings, the report flags skipped gaps.
+
 ## Find numbers entered in a model
 
 ```sh

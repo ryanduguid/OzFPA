@@ -4,26 +4,11 @@ use rust_xlsxwriter::Workbook;
 // Excel stores shared formulas and cached values separately. The model writer
 // emits individual formulas, so supply the worksheet XML for these cases.
 fn saved_sheet(path: &Path, xml: Option<&str>) {
-    use std::io::{Cursor, Write};
-    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
-
     let mut book = Workbook::new();
     book.add_worksheet().set_name("Model").unwrap();
-    let mut input = ZipArchive::new(Cursor::new(book.save_to_buffer().unwrap())).unwrap();
-    let mut output = ZipWriter::new(std::fs::File::create(path).unwrap());
-    for index in 0..input.len() {
-        let file = input.by_index(index).unwrap();
-        const SHEET: &str = "xl/worksheets/sheet1.xml";
-        if file.name().unwrap() != SHEET {
-            output.raw_copy_file(file).unwrap();
-        } else if let Some(xml) = xml {
-            output
-                .start_file(SHEET, SimpleFileOptions::default())
-                .unwrap();
-            output.write_all(xml.as_bytes()).unwrap();
-        }
-    }
-    output.finish().unwrap();
+    crate::workbook_tests::edit_part(book, path, "xl/worksheets/sheet1.xml", |_| {
+        xml.map(str::to_owned)
+    });
 }
 
 #[test]

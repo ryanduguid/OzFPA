@@ -17,13 +17,14 @@ import re
 from pathlib import Path
 
 from openpyxl import load_workbook
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.workbook.workbook import Workbook
-from openpyxl.worksheet.formula import DataTableFormula
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
 
 from pyfpa.excel.toolkit import INPUT_FONT_COLOR
+from pyfpa.excel.verify import _TOKEN
 
 _ALLOWED_FUNCTIONS = frozenset({"SUM", "MIN", "MAX", "IF"})
 _BUILTIN_SHEET_NAMES = frozenset({
@@ -36,8 +37,11 @@ _BUILTIN_SHEET_NAMES = frozenset({
     "_xlnm.consolidate_area",
     "_xlnm.sheet_title",
 })
-_FUNCTION_CALL = re.compile(r"([A-Za-z][A-Za-z0-9._]*)\s*\(")
-_CELL_REF = re.compile(r"(?:((?:'[^']*'|[A-Za-z_][A-Za-z0-9_.]*))!)?\$?[A-Za-z]{1,3}\$?(\d+)")
+_CELL_REF = re.compile(r"\$?([A-Za-z]{1,3})\$?([0-9]{1,7})")
+_ROW_RANGE = re.compile(r"\$?([0-9]{1,7})\s*:\s*\$?([0-9]{1,7})")
+_ADDRESS = r"\$?[A-Za-z]{1,3}\$?[0-9]{1,7}"
+_AREA = rf"(?:'(?:[^']|'')*'|[^'!,\s]+)!{_ADDRESS}(?::{_ADDRESS})?"
+_INPUT_AREAS = re.compile(rf"{_AREA}(?:\s*,\s*{_AREA})*")
 _REQUIRED_SHEETS = ("Assumptions", "Model")
 
 
@@ -70,13 +74,37 @@ def _content_bounds(ws: Worksheet) -> tuple[int, int]:
     return last_row, last_col
 
 
-def _references_the_model(formula: str, check_rows: set[int]) -> bool:
-    """A check must reach outside the check rows; ``=0`` and check-to-check ties are noise."""
-    for sheet_name, row_digits in _CELL_REF.findall(formula):
-        on_model = not sheet_name or sheet_name.strip("'").lower() == "model"
-        if not on_model or int(row_digits) not in check_rows:
-            return True
-    return False
+def _formula_parts(formula: str, check_rows: set[int]) -> tuple[list[str], bool]:
+    """Use whole Excel tokens so quoted text, exponents and names cannot count as ties."""
+    functions = []
+    outside = other_sheet = False
+    range_start: int | None = None
+    for match in _TOKEN.finditer(formula):
+        token = match.group()
+        if token.endswith("!") or formula.startswith("!", match.end()):
+            other_sheet = token.removesuffix("!").strip("'").lower() != "model"
+            continue
+        after = formula[match.end():].lstrip()
+        start, range_start = range_start, None
+        if (token[0].isalpha() or token[0] in "_\\") and after.startswith("("):
+            functions.append(token)
+        elif not outside:
+            if rows := _ROW_RANGE.fullmatch(token):
+                first, last = int(rows[1]), int(rows[2])
+            elif (ref := _CELL_REF.fullmatch(token)) and column_index_from_string(ref[1]) <= 16384:
+                last = int(ref[2])
+                first = last if start is None else start
+                if after.startswith(":"):
+                    range_start = last
+            else:
+                other_sheet = False
+                continue
+            low, high = sorted((first, last))
+            outside = 1 <= low and high <= 1048576 and (
+                other_sheet or any(row not in check_rows for row in range(low, high + 1))
+            )
+        other_sheet = False
+    return functions, outside
 
 
 def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
@@ -87,6 +115,10 @@ def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
     for name in wb.defined_names:
         checks += 1
         defined = wb.defined_names[name]
+        # Openpyxl also extracts range operands from calculations.
+        if not _INPUT_AREAS.fullmatch(defined.attr_text or ""):
+            failures.append(f"input {name}: expected a cell or range on the Assumptions sheet")
+            continue
         destinations = [(str(sheet).strip("'"), ref) for sheet, ref in defined.destinations]
         if any(sheet != "Assumptions" for sheet, _ in destinations):
             failures.append(
@@ -104,7 +136,7 @@ def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
                     covered.add((cell.row, cell.column))
                     value = cell.value
                     shown = f"{sheet}!{ref}"
-                    if isinstance(value, str):
+                    if cell.data_type == "f":
                         failures.append(
                             f"input {name} ({shown}): contains a formula; drivers hold values"
                         )
@@ -217,12 +249,17 @@ def verify_structure(path: str | Path) -> StructureReport:
             cell = model.cell(row=row, column=col)
             formula = cell.value
             checks += 1
-            if not (isinstance(formula, str) and formula.startswith("=")):
+            if cell.data_type != "f" or not isinstance(formula, str) or not formula.startswith("="):
+                if isinstance(formula, DataTableFormula):
+                    formula = "what-if Data Table"
+                elif isinstance(formula, ArrayFormula):
+                    formula = "array formula"
                 failures.append(
                     f"Model {text} month {col - 1}: value is not a formula ({formula!r})"
                 )
                 continue
-            for fn in _FUNCTION_CALL.findall(formula):
+            functions, outside = _formula_parts(formula, check_rows)
+            for fn in functions:
                 checks += 1
                 if fn.upper() not in _ALLOWED_FUNCTIONS:
                     failures.append(
@@ -230,7 +267,7 @@ def verify_structure(path: str | Path) -> StructureReport:
                     )
             if text.startswith("check_"):
                 checks += 1
-                if not _references_the_model(formula, check_rows):
+                if not outside:
                     failures.append(
                         f"Model {text} month {col - 1}: check does not reference "
                         f"the model ({formula})"

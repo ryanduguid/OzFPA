@@ -143,6 +143,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `analysis/assumptions.py` | Effective inputs, their supplied or default origins, comparison changes and exact input hashes |
 | `excel/model_workbook.py` | Named seasonal and other inputs, live monthly formulas, cash and schedule checks and atomic XLSX export |
 | `excel/verify.py` | Formula literals and a read-only check for numbers entered in labelled monthly rows. The native check reads saved cells in row order and ignores cached formula results. Formula evaluation stays in Python. |
+| `excel/structure.py` | `verify-structure` reads named input ranges, styles, worksheet scopes, model formulas and what-if tables, including hidden worksheets. A string starting with `=` is still text. Formula checks ignore quoted text and inspect the interior of ranges. |
 | `analysis/pvm.py` | Ordered price, volume and mix effects with exact stage-by-stage half-up cents and matching total revenue changes |
 | `analysis/reconcile.py` and the variance summary in `mcp_server.py` | Reconciliation in actuals order, a nullable variance percentage and summary of breaches and the largest gap |
 | `io/pl_csv.py` | Account amounts from flat profit and loss files and direct comparison of 2 files. Both languages refuse unfinished quoted fields and trailing text after a closing quote, including in mapped ledgers. |

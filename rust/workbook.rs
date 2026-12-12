@@ -9,6 +9,7 @@ use crate::entity::{DebtKind, Entity, ExpenseKind};
 use crate::model::run_cashflow;
 
 pub(crate) const SHEETS: [&str; 3] = ["Assumptions", "Model", "Checks"];
+pub(crate) const INPUT_COLOUR: u32 = 0x0000FF;
 const AMOUNTS: &str = "[>=1000000]#,##0.0,,\"M\";[>=100000]#,##0,\"K\";#,##0";
 const CHECK_STATUS: &str = "=Checks!$B$1";
 const CHECK_TOLERANCE: f64 = 1e-6;
@@ -104,7 +105,7 @@ fn assumptions(
     } else {
         sheet.write_string(0, 3, "not given")?;
     }
-    let blue = Format::new().set_font_color(0x0000FF);
+    let blue = Format::new().set_font_color(INPUT_COLOUR);
     let money = blue.clone().set_num_format("#,##0");
     let percentage = blue.clone().set_num_format("0.0%");
     let day = blue.clone().set_num_format("0.0");

@@ -40,6 +40,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "ser
 getrandom = "0.4.3"
 indexmap = { version = "2", features = ["serde"] }
 num-bigint = "0.5.1"
+quick-xml = "0.42"
 rand_mt = { version = "6.1", default-features = false }
 regex = "1.13.2"
 rust_decimal = { version = "1.43", default-features = false }

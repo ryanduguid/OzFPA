@@ -55,12 +55,15 @@ mod sku;
 mod snapshot;
 mod source_reconciliation;
 mod statements;
+mod structure;
 mod table_profile;
 mod tax_cashflow;
 mod tax_dates;
 mod tax_report;
 mod workbook;
 mod workbook_output;
+#[cfg(test)]
+mod workbook_tests;
 mod workspace_admin;
 mod workspace_connector_templates;
 mod workspace_connectors;
@@ -166,6 +169,7 @@ pub use source_reconciliation::{
     ReconciliationControls, flat_actuals_table, read_pl_csv, reconcile_account_table,
 };
 pub use statements::{ThreeWayForecast, three_way_from_config};
+pub use structure::{StructureReport, verify_structure};
 pub use table_profile::{TableProfile, profile_table};
 pub use tax_cashflow::{
     TaxCash, TaxCashflowOverlay, TaxObligation, TaxPeriod, build_tax_cashflow_overlay,

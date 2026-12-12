@@ -237,10 +237,7 @@ fn research_replays_the_raw_guard_even_when_the_score_stays_positive() {
     }
 }
 
-#[test]
-fn research_requires_recorded_approval_and_serialises_competing_promotions() {
-    let workspace = setup();
-    let root = workspace.path();
+fn candidate_epoch(root: &Path) -> Value {
     objective(root);
     let root_text = root.to_str().unwrap();
     let registry = root.join(".fpa/models/registry.yaml");
@@ -260,7 +257,12 @@ fn research_requires_recorded_approval_and_serialises_competing_promotions() {
         root_text,
         &file(root, "evidence.yaml", &evidence()),
     ]);
-    let mut proposed = epoch(evaluated);
+    epoch(evaluated)
+}
+
+fn check_approval(root: &Path, proposed: &mut Value) -> String {
+    let root_text = root.to_str().unwrap();
+    let registry = root.join(".fpa/models/registry.yaml");
     let epoch_file = root.join(".fpa/research/test-1.epoch.yaml");
     let mut approval =
         json!({"challenger_id": "candidate", "approved_by": "", "approved_at": "2026-09-02"});
@@ -269,7 +271,7 @@ fn research_requires_recorded_approval_and_serialises_competing_promotions() {
     success(&[
         "research-epoch-record",
         root_text,
-        &file(root, "epoch.yaml", &proposed),
+        &file(root, "epoch.yaml", proposed),
     ]);
     let prior = fs::read(&epoch_file).unwrap();
     let prior_registry = fs::read(&registry).unwrap();
@@ -285,7 +287,7 @@ fn research_requires_recorded_approval_and_serialises_competing_promotions() {
     success(&[
         "research-epoch-record",
         root_text,
-        &file(root, "epoch.yaml", &proposed),
+        &file(root, "epoch.yaml", proposed),
         "--overwrite",
     ]);
     let mismatched = fs::read(&epoch_file).unwrap();
@@ -297,9 +299,22 @@ fn research_requires_recorded_approval_and_serialises_competing_promotions() {
     success(&[
         "research-epoch-record",
         root_text,
-        &file(root, "epoch.yaml", &proposed),
+        &file(root, "epoch.yaml", proposed),
         "--overwrite",
     ]);
+    approval_file
+}
+
+#[test]
+fn research_requires_recorded_approval_and_serialises_competing_promotions() {
+    let workspace = setup();
+    let root = workspace.path();
+    let root_text = root.to_str().unwrap();
+    let registry = root.join(".fpa/models/registry.yaml");
+    let epoch_file = root.join(".fpa/research/test-1.epoch.yaml");
+    let mut proposed = candidate_epoch(root);
+    let approval_file = check_approval(root, &mut proposed);
+    let promote = ["model-promote", root_text, "test-1", &approval_file];
     let (first, second) = std::thread::scope(|scope| {
         let first = scope.spawn(|| run(&promote));
         let second = scope.spawn(|| run(&promote));

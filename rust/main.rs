@@ -25,6 +25,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
        au-fpa-pack xero-report FILE.csv [--tracking-comparison]
        au-fpa-pack hardcode-report FILE.xlsx [--sheet NAME] [--allowed NUMBERS]
+       au-fpa-pack verify-structure FILE.xlsx
        au-fpa-pack xero-budget BUDGET.json ACCOUNTS.json [--controls FILE.json]
        au-fpa-pack xero-reimport COMPARISON.json
        au-fpa-pack mcp-serve [ROOT]
@@ -269,6 +270,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             )?)?
         }
         [command, rest @ ..] if command == "hardcode-report" => hardcode_report(rest)?,
+        [command, file] if command == "verify-structure" => {
+            serde_json::to_string(&au_fpa_pack::verify_structure(Path::new(file))?)?
+        }
         [command, rest @ ..] if command == "xero-budget" => xero_files_cli::budget(rest)?,
         [command, rest @ ..] if command == "xero-reimport" => xero_files_cli::reimport(rest)?,
         [command, rest @ ..] if command == "mcp-serve" => return mcp_serve(rest),

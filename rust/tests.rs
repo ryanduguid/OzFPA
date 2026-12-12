@@ -1000,6 +1000,31 @@ fn cash_export_cli_keeps_workspace_metadata_separate_from_file_paths() {
 }
 
 #[test]
+fn verify_structure_reads_the_exported_file_without_changing_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("forecast.xlsx");
+    let file = path.to_str().unwrap();
+    for args in [
+        &["verify-structure"][..],
+        &["verify-structure", file],
+        &["verify-structure", file, "extra"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+    }
+    au_fpa_pack::model_to_excel(include_str!("model.yaml"), &path, None).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let result = run(&["verify-structure", file]);
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert!(report["checks_run"].as_u64().unwrap() > 100);
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
 fn exported_model_passes_the_formula_check_and_accepts_a_narrower_list() {
     let help = run(&["hardcode-report", "--help"]);
     assert!(help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--allowed"));

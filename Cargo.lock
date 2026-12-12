@@ -61,6 +61,7 @@ dependencies = [
  "getrandom",
  "indexmap",
  "num-bigint 0.5.1",
+ "quick-xml",
  "rand_mt",
  "regex",
  "rust_decimal",

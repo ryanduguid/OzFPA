@@ -29,7 +29,7 @@ pub struct HardcodeReport {
     pub cells_checked: usize,
 }
 
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     // Consume quotes and references in order. A sheet name may contain a
     // double quote, and a table column can be entirely numeric.
     Regex::new(concat!(
