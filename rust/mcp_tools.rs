@@ -11,7 +11,7 @@ use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     Cash13ExportOptions, Cash13Runway, Cash13TaxExport, Cash13TaxOptions, Config,
-    cash13_exports::from_exports,
+    cash13_exports::{Supplements, from_exports},
     cash13_from_config,
     cash13_workbook::build_workbook,
     inputs::parse,
@@ -108,6 +108,28 @@ fn tax_option<T: serde::de::DeserializeOwned + Default>(
     }
 }
 
+fn schedule_list<T: serde::de::DeserializeOwned>(
+    export: &Fields<'_>,
+    key: &str,
+) -> Result<Option<Vec<T>>, String> {
+    export
+        .get(key)
+        .map(|v| {
+            let invalid = || format!("export.{key} must be a list of schedule objects");
+            let items: Vec<&RawValue> = serde_json::from_str(v.get()).map_err(|_| invalid())?;
+            items
+                .into_iter()
+                .map(|item| {
+                    if !item.get().starts_with('{') {
+                        return Err(invalid());
+                    }
+                    serde_json::from_str(item.get()).map_err(|e| format!("export.{key}: {e}"))
+                })
+                .collect()
+        })
+        .transpose()
+}
+
 fn derive(
     workspace: &Workspace,
     config: &Path,
@@ -127,6 +149,10 @@ fn derive(
                     | "window_start"
                     | "receivables"
                     | "payables"
+                    | "paid_invoices"
+                    | "paid_receipts"
+                    | "payroll"
+                    | "loans"
                     | "bas_accounts"
                     | "bas_cycle"
                     | "lodgment_channel"
@@ -184,20 +210,24 @@ fn derive(
         Some(value) if integer(value.get()) => value.get().parse().unwrap_or(0),
         _ => return Err("export.weeks must be a whole number".into()),
     };
-    let receivables = export
-        .get("receivables")
-        .map(|value| workspace.path(Some(value), "export.receivables"))
-        .transpose()?;
-    let payables = export
-        .get("payables")
-        .map(|value| workspace.path(Some(value), "export.payables"))
-        .transpose()?;
+    let input = |key: &str| {
+        export
+            .get(key)
+            .map(|value| workspace.path(Some(value), &format!("export.{key}")))
+            .transpose()
+    };
+    let receivables = input("receivables")?;
+    let payables = input("payables")?;
+    let paid_invoices = input("paid_invoices")?;
+    let paid_receipts = input("paid_receipts")?;
     let balance_sheet =
         workspace.path(export.get("balance_sheet").copied(), "export.balance_sheet")?;
     let message = "out must not overwrite an export file";
     if out == balance_sheet
         || receivables.as_deref() == Some(out)
         || payables.as_deref() == Some(out)
+        || paid_invoices.as_deref() == Some(out)
+        || paid_receipts.as_deref() == Some(out)
     {
         return Err(message.into());
     }
@@ -227,14 +257,20 @@ fn derive(
         bas_accounts: &bas.iter().map(String::as_str).collect::<Vec<_>>(),
         weeks,
     };
-    from_exports(options, &tax, |path| {
+    let extra = Supplements {
+        paid_invoices: paid_invoices.as_deref(),
+        paid_receipts: paid_receipts.as_deref(),
+        payroll: schedule_list(&export, "payroll")?,
+        loans: schedule_list(&export, "loans")?,
+    };
+    from_exports(options, &tax, extra, |path| {
         read(workspace, path, protected, message)
     })
 }
 
 enum Source {
     Saved(Config),
-    Derived(Cash13TaxExport),
+    Derived(Box<Cash13TaxExport>),
 }
 
 fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
@@ -261,13 +297,13 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
 
     let mut protected = Vec::new();
     let source = match args.get("export") {
-        Some(value) => Source::Derived(derive(
+        Some(value) => Source::Derived(Box::new(derive(
             workspace,
             &config_path,
             &out,
             value,
             &mut protected,
-        )?),
+        )?)),
         None => {
             let yaml = read(workspace, &config_path, &mut protected, config_message)
                 .map_err(|error| file_error(&config_path, error))?;
@@ -300,7 +336,7 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
     });
     if let Source::Derived(export) = &source {
         result["derived"] =
-            serde_json::to_value(export.receipt()).map_err(|error| error.to_string())?;
+            serde_json::to_value(export.full_receipt()).map_err(|error| error.to_string())?;
     }
     if scenarios.is_some() {
         result["scenarios"] =

@@ -49,6 +49,14 @@
               "type": "string",
               "description": "Path relative to the server folder."
             },
+            "paid_invoices": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "paid_receipts": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
             "bas_accounts": {
               "type": "array",
               "items": {
@@ -59,12 +67,19 @@
             },
             "bas_cycle": {
               "type": "string",
-              "enum": ["quarterly", "monthly"],
+              "enum": [
+                "quarterly",
+                "monthly"
+              ],
               "default": "quarterly"
             },
             "lodgment_channel": {
               "type": "string",
-              "enum": ["original", "online", "agent"],
+              "enum": [
+                "original",
+                "online",
+                "agent"
+              ],
               "default": "original"
             },
             "december_agent_date": {
@@ -73,16 +88,124 @@
             },
             "paygw_accounts": {
               "type": "array",
-              "items": {"type": "string", "minLength": 1},
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "description": "Opening PAYG withholding account codes or names, disjoint from bas_accounts."
             },
             "paygw_withholder": {
               "type": "string",
-              "enum": ["small", "medium"]
+              "enum": [
+                "small",
+                "medium"
+              ]
             },
             "deferred_bas_payer": {
               "type": "boolean",
               "default": false
+            },
+            "payroll": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "net_wages": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "super_guarantee": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "payg_withholding": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "weekly",
+                      "biweekly",
+                      "monthly"
+                    ]
+                  },
+                  "first_payday": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "clearing_house_business_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "payday_super_kind": {
+                    "type": "string",
+                    "enum": [
+                      "usual",
+                      "initial_contribution"
+                    ],
+                    "default": "usual"
+                  }
+                },
+                "required": [
+                  "name",
+                  "net_wages",
+                  "super_guarantee",
+                  "cadence",
+                  "first_payday"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "loans": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "amount": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "recurrence": {
+                    "type": "string",
+                    "enum": [
+                      "weekly",
+                      "biweekly",
+                      "monthly",
+                      "quarterly"
+                    ]
+                  },
+                  "first_payment_date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "required": [
+                  "name",
+                  "amount",
+                  "recurrence",
+                  "first_payment_date"
+                ],
+                "additionalProperties": false
+              }
             },
             "weeks": {
               "type": "integer",

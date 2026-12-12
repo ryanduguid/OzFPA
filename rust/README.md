@@ -107,6 +107,51 @@ withholding accounts. The workbook server accepts the same options as
 `bas_cycle`, `lodgment_channel`, `december_agent_date`, `paygw_accounts`,
 `paygw_withholder` and `deferred_bas_payer` inside `export`.
 
+### Add payment history and recurring payments
+
+To estimate collection dates, pass `--paid-invoices invoices.csv` and
+`--paid-receipts receipts.csv` together with `--receivables open.csv`.
+Add an invoice date to each open item. The history files take ISO dates
+and the following headings.
+
+| File | CSV headings |
+|---|---|
+| Paid invoices | `invoice,customer,issued_on,due_on,amount` |
+| Receipts | `invoice,received_on,amount` |
+
+Each fully paid invoice counts once. The final instalment must precede
+the window for that invoice to inform the estimate. The receipt reports
+excluded clearances, forecasts beyond the window and due-date fallbacks.
+
+Use `--payroll wages.yaml` and `--loans loans.yaml` for recurring payments.
+Each file contains a list. A payroll entry can look like this.
+
+```yaml
+- name: Workshop
+  net_wages: 1800
+  super_guarantee: 240
+  payg_withholding: 200
+  cadence: biweekly
+  first_payday: '2026-10-02'
+```
+
+Supply `--paygw-withholder` for scheduled withholding. Opening withholding
+stays separate. Super from an earlier payday can still leave the bank
+during the window. Check the assumed clearing time and keep those
+payments out of aged payables.
+
+For a monthly loan, an example entry is
+`{name: Plant, amount: 500, recurrence: monthly, first_payment_date: '2026-10-31'}`.
+The next 2 payments fall on 30 November and 31 December. Include overdue
+instalments from before the window in aged payables. Exclude future
+instalments already in the schedule.
+
+In `cash13_workbook` supply `payroll` and `loans` as arrays of objects
+inside `export`. The `paid_invoices` and `paid_receipts` paths are relative
+to the server folder. Rust callers can pass `Cash13ExportFiles` to
+`cash13_config_from_export_files` and read `full_receipt()`. The existing
+`receipt()` keeps its original fields.
+
 ## Read saved Xero reports and budgets
 
 `xero-report` reads a P&L or balance-sheet CSV. It emits posting rows, account

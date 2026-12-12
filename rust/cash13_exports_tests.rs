@@ -1,6 +1,299 @@
 use std::{fs, sync::Barrier, thread};
 
 use super::*;
+use serde_json::{Value, json};
+
+fn scheduled(
+    start: &str,
+    weeks: usize,
+    payroll: Value,
+    loans: Value,
+    tax: &Cash13TaxOptions,
+) -> Result<Cash13TaxExport, String> {
+    let start: NaiveDate = start.parse().unwrap();
+    let inputs = Supplements {
+        payroll: if payroll.is_null() {
+            None
+        } else {
+            Some(serde_json::from_value(payroll).map_err(|e| e.to_string())?)
+        },
+        loans: if loans.is_null() {
+            None
+        } else {
+            Some(serde_json::from_value(loans).map_err(|e| e.to_string())?)
+        },
+        ..Default::default()
+    };
+    from_exports(
+        Cash13ExportOptions {
+            window_start: start,
+            balance_sheet_date: start.pred_opt(),
+            weeks,
+            ..options(Path::new("balance.csv"))
+        },
+        tax,
+        inputs,
+        |_| Ok("Code,Account,Amount\n090,Bank,5000\n826,Withholding,-180\n".into()),
+    )
+}
+
+#[test]
+fn absent_supplements_preserve_the_original_receipt_fields_and_wire_format() {
+    let export = scheduled(
+        "2026-07-01",
+        4,
+        Value::Null,
+        Value::Null,
+        &Cash13TaxOptions::default(),
+    )
+    .unwrap();
+    let Cash13TaxReceipt {
+        opening_cash,
+        window_start,
+        weeks,
+        receipts,
+        disbursements,
+        bas,
+        paygw,
+        assumptions,
+    } = export.receipt();
+    let original = Cash13TaxReceipt {
+        opening_cash,
+        window_start,
+        weeks,
+        receipts,
+        disbursements,
+        bas,
+        paygw,
+        assumptions,
+    };
+    assert_eq!(json!(original), json!(export.full_receipt()));
+    let empty = scheduled(
+        "2026-07-01",
+        4,
+        json!([]),
+        json!([]),
+        &Cash13TaxOptions::default(),
+    )
+    .unwrap();
+    let summary = empty.full_receipt();
+    assert_eq!(summary.loans.unwrap().count, 0);
+    assert_eq!(summary.payroll.unwrap().events, 0);
+}
+
+#[test]
+fn earlier_super_lands_inside_the_window_but_prior_withholding_is_only_paid_once() {
+    let tax = Cash13TaxOptions {
+        paygw_accounts: vec!["826".into()],
+        paygw_withholder: Some(PaygWithholder::Medium),
+        ..Default::default()
+    };
+    let payroll = json!([
+        {"name":"Prior","net_wages":300,"super_guarantee":50,"payg_withholding":180,"cadence":"monthly","first_payday":"2026-06-30","end_date":"2026-06-30"},
+        {"name":"Now","net_wages":500,"super_guarantee":60,"payg_withholding":90,"cadence":"monthly","first_payday":"2026-07-01","end_date":"2026-07-01"},
+        {"name":"Later","net_wages":100,"super_guarantee":80,"payg_withholding":100,"cadence":"weekly","first_payday":"2026-08-12"}
+    ]);
+    let export = scheduled("2026-07-01", 6, payroll, Value::Null, &tax).unwrap();
+    let r = export.full_receipt();
+    let p = r.payroll.unwrap();
+    assert_eq!(
+        (
+            p.net_wages_total,
+            p.super_guarantee_total,
+            p.payg_withholding_total,
+            p.events
+        ),
+        (500.0, 110.0, 0.0, 3)
+    );
+    assert_eq!(r.base.disbursements.total, 790.0);
+    let flows = &export.config().disbursements;
+    assert_eq!(
+        flows
+            .iter()
+            .map(|f| (f.amount, f.start_week))
+            .collect::<Vec<_>>(),
+        [(180., 3), (50., 4), (500., 1), (60., 2)]
+    );
+    assert!(flows[1].name.contains("due 2026-07-28"));
+    assert!(flows[3].name.contains("due 2026-07-10"));
+}
+
+#[test]
+fn payg_is_grouped_by_due_date_and_never_paid_on_the_exclusive_end() {
+    let tax = Cash13TaxOptions {
+        paygw_withholder: Some(PaygWithholder::Medium),
+        ..Default::default()
+    };
+    let payroll = json!([
+        {"name":"Team A","net_wages":0,"super_guarantee":0,"payg_withholding":0.1,"cadence":"weekly","first_payday":"2026-10-21","end_date":"2026-10-21"},
+        {"name":"Team B","net_wages":0,"super_guarantee":0,"payg_withholding":0.2,"cadence":"monthly","first_payday":"2026-10-25","end_date":"2026-10-25"}
+    ]);
+    // October withholding falls on Monday 23 November. The 5-week window ends that morning.
+    let early = scheduled("2026-10-19", 5, payroll.clone(), Value::Null, &tax).unwrap();
+    assert!(early.config().disbursements.is_empty());
+    let export = scheduled("2026-10-19", 6, payroll, Value::Null, &tax).unwrap();
+    let r = export.full_receipt();
+    assert_eq!(r.payroll.unwrap().events, 2);
+    assert_eq!(r.base.disbursements.count, 1);
+    assert_eq!(r.base.disbursements.total, 0.3);
+    assert!(
+        r.base
+            .assumptions
+            .iter()
+            .any(|s| s.contains("no opening BAS payment"))
+    );
+}
+
+#[test]
+fn initial_super_lag_and_calendar_review_are_disclosed() {
+    let run = |start, pay| scheduled(start, 5, pay, Value::Null, &Cash13TaxOptions::default());
+    let initial = json!([{"name":"New","net_wages":0,"super_guarantee":300,"cadence":"monthly","first_payday":"2026-07-01","end_date":"2026-07-01","payday_super_kind":"initial_contribution"}]);
+    for (start, week) in [("2026-06-29", 5), ("2026-07-20", 2)] {
+        let export = run(start, initial.clone()).unwrap();
+        let flow = &export.config().disbursements[0];
+        assert_eq!(flow.start_week, week);
+        assert!(flow.name.contains("due 2026-07-29"));
+    }
+    let before = run(
+        "2026-01-01",
+        json!([{
+            "name":"Old","net_wages":0,"super_guarantee":200,"cadence":"monthly",
+            "first_payday":"2025-12-29","end_date":"2025-12-29"
+        }]),
+    )
+    .unwrap();
+    assert!(before.config().disbursements.is_empty());
+    assert!(
+        before
+            .receipt()
+            .assumptions
+            .iter()
+            .any(|s| s.contains("Pre-review super omission"))
+    );
+    let slow = run(
+        "2026-10-01",
+        json!([{
+            "name":"Slow","net_wages":0,"super_guarantee":250,"cadence":"monthly",
+            "first_payday":"2026-10-01","end_date":"2026-10-01","clearing_house_business_days":10
+        }]),
+    )
+    .unwrap();
+    let p = slow.full_receipt().payroll.unwrap();
+    assert!(p.statutory_breach_risk);
+    let risk = &p.breach_risk_events[0];
+    assert!(risk.expected_receipt_date > risk.due_date);
+    assert_eq!(slow.config().disbursements[0].start_week, 1);
+    assert!(
+        slow.receipt()
+            .assumptions
+            .iter()
+            .any(|s| s.contains("Statutory breach risk"))
+    );
+}
+
+#[test]
+fn super_uses_the_initiation_date_even_when_the_fund_receives_cash_in_the_window() {
+    let payroll = json!([{
+        "name":"Early","net_wages":100,"super_guarantee":15,"cadence":"weekly",
+        "first_payday":"2026-07-01","end_date":"2026-07-01","clearing_house_business_days":2
+    }]);
+    // The 10 July deadline requires the 8 July cash movement.
+    let run = |start| {
+        scheduled(
+            start,
+            1,
+            payroll.clone(),
+            Value::Null,
+            &Cash13TaxOptions::default(),
+        )
+        .unwrap()
+    };
+    let at_open = run("2026-07-08");
+    assert_eq!(at_open.receipt().disbursements.total, 15.);
+    assert_eq!(at_open.config().disbursements[0].start_week, 1);
+    assert!(run("2026-07-09").config().disbursements.is_empty());
+}
+
+#[test]
+fn reject_bad_schedules_even_when_paydays_are_outside_the_window() {
+    let valid = json!({"name":"Staff","net_wages":100,"super_guarantee":10,"cadence":"monthly","first_payday":"2027-02-01"});
+    let run = |pay, loans| scheduled("2026-10-01", 5, pay, loans, &Cash13TaxOptions::default());
+    for change in [
+        json!({"net_wages":true}),
+        json!({"net_wages":-1}),
+        json!({"super_guarantee":-1}),
+        json!({"payg_withholding":-1}),
+        json!({"payg_withholding":1}),
+        json!({"name":" "}),
+        json!({"cadence":"quarterly"}),
+        json!({"end_date":"2026-12-01"}),
+        json!({"payday_super_kind":"initial_contribution"}),
+        json!({"clearing_house_business_days":1.5}),
+        json!({"first_payday":"2026-06-30","end_date":"2026-06-30","payday_super_kind":"initial_contribution"}),
+        json!({"first_payday":"2026-1-01"}),
+        json!({"super":1}),
+    ] {
+        let mut pay = valid.clone();
+        pay.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        assert!(run(json!([pay]), Value::Null).is_err(), "{pay}");
+    }
+    let mut copy = valid.clone();
+    copy["name"] = json!(" Staff ");
+    assert!(run(json!([valid, copy]), Value::Null).is_err());
+    let loan = json!({"name":"Plant","amount":10,"first_payment_date":"2026-10-31","recurrence":"monthly"});
+    for change in [
+        json!({"amount":0}),
+        json!({"amount":"10"}),
+        json!({"recurrence":"once"}),
+        json!({"end_date":"2025-01-01"}),
+    ] {
+        let mut payment = loan.clone();
+        payment
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        assert!(run(Value::Null, json!([payment])).is_err(), "{payment}");
+    }
+    assert!(run(Value::Null, json!([loan, loan])).is_err());
+}
+
+#[test]
+fn loan_dates_jump_to_the_window_without_losing_the_original_day() {
+    let example = |period: &str, first: &str, until: &str| json!({"name":period,"amount":5,"first_payment_date":first,"end_date":until,"recurrence":period});
+    let loans = json!([
+        example("weekly", "2000-01-01", "2027-02-06"),
+        example("biweekly", "2027-01-18", "2027-02-15"),
+        example("monthly", "2027-01-31", "2027-03-31"),
+        example("quarterly", "2026-11-30", "2027-02-28")
+    ]);
+    let export = scheduled(
+        "2027-02-01",
+        10,
+        Value::Null,
+        loans,
+        &Cash13TaxOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        export
+            .config()
+            .disbursements
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "weekly (2027-02-06)",
+            "biweekly (2027-02-01)",
+            "biweekly (2027-02-15)",
+            "monthly (2027-02-28)",
+            "monthly (2027-03-31)",
+            "quarterly (2027-02-28)"
+        ]
+    );
+    assert_eq!(export.receipt().disbursements.total, 30.0);
+}
 
 fn options(balance_sheet: &Path) -> Cash13ExportOptions<'_> {
     Cash13ExportOptions {
@@ -13,6 +306,149 @@ fn options(balance_sheet: &Path) -> Cash13ExportOptions<'_> {
         bas_accounts: &[],
         weeks: 13,
     }
+}
+
+fn history_export(aged: &str, invoices: &str, receipts: &str) -> Result<Cash13TaxExport, String> {
+    let opts = Cash13ExportOptions {
+        receivables: Some(Path::new("aged")),
+        ..options(Path::new("bank"))
+    };
+    let extra = Supplements {
+        paid_invoices: Some(Path::new("paid")),
+        paid_receipts: Some(Path::new("receipts")),
+        ..Default::default()
+    };
+    from_exports(opts, &Cash13TaxOptions::default(), extra, |file| {
+        Ok(match file.to_str().unwrap() {
+            "bank" => "Code,Account,Amount\n090,Bank,5000\n".into(),
+            "aged" => format!("Customer,Invoice,Issued on,Due Date,Due\n{aged}"),
+            "paid" => invoices.into(),
+            "receipts" => receipts.into(),
+            _ => unreachable!(),
+        })
+    })
+}
+
+const PAID: &str = "invoice,customer,issued_on,due_on,amount\n";
+const RECEIVED: &str = "invoice,received_on,amount\n";
+
+#[test]
+fn history_counts_settled_invoices_not_instalments_and_conditions_on_lateness() {
+    let mut invoices = PAID.to_string();
+    let mut receipts = RECEIVED.to_string();
+    let aged = "A,open,01/11/2026,22/12/2026,500\n";
+    for (i, late) in [9, 10, 11, 12, 30, 40, 10, 50].into_iter().enumerate() {
+        let customer = if i == 6 { "B" } else { "A" };
+        let date = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap() + chrono::Days::new(late);
+        invoices.push_str(&format!("00{i},{customer},2026-07-01,2026-08-01,60\n"));
+        if i == 0 {
+            for _ in 0..6 {
+                receipts.push_str(&format!("00{i},{date},10\n"));
+            }
+        } else {
+            receipts.push_str(&format!("00{i},{date},60\n"));
+        }
+        let export = history_export(aged, &invoices, &receipts).unwrap();
+        let r = export.full_receipt().receivables_prediction.unwrap();
+        assert_eq!(r.history.eligible_paid_count, i + 1);
+        let label = &export.config().receipts[0].name;
+        match i {
+            0..=5 => assert!(label.contains("due-date fallback")),
+            6 => {
+                assert_eq!(r.pooled_predicted_count, 1);
+                assert!(label.contains("11 days late"));
+            }
+            _ => {
+                assert_eq!(r.customer_predicted_count, 1);
+                assert!(label.contains("12 days late"));
+            }
+        }
+    }
+    let after = history_export(
+        "A,open,2026-12-01,2027-06-01,45\n",
+        &format!("{PAID}001,A,2026-09-01,2026-10-01,10\n"),
+        &format!("{RECEIVED}001,2026-10-10,10\n"),
+    )
+    .unwrap();
+    let p = after.full_receipt().receivables_prediction.unwrap();
+    assert_eq!(
+        (
+            p.after_window_count,
+            p.fallback_receipt_count,
+            p.fallback_receipt_amount
+        ),
+        (1, 1, 45.0)
+    );
+    assert!(after.config().receipts.is_empty());
+}
+
+#[test]
+fn long_prediction_labels_fold_only_single_spaces_and_round_trip() {
+    let first = "A".repeat(71);
+    let second = "x".repeat(77);
+    let line = format!("- name: '{first}  sale {second} collected'\n");
+    let mut result = String::new();
+    append_label(&mut result, &line);
+    assert_eq!(
+        result,
+        format!("- name: '{first}  sale\n    {second}\n    collected'\n")
+    );
+    assert_eq!(
+        yaml_serde::from_str::<yaml_serde::Value>(&line).unwrap(),
+        yaml_serde::from_str::<yaml_serde::Value>(&result).unwrap()
+    );
+    for value in [
+        format!("- name: \"{second} still escaped\"\n"),
+        format!("- name: |\n    {second} on two\n    lines\n"),
+    ] {
+        let mut unchanged = String::new();
+        append_label(&mut unchanged, &value);
+        assert_eq!(unchanged, value);
+    }
+}
+
+#[test]
+fn malformed_history_is_refused_before_the_cutoff_filter() {
+    let aged = "A,open,2026-12-01,2027-01-02,90\n";
+    let invoice = format!("{PAID}001,A,2026-07-01,2026-08-01,100\n");
+    let receipt = format!("{RECEIVED}001,2027-01-03,100\n");
+    for bad in [
+        "",
+        "invoice,customer,issued_on,amount\n",
+        "invoice,customer,issued_on,due_on,amount,amount\n",
+        &format!("{PAID}001,A,2026-10-01,2026-09-01,100\n"),
+        &format!("{PAID}001,,2026-07-01,2026-08-01,100\n"),
+        &format!("{PAID}001,A,2026-07-01\n"),
+        &format!("{PAID}001,\"A,2026-07-01,2026-08-01,100\n"),
+    ] {
+        assert!(history_export(aged, bad, &receipt).is_err(), "{bad}");
+    }
+    for row in [
+        "001,2027-01-04,0",
+        "001,2027-01-04,NaN",
+        "001,2027-01-04,1",
+        "001,2026-06-01,100",
+        "001,04/01/2027,100",
+        "1,2027-01-04,100",
+    ] {
+        assert!(
+            history_export(aged, &invoice, &format!("{RECEIVED}{row}\n")).is_err(),
+            "{row}"
+        );
+    }
+    for row in [
+        "A,open,,2027-01-02,90",
+        "A,open,2027-01-10,2027-01-10,90",
+        "A,open,2026-12-03,2026-11-01,90",
+        "A,open,invalid,2027-01-02,90",
+    ] {
+        assert!(history_export(row, &invoice, &receipt).is_err(), "{row}");
+    }
+    let huge = "A,1,2026-11-01,2026-12-31,1e308\nB,2,2026-11-01,2026-12-31,1e308\n";
+    assert_eq!(
+        history_export(huge, &invoice, &receipt).unwrap_err(),
+        "fallback receipts total must be finite"
+    );
 }
 
 #[test]

@@ -79,6 +79,21 @@ pub(crate) fn calendar(
 }
 
 impl Terms {
+    pub(crate) fn scheduled(
+        payday: NaiveDate,
+        kind: PaydaySuperKind,
+        clearing_house_business_days: u32,
+    ) -> Self {
+        Self {
+            payday,
+            kind,
+            clearing_house_business_days,
+            rejected_payment: false,
+            returned_on: None,
+            resubmitted_on: None,
+        }
+    }
+
     pub(crate) fn deadline(
         self,
         calendar: &PayrollHolidayCalendar,

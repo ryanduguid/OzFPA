@@ -11,8 +11,8 @@ use std::{
 };
 
 use au_fpa_pack::{
-    BasCycle, Cash13ExportOptions, Cash13TaxOptions, LodgmentChannel, PaygWithholder,
-    cash13_config_from_exports_with_tax,
+    BasCycle, Cash13ExportFiles, Cash13ExportOptions, Cash13TaxOptions, LodgmentChannel,
+    PaygWithholder, cash13_config_from_export_files,
 };
 use chrono::NaiveDate;
 use serde::{Serialize, Serializer, ser::Error as _};
@@ -26,6 +26,7 @@ const HELP: &str = "Usage: au-fpa-pack cash13-from-export [ROOT] --balance-sheet
        [--balance-sheet-date DATE] [--receivables FILE] [--payables FILE] [--bas-account NAME] [--weeks N]
        [--bas-cycle quarterly|monthly] [--lodgment-channel original|online|agent] [--december-agent-date]
        [--paygw-account NAME] [--paygw-withholder small|medium] [--deferred-bas-payer]
+       [--payroll FILE] [--loans FILE] [--paid-invoices FILE --paid-receipts FILE]
 
 Opening balances must be dated the day before the forecast. Supply --balance-sheet-date for flat files.
 Repeat --bank-account, --bas-account and --paygw-account for each selected account.
@@ -41,6 +42,10 @@ const FLAGS: &[&str] = &[
     "--out",
     "--receivables",
     "--payables",
+    "--payroll",
+    "--loans",
+    "--paid-invoices",
+    "--paid-receipts",
     "--bas-account",
     "--bas-cycle",
     "--lodgment-channel",
@@ -61,6 +66,7 @@ struct Options {
     payables: Option<PathBuf>,
     bas_accounts: Vec<String>,
     tax: Cash13TaxOptions,
+    files: Cash13ExportFiles,
     weeks: usize,
     out: PathBuf,
 }
@@ -84,6 +90,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut bank_accounts, mut bas_accounts) = (Vec::new(), Vec::new());
     let mut weeks = 13;
     let mut tax = Cash13TaxOptions::default();
+    let mut files = Cash13ExportFiles::default();
     let mut positional = false;
     let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
@@ -171,6 +178,10 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             }
             "--receivables" => receivables = Some(value.into()),
             "--payables" => payables = Some(value.into()),
+            "--payroll" => files.payroll = Some(value.into()),
+            "--loans" => files.loans = Some(value.into()),
+            "--paid-invoices" => files.paid_invoices = Some(value.into()),
+            "--paid-receipts" => files.paid_receipts = Some(value.into()),
             "--out" => out = Some(value.into()),
             "--weeks" => {
                 let value = text()?;
@@ -208,6 +219,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         payables,
         bas_accounts,
         tax,
+        files,
         weeks,
         out: out.unwrap(),
     })
@@ -244,7 +256,7 @@ pub(super) fn receipt_path(path: &Path, _requested: &Path) -> Result<String, Str
 fn export(options: Options) -> Result<Value, String> {
     let bank_accounts: Vec<_> = options.bank_accounts.iter().map(String::as_str).collect();
     let bas_accounts: Vec<_> = options.bas_accounts.iter().map(String::as_str).collect();
-    let export = cash13_config_from_exports_with_tax(
+    let export = cash13_config_from_export_files(
         Cash13ExportOptions {
             balance_sheet: &options.balance_sheet,
             balance_sheet_date: options.balance_sheet_date,
@@ -256,8 +268,10 @@ fn export(options: Options) -> Result<Value, String> {
             weeks: options.weeks,
         },
         &options.tax,
+        &options.files,
     )?;
-    let mut data = serde_json::to_value(export.receipt()).map_err(|error| error.to_string())?;
+    let mut data =
+        serde_json::to_value(export.full_receipt()).map_err(|error| error.to_string())?;
     let destination = export.write_config(&options.out)?;
     data["config_path"] = receipt_path(&destination, &options.out)?.into();
     Ok(data)

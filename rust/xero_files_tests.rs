@@ -598,6 +598,84 @@ fn cash_export_carries_only_receipts_and_payments_inside_the_requested_weeks() {
 }
 
 #[test]
+fn export_cash_inputs_keep_the_cutoff_and_original_month_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = |file, text| write(dir.path(), file, text);
+    let balance = save("balance.csv", "Code,Account,Amount\n090,Bank,5000\n");
+    let aged = save(
+        "open.csv",
+        "Invoice,Customer,Issue date,Due date,Due\n007,A,2027-01-01,2027-01-04,90\n",
+    );
+    let invoices = save(
+        "paid.csv",
+        "invoice,customer,issued_on,due_on,amount\n001,A,2026-09-01,2026-09-30,100\n",
+    );
+    let receipts = save(
+        "received.csv",
+        "invoice,received_on,amount\n001,2026-10-10,60\n001,2027-01-01,40\n",
+    );
+    let payroll = save(
+        "wages.yaml",
+        "- name: Staff\n  net_wages: 100\n  super_guarantee: 0\n  cadence: monthly\n  first_payday: 2027-01-15\n",
+    );
+    let loans = dir.path().join("loans.yaml");
+    let out = dir.path().join("derived.yaml");
+    let args = [
+        "cash13-from-export",
+        "--window-start",
+        "2027-01-01",
+        "--bank-account",
+        "090",
+        "--balance-sheet-date",
+        "2026-12-31",
+        "--balance-sheet",
+        balance.to_str().unwrap(),
+        "--receivables",
+        aged.to_str().unwrap(),
+        "--paid-invoices",
+        invoices.to_str().unwrap(),
+        "--paid-receipts",
+        receipts.to_str().unwrap(),
+        "--payroll",
+        payroll.to_str().unwrap(),
+        "--loans",
+        loans.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    for invalid in [
+        "null",
+        "{}",
+        "- name: Missing\n",
+        "- [Plant, 10, quarterly, 2027-01-01, null]\n",
+        "- name: Bad\n  amount: true\n  recurrence: monthly\n  first_payment_date: 2027-01-01\n",
+    ] {
+        fs::write(&loans, invalid).unwrap();
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(!out.exists());
+    }
+    fs::write(
+        &loans,
+        "- name: Plant\n  amount: 25\n  recurrence: monthly\n  first_payment_date: 2026-12-31\n",
+    )
+    .unwrap();
+    let result = success(&args);
+    let data = &result["data"];
+    let prediction = &data["receivables_prediction"];
+    assert_eq!(prediction["excluded_future_clearances"], 1);
+    assert_eq!(prediction["fallback_receipt_amount"], 90.0);
+    assert_eq!(data["payroll"]["net_wages_total"], 300.0);
+    assert_eq!(data["loans"], json!({"schedules":1,"count":3,"total":75.0}));
+    let forecast = success(&["cash13", out.to_str().unwrap()]);
+    assert_eq!(forecast["weekly"][12]["ending_cash"], 4715.0);
+    let yaml = fs::read_to_string(out).unwrap();
+    for day in ["2027-01-31", "2027-02-28", "2027-03-31"] {
+        assert!(yaml.contains(&format!("Plant ({day})")));
+    }
+}
+
+#[test]
 fn export_separates_opening_withholding_and_bas_without_double_counting() {
     let dir = tempfile::tempdir().unwrap();
     let balance = write(

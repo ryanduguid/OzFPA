@@ -29,6 +29,10 @@ pub(crate) fn parse_mapping<T: DeserializeOwned>(value: Value) -> Result<T, Stri
     if !value.is_mapping() {
         return Err("expected a YAML mapping".into());
     }
+    untagged(value)
+}
+
+pub(crate) fn untagged<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     if tagged(&value) {
         return Err("unsupported YAML tag".into());
     }
@@ -253,13 +257,9 @@ fn calendar_weeks(
     weeks: RangeInclusive<u64>,
     mut add: impl FnMut(u64),
 ) {
-    // Always offset the original day. February must not reset a 31st anchor.
-    let month = |day: NaiveDate| day.year() as u32 * 12 + day.month0();
-    let elapsed = month(window).saturating_sub(month(anchor));
-    let mut offset = elapsed / step * step;
-    while let Some(day) = anchor.checked_add_months(Months::new(offset)) {
+    for day in calendar_dates(anchor, window, step) {
         let week = (day - window).num_days().div_euclid(7) + 1;
-        if day.year() > 9999 || week > *weeks.end() as i64 {
+        if week > *weeks.end() as i64 {
             break;
         }
         if let Ok(week) = u64::try_from(week)
@@ -267,8 +267,21 @@ fn calendar_weeks(
         {
             add(week);
         }
-        offset += step;
     }
+}
+
+// Offset the original date each time. February must not reset a 31st anchor.
+pub(crate) fn calendar_dates(
+    anchor: NaiveDate,
+    start: NaiveDate,
+    step: u32,
+) -> impl Iterator<Item = NaiveDate> {
+    let month = |day: NaiveDate| day.year() as u32 * 12 + day.month0();
+    let elapsed = month(start).saturating_sub(month(anchor));
+    (elapsed / step..)
+        .map_while(move |n| anchor.checked_add_months(Months::new(n * step)))
+        .take_while(|day| day.year() <= 9999)
+        .skip_while(move |day| *day < start)
 }
 
 pub fn totals(

@@ -87,9 +87,11 @@ pub use calendar::{
     fy_month_range, fy_quarter_label, fy_summary, fy_summary_from_config, fy_year,
 };
 pub use cash13_exports::{
-    Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTax,
-    Cash13ExportTotal, Cash13TaxExport, Cash13TaxOptions, Cash13TaxPeriod, Cash13TaxReceipt,
-    cash13_config_from_exports, cash13_config_from_exports_with_tax,
+    BreachRisk, Cash13Export, Cash13ExportBas, Cash13ExportFiles, Cash13ExportOptions,
+    Cash13ExportReceipt, Cash13ExportTax, Cash13ExportTotal, Cash13FileReceipt, Cash13TaxExport,
+    Cash13TaxOptions, Cash13TaxPeriod, Cash13TaxReceipt, LoanSummary, PayrollSummary,
+    ReceivablesPrediction, cash13_config_from_export_files, cash13_config_from_exports,
+    cash13_config_from_exports_with_tax,
 };
 pub use cash13_workbook::{Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook};
 pub use collections::{Collection, Collections, Debtor, collections};

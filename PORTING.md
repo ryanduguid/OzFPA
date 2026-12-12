@@ -23,6 +23,12 @@ validation, default weeks, BAS timing and the no-overwrite rule. Rust emits
 its own diagnostic text for an invalid horizon, a missing prior date or a
 period outside the reviewed BAS calendar.
 
+The CLI and workbook tool also accept payroll and loan schedules and paired
+invoice and receipt histories. The importer checks the payment cutoff before
+selecting the conditional median. It distinguishes wages, withholding due
+dates and the date super leaves the bank. Tests cover the quarterly
+transition, earlier paydays, split receipts and month-end repayments.
+
 Weekly workbook cells follow the Python writer's 16 significant digits.
 The forecast and JSON receipt retain binary64 precision. If rounding a
 finite cell would overflow, the workbook retains the finite input.

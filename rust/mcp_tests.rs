@@ -385,6 +385,78 @@ fn mcp_refuses_invalid_opening_dates_before_creating_either_output() {
 }
 
 #[test]
+fn workbook_cash_inputs_share_the_export_and_protect_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    fs::write(file("bank.csv"), "Code,Account,Amount\n090,Bank,500\n").unwrap();
+    fs::write(
+        file("open.csv"),
+        "Customer,Invoice,Invoice date,Due date,Due\nA,open,2026-09-01,2026-10-04,40\n",
+    )
+    .unwrap();
+    let mut invoices = String::from("invoice,customer,issued_on,due_on,amount\n");
+    let mut receipts = String::from("invoice,received_on,amount\n");
+    for i in 1..=6 {
+        invoices.push_str(&format!("I{i},A,2026-08-01,2026-08-31,50\n"));
+        receipts.push_str(&format!("I{i},2026-09-{:02},50\n", i * 2));
+    }
+    fs::write(file("issued.csv"), &invoices).unwrap();
+    fs::write(file("received.csv"), &receipts).unwrap();
+    let call = |change: Value| {
+        let mut export = json!({
+            "balance_sheet":"bank.csv","bank_accounts":["090"],"window_start":"2026-10-01",
+            "balance_sheet_date":"2026-09-30","receivables":"open.csv","paid_invoices":"issued.csv",
+            "paid_receipts":"received.csv","paygw_withholder":"medium",
+            "payroll":[{"name":"Staff","net_wages":30,"super_guarantee":0,"payg_withholding":5,
+                "cadence":"weekly","first_payday":"2026-10-02","end_date":"2026-10-09"}],
+            "loans":[{"name":"Plant","amount":10,"first_payment_date":"2026-10-01","recurrence":"quarterly"}]
+        });
+        export
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+            "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":export}}});
+        replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0)
+    };
+    for invalid in [
+        json!({"loans":"loans.yaml"}),
+        json!({"loans":[["Plant",10,"quarterly","2026-10-01",null]]}),
+        json!({"payroll":[["Team",100,0,0,"weekly","2026-10-01",null,0,"usual"]]}),
+        json!({"payroll":null}),
+        json!({"payroll":{}}),
+        json!({"paid_invoices":"../elsewhere.csv"}),
+        json!({"paid_receipts":"cash.xlsx"}),
+    ] {
+        let response = call(invalid);
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(!file("cash.yaml").exists() && !file("cash.xlsx").exists());
+    }
+    fs::hard_link(file("received.csv"), file("cash.xlsx")).unwrap();
+    let refusal = call(json!({}));
+    assert_eq!(refusal["result"]["isError"], true, "{refusal}");
+    assert_eq!(fs::read_to_string(file("received.csv")).unwrap(), receipts);
+    assert!(!file("cash.yaml").exists());
+    fs::remove_file(file("cash.xlsx")).unwrap();
+    let response = call(json!({}));
+    let result = &response["result"]["structuredContent"]["derived"];
+    assert_eq!(
+        result["payroll"]["payg_withholding_total"], 10.0,
+        "{response}"
+    );
+    assert_eq!(result["payroll"]["events"], 4);
+    assert_eq!(result["loans"]["count"], 1);
+    assert_eq!(result["disbursements"], json!({"count":4,"total":80.0}));
+    assert_eq!(
+        result["receivables_prediction"]["customer_predicted_count"],
+        1
+    );
+    let yaml = fs::read_to_string(file("cash.yaml")).unwrap();
+    assert!(yaml.contains("6 days late") && yaml.contains("start_week: 2"));
+    assert!(file("cash.xlsx").is_file());
+}
+
+#[test]
 fn workbook_exports_share_the_monthly_tax_rules_and_reject_account_aliases() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

@@ -15,7 +15,7 @@ use crate::inputs::{
 use crate::monthly::ordinal;
 
 const MIN_SAMPLE: usize = 6;
-const FALLBACK: &str = "insufficient_conditional_history";
+pub(crate) const FALLBACK: &str = "insufficient_conditional_history";
 
 /// Preserve the original invoice label in reports, including leading zeroes in text.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -80,23 +80,23 @@ impl Invoice {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
-    invoice: Id,
+pub(crate) struct Receipt {
+    pub(crate) invoice: Id,
     #[serde(deserialize_with = "date")]
-    received_on: NaiveDate,
+    pub(crate) received_on: NaiveDate,
     #[serde(deserialize_with = "positive")]
-    amount: f64,
+    pub(crate) amount: f64,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Ledger {
     #[serde(deserialize_with = "non_null")]
-    invoices: Vec<Invoice>,
+    pub(crate) invoices: Vec<Invoice>,
     #[serde(deserialize_with = "non_null")]
-    receipts: Vec<Receipt>,
+    pub(crate) receipts: Vec<Receipt>,
     #[serde(deserialize_with = "non_null")]
-    open_invoices: Vec<Invoice>,
+    pub(crate) open_invoices: Vec<Invoice>,
 }
 
 #[derive(Deserialize)]

@@ -93,6 +93,22 @@ struct SuperRules {
     quarterly_due: BTreeMap<String, Due>,
 }
 
+static SUPER: LazyLock<SuperRules> = LazyLock::new(|| {
+    parse(include_str!("../pyfpa/au/data/super_guarantee.yaml"))
+        .expect("bundled super guarantee dates")
+});
+
+pub(crate) fn payday_terms(initial: bool) -> (NaiveDate, u32) {
+    (
+        SUPER.payday_super_from,
+        if initial {
+            20
+        } else {
+            SUPER.usual_period_business_days
+        },
+    )
+}
+
 /// Find the standard super guarantee receipt deadline for the given payday.
 /// The caller supplies business days and the calendar's reviewed span.
 pub fn super_guarantee_due_date(
@@ -107,33 +123,25 @@ pub(crate) fn super_dates(
     calendar: &dyn PayrollBusinessCalendar,
     initial: bool,
 ) -> Result<(NaiveDate, u32, NaiveDate), String> {
-    static RULES: LazyLock<SuperRules> = LazyLock::new(|| {
-        parse(include_str!("../pyfpa/au/data/super_guarantee.yaml"))
-            .expect("bundled super guarantee dates")
-    });
-    if payday > RULES.reviewed_until {
+    if payday > SUPER.reviewed_until {
         return Err(format!("{payday} exceeds reviewed super guarantee dates"));
     }
-    let (due, days) = if payday >= RULES.payday_super_from {
-        let days = if initial {
-            20
-        } else {
-            RULES.usual_period_business_days
-        };
+    let (transition, days) = payday_terms(initial);
+    let (due, days) = if payday >= transition {
         (calendar.add_business_days(payday, days)?, days)
     } else {
         if initial {
             return Err("initial_contribution requires the Payday Super regime".into());
         }
         let period = quarter_end(month_start(payday));
-        let nominal = RULES.quarterly_due[&period.format("%m").to_string()].after(period);
+        let nominal = SUPER.quarterly_due[&period.format("%m").to_string()].after(period);
         let prior = nominal
             .pred_opt()
             .ok_or("super due date is outside the calendar")?;
         (calendar.add_business_days(prior, 1)?, 0)
     };
     calendar.check_horizon(due)?;
-    Ok((due, days, RULES.reviewed_until))
+    Ok((due, days, SUPER.reviewed_until))
 }
 
 #[derive(Deserialize)]
@@ -288,7 +296,7 @@ pub struct PaygDueRule {
 }
 
 impl PaygDueRule {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.withholder == PaygWithholder::Large {
             return Err("large withholders need explicit due dates".into());
         }
