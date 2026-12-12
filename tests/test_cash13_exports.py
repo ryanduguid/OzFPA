@@ -262,10 +262,14 @@ def test_aged_totals_must_be_finite(tmp_path, side, label):
         _lumbridge(**{side: aged})
 
 
-def test_bas_total_must_be_finite_outside_the_forecast(tmp_path):
+def test_tax_totals_must_be_finite_outside_the_forecast(tmp_path):
     balance = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,-1e308\n826,PAYGW,-1e308\n", "bs.csv")
-    with pytest.raises(ValueError, match="BAS balance must be finite"):
-        _lumbridge(balance_sheet=balance, bas_accounts=["820", "826"], weeks=1)
+    for cycle in ("quarterly", "monthly"):
+        with pytest.raises(ValueError, match="BAS balance must be finite"):
+            _lumbridge(balance_sheet=balance, bas_accounts=["820", "826"], bas_cycle=cycle, weeks=1)
+    with pytest.raises(ValueError, match="PAYGW balance must be finite"):
+        _lumbridge(balance_sheet=balance, bas_accounts=None, paygw_accounts=["820", "826"],
+                   paygw_withholder="small", weeks=1)
 
 
 def test_2_suppliers_may_share_a_bill_number(tmp_path):
@@ -771,6 +775,14 @@ def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_
     inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
     rec_path.write_text("\n".join(rec_rows) + "\n", encoding="utf-8")
     return inv_path, rec_path
+
+
+def test_fallback_total_must_be_finite(tmp_path):
+    paid_inv, paid_rec = _write_paid_history(tmp_path)
+    aged = _csv(tmp_path, "Contact,Invoice Number,Invoice Date,Due Date,Amount Due\n"
+                "A,1,2026-08-01,2026-09-01,1e308\nB,2,2026-08-01,2026-09-01,1e308\n")
+    with pytest.raises(ValueError, match="fallback receipts total must be finite"):
+        _lumbridge(receivables=aged, paid_invoices=paid_inv, paid_receipts=paid_rec)
 
 
 def test_paid_history_receivables_prediction_and_validation(tmp_path):

@@ -361,7 +361,7 @@ def _predicted_receivables_flows(
         "pooled_predicted_count": int((predicted["basis"] == "all customers").sum()),
         "after_window_count": int(predicted["week"].isna().sum()),
         "fallback_receipt_count": fallback_count,
-        "fallback_receipt_amount": float(_exact_sum(fallbacks["amount"].tolist())),
+        "fallback_receipt_amount": _finite_float(_exact_sum(fallbacks["amount"]), "fallback receipts total"),
         "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY if fallback_count > 0 else None,
     }
     return flows, summary, _prediction_assumptions(len(lines), summary, weeks)
@@ -383,14 +383,15 @@ def _bas_monthly(
     due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "BAS balance")
     bas: dict[str, Any] = {
         "period_end": balance_date.isoformat(),
         "due_date": due.isoformat(),
-        "amount": float(payable),
+        "amount": amount,
         "week": week if inside else None,
     }
     flow = (
-        WeeklyFlow(name=f"BAS month ending {balance_date.isoformat()}", amount=float(abs(payable)), start_week=week)
+        WeeklyFlow(name=f"BAS month ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
         if payable and inside
         else None
     )
@@ -527,16 +528,17 @@ def _opening_paygw(
     )(balance_date)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "PAYGW balance")
     paygw: dict[str, Any] = {
         "as_at": balance_date.isoformat(),
         "due_date": due.isoformat(),
-        "amount": float(payable),
+        "amount": amount,
         "week": week if inside else None,
     }
     flow = (
         WeeklyFlow(
             name=f"Opening PAYG withholding as at {balance_date.isoformat()} (due {due.isoformat()})",
-            amount=float(abs(payable)),
+            amount=abs(amount),
             start_week=week,
         )
         if payable and inside
