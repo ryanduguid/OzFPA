@@ -621,6 +621,11 @@ fn export_separates_opening_withholding_and_bas_without_double_counting() {
     ];
     for (extra, code) in [
         (vec!["--paygw-account", "826"], 1),
+        (vec!["--bas-account", "Bank"], 1),
+        (
+            vec!["--paygw-account", "Bank", "--paygw-withholder", "medium"],
+            1,
+        ),
         (
             vec![
                 "--bas-account",

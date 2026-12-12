@@ -4,12 +4,10 @@ use std::{
     collections::{BTreeSet, HashSet},
     fmt::Write as _,
     io::{self, Write as _},
-    num::NonZeroU64,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
-use bigdecimal::{BigDecimal, Context, RoundingMode, Zero};
+use bigdecimal::{BigDecimal, RoundingMode, Zero};
 use caseless::default_case_fold_str;
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
@@ -314,13 +312,10 @@ fn save_new(path: &Path, text: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-// The Python summary adds the shortest decimal spelling of each binary64 input.
-static MONEY: LazyLock<Context> =
-    LazyLock::new(|| Context::new(NonZeroU64::new(28).unwrap(), RoundingMode::HalfEven));
-
-fn add_amount(total: &BigDecimal, amount: f64) -> BigDecimal {
+// Keep each shortest decimal spelling exact until opposite balances have cancelled.
+fn add_amount(total: BigDecimal, amount: f64) -> BigDecimal {
     let decimal: BigDecimal = float_text(amount).parse().expect("finite decimal amount");
-    MONEY.add_refs(total, &decimal)
+    total + decimal
 }
 
 fn amount(total: &BigDecimal, label: &str) -> Result<f64, String> {
@@ -333,6 +328,20 @@ fn amount(total: &BigDecimal, label: &str) -> Result<f64, String> {
 }
 
 type Accounts<'a> = BTreeSet<(&'a str, &'a str)>;
+
+fn require_disjoint(left: &Accounts<'_>, right: &Accounts<'_>, names: &str) -> Result<(), String> {
+    let overlap: Vec<_> = left
+        .intersection(right)
+        .map(|(code, name)| format!("({}, {})", quoted(code), quoted(name)))
+        .collect();
+    if !overlap.is_empty() {
+        return Err(format!(
+            "accounts cannot appear in both {names}: [{}]",
+            overlap.join(", ")
+        ));
+    }
+    Ok(())
+}
 
 fn balance<'a>(
     rows: &'a [XeroRow],
@@ -374,10 +383,9 @@ fn balance<'a>(
                 quoted(key)
             ));
         }
-        let subtotal = hits.iter().fold(BigDecimal::zero(), |total, row| {
-            add_amount(&total, row.amount)
-        });
-        total = MONEY.add_refs(&total, &subtotal);
+        for row in hits {
+            total = add_amount(total, row.amount);
+        }
     }
     Ok((total, taken))
 }
@@ -574,12 +582,12 @@ fn aged_flows(
         let due = due_date(due_text, &location())?;
         let Some(week) = window_week(due.max(start), start, weeks) else {
             later_count += 1;
-            later = add_amount(&later, value);
+            later = add_amount(later, value);
             continue;
         };
         if due < start {
             overdue_count += 1;
-            overdue = add_amount(&overdue, value);
+            overdue = add_amount(overdue, value);
         }
         flows.push(Flow::once(
             format!("{number} {contact} (due {due})"),
@@ -704,6 +712,7 @@ impl Cash13TaxOptions {
     fn paygw(
         &self,
         rows: &[XeroRow],
+        banks: &Accounts<'_>,
         bas: &Accounts<'_>,
         day: NaiveDate,
         start: NaiveDate,
@@ -714,16 +723,8 @@ impl Cash13TaxOptions {
             .ok_or("paygw_accounts requires paygw_withholder ('small' or 'medium')")?;
         let keys: Vec<_> = self.paygw_accounts.iter().map(String::as_str).collect();
         let (raw, accounts) = balance(rows, &keys, "PAYGW account")?;
-        let overlap: Vec<_> = accounts
-            .intersection(bas)
-            .map(|(code, name)| format!("({}, {})", quoted(code), quoted(name)))
-            .collect();
-        if !overlap.is_empty() {
-            return Err(format!(
-                "accounts cannot appear in both bas_accounts and paygw_accounts: [{}]",
-                overlap.join(", ")
-            ));
-        }
+        require_disjoint(bas, &accounts, "bas_accounts and paygw_accounts")?;
+        require_disjoint(banks, &accounts, "bank_accounts and paygw_accounts")?;
         let due_date = PaygDueRule {
             withholder,
             deferred_bas_payer: self.deferred_bas_payer,
@@ -759,7 +760,7 @@ impl Cash13TaxOptions {
 }
 fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
     let value = flows.iter().fold(BigDecimal::zero(), |total, flow| {
-        add_amount(&total, flow.amount)
+        add_amount(total, flow.amount)
     });
     Ok(Cash13ExportTotal {
         count: flows.len(),
@@ -869,10 +870,8 @@ pub(crate) fn from_exports(
         balance_date,
         window_start,
     )?;
-    let opening_cash = amount(
-        &balance(&report.rows, bank_accounts, "bank account")?.0,
-        "opening cash",
-    )?;
+    let (cash, banks) = balance(&report.rows, bank_accounts, "bank account")?;
+    let opening_cash = amount(&cash, "opening cash")?;
     let bank_names = bank_accounts.join(", ");
     let (mut receipts, receipt_assumption) = aged_flows(
         receivables,
@@ -905,6 +904,7 @@ pub(crate) fn from_exports(
         (None, Accounts::new())
     } else {
         let (raw, accounts) = balance(&report.rows, bas_accounts, "BAS account")?;
+        require_disjoint(&banks, &accounts, "bank_accounts and bas_accounts")?;
         let (bas, sentence) = tax.bas(
             bas_accounts,
             amount(&-raw, "BAS balance")?,
@@ -919,8 +919,14 @@ pub(crate) fn from_exports(
     let paygw = if tax.paygw_accounts.is_empty() {
         None
     } else {
-        let (paygw, sentence) =
-            tax.paygw(&report.rows, &accounts, balance_date, window_start, weeks)?;
+        let (paygw, sentence) = tax.paygw(
+            &report.rows,
+            &banks,
+            &accounts,
+            balance_date,
+            window_start,
+            weeks,
+        )?;
         paygw.add_flow(&mut receipts, &mut disbursements);
         assumptions.push(sentence);
         Some(paygw)

@@ -136,6 +136,48 @@ fn one_writer_can_claim_a_new_config() {
 }
 
 #[test]
+fn opening_balances_cancel_exactly_before_forecast_window_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("accounts.csv");
+    fs::write(&path, "Code,Account,Amount\n090,Bank,1e30\n090,Bank,50\n090,Bank,-1e30\n820,A,-1e30\n821,B,-12.50\n822,C,1e30\n").unwrap();
+    for keys in [["820", "821", "822"], ["822", "821", "820"]] {
+        for weeks in [1, 13] {
+            for withholding in [false, true] {
+                let mut tax = Cash13TaxOptions {
+                    bas_cycle: Cycle::Monthly,
+                    ..Default::default()
+                };
+                let mut input = Cash13ExportOptions {
+                    weeks,
+                    ..options(&path)
+                };
+                if withholding {
+                    tax.paygw_accounts = keys.map(String::from).to_vec();
+                    tax.paygw_withholder = Some(PaygWithholder::Medium);
+                } else {
+                    input.bas_accounts = &keys;
+                }
+                let export = cash13_config_from_exports_with_tax(input, &tax).unwrap();
+                let receipt = export.receipt();
+                assert_eq!(receipt.opening_cash, 50.0);
+                let balance = if withholding {
+                    receipt.paygw
+                } else {
+                    receipt.bas
+                }
+                .unwrap();
+                assert_eq!(balance.amount, 12.5);
+                assert_eq!(balance.week.is_some(), weeks == 13);
+                assert_eq!(
+                    receipt.disbursements.total,
+                    if weeks == 13 { 12.5 } else { 0.0 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn opening_tax_assumptions_cover_nil_refunds_and_later_settlements() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("accounts.csv");
@@ -155,6 +197,11 @@ fn opening_tax_assumptions_cover_nil_refunds_and_later_settlements() {
         paygw_accounts: vec!["828".into()],
         ..Default::default()
     };
+    assert!(
+        run(&["Bank"], &tax, 13)
+            .unwrap_err()
+            .contains("both bank_accounts and bas_accounts")
+    );
     let refund = run(&[], &tax, 13).unwrap();
     assert_eq!(refund.receipt().receipts.total, 300.0);
     assert!(refund.receipt().assumptions[5].contains("no opening BAS payment"));
@@ -162,6 +209,12 @@ fn opening_tax_assumptions_cover_nil_refunds_and_later_settlements() {
     assert_eq!(late.receipt().paygw.as_ref().unwrap().week, None);
     assert_eq!(late.receipt().receipts.count, 0);
     assert!(late.receipt().assumptions[6].contains("after week 1"));
+    tax.paygw_accounts = vec!["Bank".into()];
+    assert!(
+        run(&[], &tax, 1)
+            .unwrap_err()
+            .contains("both bank_accounts and paygw_accounts")
+    );
     tax.paygw_accounts = vec!["827".into()];
     tax.bas_cycle = Cycle::Monthly;
     let nil = run(&["827", "820"], &tax, 13).unwrap_err();

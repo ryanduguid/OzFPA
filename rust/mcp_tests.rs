@@ -392,26 +392,32 @@ fn workbook_exports_share_the_monthly_tax_rules_and_reject_account_aliases() {
         "Code,Account,Amount\n090,Bank,4000\n820,GST,-1000\n826,Withholding,-250\n",
     )
     .unwrap();
-    let call = |paygw: &str| {
+    let call = |bas: &str, paygw: &str| {
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
         "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":{
             "balance_sheet":"balance.csv","bank_accounts":["090"],"window_start":"2027-01-01",
-            "balance_sheet_date":"2026-12-31","bas_accounts":["820"],"bas_cycle":"monthly",
+            "balance_sheet_date":"2026-12-31","bas_accounts":[bas],"bas_cycle":"monthly",
             "lodgment_channel":"agent","december_agent_date":true,
             "paygw_accounts":[paygw],"paygw_withholder":"medium"
         }}}});
         replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0)
     };
-    let bad = call("GST");
-    assert_eq!(bad["result"]["isError"], true);
-    assert!(
-        bad["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("both bas_accounts and paygw_accounts")
-    );
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    let result = call("Withholding");
+    for (bas, paygw, why) in [
+        ("820", "GST", "both bas_accounts and paygw_accounts"),
+        ("Bank", "826", "both bank_accounts and bas_accounts"),
+        ("820", "Bank", "both bank_accounts and paygw_accounts"),
+    ] {
+        let bad = call(bas, paygw);
+        assert_eq!(bad["result"]["isError"], true);
+        assert!(
+            bad["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(why)
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+    let result = call("820", "Withholding");
     let derived = &result["result"]["structuredContent"]["derived"];
     assert_eq!(derived["bas"]["period_end"], "2026-12-31", "{result}");
     assert_eq!(derived["bas"]["due_date"], "2027-02-22");

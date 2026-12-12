@@ -24,6 +24,32 @@ DATA = Path(__file__).resolve().parents[1] / "examples/lumbridge-services/data"
 START = date(2026, 10, 1)
 
 
+@pytest.mark.parametrize("tax", ["bas", "paygw"])
+@pytest.mark.parametrize("weeks", [1, 13])
+def test_opening_tax_balances_keep_residuals_and_reject_bank_aliases(tmp_path, tax, weeks):
+    sheet = tmp_path / "balance.csv"
+    sheet.write_text("Code,Account,Amount\n090,Bank,1e30\n090,Bank,50\n090,Bank,-1e30\n"
+                     "820,A,-1e30\n821,B,-12.50\n822,C,1e30\n")
+    args: dict[str, Any] = dict(balance_sheet=sheet, bank_accounts=["090"], window_start=START, weeks=weeks,
+                                balance_sheet_date=date(2026, 9, 30), bas_cycle="monthly")
+    if tax == "paygw":
+        args["paygw_withholder"] = "medium"
+    for keys in (["820", "821", "822"], ["822", "821", "820"]):
+        args[f"{tax}_accounts"] = keys
+        _, summary = cash13_config_from_exports(**args)
+        assert summary["opening_cash"] == 50
+        assert summary[tax]["amount"] == 12.5
+        assert (summary[tax]["week"] is None) == (weeks == 1)
+        assert summary["disbursements"]["total"] == (12.5 if weeks == 13 else 0)
+    # A large bank and overdraft cancel. The alias must be rejected before
+    # converting the selected bank alone to an overflowing tax amount.
+    sheet.write_text("Code,Account,Amount\n090,Bank,1e308\n090,Bank,1e308\n091,OD,-1e308\n091,OD,-1e308\n")
+    args["bank_accounts"] = ["090", "091"]
+    args[f"{tax}_accounts"] = ["Bank"]
+    with pytest.raises(ValueError, match=f"both bank_accounts and {tax}_accounts"):
+        cash13_config_from_exports(**args)
+
+
 def _lumbridge(**overrides):
     arguments: dict[str, Any] = {
         "balance_sheet": DATA / "xero_bs.csv", "bank_accounts": ["090"], "window_start": START,
