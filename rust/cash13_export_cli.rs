@@ -10,7 +10,10 @@ use std::{
     process::ExitCode,
 };
 
-use au_fpa_pack::{Cash13ExportOptions, cash13_config_from_exports};
+use au_fpa_pack::{
+    BasCycle, Cash13ExportOptions, Cash13TaxOptions, LodgmentChannel, PaygWithholder,
+    cash13_config_from_exports_with_tax,
+};
 use chrono::NaiveDate;
 use serde::{Serialize, Serializer, ser::Error as _};
 use serde_json::{Value, json, value::RawValue};
@@ -21,9 +24,11 @@ const COMMAND: &str = "cash13-from-export";
 const HELP: &str = "Usage: au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE
        --bank-account NAME --window-start DATE --out FILE
        [--balance-sheet-date DATE] [--receivables FILE] [--payables FILE] [--bas-account NAME] [--weeks N]
+       [--bas-cycle quarterly|monthly] [--lodgment-channel original|online|agent] [--december-agent-date]
+       [--paygw-account NAME] [--paygw-withholder small|medium] [--deferred-bas-payer]
 
 Opening balances must be dated the day before the forecast. Supply --balance-sheet-date for flat files.
-Repeat --bank-account and --bas-account for each selected account.
+Repeat --bank-account, --bas-account and --paygw-account for each selected account.
 ROOT defaults to the current directory and identifies the workspace in the receipt.
 Input and output paths are relative to the current directory.
 The output must be a new .yaml or .yml file.";
@@ -37,6 +42,12 @@ const FLAGS: &[&str] = &[
     "--receivables",
     "--payables",
     "--bas-account",
+    "--bas-cycle",
+    "--lodgment-channel",
+    "--december-agent-date",
+    "--paygw-account",
+    "--paygw-withholder",
+    "--deferred-bas-payer",
     "--weeks",
 ];
 
@@ -49,6 +60,7 @@ struct Options {
     receivables: Option<PathBuf>,
     payables: Option<PathBuf>,
     bas_accounts: Vec<String>,
+    tax: Cash13TaxOptions,
     weeks: usize,
     out: PathBuf,
 }
@@ -71,6 +83,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut receivables, mut payables) = (None, None);
     let (mut bank_accounts, mut bas_accounts) = (Vec::new(), Vec::new());
     let mut weeks = 13;
+    let mut tax = Cash13TaxOptions::default();
     let mut positional = false;
     let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
@@ -89,6 +102,17 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             .split_once('=')
             .map_or((arg, None), |(name, value)| (name, Some(OsStr::new(value))));
         let flag = option_name(name)?;
+        if matches!(flag, "--december-agent-date" | "--deferred-bas-payer") {
+            if inline.is_some() {
+                return Err(format!("argument {flag} takes no value"));
+            }
+            if flag == "--december-agent-date" {
+                tax.december_agent_date = true;
+            } else {
+                tax.deferred_bas_payer = true;
+            }
+            continue;
+        }
         let value = inline
             .or_else(|| {
                 let next = args.peek()?;
@@ -118,6 +142,33 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             "--balance-sheet-date" => balance_sheet_date = Some(date()?),
             "--bank-account" => bank_accounts.push(text()?.to_owned()),
             "--bas-account" => bas_accounts.push(text()?.to_owned()),
+            "--paygw-account" => tax.paygw_accounts.push(text()?.to_owned()),
+            "--bas-cycle" => {
+                tax.bas_cycle = match text()? {
+                    "quarterly" => BasCycle::Quarterly,
+                    "monthly" => BasCycle::Monthly,
+                    _ => return Err("argument --bas-cycle must be quarterly or monthly".into()),
+                }
+            }
+            "--lodgment-channel" => {
+                tax.lodgment_channel = match text()? {
+                    "original" => LodgmentChannel::Original,
+                    "online" => LodgmentChannel::Online,
+                    "agent" => LodgmentChannel::Agent,
+                    _ => {
+                        return Err(
+                            "argument --lodgment-channel must be original, online or agent".into(),
+                        );
+                    }
+                }
+            }
+            "--paygw-withholder" => {
+                tax.paygw_withholder = Some(match text()? {
+                    "small" => PaygWithholder::Small,
+                    "medium" => PaygWithholder::Medium,
+                    _ => return Err("argument --paygw-withholder must be small or medium".into()),
+                })
+            }
             "--receivables" => receivables = Some(value.into()),
             "--payables" => payables = Some(value.into()),
             "--out" => out = Some(value.into()),
@@ -156,6 +207,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         receivables,
         payables,
         bas_accounts,
+        tax,
         weeks,
         out: out.unwrap(),
     })
@@ -192,16 +244,19 @@ pub(super) fn receipt_path(path: &Path, _requested: &Path) -> Result<String, Str
 fn export(options: Options) -> Result<Value, String> {
     let bank_accounts: Vec<_> = options.bank_accounts.iter().map(String::as_str).collect();
     let bas_accounts: Vec<_> = options.bas_accounts.iter().map(String::as_str).collect();
-    let export = cash13_config_from_exports(Cash13ExportOptions {
-        balance_sheet: &options.balance_sheet,
-        balance_sheet_date: options.balance_sheet_date,
-        bank_accounts: &bank_accounts,
-        window_start: options.window_start,
-        receivables: options.receivables.as_deref(),
-        payables: options.payables.as_deref(),
-        bas_accounts: &bas_accounts,
-        weeks: options.weeks,
-    })?;
+    let export = cash13_config_from_exports_with_tax(
+        Cash13ExportOptions {
+            balance_sheet: &options.balance_sheet,
+            balance_sheet_date: options.balance_sheet_date,
+            bank_accounts: &bank_accounts,
+            window_start: options.window_start,
+            receivables: options.receivables.as_deref(),
+            payables: options.payables.as_deref(),
+            bas_accounts: &bas_accounts,
+            weeks: options.weeks,
+        },
+        &options.tax,
+    )?;
     let mut data = serde_json::to_value(export.receipt()).map_err(|error| error.to_string())?;
     let destination = export.write_config(&options.out)?;
     data["config_path"] = receipt_path(&destination, &options.out)?.into();

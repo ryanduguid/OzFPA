@@ -87,8 +87,9 @@ pub use calendar::{
     fy_month_range, fy_quarter_label, fy_summary, fy_summary_from_config, fy_year,
 };
 pub use cash13_exports::{
-    Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTotal,
-    cash13_config_from_exports,
+    Cash13Export, Cash13ExportBas, Cash13ExportOptions, Cash13ExportReceipt, Cash13ExportTax,
+    Cash13ExportTotal, Cash13TaxExport, Cash13TaxOptions, Cash13TaxPeriod, Cash13TaxReceipt,
+    cash13_config_from_exports, cash13_config_from_exports_with_tax,
 };
 pub use cash13_workbook::{Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook};
 pub use collections::{Collection, Collections, Debtor, collections};
@@ -101,8 +102,8 @@ pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use figures::{FigureTie, figure_problems, figure_ties};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
-pub use gst::Channel as LodgmentChannel;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
+pub use gst::{Channel as LodgmentChannel, Cycle as BasCycle};
 pub use hardcodes::{Hardcode, HardcodeReport, KERNEL_LITERALS, formula_literals, hardcode_report};
 pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
 pub use inputs::{Config, Flow, Recurrence};

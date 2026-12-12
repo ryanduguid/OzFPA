@@ -91,7 +91,8 @@ fn report_uses_first_period_and_rolls_both_sides_of_bas() {
             ..options(&balance)
         })
         .unwrap();
-        let bas = import.receipt().bas.as_ref().unwrap();
+        let bas: &crate::Cash13ExportBas = import.receipt().bas.as_ref().unwrap();
+        assert_eq!(bas.quarter_end.to_string(), "2026-12-31");
         assert_eq!(bas.due_date, NaiveDate::from_ymd_opt(2027, 3, 2).unwrap());
         assert_eq!((bas.amount, bas.week), (payable, Some(9)));
         let config = dir.path().join(format!("{key}.yaml"));
@@ -132,6 +133,102 @@ fn one_writer_can_claim_a_new_config() {
     let parsed: Config = crate::inputs::parse(&data).unwrap();
     assert_eq!(parsed.opening_cash, if left.is_ok() { 10.0 } else { 20.0 });
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn opening_tax_assumptions_cover_nil_refunds_and_later_settlements() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("accounts.csv");
+    fs::write(&path, "Code,Account,Amount\n090,Bank,2000\n820,GST,-50\n826,PAYGW,-100\n827,Nil,0\n828,Credit,300\n829,High,-1e308\n830,Higher,-1e308\n").unwrap();
+    let run = |keys: &[&str], tax: &Cash13TaxOptions, weeks: usize| {
+        cash13_config_from_exports_with_tax(
+            Cash13ExportOptions {
+                bas_accounts: keys,
+                weeks,
+                ..options(&path)
+            },
+            tax,
+        )
+    };
+    let mut tax = Cash13TaxOptions {
+        paygw_withholder: Some(PaygWithholder::Medium),
+        paygw_accounts: vec!["828".into()],
+        ..Default::default()
+    };
+    let refund = run(&[], &tax, 13).unwrap();
+    assert_eq!(refund.receipt().receipts.total, 300.0);
+    assert!(refund.receipt().assumptions[5].contains("no opening BAS payment"));
+    let late = run(&["820"], &tax, 1).unwrap();
+    assert_eq!(late.receipt().paygw.as_ref().unwrap().week, None);
+    assert_eq!(late.receipt().receipts.count, 0);
+    assert!(late.receipt().assumptions[6].contains("after week 1"));
+    tax.paygw_accounts = vec!["827".into()];
+    tax.bas_cycle = Cycle::Monthly;
+    let nil = run(&["827", "820"], &tax, 13).unwrap_err();
+    assert!(nil.contains("both bas_accounts and paygw_accounts"));
+    let zero = run(&["820"], &tax, 13).unwrap();
+    assert!(zero.receipt().assumptions[6].contains("no opening PAYG withholding"));
+    tax.paygw_accounts = vec!["829".into(), "830".into()];
+    assert!(
+        run(&[], &tax, 1)
+            .unwrap_err()
+            .contains("PAYGW balance must be finite")
+    );
+    tax.paygw_accounts.clear();
+    let monthly = run(&["827"], &tax, 1).unwrap();
+    assert!(monthly.receipt().assumptions[5].contains("no monthly BAS"));
+    assert!(
+        run(&["829", "830"], &tax, 1)
+            .unwrap_err()
+            .contains("BAS balance must be finite")
+    );
+    let err = cash13_config_from_exports_with_tax(
+        Cash13ExportOptions {
+            balance_sheet_date: NaiveDate::from_ymd_opt(2026, 12, 29),
+            window_start: NaiveDate::from_ymd_opt(2026, 12, 30).unwrap(),
+            bas_accounts: &["820"],
+            ..options(&path)
+        },
+        &tax,
+    )
+    .unwrap_err();
+    assert!(err.contains("month end"));
+}
+
+#[test]
+fn quarterly_channels_and_deferred_withholding_use_the_existing_calendar() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("accounts.csv");
+    fs::write(
+        &path,
+        "Code,Account,Amount\n090,Bank,3000\n820,GST,-50\n826,PAYGW,-100\n",
+    )
+    .unwrap();
+    for (channel, label) in [(Channel::Online, "online"), (Channel::Agent, "agent")] {
+        let tax = Cash13TaxOptions {
+            lodgment_channel: channel,
+            paygw_withholder: Some(PaygWithholder::Small),
+            deferred_bas_payer: true,
+            paygw_accounts: vec!["826".into()],
+            ..Default::default()
+        };
+        let result = cash13_config_from_exports_with_tax(
+            Cash13ExportOptions {
+                balance_sheet_date: NaiveDate::from_ymd_opt(2026, 9, 30),
+                window_start: NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
+                bas_accounts: &["820"],
+                ..options(&path)
+            },
+            &tax,
+        )
+        .unwrap();
+        let receipt = result.receipt();
+        assert_eq!(
+            receipt.bas.as_ref().unwrap().due_date,
+            receipt.paygw.as_ref().unwrap().due_date
+        );
+        assert!(receipt.assumptions[5].contains(&format!("its {label} lodgment due date")));
+    }
 }
 
 #[test]

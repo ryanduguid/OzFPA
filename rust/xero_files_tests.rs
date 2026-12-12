@@ -598,6 +598,81 @@ fn cash_export_carries_only_receipts_and_payments_inside_the_requested_weeks() {
 }
 
 #[test]
+fn export_separates_opening_withholding_and_bas_without_double_counting() {
+    let dir = tempfile::tempdir().unwrap();
+    let balance = write(
+        dir.path(),
+        "tax.csv",
+        "Code,Account,Amount\n090,Bank,50000\n820,GST,-12600\n826,Withholding,-5000\n827,Nil,0\n828,Credit,300\n",
+    );
+    let file = dir.path().join("tax.yaml");
+    let args = [
+        "cash13-from-export",
+        "--balance-sheet",
+        balance.to_str().unwrap(),
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-10-01",
+        "--balance-sheet-date",
+        "2026-09-30",
+        "--out",
+        file.to_str().unwrap(),
+    ];
+    for (extra, code) in [
+        (vec!["--paygw-account", "826"], 1),
+        (
+            vec![
+                "--bas-account",
+                "GST",
+                "--paygw-account",
+                "820",
+                "--paygw-withholder",
+                "medium",
+            ],
+            1,
+        ),
+        (vec!["--bas-cycle", "monthly", "--deferred-bas-payer"], 1),
+        (
+            vec!["--bas-cycle", "monthly", "--lodgment-channel", "online"],
+            1,
+        ),
+        (vec!["--december-agent-date"], 1),
+        (vec!["--december-agent-date=false"], 2),
+        (vec!["--paygw-withholder", "large"], 2),
+        (vec!["--bas-cycle", "weekly"], 2),
+        (vec!["--lodgment-channel", "unknown"], 2),
+    ] {
+        let output = run(&[args.as_slice(), &extra].concat());
+        assert_eq!(output.status.code(), Some(code), "{extra:?}: {output:?}");
+        assert!(!file.exists());
+    }
+    let result = success(
+        &[
+            args.as_slice(),
+            &[
+                "--bas-account",
+                "GST",
+                "--paygw-account=826",
+                "--paygw-withholder",
+                "small",
+            ],
+        ]
+        .concat(),
+    );
+    let data = &result["data"];
+    assert_eq!(data["bas"]["week"], 4);
+    assert_eq!(
+        data["paygw"],
+        json!({"as_at":"2026-09-30","due_date":"2026-10-21","amount":5000.0,"week":3})
+    );
+    assert_eq!(data["disbursements"], json!({"count":2,"total":17600.0}));
+    let cfg = fs::read_to_string(&file).unwrap();
+    assert!(cfg.contains("no prior-period arrears"));
+    assert!(cfg.contains("Opening PAYG withholding as at 2026-09-30 (due 2026-10-21)"));
+}
+
+#[test]
 fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();

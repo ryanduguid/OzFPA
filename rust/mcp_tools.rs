@@ -10,7 +10,7 @@ use same_file::Handle;
 use serde_json::{Value, json, value::RawValue};
 
 use crate::{
-    Cash13Export, Cash13ExportOptions, Cash13Runway, Config,
+    Cash13ExportOptions, Cash13Runway, Cash13TaxExport, Cash13TaxOptions, Config,
     cash13_exports::from_exports,
     cash13_from_config,
     cash13_workbook::build_workbook,
@@ -96,13 +96,25 @@ fn account_names(args: &Fields<'_>, key: &str, required: bool) -> Result<Vec<Str
         .ok_or_else(|| format!("export.{key} must be a list of account codes or names"))
 }
 
+fn tax_option<T: serde::de::DeserializeOwned + Default>(
+    export: &Fields<'_>,
+    key: &str,
+) -> Result<T, String> {
+    match export.get(key) {
+        None => Ok(T::default()),
+        Some(value) => {
+            serde_json::from_str(value.get()).map_err(|err| format!("export.{key}: {err}"))
+        }
+    }
+}
+
 fn derive(
     workspace: &Workspace,
     config: &Path,
     out: &Path,
     export: &RawValue,
     protected: &mut Protected,
-) -> Result<Cash13Export, String> {
+) -> Result<Cash13TaxExport, String> {
     let export = object(export).ok_or("export must be an object")?;
     let mut unknown: Vec<_> = export
         .keys()
@@ -116,6 +128,12 @@ fn derive(
                     | "receivables"
                     | "payables"
                     | "bas_accounts"
+                    | "bas_cycle"
+                    | "lodgment_channel"
+                    | "december_agent_date"
+                    | "paygw_accounts"
+                    | "paygw_withholder"
+                    | "deferred_bas_payer"
                     | "weeks"
             )
         })
@@ -185,6 +203,20 @@ fn derive(
     }
     let bank = account_names(&export, "bank_accounts", true)?;
     let bas = account_names(&export, "bas_accounts", false)?;
+    let tax = Cash13TaxOptions {
+        bas_cycle: tax_option(&export, "bas_cycle")?,
+        lodgment_channel: tax_option(&export, "lodgment_channel")?,
+        december_agent_date: tax_option(&export, "december_agent_date")?,
+        paygw_accounts: account_names(&export, "paygw_accounts", false)?,
+        paygw_withholder: export
+            .get("paygw_withholder")
+            .map(|v| {
+                serde_json::from_str(v.get())
+                    .map_err(|_| "export.paygw_withholder must be small or medium")
+            })
+            .transpose()?,
+        deferred_bas_payer: tax_option(&export, "deferred_bas_payer")?,
+    };
     let options = Cash13ExportOptions {
         balance_sheet: &balance_sheet,
         balance_sheet_date,
@@ -195,12 +227,14 @@ fn derive(
         bas_accounts: &bas.iter().map(String::as_str).collect::<Vec<_>>(),
         weeks,
     };
-    from_exports(options, |path| read(workspace, path, protected, message))
+    from_exports(options, &tax, |path| {
+        read(workspace, path, protected, message)
+    })
 }
 
 enum Source {
     Saved(Config),
-    Derived(Cash13Export),
+    Derived(Cash13TaxExport),
 }
 
 fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {

@@ -57,6 +57,33 @@
               },
               "description": "GST and PAYG liability account codes or names."
             },
+            "bas_cycle": {
+              "type": "string",
+              "enum": ["quarterly", "monthly"],
+              "default": "quarterly"
+            },
+            "lodgment_channel": {
+              "type": "string",
+              "enum": ["original", "online", "agent"],
+              "default": "original"
+            },
+            "december_agent_date": {
+              "type": "boolean",
+              "default": false
+            },
+            "paygw_accounts": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1},
+              "description": "Opening PAYG withholding account codes or names, disjoint from bas_accounts."
+            },
+            "paygw_withholder": {
+              "type": "string",
+              "enum": ["small", "medium"]
+            },
+            "deferred_bas_payer": {
+              "type": "boolean",
+              "default": false
+            },
             "weeks": {
               "type": "integer",
               "minimum": 1,

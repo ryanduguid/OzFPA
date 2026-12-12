@@ -84,14 +84,28 @@ Overdue items fall in week 1. Items after the 13-week window are listed
 in the assumptions and left out of the forecast. Use `--weeks` to set a
 different window of 1 to 52 weeks.
 
-With BAS accounts, use a quarter-end balance sheet. The reviewed original
-quarterly due date determines the week. A refund is a receipt.
+With BAS accounts, the default is a quarter-end balance sheet and the
+original quarterly due date. Set `--bas-cycle monthly` for a month-end
+balance sheet. The other quarterly lodgment channels are `online` and
+`agent`. For a monthly December agent date, pass `--lodgment-channel agent`
+with `--december-agent-date`. A refund is a receipt.
+
+Use `--paygw-account 826 --paygw-withholder small` to schedule opening
+PAYG withholding separately. Repeat `--paygw-account` for more accounts.
+The small and medium withholder rules assume the balance covers the
+current period without arrears. Use `--deferred-bas-payer` only for
+eligible quarterly payers. An account selected for BAS cannot also
+appear in PAYG withholding, even under a different code or name.
 
 The command writes a new YAML file and returns a JSON receipt with the
 opening cash, totals and assumptions. It requires an existing parent and
 refuses to overwrite a file. Relative paths use the current directory.
 The optional `ROOT` identifies the workspace in the receipt.
-The library entry point is `cash13_config_from_exports`.
+Use `cash13_config_from_exports` for the defaults. Pass `Cash13TaxOptions`
+to `cash13_config_from_exports_with_tax` to set the cycle, channel and
+withholding accounts. The workbook server accepts the same options as
+`bas_cycle`, `lodgment_channel`, `december_agent_date`, `paygw_accounts`,
+`paygw_withholder` and `deferred_bas_payer` inside `export`.
 
 ## Read saved Xero reports and budgets
 

@@ -110,7 +110,7 @@ on both hosts. Native diagnostics retain the same error type and check names.
 | `forecast.py` | Base weekly receipts, disbursements, net cash, closing balance and any headroom |
 | `runway.py` and `scenarios.py` | Ordered comparison rows, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
-| `cash13/exports.py` and the Xero balance sheet reader | New weekly YAML from flat and report-style balance sheets and aged CSVs, including the import assumptions and BAS |
+| `cash13/exports.py` and the Xero balance sheet reader | Weekly YAML from flat and report-style balance sheets and aged CSVs, including monthly or quarterly BAS, lodgment choices and separate opening PAYG withholding |
 | `io/xero_au.py`, `io/xero_budget.py` and `memory/reimport.py` | Saved report postings and tracking totals, monthly budget reports with GST controls and read-only account and metadata comparisons |
 | `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `memory/inspection.py` | Bounded file inventory and filename signals. File links must resolve inside the selected directory. |
@@ -257,7 +257,7 @@ directly.
 Single-period reconciliation now sums each mapped target with the same
 precision as monthly actuals. The Python checkout and Rust also retain small
 amounts when opposing monthly flows cancel in a financial year summary.
-The released 0.11.0 wheel can lose a posting or reach a different control
+The released 0.12.1 wheel can lose a posting or reach a different control
 decision in these cases. Check the installed version before comparing results.
 
 Both ledger readers now sum the original decimal postings before converting

@@ -15,7 +15,7 @@ use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
 
 use crate::{
-    Config, Flow,
+    Config, Flow, PaygDueRule, PaygWithholder,
     gst::{Channel, Cycle, activity_statement_nominal},
     inputs::{horizon, space, window_week},
     python_text::decimal_digit,
@@ -42,6 +42,17 @@ pub struct Cash13ExportOptions<'a> {
     pub weeks: usize,
 }
 
+/// Tax dates and separate PAYG withholding balances for a weekly export.
+#[derive(Default)]
+pub struct Cash13TaxOptions {
+    pub bas_cycle: Cycle,
+    pub lodgment_channel: Channel,
+    pub december_agent_date: bool,
+    pub paygw_accounts: Vec<String>,
+    pub paygw_withholder: Option<PaygWithholder>,
+    pub deferred_bas_payer: bool,
+}
+
 /// A derived weekly configuration and its reconciled assumptions.
 #[derive(Debug)]
 pub struct Cash13Export {
@@ -61,6 +72,65 @@ pub struct Cash13ExportReceipt {
     pub assumptions: Vec<String>,
 }
 
+/// Quarterly BAS payment or refund, with its forecast week when included.
+#[derive(Debug, Serialize)]
+pub struct Cash13ExportBas {
+    pub quarter_end: NaiveDate,
+    pub due_date: NaiveDate,
+    pub amount: f64,
+    pub week: Option<u64>,
+}
+
+/// The extended export retains the quarterly interface for existing callers.
+#[derive(Debug)]
+pub struct Cash13TaxExport {
+    weekly: Cash13Export,
+    bas: Option<Cash13ExportTax>,
+    paygw: Option<Cash13ExportTax>,
+}
+
+/// Summary of the forecast including the selected opening tax periods.
+#[derive(Debug, Serialize)]
+pub struct Cash13TaxReceipt<'a> {
+    pub opening_cash: f64,
+    pub window_start: NaiveDate,
+    pub weeks: usize,
+    pub receipts: &'a Cash13ExportTotal,
+    pub disbursements: &'a Cash13ExportTotal,
+    pub bas: Option<&'a Cash13ExportTax>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paygw: Option<&'a Cash13ExportTax>,
+    pub assumptions: &'a [String],
+}
+
+impl Cash13TaxExport {
+    pub fn config(&self) -> &Config {
+        self.weekly.config()
+    }
+
+    pub fn receipt(&self) -> Cash13TaxReceipt<'_> {
+        let r = self.weekly.receipt();
+        Cash13TaxReceipt {
+            opening_cash: r.opening_cash,
+            window_start: r.window_start,
+            weeks: r.weeks,
+            receipts: &r.receipts,
+            disbursements: &r.disbursements,
+            bas: self.bas.as_ref(),
+            paygw: self.paygw.as_ref(),
+            assumptions: &r.assumptions,
+        }
+    }
+
+    pub fn write_config(&self, path: impl AsRef<Path>) -> Result<PathBuf, String> {
+        self.weekly.write_config(path)
+    }
+
+    pub(crate) fn yaml(&self) -> Result<String, String> {
+        self.weekly.yaml()
+    }
+}
+
 /// Count and total of the flows included in one side of the forecast.
 #[derive(Debug, Serialize)]
 pub struct Cash13ExportTotal {
@@ -68,10 +138,20 @@ pub struct Cash13ExportTotal {
     pub total: f64,
 }
 
-/// Quarterly BAS payment or refund, with its forecast week when included.
+/// Each tax receipt identifies exactly one kind of opening period.
 #[derive(Debug, Serialize)]
-pub struct Cash13ExportBas {
-    pub quarter_end: NaiveDate,
+#[serde(rename_all = "snake_case")]
+pub enum Cash13TaxPeriod {
+    QuarterEnd(NaiveDate),
+    PeriodEnd(NaiveDate),
+    AsAt(NaiveDate),
+}
+
+/// Opening BAS or PAYG withholding payment or refund, with its forecast week when included.
+#[derive(Debug, Serialize)]
+pub struct Cash13ExportTax {
+    #[serde(flatten)]
+    pub period: Cash13TaxPeriod,
     pub due_date: NaiveDate,
     pub amount: f64,
     pub week: Option<u64>,
@@ -252,7 +332,13 @@ fn amount(total: &BigDecimal, label: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{label} must be finite"))
 }
 
-fn balance(rows: &[XeroRow], keys: &[&str], label: &str) -> Result<BigDecimal, String> {
+type Accounts<'a> = BTreeSet<(&'a str, &'a str)>;
+
+fn balance<'a>(
+    rows: &'a [XeroRow],
+    keys: &[&str],
+    label: &str,
+) -> Result<(BigDecimal, Accounts<'a>), String> {
     let mut total = BigDecimal::zero();
     let mut taken = BTreeSet::new();
     for key in keys {
@@ -293,7 +379,7 @@ fn balance(rows: &[XeroRow], keys: &[&str], label: &str) -> Result<BigDecimal, S
         });
         total = MONEY.add_refs(&total, &subtotal);
     }
-    Ok(total)
+    Ok((total, taken))
 }
 
 const HEADINGS: [(&str, &[&str]); 4] = [
@@ -520,65 +606,157 @@ fn aged_flows(
     ))
 }
 
-fn bas(
-    rows: &[XeroRow],
-    keys: &[&str],
-    quarter_end: NaiveDate,
-    start: NaiveDate,
-    weeks: usize,
-) -> Result<(Cash13ExportBas, Option<Flow>, String), String> {
-    if start.day() != 1 || !quarter_end.month().is_multiple_of(3) {
-        return Err(format!(
-            "BAS accounts need a balance sheet at a quarter end; {quarter_end} is not one, \
-             so its BAS balance would mix 2 quarters"
-        ));
+impl Cash13ExportTax {
+    fn add_flow(&self, receipts: &mut Vec<Flow>, disbursements: &mut Vec<Flow>) {
+        let Some(week) = self.week else { return };
+        if self.amount == 0.0 {
+            return;
+        }
+        let label = match self.period {
+            Cash13TaxPeriod::QuarterEnd(day) => format!("BAS quarter ending {day}"),
+            Cash13TaxPeriod::PeriodEnd(day) => format!("BAS month ending {day}"),
+            Cash13TaxPeriod::AsAt(day) => format!(
+                "Opening PAYG withholding as at {day} (due {})",
+                self.due_date
+            ),
+        };
+        let flows = if self.amount > 0.0 {
+            disbursements
+        } else {
+            receipts
+        };
+        flows.push(Flow::once(label, self.amount.abs(), week));
     }
-    let month = quarter_end.with_day(1).unwrap();
-    let payable = -balance(rows, keys, "BAS account")?;
-    let nominal = activity_statement_nominal(month, Cycle::Quarterly, Channel::Original, false)?;
-    let due_date = next_business_day(nominal)?;
-    let week = window_week(due_date, start, weeks);
-    let names = keys.join(", ");
-    let sentence = if payable.is_zero() {
-        format!(
-            "The balance of {names} is nil, so no BAS is paid or refunded for the quarter ending {quarter_end}."
-        )
-    } else {
-        let settled = if payable > BigDecimal::zero() {
+
+    fn settlement(&self, weeks: usize) -> (&'static str, String) {
+        let action = if self.amount > 0.0 {
             "paid"
         } else {
             "refunded and banked"
         };
-        let end = if week.is_some() {
+        let end = if self.week.is_some() {
             ".".into()
         } else {
             format!(", after week {weeks}, so it is left out.")
         };
-        format!(
-            "The balance of {names} is the quarterly BAS for the quarter ending {quarter_end}, \
-                 {settled} on its original due date {due_date}, the earliest the rule allows{end}"
-        )
-    };
-    let cash = amount(&payable, "BAS balance")?;
-    let flow = week.filter(|_| !payable.is_zero()).map(|week| {
-        Flow::once(
-            format!("BAS quarter ending {quarter_end}"),
-            cash.abs(),
-            week,
-        )
-    });
-    Ok((
-        Cash13ExportBas {
-            quarter_end,
-            due_date,
-            amount: cash,
-            week,
-        },
-        flow,
-        sentence,
-    ))
+        (action, end)
+    }
 }
 
+impl Cash13TaxOptions {
+    fn bas(
+        &self,
+        keys: &[&str],
+        amount: f64,
+        day: NaiveDate,
+        start: NaiveDate,
+        weeks: usize,
+    ) -> Result<(Cash13ExportTax, String), String> {
+        let monthly = self.bas_cycle == Cycle::Monthly;
+        let (period, unit, prefix) = if monthly {
+            (Cash13TaxPeriod::PeriodEnd(day), "month", "monthly ")
+        } else {
+            (Cash13TaxPeriod::QuarterEnd(day), "quarter", "")
+        };
+        if start.day() != 1 || (!monthly && !day.month().is_multiple_of(3)) {
+            return Err(format!(
+                "{prefix}BAS accounts need a balance sheet at a {unit} end; {day} is not one, so its BAS balance would mix 2 {unit}s"
+            ));
+        }
+        let nominal = activity_statement_nominal(
+            day.with_day(1).unwrap(),
+            self.bas_cycle,
+            self.lodgment_channel,
+            self.december_agent_date,
+        )?;
+        let due_date = next_business_day(nominal)?;
+        let tax = Cash13ExportTax {
+            period,
+            due_date,
+            amount,
+            week: window_week(due_date, start, weeks),
+        };
+        let names = keys.join(", ");
+        let sentence = if amount == 0.0 {
+            format!(
+                "The balance of {names} is nil, so no {prefix}BAS is paid or refunded for the {unit} ending {day}."
+            )
+        } else {
+            let (settled, end) = tax.settlement(weeks);
+            let when = match (self.bas_cycle, self.lodgment_channel) {
+                (Cycle::Monthly, _) if self.december_agent_date && day.month() == 12 => {
+                    format!("December agent due date {due_date}")
+                }
+                (Cycle::Monthly, _) => format!("monthly due date {due_date}"),
+                (_, Channel::Original) => {
+                    format!("original due date {due_date}, the earliest the rule allows")
+                }
+                (_, Channel::Online) => format!("online lodgment due date {due_date}"),
+                (_, Channel::Agent) => format!("agent lodgment due date {due_date}"),
+            };
+            format!(
+                "The balance of {names} is the {unit}ly BAS for the {unit} ending {day}, {settled} on its {when}{end}"
+            )
+        };
+        Ok((tax, sentence))
+    }
+
+    fn paygw(
+        &self,
+        rows: &[XeroRow],
+        bas: &Accounts<'_>,
+        day: NaiveDate,
+        start: NaiveDate,
+        weeks: usize,
+    ) -> Result<(Cash13ExportTax, String), String> {
+        let withholder = self
+            .paygw_withholder
+            .ok_or("paygw_accounts requires paygw_withholder ('small' or 'medium')")?;
+        let keys: Vec<_> = self.paygw_accounts.iter().map(String::as_str).collect();
+        let (raw, accounts) = balance(rows, &keys, "PAYGW account")?;
+        let overlap: Vec<_> = accounts
+            .intersection(bas)
+            .map(|(code, name)| format!("({}, {})", quoted(code), quoted(name)))
+            .collect();
+        if !overlap.is_empty() {
+            return Err(format!(
+                "accounts cannot appear in both bas_accounts and paygw_accounts: [{}]",
+                overlap.join(", ")
+            ));
+        }
+        let due_date = PaygDueRule {
+            withholder,
+            deferred_bas_payer: self.deferred_bas_payer,
+            channel: self.lodgment_channel,
+            december_agent_date: self.december_agent_date,
+        }
+        .due_date(day)?;
+        let amount = amount(&-raw, "PAYGW balance")?;
+        let tax = Cash13ExportTax {
+            period: Cash13TaxPeriod::AsAt(day),
+            due_date,
+            amount,
+            week: window_week(due_date, start, weeks),
+        };
+        let names = keys.join(", ");
+        let sentence = if amount == 0.0 {
+            format!(
+                "The balance of {names} is nil, so no opening PAYG withholding is paid or refunded as at {day}."
+            )
+        } else {
+            let (settled, end) = tax.settlement(weeks);
+            let category = if withholder == PaygWithholder::Small {
+                "small"
+            } else {
+                "medium"
+            };
+            format!(
+                "The balance of {names} is opening PAYG withholding as at {day}, {settled} on {due_date} ({category} withholder){end} Assumes the opening balance represents the current withholding period with no prior-period arrears."
+            )
+        };
+        Ok((tax, sentence))
+    }
+}
 fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
     let value = flows.iter().fold(BigDecimal::zero(), |total, flow| {
         add_amount(&total, flow.amount)
@@ -640,13 +818,34 @@ fn balance_date_origin(
 pub fn cash13_config_from_exports(
     options: Cash13ExportOptions<'_>,
 ) -> Result<Cash13Export, String> {
-    from_exports(options, |path| std::fs::read_to_string(path))
+    let mut import = cash13_config_from_exports_with_tax(options, &Cash13TaxOptions::default())?;
+    if let Some(tax) = import.bas {
+        let Cash13TaxPeriod::QuarterEnd(quarter_end) = tax.period else {
+            return Err("expected a quarterly BAS balance".into());
+        };
+        import.weekly.receipt.bas = Some(Cash13ExportBas {
+            quarter_end,
+            due_date: tax.due_date,
+            amount: tax.amount,
+            week: tax.week,
+        });
+    }
+    Ok(import.weekly)
+}
+
+/// Set the BAS cycle and lodgment channel and optionally settle separate withholding accounts.
+pub fn cash13_config_from_exports_with_tax(
+    options: Cash13ExportOptions<'_>,
+    tax: &Cash13TaxOptions,
+) -> Result<Cash13TaxExport, String> {
+    from_exports(options, tax, |path| std::fs::read_to_string(path))
 }
 
 pub(crate) fn from_exports(
     options: Cash13ExportOptions<'_>,
+    tax: &Cash13TaxOptions,
     mut read: impl FnMut(&Path) -> io::Result<String>,
-) -> Result<Cash13Export, String> {
+) -> Result<Cash13TaxExport, String> {
     let Cash13ExportOptions {
         balance_sheet,
         balance_sheet_date,
@@ -663,6 +862,14 @@ pub(crate) fn from_exports(
     if !(1..=52).contains(&weeks) {
         return Err("weeks must be between 1 and 52".into());
     }
+    tax.bas_cycle
+        .check_lodgment(tax.lodgment_channel, tax.december_agent_date)?;
+    if tax.bas_cycle == Cycle::Monthly && tax.deferred_bas_payer {
+        return Err("deferred_bas_payer cannot be True with a monthly BAS cycle".into());
+    }
+    if tax.paygw_withholder == Some(PaygWithholder::Large) {
+        return Err("large withholders need explicit due dates".into());
+    }
     let balance_date = window_start
         .pred_opt()
         .filter(|day| day.year() >= 1 && window_start.year() <= 9999)
@@ -675,7 +882,7 @@ pub(crate) fn from_exports(
         window_start,
     )?;
     let opening_cash = amount(
-        &balance(&report.rows, bank_accounts, "bank account")?,
+        &balance(&report.rows, bank_accounts, "bank account")?.0,
         "opening cash",
     )?;
     let bank_names = bank_accounts.join(", ");
@@ -689,47 +896,60 @@ pub(crate) fn from_exports(
     )?;
     let (mut disbursements, payment_assumption) =
         aged_flows(payables, window_start, weeks, "payables", "paid", &mut read)?;
-    let (bas, bas_assumption) = if bas_accounts.is_empty() {
-        (
-            None,
-            "No BAS accounts were named, so the config holds no GST or PAYG payment.".into(),
-        )
+    let mut assumptions = vec![
+        format!(
+            "Opening cash is the balance sheet total of {bank_names} as at {balance_date} ({origin}), the day before window_start."
+        ),
+        format!(
+            "The forecast runs {weeks} weeks from {window_start}, with no facility limit and no \
+                 headroom buffer; set facility_limit and headroom_buffer in the config if the business has them."
+        ),
+        "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).".into(),
+        receipt_assumption,
+        payment_assumption,
+    ];
+    let (bas, accounts) = if bas_accounts.is_empty() {
+        assumptions.push(if tax.paygw_accounts.is_empty() {
+            "No BAS accounts were named, so the config holds no GST or PAYG payment.".into()
+        } else {
+            "No BAS accounts were named, so the config holds no opening BAS payment.".into()
+        });
+        (None, Accounts::new())
     } else {
-        let (bas, flow, sentence) = bas(
-            &report.rows,
+        let (raw, accounts) = balance(&report.rows, bas_accounts, "BAS account")?;
+        let (bas, sentence) = tax.bas(
             bas_accounts,
+            amount(&-raw, "BAS balance")?,
             balance_date,
             window_start,
             weeks,
         )?;
-        if let Some(flow) = flow {
-            let flows = if bas.amount > 0.0 {
-                &mut disbursements
-            } else {
-                &mut receipts
-            };
-            flows.push(flow);
-        }
-        (Some(bas), sentence)
+        bas.add_flow(&mut receipts, &mut disbursements);
+        assumptions.push(sentence);
+        (Some(bas), accounts)
     };
+    let paygw = if tax.paygw_accounts.is_empty() {
+        None
+    } else {
+        let (paygw, sentence) =
+            tax.paygw(&report.rows, &accounts, balance_date, window_start, weeks)?;
+        paygw.add_flow(&mut receipts, &mut disbursements);
+        assumptions.push(sentence);
+        Some(paygw)
+    };
+    assumptions.push(
+        "Payroll, super guarantee and other recurring costs are not derived: these exports do not \
+             date them, so add them to the config before relying on the forecast."
+            .into(),
+    );
     let receipt = Cash13ExportReceipt {
         opening_cash,
         window_start,
         weeks,
         receipts: total(&receipts, "receipts total")?,
         disbursements: total(&disbursements, "disbursements total")?,
-        bas,
-        assumptions: vec![
-            format!("Opening cash is the balance sheet total of {bank_names} as at {balance_date} ({origin}), the day before window_start."),
-            format!("The forecast runs {weeks} weeks from {window_start}, with no facility limit and no \
-                     headroom buffer; set facility_limit and headroom_buffer in the config if the business has them."),
-            "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).".into(),
-            receipt_assumption,
-            payment_assumption,
-            bas_assumption,
-            "Payroll, super guarantee and other recurring costs are not derived: these exports do not \
-             date them, so add them to the config before relying on the forecast.".into(),
-        ],
+        bas: None,
+        assumptions,
     };
     let config = Config {
         opening_cash,
@@ -740,5 +960,9 @@ pub(crate) fn from_exports(
         headroom_buffer: 0.0,
         window_start: Some(window_start),
     };
-    Ok(Cash13Export { config, receipt })
+    Ok(Cash13TaxExport {
+        weekly: Cash13Export { config, receipt },
+        bas,
+        paygw,
+    })
 }

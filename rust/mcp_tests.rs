@@ -202,6 +202,26 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
             "export.bas_accounts must be a list",
         ),
         (
+            json!({"paygw_accounts": [""]}),
+            "export.paygw_accounts must be a list",
+        ),
+        (json!({"bas_cycle": "annual"}), "export.bas_cycle"),
+        (
+            json!({"lodgment_channel": "paper"}),
+            "export.lodgment_channel",
+        ),
+        (
+            json!({"december_agent_date": 1}),
+            "export.december_agent_date",
+        ),
+        (
+            json!({"deferred_bas_payer": "false"}),
+            "export.deferred_bas_payer",
+        ),
+        (json!({"paygw_withholder": true}), "export.paygw_withholder"),
+        (json!({"paygw_withholder": null}), "export.paygw_withholder"),
+        (json!({"paygw_withholder": "large"}), "large withholders"),
+        (
             json!({"balance_sheet":"book.xlsx"}),
             "overwrite an export file",
         ),
@@ -362,6 +382,44 @@ fn mcp_refuses_invalid_opening_dates_before_creating_either_output() {
     );
     assert!(dir.path().join("cash.yaml").is_file());
     assert!(dir.path().join("cash.xlsx").is_file());
+}
+
+#[test]
+fn workbook_exports_share_the_monthly_tax_rules_and_reject_account_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("balance.csv"),
+        "Code,Account,Amount\n090,Bank,4000\n820,GST,-1000\n826,Withholding,-250\n",
+    )
+    .unwrap();
+    let call = |paygw: &str| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":{
+            "balance_sheet":"balance.csv","bank_accounts":["090"],"window_start":"2027-01-01",
+            "balance_sheet_date":"2026-12-31","bas_accounts":["820"],"bas_cycle":"monthly",
+            "lodgment_channel":"agent","december_agent_date":true,
+            "paygw_accounts":[paygw],"paygw_withholder":"medium"
+        }}}});
+        replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0)
+    };
+    let bad = call("GST");
+    assert_eq!(bad["result"]["isError"], true);
+    assert!(
+        bad["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("both bas_accounts and paygw_accounts")
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    let result = call("Withholding");
+    let derived = &result["result"]["structuredContent"]["derived"];
+    assert_eq!(derived["bas"]["period_end"], "2026-12-31", "{result}");
+    assert_eq!(derived["bas"]["due_date"], "2027-02-22");
+    assert_eq!(derived["paygw"]["week"], 8);
+    assert_eq!(derived["disbursements"]["total"], 1250.0);
+    assert!(dir.path().join("cash.xlsx").is_file());
+    let text = fs::read_to_string(dir.path().join("cash.yaml")).unwrap();
+    assert!(text.contains("December agent due date 2027-02-22"));
 }
 
 #[test]

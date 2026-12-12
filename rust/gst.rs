@@ -13,12 +13,24 @@ use crate::monthly::{month_start, months};
 use crate::tax_dates::Due;
 pub use crate::tax_dates::{TaxFlows as GstFlows, TaxPayment as BasPayment};
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+/// Frequency used to settle an opening BAS balance.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Cycle {
+pub enum Cycle {
     Monthly,
     #[default]
     Quarterly,
+}
+
+impl Cycle {
+    pub(crate) fn check_lodgment(self, channel: Channel, december: bool) -> Result<(), String> {
+        if (december && !(self == Self::Monthly && channel == Channel::Agent))
+            || (self == Self::Monthly && channel != Channel::Original && !december)
+        {
+            return Err("use the December agent date only for monthly agent lodgment, otherwise use original for monthly BAS".into());
+        }
+        Ok(())
+    }
 }
 
 /// The original, online or registered-agent activity statement channel.
@@ -139,12 +151,8 @@ pub(crate) struct Calendar {
 
 impl Calendar {
     pub fn new(gst: Assumptions) -> Result<Self, String> {
-        let monthly = gst.bas_cycle == Cycle::Monthly;
-        if (gst.december_agent_date && !(monthly && gst.lodgment_channel == Channel::Agent))
-            || (monthly && gst.lodgment_channel != Channel::Original && !gst.december_agent_date)
-        {
-            return Err("use the December agent date only for monthly agent lodgment, otherwise use original for monthly BAS".into());
-        }
+        gst.bas_cycle
+            .check_lodgment(gst.lodgment_channel, gst.december_agent_date)?;
         fraction(gst.taxable_sales_pct, "taxable_sales_pct")?;
         fraction(gst.creditable_purchases_pct, "creditable_purchases_pct")?;
         let rate = gst.gst_rate.unwrap_or_else(|| rules().gst_rate);
