@@ -303,10 +303,10 @@ def test_regression_guard_disabled_by_default():
     ("champion", "challenger"),
     [
         (0.20, float("nan")), (float("nan"), 0.10), (float("inf"), 0.10),
-        (-1e308, 1e308),
+        (float("-inf"), 0.10), (5e-324, 1.0),
     ],
 )
-def test_non_finite_metrics_are_rejected(champion, challenger):
+def test_non_finite_metrics_or_relative_changes_are_rejected(champion, challenger):
     # A NaN or infinite metric previously scored as a full improvement and
     # could qualify a challenger for promotion.
     with pytest.raises(ValueError, match="must be finite"):

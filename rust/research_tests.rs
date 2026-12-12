@@ -187,6 +187,57 @@ fn research_accepts_a_finite_relative_change_across_large_opposite_values() {
 }
 
 #[test]
+fn research_replays_the_raw_guard_even_when_the_score_stays_positive() {
+    use au_fpa_pack::{
+        EpochEvidence, ModelRegistry, ResearchEpoch, ResearchObjective, evaluate_challenger,
+    };
+
+    for (direction, baseline) in [("lower", -1e308), ("higher", 1e308)] {
+        let mut objective: ResearchObjective = serde_json::from_value(json!({
+            "metrics": [
+                {"name": "error", "weight": 1, "direction": direction},
+                {"name": "loss", "weight": 3}
+            ],
+            "max_metric_regression": 2.0_f64.next_down()
+        }))
+        .unwrap();
+        let inputs = || -> EpochEvidence {
+            serde_json::from_value(json!({
+                "champion_metrics": {"error": baseline, "loss": 1},
+                "challenger_metrics": {"error": -baseline, "loss": 0},
+                "checks": evidence()["checks"]
+            }))
+            .unwrap()
+        };
+        let refused = evaluate_challenger(&objective, inputs()).unwrap();
+        assert_eq!(refused.objective_gain, 0.5);
+        assert!(!refused.regression_guard_passed && !refused.promotion_eligible);
+        objective.max_metric_regression = Some(2.0);
+        let eligible = evaluate_challenger(&objective, inputs()).unwrap();
+        assert!(eligible.regression_guard_passed && eligible.promotion_eligible);
+        let record = epoch(serde_json::to_value(&eligible).unwrap());
+        let mut saved: ResearchEpoch = serde_json::from_value(record).unwrap();
+        let evaluation = saved.evaluation.as_mut().unwrap();
+        assert_eq!(evaluation.objective_gain, 0.5);
+        assert_eq!(
+            evaluation.per_metric_improvement,
+            refused.per_metric_improvement
+        );
+        evaluation.challenger_metrics["error"] = -1.7e308_f64.copysign(baseline);
+        let mut registry = ModelRegistry::default();
+        let approval = serde_json::from_value(json!({
+            "challenger_id":"candidate", "approved_by":"Synthetic reviewer", "approved_at":"2026-12-13"
+        })).unwrap();
+        assert!(
+            registry
+                .promote_challenger(&saved, &objective, approval)
+                .unwrap_err()
+                .contains("does not reproduce")
+        );
+    }
+}
+
+#[test]
 fn research_requires_recorded_approval_and_serialises_competing_promotions() {
     let workspace = setup();
     let root = workspace.path();

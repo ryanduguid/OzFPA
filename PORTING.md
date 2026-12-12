@@ -73,8 +73,9 @@ both model identities. Compare reloaded saved records and the list of files
 changed. The native writer uses quoted JSON syntax supported by the YAML
 reader. Native promotion publishes both records under the workspace lock.
 Recorded promotions seal their epochs. When a metric difference overflows
-before normalisation, Rust divides the operands first to recover a finite
-relative change and checks it against the same raw regression limit.
+before normalisation, both implementations divide the operands first to
+recover a finite relative change. The regression limit still applies before
+clamping. An unrepresentable ratio still fails.
 
 Snapshot capture runs the monthly model or reduces a forecast covering the
 same configured months. Snapshot scoring uses the stored predictions with

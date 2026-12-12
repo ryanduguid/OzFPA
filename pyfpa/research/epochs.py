@@ -120,10 +120,13 @@ def evaluate_challenger(
             raw_improvement = 0.0 if change == 0 else (1.0 if change > 0 else -1.0)
         else:
             denominator = abs(champion)
-            if metric.direction == "lower":
-                raw_improvement = (champion - challenger) / denominator
+            start, end = (champion, challenger) if metric.direction == "lower" else (challenger, champion)
+            change = start - end
+            if isinstance(change, float) and not math.isfinite(change):
+                # Opposite signs can overflow the difference even when the ratio is finite.
+                raw_improvement = start / denominator - end / denominator
             else:
-                raw_improvement = (challenger - champion) / denominator
+                raw_improvement = change / denominator
         if not math.isfinite(raw_improvement):
             raise ValueError(f"metric {metric.name!r} improvement must be finite")
         # The guard inspects the RAW improvement: the clamp below bounds the
