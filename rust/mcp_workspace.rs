@@ -7,10 +7,7 @@ use std::{
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, DirBuilder, Metadata, OpenOptions},
-};
+use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 use same_file::Handle;
 use serde_json::value::RawValue;
 
@@ -24,7 +21,7 @@ pub(crate) struct Workspace {
 impl Workspace {
     pub(crate) fn open(folder: &Path) -> io::Result<Self> {
         let root = folder.canonicalize()?;
-        let dir = Dir::open_ambient_dir(&root, ambient_authority())?;
+        let dir = crate::workspace_storage::open_root(&root)?;
         Ok(Self { root, dir })
     }
 
@@ -123,12 +120,7 @@ impl Workspace {
                 _ => return Err(outside()),
             };
             #[cfg(windows)]
-            if name.as_encoded_bytes().contains(&b':') {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "expected a file or directory name",
-                ));
-            }
+            crate::workspace_windows::check_name(name)?;
             let candidate = resolved.join(name);
             match self.dir.symlink_metadata(&candidate) {
                 Ok(meta) if meta.is_symlink() => {
@@ -207,8 +199,7 @@ impl Workspace {
         }
         // Compare directory identity for Windows case variants. File access
         // stays relative to the root capability opened at server startup.
-        let alias = Dir::open_ambient_dir(&spelling, ambient_authority()).ok()?;
-        let alias = Handle::from_file(alias.into_std_file()).ok()?;
+        let alias = Handle::from_path(spelling).ok()?;
         let actual = Handle::from_file(self.dir.try_clone().ok()?.into_std_file()).ok()?;
         (alias == actual).then(|| parts.as_path().to_owned())
     }

@@ -2,7 +2,7 @@
 
 use std::{fmt::Write as _, fs, io, path::Path};
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -54,7 +54,7 @@ impl Default for MemoryIndex {
 ///
 /// Returns an error if the directory cannot be traversed or a file cannot be read.
 pub fn build_memory_index(workspace: &Path) -> Result<MemoryIndex, String> {
-    let memory = match Dir::open_ambient_dir(workspace, ambient_authority()) {
+    let memory = match storage::open_root(workspace) {
         Ok(memory) => memory,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(MemoryIndex::default()),
         Err(error) => return Err(print_error(error)),
@@ -112,8 +112,9 @@ pub fn save_memory_index(index: &MemoryIndex, path: &Path) -> Result<(), String>
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(print_error)?;
-    let directory = Dir::open_ambient_dir(parent, ambient_authority()).map_err(print_error)?;
+    #[cfg(windows)]
+    crate::workspace_windows::check_name(name.as_ref()).map_err(print_error)?;
+    let directory = storage::create_root(parent).map_err(print_error)?;
     storage::write(&directory, parent, &[], name, &index.yaml(), true).map_err(print_error)
 }
 
@@ -170,6 +171,10 @@ pub(super) fn visit(
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
+            #[cfg(windows)]
+            if crate::workspace_windows::check_name(name.as_ref()).is_err() {
+                continue;
+            }
             let metadata = directory.symlink_metadata(&name).map_err(print_error)?;
             if storage::check_plain(&metadata, &name).is_err() {
                 continue;
@@ -220,7 +225,7 @@ mod tests {
     #[test]
     fn a_disappearing_document_is_skipped_but_a_replaced_file_reports_an_error() {
         let temp = tempfile::tempdir().unwrap();
-        let directory = Dir::open_ambient_dir(temp.path(), ambient_authority()).unwrap();
+        let directory = storage::open_root(temp.path()).unwrap();
         assert_eq!(read_document(&directory, "terms.md").unwrap(), None);
         directory.create_dir("terms.md").unwrap();
         assert!(read_document(&directory, "terms.md").is_err());

@@ -1,6 +1,105 @@
 use super::*;
 use std::{fs, io::Write};
 
+#[cfg(windows)]
+#[test]
+fn windows_inspection_never_substitutes_a_neighbouring_directory() {
+    use crate::{CompanyWorkspace, inspect_data_files, write_output_manifest};
+    use std::num::NonZeroUsize;
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let ordinary = base.join("Daily");
+    fs::create_dir(&ordinary).unwrap();
+    fs::write(ordinary.join("ordinary.csv"), "keep").unwrap();
+    for name in ["Daily.", "Daily "] {
+        let exact = base.join(name);
+        fs::create_dir(&exact).unwrap();
+        fs::write(exact.join("selected.csv"), "selected").unwrap();
+        let error = inspect_data_files(&exact, NonZeroUsize::MIN).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(write_output_manifest(&exact, &[]).is_err());
+        assert!(CompanyWorkspace::initialize(&exact, "Example").is_err());
+        for folder in [&ordinary, &exact] {
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        }
+        let result = inspect_data_files(&base, NonZeroUsize::new(5).unwrap()).unwrap();
+        assert_eq!(result.file_count, 1);
+        assert_eq!(result.files[0].path, "Daily/ordinary.csv");
+        assert_eq!(fs::read(exact.join("selected.csv")).unwrap(), b"selected");
+        fs::remove_dir_all(&exact).unwrap();
+    }
+    assert_eq!(fs::read(ordinary.join("ordinary.csv")).unwrap(), b"keep");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_refusal_leaves_missing_parents_untouched() {
+    use crate::{CompanyWorkspace, MemoryIndex, save_memory_index};
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let parent = base.join("missing");
+    let index = MemoryIndex::default();
+    let ordinary = temp.path().join("missing").join("Daily.");
+    assert!(CompanyWorkspace::initialize(&ordinary, "Example").is_err());
+    assert!(!parent.exists());
+    for name in ["Daily.", "Daily ", "NUL", "nul.txt", "LPT².log", "con .csv"] {
+        let invalid = parent.join(name);
+        assert!(CompanyWorkspace::initialize(&invalid, "Example").is_err());
+        assert!(save_memory_index(&index, &invalid.join("index.yaml")).is_err());
+        assert!(!parent.exists());
+    }
+    assert!(save_memory_index(&index, &parent.join("index.yaml ")).is_err());
+    assert!(!parent.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_existing_alias_opens_the_same_folder_when_creating() {
+    let root = tempfile::tempdir().unwrap();
+    let ordinary = root.path().join("Daily");
+    fs::create_dir(&ordinary).unwrap();
+    fs::write(ordinary.join("report.csv"), "keep").unwrap();
+    let alias = root.path().join("Daily.");
+    let folder = crate::workspace_storage::create_root(&alias).unwrap();
+    assert_eq!(folder.read("report.csv").unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_directories_keep_native_names() {
+    use std::os::windows::ffi::OsStringExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let name = OsString::from_wide(&[0x41, 0xd800, 0x42]);
+    let folder = root.path().join(&name);
+    fs::create_dir(&folder).unwrap();
+    let workspace = Workspace::open(&folder).unwrap();
+    assert_eq!(workspace.root.file_name().unwrap(), name);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_unc_roots_are_rejected_without_accessing_a_share() {
+    for path in [r"\\server\share\folder", r"\\?\UNC\server\share\folder"] {
+        let error = crate::workspace_windows::check_creation(Path::new(path)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_verification_rejects_the_wrong_handle() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(first.path()).unwrap();
+    let error =
+        crate::workspace_windows::verify_root(second.path(), workspace.directory()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
 #[test]
 fn unsuccessful_workbook_publication_removes_the_new_config() {
     let root = tempfile::tempdir().unwrap();

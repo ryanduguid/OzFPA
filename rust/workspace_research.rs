@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path};
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -94,7 +94,7 @@ fn epochs_in(directory: Dir) -> Result<Vec<ResearchEpoch>, String> {
 /// Returns an error if the directory cannot be opened or a record is linked,
 /// unreadable or invalid. No partial history is returned.
 pub fn load_epochs(directory: &Path) -> Result<Vec<ResearchEpoch>, String> {
-    match Dir::open_ambient_dir(directory, ambient_authority()) {
+    match storage::open_root(directory) {
         Ok(directory) => epochs_in(directory),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(print_error(error)),

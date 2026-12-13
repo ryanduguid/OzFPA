@@ -52,22 +52,28 @@ pub(crate) fn check_record_slug(slug: &str, kind: &str) -> Result<(), String> {
     if slug.trim_matches('.').is_empty() || slug.contains(['/', '\\', ':', '\0']) {
         return Err(format!("{kind} slug must be a non-empty filename stem"));
     }
-    let prefix = slug
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ')
-        .to_uppercase();
-    if matches!(
+    if windows_device_name(slug.as_bytes()) {
+        return Err(format!("{kind} slug uses a reserved Windows device name"));
+    }
+    Ok(())
+}
+
+pub(crate) fn windows_device_name(name: &[u8]) -> bool {
+    let stem = name.split(|&b| b == b'.').next().unwrap_or_default();
+    let Ok(stem) = str::from_utf8(stem) else {
+        return false;
+    };
+    let stem = stem.trim_end_matches(' ');
+    if stem.len() > 7 && stem.is_ascii() {
+        return false;
+    }
+    let prefix = stem.to_uppercase();
+    matches!(
         prefix.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
     ) || (prefix.starts_with("COM") || prefix.starts_with("LPT"))
         && prefix[3..].chars().count() == 1
         && "123456789¹²³".contains(&prefix[3..])
-    {
-        return Err(format!("{kind} slug uses a reserved Windows device name"));
-    }
-    Ok(())
 }
 
 impl Correction {

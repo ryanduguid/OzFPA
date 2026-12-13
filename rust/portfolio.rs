@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::fs::Dir;
 use indexmap::IndexMap;
 use num_bigint::{BigInt, BigUint, Sign};
 use same_file::Handle;
@@ -304,7 +304,7 @@ fn client_root(path: &Path) -> io::Result<PathBuf> {
 
 fn open_canonical_directory(path: &Path) -> io::Result<Dir> {
     let anchor = path.ancestors().last().expect("absolute path has a root");
-    let mut directory = Dir::open_ambient_dir(anchor, ambient_authority())?;
+    let mut directory = storage::open_root(anchor)?;
     for name in path.strip_prefix(anchor).expect("root is a prefix") {
         directory = storage::open_directory(&directory, Path::new(name))?;
     }

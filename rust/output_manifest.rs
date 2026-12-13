@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::fs::Dir;
 use same_file::Handle;
 use serde::Serialize;
 use serde_json::Value;
@@ -204,8 +204,7 @@ fn manifest_matches(root: &Dir, text: &str) -> io::Result<bool> {
 ///
 /// Returns an error for unsafe paths, unreadable files or failed publication.
 pub fn write_output_manifest(path: &Path, unhashed: &[String]) -> Result<OutputManifest, String> {
-    let root =
-        Dir::open_ambient_dir(path, ambient_authority()).map_err(|error| error.to_string())?;
+    let root = storage::open_root(path).map_err(|error| error.to_string())?;
     let skip: BTreeSet<_> = unhashed.iter().map(String::as_str).collect();
     let mut files = BTreeMap::new();
     visit_files(&root, &skip, true, |directory, name, relative| {
@@ -242,7 +241,7 @@ pub fn write_output_manifest(path: &Path, unhashed: &[String]) -> Result<OutputM
 /// Returns an error if the output folder or its manifest cannot be read safely.
 pub fn verify_output_manifest(path: &Path) -> Result<Vec<String>, String> {
     let missing_manifest = || vec![format!("missing: {NAME}")];
-    let root = match Dir::open_ambient_dir(path, ambient_authority()) {
+    let root = match storage::open_root(path) {
         Ok(root) => root,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(missing_manifest()),
         Err(error) => return Err(error.to_string()),

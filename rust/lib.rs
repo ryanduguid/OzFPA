@@ -84,6 +84,8 @@ mod workspace_onboarding;
 mod workspace_research;
 mod workspace_status;
 mod workspace_storage;
+#[cfg(windows)]
+mod workspace_windows;
 mod workspace_yaml;
 mod workspace_yaml_text;
 mod xero_budget;

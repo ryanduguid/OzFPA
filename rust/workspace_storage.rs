@@ -16,6 +16,25 @@ use crate::{
 };
 const LOCK_FILE: &str = ".registry.lock";
 
+pub(crate) fn open_root(path: &Path) -> io::Result<Dir> {
+    let dir = Dir::open_ambient_dir(path, ambient_authority())?;
+    #[cfg(windows)]
+    crate::workspace_windows::verify_root(path, &dir)?;
+    Ok(dir)
+}
+
+pub(crate) fn create_root(path: &Path) -> io::Result<Dir> {
+    #[cfg(windows)]
+    match open_root(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            crate::workspace_windows::check_creation(path)?;
+        }
+        result => return result,
+    }
+    fs::create_dir_all(path)?;
+    open_root(path)
+}
+
 pub(crate) struct WorkspaceStorage {
     pub(crate) root: Dir,
     pub(crate) memory: Dir,
@@ -23,7 +42,7 @@ pub(crate) struct WorkspaceStorage {
 
 impl WorkspaceStorage {
     pub(crate) fn open(root: &Path) -> io::Result<Option<Self>> {
-        let root = match Dir::open_ambient_dir(root, ambient_authority()) {
+        let root = match open_root(root) {
             Ok(root) => root,
             Err(error)
                 if matches!(
@@ -53,8 +72,7 @@ impl WorkspaceStorage {
     }
 
     pub(crate) fn create(root: &Path) -> io::Result<(Self, bool)> {
-        fs::create_dir_all(root)?;
-        let root = Dir::open_ambient_dir(root, ambient_authority())?;
+        let root = create_root(root)?;
         let created = make_directory(&root, MEMORY)?;
         let memory = open_directory(&root, Path::new(MEMORY))?;
         Ok((Self { root, memory }, created))
@@ -113,6 +131,8 @@ pub(crate) fn check_plain(meta: &Metadata, name: &str) -> io::Result<()> {
 }
 
 fn make_directory(parent: &Dir, name: &str) -> io::Result<bool> {
+    #[cfg(windows)]
+    crate::workspace_windows::check_name(name.as_ref())?;
     match parent.create_dir(name) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
@@ -121,6 +141,8 @@ fn make_directory(parent: &Dir, name: &str) -> io::Result<bool> {
 }
 
 pub(crate) fn open_directory(parent: &Dir, name: &Path) -> io::Result<Dir> {
+    #[cfg(windows)]
+    crate::workspace_windows::check_name(name.as_os_str())?;
     let label = name.to_string_lossy();
     check_plain(&parent.symlink_metadata(name)?, &label)?;
     let opened = parent.open_dir_nofollow(name)?;

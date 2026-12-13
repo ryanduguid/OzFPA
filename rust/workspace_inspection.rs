@@ -112,10 +112,11 @@ pub struct DataInspection {
 /// Inventory candidate files in directory order, processing each directory's
 /// files before its sorted subdirectories. Unreadable entries, hidden paths
 /// and directory links are skipped. File links must resolve inside `root`.
+/// On Windows, entries that lose a trailing dot or space are skipped.
 ///
 /// # Errors
 ///
-/// Returns an error if the selected root directory cannot be opened.
+/// Returns an error if the selected root cannot be opened or verified.
 pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<DataInspection> {
     let workspace = Workspace::open(root)?;
     let mut pending = vec![(PathBuf::from("."), String::new())];
@@ -130,6 +131,8 @@ pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<Da
             .filter_map(|entry| {
                 let entry = entry.ok()?;
                 let name = entry.file_name().into_string().ok()?;
+                #[cfg(windows)]
+                crate::workspace_windows::check_name(name.as_ref()).ok()?;
                 (!name.starts_with('.')).then_some((name, entry))
             })
             .collect();

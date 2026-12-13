@@ -301,6 +301,12 @@ classifies candidates by filename. It visits files before sorted
 subdirectories, skips hidden paths and skips links that leave the selected
 directory. The response says when the file limit has truncated the list.
 
+On Windows, use a workspace on a drive such as `C:\Reports`. The directory
+reader drops the Windows verbatim prefix when it lists files. Rust checks
+that the resulting path still identifies the selected folder. It refuses
+UNC roots, reserved device names and folders whose names would lose a
+trailing dot or space. The inventory skips such entries inside the workspace.
+
 Run `au-fpa-pack source-profile WORKSPACE --file FILE` for column names,
 row counts, missing values and duplicate rows from CSV, TSV, XLS, XLSM or
 XLSX. The command accepts absolute file paths and uses the first worksheet
