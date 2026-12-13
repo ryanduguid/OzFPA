@@ -50,6 +50,38 @@ The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
 
+### Reuse weekly inputs in Rust
+
+Read the YAML once with `load_cash13_config` and pass the returned `Config`
+to `cash13_from_config`. To inspect a single case, pass the configuration
+and one named YAML mapping to `apply_scenario`. It returns separate inputs
+that you can forecast, revise again or save. It keeps delayed flows beyond
+the window and refuses a delay that cannot fit in a week number or date.
+Use `expand_flow` to check the amounts from one receipt or payment.
+
+Use YAML numbers for `opening_cash`, `facility_limit` and `headroom_buffer`,
+an integer for `weeks` and a date such as `2026-07-01` for `window_start`.
+Python 0.12.1 converts some other inputs, including `true` to one week.
+Both Rust entry points reject booleans and quoted numbers in numeric fields.
+Use a date without a time. Rust rejects timestamps and numeric epoch values.
+
+A named change affects every matching flow on that side. The first
+application names extra amounts `extra receipt week N` or `extra payment
+week N`. A later change to that name also affects any original flow with
+the same name. Give flows distinct names to adjust them separately.
+
+Only the weekly comparison takes a `scenarios:` list. The change below
+uses the earlier example and puts the Sales receipt in week 4.
+
+```rust
+let base = au_fpa_pack::load_cash13_config(&std::fs::read_to_string("cash13.yaml")?)?;
+let change = "name: Later\nreceipts: [{name: Sales, delay_weeks: 2}]";
+let later = au_fpa_pack::apply_scenario(&base, change)?;
+let forecast = au_fpa_pack::cash13_from_config(&later, None)?;
+assert_eq!(forecast.weekly[2].ending_cash, -400.0);
+assert_eq!(base.receipts[0].start_week, 2);
+```
+
 ## Export the weekly forecast
 
 ```text

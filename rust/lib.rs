@@ -63,6 +63,9 @@ mod table_profile;
 mod tax_cashflow;
 mod tax_dates;
 mod tax_report;
+mod weekly;
+#[cfg(test)]
+mod weekly_tests;
 mod workbook;
 mod workbook_output;
 #[cfg(test)]
@@ -190,6 +193,7 @@ pub use tax_cashflow::{
 };
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
+pub use weekly::{apply_scenario, expand_flow, load_cash13_config};
 pub use workbook_output::{ModelExport, model_export, model_to_excel};
 pub use workspace_admin::{CompanyWorkspace, InitResult};
 pub use workspace_connectors::{
@@ -221,8 +225,9 @@ pub use xero_reimport::{
 pub use xero_report::{XeroAccountIdentity, XeroReport, XeroRow, read_xero_report};
 
 use caseless::default_case_fold_str;
-use inputs::{Alternatives, Scenario, magnitude, name, parse, totals};
+use inputs::{Alternatives, Scenario, magnitude, name, parse};
 use serde::Serialize;
+use weekly::totals;
 
 /// The base weekly path and one summary for each case, base first.
 #[derive(Debug, Serialize)]
@@ -280,7 +285,8 @@ pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String>
     cash13_from_config(&cfg, scenarios)
 }
 
-fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forecast, String> {
+/// Forecast already loaded weekly inputs, optionally comparing a YAML list of scenarios.
+pub fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forecast, String> {
     cfg.validate()?;
     let alternatives = match scenarios {
         Some(text) => {
@@ -314,9 +320,7 @@ fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forecast,
 
 impl Config {
     fn validate(&self) -> Result<(), String> {
-        if !(1..=52).contains(&self.weeks) {
-            return Err("weeks must be between 1 and 52".into());
-        }
+        weekly::window(self.weeks, self.window_start)?;
         magnitude(self.headroom_buffer, "headroom_buffer")?;
         if let Some(limit) = self.facility_limit {
             magnitude(limit, "facility_limit")?;

@@ -145,7 +145,7 @@ pub struct Flow {
     pub anchor_date: Option<NaiveDate>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Recurrence {
     #[default]
@@ -183,8 +183,13 @@ pub fn name(raw: &str) -> Result<&str, String> {
 
 impl Flow {
     pub(crate) fn once(label: String, amount: f64, start_week: u64) -> Self {
+        let clean = trim_name(&label);
         Self {
-            name: label.trim_matches(space).into(),
+            name: if clean.len() == label.len() {
+                label
+            } else {
+                clean.into()
+            },
             amount,
             start_week,
             end_week: None,
@@ -195,11 +200,54 @@ impl Flow {
 
     fn shifted_anchor(&self, delay: u64) -> Result<NaiveDate, String> {
         let anchor = self.anchor_date.ok_or("missing anchor_date")?;
+        if !(1..=9999).contains(&anchor.year()) {
+            return Err("anchor_date outside calendar".into());
+        }
         let days = delay.checked_mul(7).ok_or("delay too large")?;
         anchor
             .checked_add_days(Days::new(days))
             .filter(|day| day.year() <= 9999)
             .ok_or_else(|| "delay outside calendar".into())
+    }
+
+    fn adjusted(
+        &self,
+        window: Option<NaiveDate>,
+        change: Option<&Change>,
+    ) -> Result<Adjustment, String> {
+        name(&self.name)?;
+        magnitude(self.amount, "amount")?;
+        let delay = change.map_or(0, |c| c.delay_weeks);
+        let amount = self.amount * change.map_or(1.0, |c| c.amount_factor);
+        magnitude(amount, "scaled amount")?;
+        if self.start_week == 0 || self.end_week.is_some_and(|end| end < self.start_week) {
+            return Err("require 1 <= start_week <= end_week".into());
+        }
+        let dates = match self.recurrence {
+            Recurrence::Monthly | Recurrence::Quarterly => {
+                let first = window.ok_or("monthly and quarterly flows need window_start")?;
+                validate_date(first)?;
+                Some((first, self.shifted_anchor(delay)?))
+            }
+            _ if self.anchor_date.is_some() => {
+                return Err("only monthly and quarterly flows take anchor_date".into());
+            }
+            _ => None,
+        };
+        Ok(Adjustment {
+            amount,
+            delay,
+            dates,
+        })
+    }
+
+    pub(crate) fn normalise(&mut self, window: Option<NaiveDate>) -> Result<(), String> {
+        self.adjusted(window, None)?;
+        let clean = trim_name(&self.name);
+        if clean.len() != self.name.len() {
+            self.name = clean.into();
+        }
+        Ok(())
     }
 
     pub fn post(
@@ -209,14 +257,11 @@ impl Flow {
         weeks: usize,
         mut post: impl FnMut(usize, f64),
     ) -> Result<(), String> {
-        name(&self.name)?;
-        magnitude(self.amount, "amount")?;
-        let delay = change.map_or(0, |c| c.delay_weeks);
-        let amount = self.amount * change.map_or(1.0, |c| c.amount_factor);
-        magnitude(amount, "scaled amount")?;
-        if self.start_week == 0 || self.end_week.is_some_and(|end| end < self.start_week) {
-            return Err("require 1 <= start_week <= end_week".into());
-        }
+        let Adjustment {
+            amount,
+            delay,
+            dates,
+        } = self.adjusted(window, change)?;
         let start = self.start_week.saturating_add(delay);
         let end = self
             .end_week
@@ -224,30 +269,63 @@ impl Flow {
             .saturating_add(delay)
             .min(weeks as u64);
         let mut add = |week: u64| post(week as usize - 1, amount);
-        match self.recurrence {
-            Recurrence::Monthly | Recurrence::Quarterly => {
-                let window = window.ok_or("monthly and quarterly flows need window_start")?;
-                let shifted = self.shifted_anchor(delay)?;
-                let step = if matches!(self.recurrence, Recurrence::Monthly) {
-                    1
-                } else {
-                    3
-                };
-                calendar_weeks(window, shifted, step, start..=end, add);
+        if let Some((first, shifted)) = dates {
+            let step = if self.recurrence == Recurrence::Monthly {
+                1
+            } else {
+                3
+            };
+            calendar_weeks(first, shifted, step, start..=end, add);
+        } else if self.recurrence == Recurrence::Once {
+            if start <= end {
+                add(start);
             }
-            _ if self.anchor_date.is_some() => {
-                return Err("only monthly and quarterly flows take anchor_date".into());
-            }
-            Recurrence::Once => {
-                if start <= end {
-                    add(start);
-                }
-            }
-            Recurrence::Weekly => (start..=end).for_each(add),
-            Recurrence::Biweekly => (start..=end).step_by(2).for_each(add),
+        } else {
+            let step = if self.recurrence == Recurrence::Weekly {
+                1
+            } else {
+                2
+            };
+            (start..=end).step_by(step).for_each(add);
         }
         Ok(())
     }
+
+    pub(crate) fn changed(
+        &self,
+        window: Option<NaiveDate>,
+        change: Option<&Change>,
+    ) -> Result<Self, String> {
+        let Adjustment {
+            amount,
+            delay,
+            dates,
+        } = self.adjusted(window, change)?;
+        // Projection can ignore weeks beyond the horizon. A reusable schedule must
+        // preserve those week numbers exactly or fail before returning any rows.
+        let shifted = |week: u64| week.checked_add(delay).ok_or("delay outside week range");
+        Ok(Self {
+            name: trim_name(&self.name).into(),
+            amount,
+            start_week: shifted(self.start_week)?,
+            end_week: self.end_week.map(shifted).transpose()?,
+            anchor_date: dates.map(|(_, anchor)| anchor),
+            recurrence: self.recurrence,
+        })
+    }
+}
+
+struct Adjustment {
+    amount: f64,
+    delay: u64,
+    dates: Option<(NaiveDate, NaiveDate)>,
+}
+
+pub(crate) fn validate_date(day: NaiveDate) -> Result<(), String> {
+    if !(1..=9999).contains(&day.year()) {
+        return Err("window_start outside calendar".into());
+    }
+    Ok(())
 }
 
 fn calendar_weeks(
@@ -284,14 +362,12 @@ pub(crate) fn calendar_dates(
         .skip_while(move |day| *day < start)
 }
 
-pub fn totals(
-    config: &Config,
+pub(crate) fn visit_flows(
     base: &[Flow],
     changes: &[Change],
     additions: &[Flow],
-    extras: &BTreeMap<usize, f64>,
-) -> Result<Vec<f64>, String> {
-    let mut amounts = vec![0.0; config.weeks];
+    mut visit: impl FnMut(&Flow, Option<&Change>) -> Result<(), String>,
+) -> Result<(), String> {
     let mut by_name = BTreeMap::new();
     for change in changes {
         magnitude(change.amount_factor, "amount_factor")?;
@@ -307,26 +383,15 @@ pub fn totals(
                 *seen = true;
                 *change
             });
-        flow.post(config.window_start, change, config.weeks, |i, amount| {
-            amounts[i] += amount
-        })?;
+        visit(flow, change)?;
     }
     if let Some((key, _)) = by_name.iter().find(|(_, (_, seen))| !seen) {
         return Err(format!("no matching base flow named {key}"));
     }
     for flow in additions {
-        flow.post(config.window_start, None, config.weeks, |i, amount| {
-            amounts[i] += amount
-        })?;
+        visit(flow, None)?;
     }
-    for (&week, &amount) in extras {
-        magnitude(amount, "extra amount")?;
-        if !(1..=config.weeks).contains(&week) {
-            return Err(format!("extra week {week} outside forecast"));
-        }
-        amounts[week - 1] += amount;
-    }
-    Ok(amounts)
+    Ok(())
 }
 
 // Match the compensated additions that pandas uses within each group.
