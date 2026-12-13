@@ -50,6 +50,33 @@ pub struct WeeklyScore {
     pub overall: Score,
 }
 
+/// Limit an adjustment to a relative band around the previous value.
+/// Pass `0.25` for the Python default. A zero base leaves the new value alone.
+pub fn magnitude_cap(old: f64, new: f64, cap: f64) -> f64 {
+    if old == 0.0 {
+        return new;
+    }
+    let (mut low, mut high) = (old * (1.0 - cap), old * (1.0 + cap));
+    if high < low {
+        std::mem::swap(&mut low, &mut high);
+    }
+    let bounded = if high < new { high } else { new };
+    if bounded > low { bounded } else { low }
+}
+
+/// Do all of the last `k` errors exceed the threshold in the same direction?
+/// The Python defaults are 2 observations and a threshold of 0.
+pub fn persistent_miss(errors: &[f64], k: usize, threshold: f64) -> Result<bool, String> {
+    if k == 0 {
+        return Err("k must be at least one".into());
+    }
+    let Some(start) = errors.len().checked_sub(k) else {
+        return Ok(false);
+    };
+    let recent = &errors[start..];
+    Ok(recent.iter().all(|&x| x > threshold) || recent.iter().all(|&x| x < -threshold))
+}
+
 // Preserve Python's compensated additions for actual totals, weights and fitness.
 pub(crate) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let (mut total, mut correction) = (0.0_f64, 0.0);
@@ -111,16 +138,16 @@ fn integer_share(mut n: i128, total: i128) -> f64 {
     bits as f64 * scale
 }
 
-fn weight_total(selected: &[(&str, Amount)]) -> Amount {
+// Keep integer columns exact and follow Python's sum when floats appear.
+pub(crate) fn amount_sum(mut rest: impl Iterator<Item = Amount>) -> Amount {
     let mut total = Amount::Integer(0);
-    let mut rest = selected.iter().map(|(_, w)| *w);
-    while let Some(weight) = rest.next() {
-        total = total + weight;
+    while let Some(value) = rest.next() {
+        total = total + value;
         // CPython 3.14 leaves its fast sum loop if an integer exceeds C long
         // (32 bits on Windows) or the running total exceeds Py_ssize_t.
         // Any later floats then use ordinary addition in input order.
-        if let (Amount::Integer(n), Amount::Integer(acc)) = (weight, total)
-            && (n > std::ffi::c_long::MAX as i128 || acc > isize::MAX as i128)
+        if let (Amount::Integer(n), Amount::Integer(acc)) = (value, total)
+            && (std::ffi::c_long::try_from(n).is_err() || isize::try_from(acc).is_err())
         {
             return rest.fold(total, std::ops::Add::add);
         }
@@ -171,7 +198,7 @@ pub(crate) fn active<'a>(
 }
 
 pub(crate) fn normalise<'a>(selected: &[(&'a str, Amount)]) -> Result<Vec<(&'a str, f64)>, String> {
-    let total = weight_total(selected);
+    let total = amount_sum(selected.iter().map(|(_, weight)| *weight));
     if !total.value().is_finite() || total.value() <= 0.0 {
         return Err("score weights must have a finite positive total".into());
     }

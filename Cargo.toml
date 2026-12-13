@@ -44,7 +44,9 @@ quick-xml = "0.42"
 rand_mt = { version = "6.1", default-features = false }
 regex = "1.13.2"
 rust_decimal = { version = "1.43", default-features = false }
-rust_xlsxwriter = { version = "0.105", default-features = false }
+# Use scientific notation for large values so Excel readers see the same
+# numeric value instead of treating the expanded decimal as an exact integer.
+rust_xlsxwriter = { version = "0.105", default-features = false, features = ["ryu"] }
 ryu = "1"
 same-file = "1.0.6"
 saphyr-parser = "0.4.1"

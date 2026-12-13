@@ -67,6 +67,33 @@ It checks the completed workbook before replacing the destination and
 rejects output paths that identify either input file. Use
 `cash13_workbook` for file inputs and `cash13_to_excel` for YAML in memory.
 
+## Brief the board on a monthly forecast
+
+Pass the table from `cashflow_from_config` to `to_briefing_md`. The report
+sums revenue, EBITDA and net income before rounding. It takes ending cash
+from the last month. To include the trough and weeks below zero, pass a
+weekly scenario or a saved `Cash13Runway` as the third argument.
+
+```rust
+let months = au_fpa_pack::cashflow_from_config(&entity_yaml)?;
+let weekly = au_fpa_pack::cash13(&weekly_yaml, None)?;
+let runway = (&weekly.scenarios[0]).into();
+let report = au_fpa_pack::to_briefing_md(&months, Some("June review"), Some(runway))?;
+au_fpa_pack::forecast_to_excel(&months, "review.xlsx", Some(&weekly.scenarios))?;
+```
+
+The Excel file uses month and column key order. Each month needs the
+same set of columns. A month appears as its first day, and labels such as
+`=1+2` stay text. Excel numeric cells use floating point. Keep long account
+identifiers as text. The Markdown report retains exact integer amounts.
+
+For a scorecard without a workspace, pass period labels and optional
+scores to `render_scorecard`. It skips unscored periods. For example,
+`persistent_miss(&errors, 3, 0.05)` tests whether the last 3 errors
+were all above 5% or all below −5%. Use `magnitude_cap(old, proposed, 0.25)`
+to limit a revision to 25% on either side of the old value. A zero base
+leaves the proposal unchanged.
+
 ## Derive a weekly forecast from Xero exports
 
 ```text

@@ -16,6 +16,16 @@ write different package metadata. Scenario labels are literal text in both
 builds after the Python writer fix. The published 0.9.0 wheel supplies the
 Forecast-only workbook reference.
 
+For monthly reports compare `to_briefing_md` and `render_scorecard` as
+UTF-8 bytes, including the final newline. The native monthly table orders
+months and columns by key. Supply that ordering to the Python comparison.
+Test integer totals above 64 bits separately from Excel's numeric cells.
+The writer uses Ryu so large values read back as floating point numbers
+instead of rounded integers. Compare the raw worksheet XML and verify
+that changed numeric spellings represent identical binary64 values.
+For scenarios, compare literal labels with the checkout. Python 0.12.1
+can write a formula or an error for those labels.
+
 The accounting export port compares the command's JSON, YAML bytes and
 resulting weekly cash against the Python checkout. The opening date checks
 also use the published 0.11.0 wheel. Both builds preserve account selection, CSV
@@ -178,6 +188,8 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
 | `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
 | `backtest/snapshot.py` and snapshot scoring in `backtest/score.py` | Workspace forecast capture, matching the forecast months, saved predictions and signed actuals with atomic score updates |
+| `backtest/learn.py` | Relative adjustment caps, repeated directional misses and scorecards from in-memory scores or saved forecasts |
+| `io/reporting.py` | Markdown briefings with optional runway details and monthly or weekly XLSX exports with an optional scenario comparison |
 | `config/schemas.py` and `models/cashflow.py` | Base monthly entity forecast and the effect of moving one receipt |
 | `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |

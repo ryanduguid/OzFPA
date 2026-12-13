@@ -45,6 +45,7 @@ mod random;
 mod receivables;
 mod reconcile;
 mod reforecast;
+mod reporting;
 mod research;
 mod role_payments;
 mod schedules;
@@ -99,7 +100,9 @@ pub use cash13_exports::{
     ReceivablesPrediction, cash13_config_from_export_files, cash13_config_from_exports,
     cash13_config_from_exports_with_tax,
 };
-pub use cash13_workbook::{Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook};
+pub use cash13_workbook::{
+    Cash13Runway, Cash13Workbook, cash13_to_excel, cash13_workbook, forecast_to_excel,
+};
 pub use collections::{Collection, Collections, Debtor, collections};
 pub use depreciation::{
     DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
@@ -153,13 +156,14 @@ pub use reconcile::{
     variance_summary_from_config,
 };
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
+pub use reporting::{BriefingRunway, to_briefing_md};
 pub use research::{
     EpochEvaluation, EpochEvidence, EpochStatus, MetricDirection, MetricObjective, ResearchEpoch,
     ResearchObjective, evaluate_challenger,
 };
 pub use role_payments::RolePayment;
 pub use schedules::{Schedules, schedules_from_config};
-pub use score::{Score, WeeklyScore, weekly_actuals_score};
+pub use score::{Score, WeeklyScore, magnitude_cap, persistent_miss, weekly_actuals_score};
 pub use segments::{
     Segment, SegmentLine, SegmentProfit, roll_up_segments, segment_channels_from_config,
     segment_pnl, segment_pnl_from_config, segment_rollup_from_config, segments_to_channels,
@@ -200,7 +204,7 @@ pub use workspace_intake::{
 };
 pub use workspace_learning::{
     CheckResult, Correction, CorrectionOverride, Experiment, ExperimentCheck, Scorecard,
-    saved_record,
+    render_scorecard, saved_record,
 };
 pub use workspace_onboarding::{ArchitectureProposal, OnboardingOutputs};
 pub use workspace_research::{load_epoch, load_epochs, load_research_objective};

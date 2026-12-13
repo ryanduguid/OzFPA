@@ -363,10 +363,44 @@ pub struct Scorecard {
     pub unscored_count: usize,
 }
 
+const SCORECARD: &str =
+    "# Forecast Scorecard\n\n| Period | Fitness (lower=better) | Per-line error |\n|---|--:|---|\n";
+
+fn score_row<'a>(
+    text: &mut String,
+    label: &str,
+    fitness: f64,
+    errors: impl Iterator<Item = (&'a str, f64)>,
+) {
+    write!(text, "| {label} | {fitness:.4} | ").expect("write to String");
+    for (index, (name, error)) in errors.enumerate() {
+        if index != 0 {
+            text.push_str(", ");
+        }
+        write!(text, "{name} {:+.1}%", error * 100.0).expect("write to String");
+    }
+    text.push_str(" |\n");
+}
+
+/// Render an in-memory scorecard in the supplied period order, skipping unscored periods.
+/// Use [crate::CompanyWorkspace::render_scorecard] to read and publish a workspace scorecard.
+pub fn render_scorecard(periods: &[(&str, Option<&crate::Score>)]) -> String {
+    let mut text = String::from(SCORECARD);
+    for &(label, score) in periods {
+        if let Some(score) = score {
+            score_row(
+                &mut text,
+                label,
+                score.fitness,
+                score.per_line.iter().map(|(k, v)| (k.as_str(), *v)),
+            );
+        }
+    }
+    text
+}
+
 pub(crate) fn scorecard(memory: &Dir, path: &Path) -> Result<Scorecard, (&'static str, String)> {
-    let mut text = String::from(
-        "# Forecast Scorecard\n\n| Period | Fitness (lower=better) | Per-line error |\n|---|--:|---|\n",
-    );
+    let mut text = String::from(SCORECARD);
     let (snapshots, errors) = snapshots(memory).map_err(|error| ("invalid_snapshot", error))?;
     if !errors.is_empty() {
         return Err(("invalid_snapshot", errors.join("; ")));
@@ -375,13 +409,12 @@ pub(crate) fn scorecard(memory: &Dir, path: &Path) -> Result<Scorecard, (&'stati
     let mut scored_count = 0;
     for SavedSnapshot { label, score, .. } in snapshots {
         let Some(score) = score else { continue };
-        let errors = score
-            .per_line
-            .iter()
-            .map(|(name, error)| format!("{name} {:+.1}%", error.0 * 100.))
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(text, "| {label} | {:.4} | {errors} |", score.fitness.0).expect("write to String");
+        score_row(
+            &mut text,
+            &label,
+            score.fitness.0,
+            score.per_line.iter().map(|(k, v)| (k.as_str(), v.0)),
+        );
         scored_count += 1;
     }
     storage::write(memory, path, &[], "scorecard.md", &text, true)
