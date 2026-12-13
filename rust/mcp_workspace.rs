@@ -70,28 +70,53 @@ impl Workspace {
         Ok(resolved)
     }
 
+    fn resolve_parent(&self, resolved: &mut PathBuf) -> io::Result<()> {
+        if resolved.as_os_str().is_empty() {
+            return Err(outside());
+        }
+        match self.dir.symlink_metadata(&*resolved) {
+            Ok(meta) if !meta.is_dir() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "a path component is not a directory",
+                ));
+            }
+            Ok(_) => {}
+            // Python resolves missing prefixes for paths whose
+            // eventual destination need not exist yet.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        resolved.pop();
+
+        Ok(())
+    }
+
+    fn resolve_link(
+        &self,
+        resolved: &mut PathBuf,
+        candidate: &Path,
+        links: &mut usize,
+    ) -> io::Result<()> {
+        *links = links.checked_sub(1).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "too many symbolic links")
+        })?;
+        let target = self.dir.read_link_contents(candidate)?;
+        if target.has_root() || matches!(target.components().next(), Some(Component::Prefix(_))) {
+            let inside = self.absolute_within(&target).ok_or_else(outside)?;
+            resolved.clear();
+            self.resolve(resolved, &inside, links)
+        } else {
+            self.resolve(resolved, &target, links)
+        }
+    }
+
     fn resolve(&self, resolved: &mut PathBuf, path: &Path, links: &mut usize) -> io::Result<()> {
         for part in path.components() {
             let name = match part {
                 Component::CurDir => continue,
                 Component::ParentDir => {
-                    if resolved.as_os_str().is_empty() {
-                        return Err(outside());
-                    }
-                    match self.dir.symlink_metadata(&*resolved) {
-                        Ok(meta) if !meta.is_dir() => {
-                            return Err(io::Error::new(
-                                io::ErrorKind::NotADirectory,
-                                "a path component is not a directory",
-                            ));
-                        }
-                        Ok(_) => {}
-                        // Python resolves missing prefixes for paths whose
-                        // eventual destination need not exist yet.
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(error),
-                    }
-                    resolved.pop();
+                    self.resolve_parent(resolved)?;
                     continue;
                 }
                 Component::Normal(name) => name,
@@ -107,19 +132,7 @@ impl Workspace {
             let candidate = resolved.join(name);
             match self.dir.symlink_metadata(&candidate) {
                 Ok(meta) if meta.is_symlink() => {
-                    *links = links.checked_sub(1).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "too many symbolic links")
-                    })?;
-                    let target = self.dir.read_link_contents(candidate)?;
-                    if target.has_root()
-                        || matches!(target.components().next(), Some(Component::Prefix(_)))
-                    {
-                        let inside = self.absolute_within(&target).ok_or_else(outside)?;
-                        resolved.clear();
-                        self.resolve(resolved, &inside, links)?;
-                    } else {
-                        self.resolve(resolved, &target, links)?;
-                    }
+                    self.resolve_link(resolved, &candidate, links)?;
                 }
                 Ok(_) => resolved.push(name),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => resolved.push(name),

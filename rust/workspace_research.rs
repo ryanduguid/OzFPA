@@ -58,6 +58,18 @@ fn parse_epoch(name: &str, text: &str) -> Result<ResearchEpoch, String> {
     .map_err(|error: String| format!("{name}: {error}"))
 }
 
+fn promotion_epoch(memory: &Dir, name: &str, epoch_id: &str) -> Result<ResearchEpoch, String> {
+    let contents = storage::read(memory, &[RESEARCH], name)
+        .map_err(print_error)?
+        .ok_or_else(|| format!("research epoch not found: {name}"))?;
+    let epoch = parse_epoch(name, &contents)?;
+    if epoch.epoch_id != epoch_id {
+        return Err("epoch_id does not match its filename".into());
+    }
+
+    Ok(epoch)
+}
+
 /// Read one saved epoch and validate its evidence and status.
 ///
 /// # Errors
@@ -246,13 +258,7 @@ impl CompanyWorkspace {
         let memory = &storage.memory;
         let root = self.root_path().join(MEMORY);
         let name = format!("{epoch_id}{EPOCH_SUFFIX}");
-        let contents = storage::read(memory, &[RESEARCH], &name)
-            .map_err(print_error)?
-            .ok_or_else(|| format!("research epoch not found: {name}"))?;
-        let mut epoch = parse_epoch(&name, &contents)?;
-        if epoch.epoch_id != epoch_id {
-            return Err("epoch_id does not match its filename".into());
-        }
+        let mut epoch = promotion_epoch(memory, &name, epoch_id)?;
         let objective = read_objective(memory, &root)?;
         let mut registry = read_registry(memory)?;
         registry.promote_challenger(&epoch, &objective, approval)?;

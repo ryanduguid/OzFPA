@@ -410,20 +410,13 @@ pub fn evaluate_challenger(
 ) -> Result<EpochEvaluation, String> {
     objective.validate()?;
     let hard_checks_passed = objective.check_evidence(&evidence)?;
-    let EpochEvidence {
-        champion_metrics,
-        challenger_metrics,
-        champion_complexity,
-        challenger_complexity,
-        ..
-    } = evidence;
     let (scale, total_weight) = objective.weight_scale();
     let mut per_metric_improvement = IndexMap::with_capacity(objective.metrics.len());
     let mut weighted_improvement = 0.0;
     let mut regression_guard_passed = true;
     for metric in &objective.metrics {
-        let champion = champion_metrics[&metric.name];
-        let challenger = challenger_metrics[&metric.name];
+        let champion = evidence.champion_metrics[&metric.name];
+        let challenger = evidence.challenger_metrics[&metric.name];
         let raw = metric.raw_improvement(champion, challenger)?;
         if objective
             .max_metric_regression
@@ -435,17 +428,17 @@ pub fn evaluate_challenger(
         per_metric_improvement.insert(metric.name.clone(), improvement);
         weighted_improvement += ((metric.weight / scale) / total_weight) * improvement;
     }
-    let complexity_cost =
-        objective.complexity_penalty * (challenger_complexity - champion_complexity).max(0.0);
+    let complexity_cost = objective.complexity_penalty
+        * (evidence.challenger_complexity - evidence.champion_complexity).max(0.0);
     let objective_gain = weighted_improvement - complexity_cost;
     let evaluation = EpochEvaluation {
-        champion_metrics,
-        challenger_metrics,
+        champion_metrics: evidence.champion_metrics,
+        challenger_metrics: evidence.challenger_metrics,
         per_metric_improvement,
         weighted_improvement,
         complexity_cost,
-        champion_complexity: Some(champion_complexity),
-        challenger_complexity: Some(challenger_complexity),
+        champion_complexity: Some(evidence.champion_complexity),
+        challenger_complexity: Some(evidence.challenger_complexity),
         objective_gain,
         hard_checks_passed,
         regression_guard_passed,

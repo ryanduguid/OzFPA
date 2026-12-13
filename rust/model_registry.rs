@@ -133,35 +133,7 @@ impl ModelRegistry {
         if approval.approved_at.trim_matches(space).is_empty() {
             return Err("promotion requires approved_at".into());
         }
-        epoch.validate()?;
-        let evaluation = epoch
-            .evaluation
-            .as_ref()
-            .filter(|evaluation| {
-                epoch.status == EpochStatus::Proposed && evaluation.promotion_eligible
-            })
-            .ok_or("promotion requires a proposed, promotion-eligible epoch")?;
-        if objective.complexity_penalty != 0.0
-            && (evaluation.champion_complexity.is_none()
-                || evaluation.challenger_complexity.is_none())
-        {
-            return Err("stored evaluation lacks complexity inputs; evaluate it again".into());
-        }
-        let recomputed = evaluate_challenger(
-            objective,
-            EpochEvidence {
-                champion_metrics: evaluation.champion_metrics.clone(),
-                challenger_metrics: evaluation.challenger_metrics.clone(),
-                checks: epoch.checks.clone(),
-                champion_complexity: evaluation.champion_complexity.unwrap_or_default(),
-                challenger_complexity: evaluation.challenger_complexity.unwrap_or_default(),
-            },
-        )?;
-        if !recomputed.promotion_eligible
-            || recomputed.complexity_cost != evaluation.complexity_cost
-        {
-            return Err("stored evaluation does not reproduce: recomputed evaluation is not promotion_eligible or its complexity cost changed".into());
-        }
+        check_eligibility(epoch, objective)?;
         if self
             .champion
             .as_ref()
@@ -197,6 +169,35 @@ impl ModelRegistry {
         self.retired.extend(previous);
         Ok(())
     }
+}
+
+fn check_eligibility(epoch: &ResearchEpoch, objective: &ResearchObjective) -> Result<(), String> {
+    epoch.validate()?;
+    let evaluation = epoch
+        .evaluation
+        .as_ref()
+        .filter(|evaluation| epoch.status == EpochStatus::Proposed && evaluation.promotion_eligible)
+        .ok_or("promotion requires a proposed, promotion-eligible epoch")?;
+    if objective.complexity_penalty != 0.0
+        && (evaluation.champion_complexity.is_none() || evaluation.challenger_complexity.is_none())
+    {
+        return Err("stored evaluation lacks complexity inputs; evaluate it again".into());
+    }
+    let recomputed = evaluate_challenger(
+        objective,
+        EpochEvidence {
+            champion_metrics: evaluation.champion_metrics.clone(),
+            challenger_metrics: evaluation.challenger_metrics.clone(),
+            checks: epoch.checks.clone(),
+            champion_complexity: evaluation.champion_complexity.unwrap_or_default(),
+            challenger_complexity: evaluation.challenger_complexity.unwrap_or_default(),
+        },
+    )?;
+    if !recomputed.promotion_eligible || recomputed.complexity_cost != evaluation.complexity_cost {
+        return Err("stored evaluation does not reproduce: recomputed evaluation is not promotion_eligible or its complexity cost changed".into());
+    }
+
+    Ok(())
 }
 
 pub(crate) fn read_registry(memory: &Dir) -> Result<ModelRegistry, String> {

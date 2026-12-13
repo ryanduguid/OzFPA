@@ -11,6 +11,26 @@ use crate::{
     mcp_workspace::staging_directory, workspace_admin::print_error, workspace_storage as storage,
 };
 
+fn check_tree(root: Dir) -> Result<(), String> {
+    let mut pending = vec![root];
+    while let Some(directory) = pending.pop() {
+        for entry in directory.entries().map_err(print_error)? {
+            let child = entry
+                .map_err(print_error)?
+                .file_name()
+                .into_string()
+                .map_err(|_| "connector tree paths must be UTF-8")?;
+            let meta = directory.symlink_metadata(&child).map_err(print_error)?;
+            storage::check_plain(&meta, &child).map_err(print_error)?;
+            if meta.is_dir() {
+                pending.push(storage::folder(&directory, &[&child], false).map_err(print_error)?);
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn inspect_bundle(parent: &Dir, name: &str, path: &Path, overwrite: bool) -> Result<bool, String> {
     match parent.symlink_metadata(name) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -31,21 +51,7 @@ fn inspect_bundle(parent: &Dir, name: &str, path: &Path, overwrite: bool) -> Res
             path.display()
         ));
     }
-    let mut pending = vec![storage::folder(parent, &[name], false).map_err(print_error)?];
-    while let Some(directory) = pending.pop() {
-        for entry in directory.entries().map_err(print_error)? {
-            let child = entry
-                .map_err(print_error)?
-                .file_name()
-                .into_string()
-                .map_err(|_| "connector tree paths must be UTF-8")?;
-            let meta = directory.symlink_metadata(&child).map_err(print_error)?;
-            storage::check_plain(&meta, &child).map_err(print_error)?;
-            if meta.is_dir() {
-                pending.push(storage::folder(&directory, &[&child], false).map_err(print_error)?);
-            }
-        }
-    }
+    check_tree(storage::folder(parent, &[name], false).map_err(print_error)?)?;
     Ok(true)
 }
 
