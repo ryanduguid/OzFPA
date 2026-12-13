@@ -132,24 +132,7 @@ impl CompanyWorkspace {
             .map_err(print_error)?
             .ok_or_else(|| format!("snapshot not found: {name}"))?;
         let mut record = snapshot_value(&text)?;
-        let snapshot = SavedSnapshot::from_saved_value(record.clone())?;
-        if snapshot.score.is_some() && !overwrite {
-            return Err(format!("snapshot already scored: {name}"));
-        }
-        let lines = if input.weights.is_some() {
-            snapshot.predicted.keys().cloned().collect()
-        } else {
-            default_lines()
-        };
-        let weights = active(&lines, input.weights.as_ref())?;
-        let result = input.score(&snapshot, &record, &weights)?;
-        let fields = record
-            .as_mapping_mut()
-            .ok_or("snapshot must be a YAML mapping")?;
-        fields.insert(
-            Value::from("score"),
-            yaml_value(&saved_score(&result, &weights))?,
-        );
+        let result = input.apply(&mut record, &name, overwrite)?;
         storage::write(
             &storage.memory,
             &self.root_path().join(MEMORY),
@@ -164,6 +147,28 @@ impl CompanyWorkspace {
 }
 
 impl Observations {
+    fn apply(&self, record: &mut Value, name: &str, overwrite: bool) -> Result<Score, String> {
+        let snapshot = SavedSnapshot::from_saved_value(record.clone())?;
+        if snapshot.score.is_some() && !overwrite {
+            return Err(format!("snapshot already scored: {name}"));
+        }
+        let lines = if self.weights.is_some() {
+            snapshot.predicted.keys().cloned().collect()
+        } else {
+            default_lines()
+        };
+        let weights = active(&lines, self.weights.as_ref())?;
+        let result = self.score(&snapshot, record, &weights)?;
+        let fields = record
+            .as_mapping_mut()
+            .ok_or("snapshot must be a YAML mapping")?;
+        fields.insert(
+            Value::from("score"),
+            yaml_value(&saved_score(&result, &weights))?,
+        );
+        Ok(result)
+    }
+
     fn score(
         &self,
         snapshot: &SavedSnapshot,
@@ -264,16 +269,7 @@ fn write_yaml(out: &mut String, input: &Value, indent: usize) -> Result<(), Stri
             }
         }
         Value::String(value) => out.push_str(&yaml_label(value)),
-        Value::Sequence(values) => {
-            out.push('[');
-            for (index, value) in values.iter().enumerate() {
-                if index != 0 {
-                    out.push_str(", ");
-                }
-                write_yaml(out, value, indent)?;
-            }
-            out.push(']');
-        }
+        Value::Sequence(values) => write_sequence(out, values, indent)?,
         Value::Mapping(values) => write_mapping(out, values, indent)?,
         Value::Tagged(tagged) => {
             let tag = tagged.tag.to_string();
@@ -285,6 +281,18 @@ fn write_yaml(out: &mut String, input: &Value, indent: usize) -> Result<(), Stri
             write_yaml(out, &tagged.value, indent)?;
         }
     }
+    Ok(())
+}
+
+fn write_sequence(out: &mut String, values: &[Value], indent: usize) -> Result<(), String> {
+    out.push('[');
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            out.push_str(", ");
+        }
+        write_yaml(out, value, indent)?;
+    }
+    out.push(']');
     Ok(())
 }
 
