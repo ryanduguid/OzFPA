@@ -128,6 +128,13 @@ the profile if proposal publication fails. A missing model registry is the
 empty registry, as in Python. Compare status, receipt and changed file bytes
 on both hosts. Native diagnostics retain the same error type and check names.
 
+When comparing table profiles, use the same file format on both sides.
+A spreadsheet boolean and a cell containing the text `TRUE` can remain
+distinct even when the CSV reader groups those spellings. Check the first
+worksheet, including leading blank rows and Excel errors. Test large integer
+identifiers with missing values as well as a column of identifiers alone.
+Duplicate counts describe the parsed rows and exclude any implicit index.
+
 | Python source | Rust result |
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |

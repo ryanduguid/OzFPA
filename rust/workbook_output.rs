@@ -12,7 +12,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
 use rust_xlsxwriter::Workbook;
 use same_file::Handle;
 use serde::Serialize;
-use zip::ZipArchive;
+use zip::{ZipArchive, result::ZipError};
 
 use crate::workbook::{SHEETS, build};
 
@@ -217,20 +217,31 @@ pub(crate) fn existing_output(
 pub(crate) fn check_archive(file: &mut File, sheet_count: usize) -> ExportResult<()> {
     file.rewind()?;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
-    for part in [
+    let required = [
         "[Content_Types].xml",
         "_rels/.rels",
         "xl/workbook.xml",
         "xl/_rels/workbook.xml.rels",
         "xl/styles.xml",
-    ] {
-        archive.by_name(part)?;
+    ];
+    let mut essential = vec![false; archive.len()];
+    let mut require = |name: &str| -> Result<(), ZipError> {
+        let index = archive.index_for_name(name).ok_or(ZipError::FileNotFound)?;
+        essential[index] = true;
+        Ok(())
+    };
+    for part in required {
+        require(part)?;
     }
     for sheet in 1..=sheet_count {
-        archive.by_name(&format!("xl/worksheets/sheet{sheet}.xml"))?;
+        require(&format!("xl/worksheets/sheet{sheet}.xml"))?;
     }
-    for index in 0..archive.len() {
-        io::copy(&mut archive.by_index(index)?, &mut io::sink())?;
+    // Read every part through to its checksum before replacing the previous file.
+    for (index, required) in essential.into_iter().enumerate() {
+        let mut part = archive.by_index(index)?;
+        if io::copy(&mut part, &mut io::sink())? == 0 && required {
+            return Err(format!("empty workbook part: {}", part.name()?).into());
+        }
     }
     Ok(())
 }
@@ -283,209 +294,5 @@ fn replace(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    #[test]
-    fn incomplete_workbook_leaves_existing_destination_and_link_intact() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("forecast.xlsx");
-        let hardlink = directory.path().join("prior.xlsx");
-        fs::write(&target, b"prior workbook").unwrap();
-        fs::hard_link(&target, &hardlink).unwrap();
-        let prior = fs::metadata(&target).unwrap().permissions();
-        for fail_writer in [false, true] {
-            let result = replace(&target, &[], 3, |file| {
-                file.write_all(b"partial output")?;
-                if fail_writer {
-                    return Err(io::Error::other("final write failed").into());
-                }
-                Ok(())
-            });
-            assert!(result.is_err());
-            assert_eq!(fs::read(&target).unwrap(), b"prior workbook");
-            assert_eq!(fs::metadata(&target).unwrap().permissions(), prior);
-            assert!(same_file::is_same_file(&target, &hardlink).unwrap());
-            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
-        }
-    }
-
-    #[test]
-    fn missing_worksheet_keeps_previous_workbook() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("forecast.xlsx");
-        fs::write(&target, b"prior workbook").unwrap();
-        let mut workbook = Workbook::new();
-        workbook.add_worksheet();
-
-        let result = replace(&target, &[], 2, |file| Ok(workbook.save_to_writer(file)?));
-        assert!(result.is_err());
-        assert_eq!(fs::read(&target).unwrap(), b"prior workbook");
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn replaces_unreadable_regular_workbook_and_preserves_permissions() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("forecast.xlsx");
-        let config = directory.path().join("config.yaml");
-        fs::write(&target, b"prior workbook").unwrap();
-        fs::write(&config, b"opening_cash: 500").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
-        let input = Handle::from_path(config).unwrap();
-        let mut workbook = Workbook::new();
-        workbook.add_worksheet();
-
-        save_workbook(&mut workbook, &target, &[(&input, "would replace config")]).unwrap();
-        assert_eq!(
-            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
-            0
-        );
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(ZipArchive::new(File::open(target).unwrap()).is_ok());
-    }
-
-    #[test]
-    fn replacement_rechecks_scenario_identity_after_staging() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("forecast.xlsx");
-        let config = directory.path().join("config.yaml");
-        let scenarios = directory.path().join("scenarios.yaml");
-        fs::write(&config, b"opening_cash: 500").unwrap();
-        fs::write(&scenarios, b"scenarios: []").unwrap();
-        let config_handle = Handle::from_path(&config).unwrap();
-        let scenarios_handle = Handle::from_path(&scenarios).unwrap();
-        let inputs = [
-            (&config_handle, "would replace config"),
-            (&scenarios_handle, "would replace scenarios"),
-        ];
-        let mut workbook = Workbook::new();
-        workbook.add_worksheet();
-
-        let result = replace(&target, &inputs, 1, |file| {
-            workbook.save_to_writer(file)?;
-            fs::hard_link(&scenarios, &target)?;
-            Ok(())
-        });
-        assert_eq!(result.unwrap_err().to_string(), "would replace scenarios");
-        assert!(same_file::is_same_file(&target, &scenarios).unwrap());
-        assert_eq!(fs::read(&scenarios).unwrap(), b"scenarios: []");
-        assert_eq!(fs::read(&config).unwrap(), b"opening_cash: 500");
-    }
-
-    #[test]
-    fn direct_yaml_export_shows_when_input_date_is_missing() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("forecast.xlsx");
-        model_to_excel(include_str!("model.yaml"), &target, None).unwrap();
-        let mut archive = ZipArchive::new(File::open(target).unwrap()).unwrap();
-        let mut strings = String::new();
-        archive
-            .by_name("xl/sharedStrings.xml")
-            .unwrap()
-            .read_to_string(&mut strings)
-            .unwrap();
-        assert!(strings.contains(">not given<"));
-    }
-
-    #[test]
-    fn file_export_refuses_a_hard_link_to_the_input() {
-        let directory = tempfile::tempdir().unwrap();
-        let config = directory.path().join("config.yaml");
-        let destination = directory.path().join("forecast.xlsx");
-        let yaml = include_str!("model.yaml");
-        fs::write(&config, yaml).unwrap();
-        fs::hard_link(&config, &destination).unwrap();
-
-        let error = model_export(&config, &destination).unwrap_err();
-        assert!(error.contains("must not overwrite the source"));
-        assert!(same_file::is_same_file(&config, &destination).unwrap());
-        assert_eq!(fs::read_to_string(config).unwrap(), yaml);
-    }
-
-    #[test]
-    fn workbook_formula_limits_are_checked_before_replacement() {
-        use serde_json::{Value, json};
-
-        let directory = tempfile::tempdir().unwrap();
-        let destination = directory.path().join("forecast.xlsx");
-        fs::write(&destination, b"previous forecast").unwrap();
-        let mut cfg: Value = yaml_serde::from_str(include_str!("model.yaml")).unwrap();
-        cfg["horizon_months"] = json!(1);
-        let debt: Vec<_> = (0..256).map(|n| json!({
-            "name": format!("Facility {n}"), "kind": "loc", "opening_balance": 0, "annual_rate": 0
-        })).collect();
-        cfg["debt"] = json!(debt);
-        assert!(
-            model_to_excel(&cfg.to_string(), &destination, None)
-                .unwrap_err()
-                .contains("255 instruments")
-        );
-        assert_eq!(fs::read(&destination).unwrap(), b"previous forecast");
-        cfg["debt"].as_array_mut().unwrap().pop();
-        model_to_excel(&cfg.to_string(), &destination, None).unwrap();
-        let after = fs::read(&destination).unwrap();
-
-        let channel = cfg["channels"][0].clone();
-        cfg["channels"] = json!(
-            (0..500)
-                .map(|n| {
-                    let mut channel = channel.clone();
-                    channel["name"] = json!(format!("Channel {n}"));
-                    channel["annual_revenue"] = json!(0);
-                    channel
-                })
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            model_to_excel(&cfg.to_string(), &destination, None)
-                .unwrap_err()
-                .contains("cogs formula")
-        );
-        assert_eq!(fs::read(&destination).unwrap(), after);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn file_export_rejects_paths_that_cannot_be_written_to_the_receipt() {
-        use std::{
-            ffi::OsStr,
-            os::unix::{ffi::OsStrExt, fs::symlink},
-        };
-
-        let directory = tempfile::tempdir().unwrap();
-        let invalid_config = directory
-            .path()
-            .join(OsStr::from_bytes(b"config-\xff.yaml"));
-        let invalid_target = directory
-            .path()
-            .join(OsStr::from_bytes(b"forecast-\xff.xlsx"));
-        let config = directory.path().join("config.yaml");
-        let target = directory.path().join("forecast.xlsx");
-        let link = directory.path().join("linked.xlsx");
-        let yaml = include_str!("model.yaml");
-        fs::write(&invalid_config, yaml).unwrap();
-        fs::write(&config, yaml).unwrap();
-        fs::write(&target, b"previous forecast").unwrap();
-        fs::write(&invalid_target, b"previous linked forecast").unwrap();
-        symlink(&invalid_target, &link).unwrap();
-
-        for (source, output) in [(&invalid_config, &target), (&config, &link)] {
-            assert!(
-                model_export(source, output)
-                    .unwrap_err()
-                    .contains("UTF-8 paths")
-            );
-        }
-        assert_eq!(fs::read(&target).unwrap(), b"previous forecast");
-        assert_eq!(
-            fs::read(&invalid_target).unwrap(),
-            b"previous linked forecast"
-        );
-        assert!(link.is_symlink());
-    }
-}
+#[path = "workbook_output_tests.rs"]
+mod tests;

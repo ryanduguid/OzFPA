@@ -26,9 +26,9 @@ enum State {
 }
 
 #[derive(Debug)]
-pub(crate) struct Row {
+pub(crate) struct Row<T = String> {
     pub line: usize,
-    pub cells: Vec<String>,
+    pub cells: Vec<T>,
 }
 
 pub(crate) fn parse(path: &Path, text: &str, strict: bool) -> Result<Vec<Row>, String> {
@@ -48,16 +48,38 @@ pub(crate) fn records<'a>(
         .map(move |result| result.map_err(|(line, reason)| format!("{name} line {line}: {reason}")))
 }
 
-pub(crate) fn table_rows(text: &str, delimiter: char) -> Result<Vec<Row>, String> {
+/// Borrow fields from ordinary lines. Quoted records use the same state
+/// machine as Xero inputs so multiline fields and escaped quotes stay intact.
+pub(crate) fn table_rows(
+    text: &str,
+    delimiter: char,
+) -> impl Iterator<Item = Result<Row<Cow<'_, str>>, String>> {
     let mut reader = Reader::new(text, false);
     reader.table_delimiter = Some(delimiter);
-    reader
-        .map(|result| {
-            result.map_err(|(line, _)| {
-                format!("Error tokenizing data. C error: EOF inside string starting at row {line}")
-            })
-        })
-        .collect()
+    std::iter::from_fn(move || {
+        loop {
+            let line = reader.next_line()?;
+            let content = line.trim_end_matches(['\r', '\n']);
+            if content
+                .chars()
+                .all(|ch| matches!(ch, ' ' | '\t') && ch != delimiter)
+            {
+                continue;
+            }
+            if !content.contains('"') {
+                return Some(Ok(Row {
+                    line: reader.line,
+                    cells: content.split(delimiter).map(Cow::Borrowed).collect(),
+                }));
+            }
+            return Some(reader.read_row(line).map(|row| Row {
+            line: row.line,
+            cells: row.cells.into_iter().map(Cow::Owned).collect(),
+        }).map_err(|(line, _)| {
+            format!("Error tokenizing data. C error: EOF inside string starting at row {line}")
+        }));
+        }
+    })
 }
 
 pub(crate) fn file_error(path: &Path, error: io::Error) -> String {
@@ -137,12 +159,8 @@ impl<'a> Reader<'a> {
         self.line += 1;
         Some(line)
     }
-}
 
-impl Iterator for Reader<'_> {
-    type Item = Result<Row, (usize, &'static str)>;
-
-    fn next(&mut self) -> Option<Self::Item> {
+    fn read_row(&mut self, mut line: &'a str) -> Result<Row, (usize, &'static str)> {
         let mut record = Record {
             cells: Vec::new(),
             field: String::new(),
@@ -151,44 +169,42 @@ impl Iterator for Reader<'_> {
             delimiter: self.table_delimiter.unwrap_or(','),
             field_limit: self.table_delimiter.map_or(FIELD_LIMIT, |_| usize::MAX),
         };
-        let mut first_line = None;
-        while let Some(line) = self.next_line() {
-            if let Some(separator) = self.table_delimiter
-                && record.state == State::StartRecord
-                && line
-                    .chars()
-                    .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n') && ch != separator)
-            {
-                continue;
-            }
-            first_line.get_or_insert(self.line);
+        let first_line = self.line;
+        loop {
             for ch in line.chars().map(Some).chain(std::iter::once(None)) {
                 if let Err(reason) = record.step(ch, self.strict) {
                     self.rest = "";
-                    return Some(Err((self.line, reason)));
+                    return Err((self.line, reason));
                 }
             }
             if record.state == State::StartRecord {
-                return Some(Ok(Row {
-                    line: self.line,
-                    cells: record.cells,
-                }));
+                break;
             }
+            let Some(next) = self.next_line() else {
+                if self.table_delimiter.is_some() {
+                    return Err((first_line - 1, "unexpected end of data"));
+                }
+                if self.strict {
+                    return Err((self.line, "unexpected end of data"));
+                }
+                record.save_field();
+                break;
+            };
+            line = next;
         }
-        if record.state == State::InQuotedField {
-            if self.table_delimiter.is_some() {
-                return Some(Err((first_line.unwrap_or(1) - 1, "unexpected end of data")));
-            }
-            if self.strict {
-                return Some(Err((self.line, "unexpected end of data")));
-            }
-            record.save_field();
-            return Some(Ok(Row {
-                line: self.line,
-                cells: record.cells,
-            }));
-        }
-        None
+        Ok(Row {
+            line: self.line,
+            cells: record.cells,
+        })
+    }
+}
+
+impl Iterator for Reader<'_> {
+    type Item = Result<Row, (usize, &'static str)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let first = self.next_line()?;
+        Some(self.read_row(first))
     }
 }
 
@@ -295,6 +311,35 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_records_borrow_plain_fields_and_count_multiline_records_once() {
+        let mut records = table_rows("\u{feff}a,b\r\n \t\r1,2\n\"x\"\"y\",\"a\nb\"\n3,4", ',');
+        let header = records.next().unwrap().unwrap();
+        assert!(matches!(header.cells[0], Cow::Borrowed("a")));
+        assert_eq!(records.next().unwrap().unwrap().line, 3);
+        let quoted = records.next().unwrap().unwrap();
+        assert_eq!(quoted.line, 5);
+        assert_eq!(quoted.cells, ["x\"y", "a\nb"]);
+        assert_eq!(records.next().unwrap().unwrap().cells, ["3", "4"]);
+        assert!(records.next().is_none());
+    }
+
+    #[test]
+    fn field_limit_applies_to_exports_but_not_profiles() {
+        let field = "é".repeat(FIELD_LIMIT + 1);
+        let quoted = format!("\"{field}\"");
+        for text in [&field, &quoted] {
+            assert_eq!(
+                Reader::new(text, true).next().unwrap().unwrap_err(),
+                (1, "field larger than field limit (131072)")
+            );
+            assert_eq!(
+                table_rows(text, ',').next().unwrap().unwrap().cells,
+                [field.as_str()]
+            );
+        }
+    }
 
     #[test]
     fn reports_physical_lines_and_preserves_csv_text() {

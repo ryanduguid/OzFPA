@@ -249,6 +249,11 @@ in an Excel workbook. Both commands report JSON and leave the data files
 untouched. The Rust library entry points are `inspect_data_files` and
 `profile_table`.
 
+The profile counts a row as a duplicate when its parsed values match a
+previous row across all columns. For example, `01` and `1` match in a numeric
+CSV column. Adding a text label to that column can make them distinct.
+When comparing exports, preserve the original file format and cell types.
+
 ## Initialise a workspace and register data
 
 ```text
