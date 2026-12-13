@@ -70,6 +70,7 @@ mod workspace_connectors;
 mod workspace_context;
 mod workspace_doctor;
 mod workspace_entrypoints;
+mod workspace_index;
 mod workspace_inspection;
 mod workspace_intake;
 mod workspace_learning;
@@ -77,6 +78,8 @@ mod workspace_onboarding;
 mod workspace_research;
 mod workspace_status;
 mod workspace_storage;
+mod workspace_yaml;
+mod workspace_yaml_text;
 mod xero_budget;
 mod xero_csv;
 mod xero_reimport;
@@ -181,9 +184,14 @@ pub use workspace_admin::{CompanyWorkspace, InitResult};
 pub use workspace_connectors::{
     ConnectorManifest, ConnectorScaffold, ConnectorValidation, ScaffoldedConnector,
 };
-pub use workspace_context::MemoryContext;
+pub use workspace_context::{
+    MemoryContext, MemoryHit, build_context_pack, render_context_pack, search_memory,
+};
 pub use workspace_doctor::{WorkspaceCheck, WorkspaceReport, diagnose_workspace};
 pub use workspace_entrypoints::CompanyEntrypoint;
+pub use workspace_index::{
+    MemoryEntry, MemoryIndex, build_memory_index, load_memory_index, save_memory_index,
+};
 pub use workspace_inspection::{DataFile, DataInspection, inspect_data_files};
 pub use workspace_intake::{
     DEFAULT_INTAKE_QUESTION_LIMIT, Intake, IntakeFact, IntakeQuestion, IntakeRecord,

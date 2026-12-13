@@ -9,8 +9,9 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use crate::{
     cash13_exports::yaml_float,
     inputs::space,
-    lineage_registry::{parse_optional, saved_version, scalar, version_one},
+    lineage_registry::{saved_version, scalar, version_one},
     python_text::{numeric_text, quote},
+    workspace_yaml::intake_header,
 };
 
 pub const DEFAULT_INTAKE_QUESTION_LIMIT: NonZeroUsize =
@@ -196,7 +197,7 @@ impl Intake {
         let mut offset = 0;
         for line in rest.split_inclusive('\n') {
             if line.trim_end_matches(space) == "---" {
-                let mut intake: Self = parse_optional(&rest[..offset])?;
+                let mut intake = intake_header(&rest[..offset])?;
                 intake.notes = rest[offset + line.len()..].trim_matches(space).into();
                 for fact in &intake.facts {
                     if !matches!(fact.status.as_str(), "confirmed" | "inferred" | "conflict")

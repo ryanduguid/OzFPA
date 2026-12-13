@@ -65,6 +65,17 @@ Native file and schema diagnostics identify the affected record. The Rust
 commands stay within the opened workspace and refuse linked file destinations.
 The existing Python distribution continues to serve its own CLI and API.
 
+For `memory/retrieval.py`, compare the full ordered index, every hit and the
+rendered Markdown against the 0.12.1 wheel. Read each language's saved index
+with the other. File order follows the platform. Equal scores use the original
+relative path on both platforms. The one-off command reads each document
+without persisting it. The reusable library index holds the full text.
+
+Exercise intake headers with quoted and plain flags, dates, legacy numbers
+and YAML merges. After a successful update, reload the file in Python and
+compare all prior facts and notes. Rust refuses duplicate keys before writing.
+The Python reader keeps the last value.
+
 The research port uses the same objective, epoch and model registry records
 as the Python API. It compares clamped improvements, the raw regression
 guard, scaled weights, hard checks and the complexity cost. A recorded

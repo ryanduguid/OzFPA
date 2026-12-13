@@ -7,7 +7,7 @@ use super::run;
 
 const FIXTURE: &[u8] = b"\xef\xbb\xbfAccount,Amount\r\nRevenue,120\r\nRent,(25)\r\n";
 
-fn source(root: &str) {
+pub(super) fn source(root: &str) {
     assert!(
         run(&["init", root, "--business-name", "Warehouse"])
             .status

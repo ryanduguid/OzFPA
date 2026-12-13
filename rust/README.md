@@ -306,6 +306,27 @@ ratification checks. The scorecard replaces `.fpa/scorecard.md` after validating
 every saved snapshot. Context packs rank matching memory files and return their
 source paths without saving an index.
 
+For repeated searches, Rust callers can build the index once and reuse it.
+
+```rust
+use au_fpa_pack::{build_context_pack, build_memory_index};
+use std::{num::NonZeroUsize, path::Path};
+
+fn review(memory: &Path) -> Result<Vec<String>, String> {
+    let index = build_memory_index(memory)?;
+    let limit = NonZeroUsize::new(4).unwrap();
+    Ok(["warehouse rent", "customer collections"].map(|task| {
+        build_context_pack(&index, task, &[], limit)
+    }).into())
+}
+```
+
+Pass the `.fpa` directory to `review`. Use `search_memory` to get individual
+hits and `render_context_pack` to format them. To share a snapshot with
+Python, use `save_memory_index` and `load_memory_index` with `.fpa/index.yaml`.
+The snapshot contains full document text. Keep it private and rebuild it
+whenever the workspace changes.
+
 ## Evaluate research epochs and record model promotions
 
 ```sh

@@ -1,8 +1,6 @@
 //! Retrieve bounded, source-linked context from canonical workspace files.
 
-use std::{
-    collections::HashSet, fmt::Write as _, io, num::NonZeroUsize, path::Path, sync::LazyLock,
-};
+use std::{collections::HashSet, fmt::Write as _, num::NonZeroUsize, sync::LazyLock};
 
 use cap_std::fs::Dir;
 use caseless::default_case_fold_str;
@@ -10,10 +8,7 @@ use regex::Regex;
 use serde::Serialize;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-use crate::{
-    workspace_admin::print_error, workspace_learning::universal_newlines,
-    workspace_storage as storage,
-};
+use crate::workspace_index::{MemoryIndex, visit};
 
 static TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("[a-z0-9][a-z0-9_-]*").expect("token pattern"));
@@ -27,19 +22,14 @@ pub struct MemoryContext {
     pub writes_performed: bool,
 }
 
-struct Hit {
-    path: String,
-    category: String,
-    title: String,
-    excerpt: String,
-    score: f64,
-}
-
-fn tokens(text: &str) -> HashSet<String> {
-    TOKEN
-        .find_iter(&default_case_fold_str(text))
-        .map(|term| term.as_str().to_owned())
-        .collect()
+/// One ranked excerpt linked to its source document.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct MemoryHit {
+    pub path: String,
+    pub category: String,
+    pub title: String,
+    pub excerpt: String,
+    pub score: f64,
 }
 
 fn python_space(ch: char) -> bool {
@@ -111,119 +101,27 @@ fn push_title_char(title: &mut String, ch: char) {
     title.push(char::from_u32(mapped).expect("valid titlecase mapping"));
 }
 
-pub(crate) fn context_pack(
-    memory: &Dir,
-    task: &str,
-    categories: &[String],
-    limit: NonZeroUsize,
-) -> Result<MemoryContext, String> {
-    let query = tokens(task);
-    let mut pending = vec![Vec::<String>::new()];
-    let mut entry_count = 0;
-    let mut hits = Vec::new();
-    while let Some(path) = pending.pop() {
-        let parts = path.iter().map(String::as_str).collect::<Vec<_>>();
-        let directory = storage::folder(memory, &parts, false).map_err(print_error)?;
-        for entry in directory.entries().map_err(print_error)? {
-            let entry = entry.map_err(print_error)?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let metadata = directory.symlink_metadata(&name).map_err(print_error)?;
-            if storage::check_plain(&metadata, &name).is_err() {
-                continue;
-            }
-            if metadata.is_dir() {
-                let mut child = path.clone();
-                child.push(name);
-                pending.push(child);
-                continue;
-            }
-            if !metadata.is_file()
-                || matches!(name.as_str(), "index.yaml" | "context-pack.md")
-                || Path::new(&name)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_none_or(|ext| {
-                        !matches!(ext.to_ascii_lowercase().as_str(), "md" | "yaml" | "yml")
-                    })
-            {
-                continue;
-            }
-            let text = match storage::read(&directory, &[], &name) {
-                Ok(Some(text)) => universal_newlines(&text),
-                Ok(None) => continue,
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => continue,
-                Err(error) => return Err(print_error(error)),
-            };
-            entry_count += 1;
-            let stem = Path::new(&name)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&name);
-            let category = path.first().map_or(stem, String::as_str);
-            if query.is_empty()
-                || !categories.is_empty() && !categories.iter().any(|item| item == category)
-            {
-                continue;
-            }
-            let relative = parts
-                .iter()
-                .copied()
-                .chain([name.as_str()])
-                .collect::<Vec<_>>()
-                .join("/");
-            let terms = tokens(&format!("{relative} {text}"));
-            let overlap = query.intersection(&terms).count();
-            if overlap == 0 {
-                continue;
-            }
-            let title = text
-                .split([
-                    '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}',
-                    '\u{2028}', '\u{2029}',
-                ])
-                .find_map(|line| {
-                    line.strip_prefix("# ")
-                        .map(|heading| heading.trim_matches(python_space).to_owned())
-                })
-                .unwrap_or_else(|| title_case(&stem.replace(['-', '_'], " ")));
-            let score = overlap as f64 / query.len() as f64
-                + 0.5 * query.intersection(&tokens(&title)).count() as f64
-                + 0.25 * query.intersection(&tokens(&relative)).count() as f64;
-            let excerpt = text
-                .split(python_space)
-                .filter(|word| !word.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let excerpt = if excerpt.chars().count() > 320 {
-                let cut = excerpt
-                    .char_indices()
-                    .nth(317)
-                    .expect("at least 321 characters")
-                    .0;
-                format!("{}...", excerpt[..cut].trim_end_matches(python_space))
-            } else {
-                excerpt
-            };
-            hits.push(Hit {
-                path: relative,
-                category: category.into(),
-                title,
-                excerpt,
-                score,
-            });
-        }
-    }
-    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.path.cmp(&b.path)));
-    hits.truncate(limit.get());
+pub(super) fn title(stem: &str, text: &str) -> String {
+    text.split([
+        '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+        '\u{2029}',
+    ])
+    .find_map(|line| {
+        line.strip_prefix("# ")
+            .map(|heading| heading.trim_matches(python_space).to_owned())
+    })
+    .unwrap_or_else(|| title_case(&stem.replace(['-', '_'], " ")))
+}
+
+/// Render previously ranked results in the Python workbench's Markdown format.
+pub fn render_context_pack(task: &str, hits: &[MemoryHit]) -> String {
     let mut pack = format!(
         "# Task Memory Pack\n\n**Task:** {task}\n\n> Rebuildable retrieval output. Canonical memory remains in the linked files.\n\n"
     );
     if hits.is_empty() {
         pack.push_str("No relevant memory found.\n");
     } else {
-        for hit in &hits {
+        for hit in hits {
             writeln!(pack, "## {}\n\n- **Source:** `{}`\n- **Category:** `{}`\n- **Relevance:** {:.3}\n- **Excerpt:** {}\n",
                 hit.title, hit.path, hit.category, hit.score, hit.excerpt,
             ).expect("write to String");
@@ -231,9 +129,163 @@ pub(crate) fn context_pack(
         pack.truncate(pack.trim_end_matches(python_space).len());
         pack.push('\n');
     }
+    pack
+}
+
+fn words(folded: &str) -> impl Iterator<Item = &str> {
+    TOKEN.find_iter(folded).map(|term| term.as_str())
+}
+
+pub(super) fn entry_tokens(path: &str, text: &str) -> Vec<String> {
+    let path = default_case_fold_str(path);
+    let text = default_case_fold_str(text);
+    let unique: HashSet<_> = words(&path).chain(words(&text)).collect();
+    let mut tokens: Vec<_> = unique.into_iter().map(str::to_owned).collect();
+    tokens.sort_unstable();
+    tokens
+}
+
+fn excerpt(text: &str) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    let mut length = 0;
+    for ch in text.chars() {
+        if python_space(ch) {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            length += 1;
+            space = false;
+        }
+        length += 1;
+        if length > 320 {
+            let (cut, _) = out
+                .char_indices()
+                .nth(317)
+                .expect("at least 320 characters");
+            out.truncate(out[..cut].trim_end().len());
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+struct Search<'a> {
+    query: HashSet<String>,
+    categories: &'a [String],
+    limit: usize,
+    hits: Vec<MemoryHit>,
+}
+
+impl<'a> Search<'a> {
+    fn new(task: &str, categories: &'a [String], limit: NonZeroUsize) -> Self {
+        Self {
+            query: words(&default_case_fold_str(task))
+                .map(str::to_owned)
+                .collect(),
+            categories,
+            limit: limit.get(),
+            hits: Vec::new(),
+        }
+    }
+
+    fn includes(&self, category: &str) -> bool {
+        !self.query.is_empty()
+            && (self.categories.is_empty() || self.categories.iter().any(|item| item == category))
+    }
+
+    fn overlap<'b>(&self, terms: impl Iterator<Item = &'b str>) -> usize {
+        terms
+            .filter(|term| self.query.contains(*term))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    fn add(&mut self, path: &str, category: &str, title: &str, text: &str, overlap: usize) {
+        let score = overlap as f64 / self.query.len() as f64
+            + 0.5 * self.overlap(words(&default_case_fold_str(title))) as f64
+            + 0.25 * self.overlap(words(&default_case_fold_str(path))) as f64;
+        self.hits.push(MemoryHit {
+            path: path.into(),
+            category: category.into(),
+            title: title.into(),
+            excerpt: excerpt(text),
+            score,
+        });
+        // Keep only the best batch between scans. Never reserve a caller-supplied limit.
+        if self.hits.len() == self.limit.saturating_mul(2) {
+            self.rank();
+        }
+    }
+
+    fn rank(&mut self) {
+        self.hits
+            .sort_by(|a, b| b.score.total_cmp(&a.score).then(a.path.cmp(&b.path)));
+        self.hits.truncate(self.limit);
+    }
+}
+
+/// Search an index without opening its source files. Empty categories select all entries.
+pub fn search_memory(
+    index: &MemoryIndex,
+    query: &str,
+    categories: &[String],
+    limit: NonZeroUsize,
+) -> Vec<MemoryHit> {
+    let mut search = Search::new(query, categories, limit);
+    for entry in &index.entries {
+        if search.includes(&entry.category) {
+            let overlap = search.overlap(entry.tokens.iter().map(String::as_str));
+            if overlap != 0 {
+                search.add(
+                    &entry.path,
+                    &entry.category,
+                    &entry.title,
+                    &entry.text,
+                    overlap,
+                );
+            }
+        }
+    }
+    search.rank();
+    search.hits
+}
+
+/// Build a Markdown context pack from a snapshot without reading or writing files.
+pub fn build_context_pack(
+    index: &MemoryIndex,
+    task: &str,
+    categories: &[String],
+    limit: NonZeroUsize,
+) -> String {
+    render_context_pack(task, &search_memory(index, task, categories, limit))
+}
+
+pub(crate) fn context_pack(
+    memory: &Dir,
+    task: &str,
+    categories: &[String],
+    limit: NonZeroUsize,
+) -> Result<MemoryContext, String> {
+    let mut search = Search::new(task, categories, limit);
+    let entry_count = visit(memory, |path, category, stem, text| {
+        if search.includes(category) {
+            let path_terms = default_case_fold_str(&path);
+            let body = default_case_fold_str(&text);
+            let overlap = search.overlap(words(&path_terms).chain(words(&body)));
+            if overlap != 0 {
+                search.add(&path, category, &title(stem, &text), &text, overlap);
+            }
+        }
+    })?;
+    search.rank();
     Ok(MemoryContext {
-        pack,
-        hit_count: hits.len(),
+        pack: render_context_pack(task, &search.hits),
+        hit_count: search.hits.len(),
         entry_count,
         writes_performed: false,
     })
