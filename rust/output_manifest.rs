@@ -40,6 +40,37 @@ fn staging_name(name: &str) -> bool {
     })
 }
 
+fn output_metadata(
+    directory: &Dir,
+    name: &str,
+    relative: &str,
+    writing: bool,
+) -> io::Result<cap_std::fs::Metadata> {
+    #[cfg(windows)]
+    crate::workspace_windows::check_name(name.as_ref())?;
+    let metadata = directory.symlink_metadata(name)?;
+    storage::check_plain(&metadata, relative)?;
+    if writing && metadata.is_dir() && staging_name(name) {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!("an output write is still staged: {relative}"),
+        ));
+    }
+    Ok(metadata)
+}
+
+fn output_name(entry: cap_std::fs::DirEntry, prefix: &str) -> io::Result<(String, String)> {
+    let name = entry.file_name().into_string().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "output filenames must be UTF-8")
+    })?;
+    let relative = if prefix.is_empty() {
+        name.clone()
+    } else {
+        format!("{prefix}/{name}")
+    };
+    Ok((name, relative))
+}
+
 fn visit_files(
     root: &Dir,
     skip: &BTreeSet<&str>,
@@ -52,26 +83,12 @@ fn visit_files(
             stack.pop();
             continue;
         };
-        let name = entry.file_name().into_string().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "output filenames must be UTF-8")
-        })?;
-        let relative = if prefix.is_empty() {
-            name.clone()
-        } else {
-            format!("{prefix}/{name}")
-        };
+        let (name, relative) = output_name(entry, prefix)?;
         if relative == NAME {
             continue;
         }
-        let metadata = directory.symlink_metadata(&name)?;
-        storage::check_plain(&metadata, &relative)?;
+        let metadata = output_metadata(directory, &name, &relative, writing)?;
         if metadata.is_dir() {
-            if writing && staging_name(&name) {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    format!("an output write is still staged: {relative}"),
-                ));
-            }
             let child = storage::open_directory(directory, Path::new(&name))?;
             let entries = child.entries()?;
             stack.push((child, entries, relative));

@@ -1,7 +1,8 @@
 use std::fs;
 
 use super::{
-    SKILL, open_canonical_directory, population_deviation, read_skill, verify_skill_source,
+    open_canonical_directory, population_deviation,
+    skills::{SKILL, read_skill, verify_skill_source},
 };
 
 #[test]

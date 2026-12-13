@@ -306,6 +306,8 @@ reader drops the Windows verbatim prefix when it lists files. Rust checks
 that the resulting path still identifies the selected folder. It refuses
 UNC roots, reserved device names and folders whose names would lose a
 trailing dot or space. The inventory skips such entries inside the workspace.
+An output manifest must account for the whole folder. If an entry cannot
+be identified safely, the command stops before writing the manifest.
 
 Run `au-fpa-pack source-profile WORKSPACE --file FILE` for column names,
 row counts, missing values and duplicate rows from CSV, TSV, XLS, XLSM or

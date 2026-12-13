@@ -2,19 +2,14 @@
 
 use std::{
     collections::HashMap,
-    env,
-    fmt::Write as _,
-    fs,
-    io::{self, Read},
+    env, fs, io,
     path::{Component, Path, PathBuf},
 };
 
 use cap_std::fs::Dir;
-use indexmap::IndexMap;
 use num_bigint::{BigInt, BigUint, Sign};
 use same_file::Handle;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use yaml_serde::Value;
 
 use crate::{
@@ -26,14 +21,18 @@ use crate::{
         saved_value,
     },
     workspace_storage::{self as storage, WorkspaceStorage},
-    xero_csv::quoted_list,
 };
 
-const MIN_RECOVERY_DIVISOR: f64 = 1e-8;
-
+#[path = "portfolio_actuals.rs"]
+mod actuals;
+#[path = "portfolio_skills.rs"]
+mod skills;
 #[path = "portfolio_validation.rs"]
 mod validation;
 
+use actuals::recover_saved_actuals;
+pub use actuals::recover_snapshot_actuals;
+pub use skills::SkillCandidate;
 pub use validation::PriorValidation;
 
 /// Assumptions considered for a cross-workspace prior, in discovery order.
@@ -47,89 +46,6 @@ pub const MINEABLE_DRIVERS: [&str; 6] = [
 ];
 
 type Drivers = [Option<f64>; MINEABLE_DRIVERS.len()];
-
-/// Recover the scored actuals from a saved forecast snapshot in YAML or JSON.
-///
-/// Historical scores without actual signs are usable only when no second
-/// negative actual fits. An unscored snapshot returns an empty map.
-///
-/// # Errors
-///
-/// Returns an error for invalid snapshots, missing operands or ambiguous recovery.
-pub fn recover_snapshot_actuals(contents: &str) -> Result<IndexMap<String, f64>, String> {
-    let snapshot: SavedSnapshot = saved_record(contents)?;
-    recover_saved_actuals(&snapshot)
-}
-
-fn recover_saved_actuals(snapshot: &SavedSnapshot) -> Result<IndexMap<String, f64>, String> {
-    let Some(score) = &snapshot.score else {
-        return Ok(IndexMap::new());
-    };
-    let signs = &score.actual_signs;
-    let sign = |line: &str| match signs {
-        Some(signs) => signs.get(line).copied(),
-        None => Some(1),
-    };
-    let missing: Vec<_> = score
-        .per_line
-        .iter()
-        .filter_map(|(line, error)| {
-            (!snapshot.predicted.contains_key(line)
-                || sign(line).is_none_or(|s| error.0 == -f64::from(s)))
-            .then_some(line.as_str())
-        })
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "cannot recover actuals for lines: {}",
-            quoted_list(missing)
-        ));
-    }
-    let mut actuals = IndexMap::with_capacity(score.per_line.len());
-    let mut refused = Vec::new();
-    for (line, error) in &score.per_line {
-        let error = error.0;
-        let predicted = snapshot.predicted[line].0;
-        let sign = sign(line).expect("all scored lines were checked");
-        let divisor = 1.0 + f64::from(sign) * error;
-        let actual = predicted / divisor;
-        if !actual.is_finite() {
-            return Err(format!(
-                "recovered actual {} must have finite operands and result",
-                quote(line)
-            ));
-        }
-        if divisor.abs() < MIN_RECOVERY_DIVISOR {
-            return Err(format!(
-                "cannot recover actual {}: the forecast is too small relative to the actual for its stored error to fix it",
-                quote(line)
-            ));
-        }
-        let ambiguous = if signs.is_none() {
-            (predicted > 0.0 && error > 1.0)
-                || (predicted < 0.0 && error < 1.0 && error != 0.0)
-                || error == 1.0
-        } else {
-            actual == 0.0 || (actual > 0.0) != (sign > 0)
-        };
-        if ambiguous {
-            refused.push(line.as_str());
-        }
-        actuals.insert(line.clone(), actual);
-    }
-    if !refused.is_empty() {
-        let reason = if signs.is_none() {
-            "the score records no actual signs and each also fits a different negative actual; rescore the snapshot"
-        } else {
-            "the recovered value does not have the recorded sign"
-        };
-        return Err(format!(
-            "cannot recover actuals for lines {}: {reason}",
-            quoted_list(refused)
-        ));
-    }
-    Ok(actuals)
-}
 
 /// Identifies the lowest-fitness scored snapshot without returning its assumptions.
 #[derive(Debug, Serialize)]
@@ -377,43 +293,41 @@ pub struct PriorCandidate {
     pub dispersion: f64,
 }
 
-/// A generated skill whose recorded SKILL.md is identical across its support.
-#[derive(Debug, Serialize)]
-pub struct SkillCandidate {
-    pub business_type: String,
-    pub name: String,
-    pub support: Vec<String>,
-    /// Where the matching skill was read.
-    pub source: PathBuf,
-    /// SHA-256 of the agreed SKILL.md bytes.
-    pub source_sha256: String,
-}
-
-const SKILL: &str = "SKILL.md";
-
-fn read_skill(directory: &Dir) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    storage::open_regular(directory, SKILL, false)?.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn verify_skill_source(source: &Path, directory: &Dir, agreed: &[u8]) -> Result<(), String> {
-    let recorded =
-        open_canonical_directory(source).and_then(|current| directory_identity(&current));
-    let expected = directory_identity(directory).map_err(print_error)?;
-    if !recorded.is_ok_and(|current| current == expected) {
-        return Err(format!(
-            "skill source directory changed: {}",
-            source.display()
-        ));
+fn prior_estimate(
+    driver: &str,
+    observations: &[(&str, f64)],
+    dispersion_max: f64,
+) -> Result<Option<(f64, f64)>, String> {
+    let mut values: Vec<_> = observations.iter().map(|(_, value)| *value).collect();
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err(format!("{driver}: observed values must be finite"));
     }
-    if !read_skill(directory).is_ok_and(|bytes| bytes == agreed) {
-        return Err(format!(
-            "skill source file changed: {}",
-            source.join(SKILL).display()
-        ));
+    let total = precise_sum(values.iter().copied(), "portfolio driver total")?;
+    if !total.is_finite() {
+        return Err("portfolio driver total must be finite".into());
     }
-    Ok(())
+    let mean = total / values.len() as f64;
+    let spread = population_deviation(&values);
+    let dispersion = if spread == 0.0 {
+        0.0
+    } else {
+        spread / mean.abs()
+    };
+    if dispersion <= dispersion_max {
+        values.sort_by(|left, right| left.partial_cmp(right).expect("finite driver values"));
+        let centre = values.len() / 2;
+        let value = if values.len().is_multiple_of(2) {
+            (values[centre - 1] + values[centre]) / 2.0
+        } else {
+            values[centre]
+        };
+        if !value.is_finite() {
+            return Err(format!("{driver}: median must be finite"));
+        }
+        Ok(Some((value, dispersion)))
+    } else {
+        Ok(None)
+    }
 }
 
 impl Portfolio {
@@ -456,33 +370,9 @@ impl Portfolio {
             if observations.len() < min_support {
                 continue;
             }
-            let mut values: Vec<_> = observations.iter().map(|(_, value)| *value).collect();
-            if values.iter().any(|value| !value.is_finite()) {
-                return Err(format!("{driver}: observed values must be finite"));
-            }
-            let total = precise_sum(values.iter().copied(), "portfolio driver total")?;
-            if !total.is_finite() {
-                return Err("portfolio driver total must be finite".into());
-            }
-            let mean = total / values.len() as f64;
-            let spread = population_deviation(&values);
-            let dispersion = if spread == 0.0 {
-                0.0
-            } else {
-                spread / mean.abs()
-            };
-            if dispersion <= dispersion_max {
-                values
-                    .sort_by(|left, right| left.partial_cmp(right).expect("finite driver values"));
-                let centre = values.len() / 2;
-                let value = if values.len().is_multiple_of(2) {
-                    (values[centre - 1] + values[centre]) / 2.0
-                } else {
-                    values[centre]
-                };
-                if !value.is_finite() {
-                    return Err(format!("{driver}: median must be finite"));
-                }
+            if let Some((value, dispersion)) =
+                prior_estimate(driver, &observations, dispersion_max)?
+            {
                 priors.push(PriorCandidate {
                     business_type: kind.into(),
                     driver,
@@ -496,91 +386,6 @@ impl Portfolio {
             }
         }
         Ok(priors)
-    }
-
-    /// Discover recurring generated skills by name and exact SKILL.md bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for unsafe paths, unreadable records or conflicting content.
-    pub fn find_recurring_skills(
-        &self,
-        kind: &str,
-        min_support: usize,
-    ) -> Result<Vec<SkillCandidate>, String> {
-        support_limit(min_support)?;
-        let mut generated = Vec::new();
-        let mut groups = IndexMap::<String, Vec<usize>>::new();
-        for client in self.of_type(kind) {
-            let Some(root) = &client.directory else {
-                continue;
-            };
-            let Some(directory) =
-                storage::existing_folder(root, &["skills", "generated"]).map_err(print_error)?
-            else {
-                continue;
-            };
-            for name in record_names(&directory, "")? {
-                let metadata = directory.symlink_metadata(&name).map_err(print_error)?;
-                storage::check_plain(&metadata, &name).map_err(print_error)?;
-                if !metadata.is_dir() {
-                    continue;
-                }
-                let skill = storage::folder(&directory, &[&name], false).map_err(print_error)?;
-                match skill.symlink_metadata(SKILL) {
-                    Ok(metadata) => {
-                        storage::check_plain(&metadata, SKILL).map_err(print_error)?;
-                        if !metadata.is_file() {
-                            return Err(format!("{name}/{SKILL} is not a regular file"));
-                        }
-                        groups.entry(name).or_default().push(generated.len());
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(print_error(error)),
-                }
-            }
-            generated.push((client, directory));
-        }
-        let mut candidates = Vec::new();
-        for (name, clients) in groups {
-            if clients.len() < min_support {
-                continue;
-            }
-            let mut source_record = None;
-            let mut support = Vec::with_capacity(clients.len());
-            for &index in &clients {
-                let (client, directory) = &generated[index];
-                let skill = storage::folder(directory, &[&name], false).map_err(print_error)?;
-                let bytes = read_skill(&skill).map_err(|error| {
-                    format!("{}: {name}/{SKILL}: {error}", quote(&client.reference.path))
-                })?;
-                if let Some((_, _, first)) = &source_record {
-                    if first != &bytes {
-                        return Err(format!(
-                            "recurring skill name has different content: {name}"
-                        ));
-                    }
-                } else {
-                    let source = client.root.join("skills").join("generated").join(&name);
-                    source_record = Some((source, skill, bytes));
-                }
-                support.push(client.reference.path.clone());
-            }
-            let (source, directory, agreed) = source_record.expect("minimum support is positive");
-            verify_skill_source(&source, &directory, &agreed)?;
-            let mut source_sha256 = String::with_capacity(64);
-            for byte in Sha256::digest(agreed) {
-                write!(source_sha256, "{byte:02x}").expect("write to String");
-            }
-            candidates.push(SkillCandidate {
-                business_type: kind.into(),
-                name,
-                support,
-                source,
-                source_sha256,
-            });
-        }
-        Ok(candidates)
     }
 }
 

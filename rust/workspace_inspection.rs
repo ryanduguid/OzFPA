@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use cap_std::fs::DirEntry;
 use caseless::default_case_fold_str;
 use serde::Serialize;
 
@@ -124,68 +125,33 @@ pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<Da
     let mut category_counts = BTreeMap::new();
     let mut truncated = false;
     'walk: while let Some((folder, prefix)) = pending.pop() {
-        let Ok(entries) = workspace.directory().read_dir(&folder) else {
-            continue;
-        };
-        let mut entries: Vec<_> = entries
-            .filter_map(|entry| {
-                let entry = entry.ok()?;
-                let name = entry.file_name().into_string().ok()?;
-                #[cfg(windows)]
-                crate::workspace_windows::check_name(name.as_ref()).ok()?;
-                (!name.starts_with('.')).then_some((name, entry))
-            })
-            .collect();
-        entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut children = Vec::new();
-        for (name, entry) in entries {
+        for (name, entry) in visible_entries(&workspace, &folder) {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            let relative = folder.join(&name);
             if kind.is_dir() {
-                if !SKIP_DIRECTORIES.contains(&name.as_str()) {
-                    #[cfg(windows)]
-                    {
-                        use cap_std::fs::MetadataExt;
-                        const REPARSE_POINT: u32 = 0x400;
-                        if !entry
-                            .metadata()
-                            .is_ok_and(|meta| meta.file_attributes() & REPARSE_POINT == 0)
-                        {
-                            continue;
-                        }
-                    }
-                    children.push((relative, format!("{prefix}{name}/")));
+                if visit_directory(&name, &entry) {
+                    children.push((folder.join(&name), format!("{prefix}{name}/")));
                 }
                 continue;
             }
-            let Some((extension, category, signals)) = classify(&name) else {
+            let Some(file) = data_file(
+                &workspace,
+                &folder,
+                &prefix,
+                &name,
+                entry,
+                kind.is_symlink(),
+            ) else {
                 continue;
             };
-            let metadata = if kind.is_symlink() {
-                workspace.linked_metadata(&relative)
-            } else {
-                entry.metadata()
-            };
-            let Ok(metadata) = metadata else {
-                continue;
-            };
-            if !metadata.is_file() {
-                continue;
-            }
             if files.len() == max_files.get() {
                 truncated = true;
                 break 'walk;
             }
-            *category_counts.entry(category).or_default() += 1;
-            files.push(DataFile {
-                path: format!("{prefix}{name}"),
-                extension,
-                bytes: metadata.len(),
-                category,
-                signals,
-            });
+            *category_counts.entry(file.category).or_default() += 1;
+            files.push(file);
         }
         pending.extend(children.into_iter().rev());
     }
@@ -200,6 +166,63 @@ pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<Da
         category_counts,
         truncated,
         max_files: max_files.get(),
+    })
+}
+
+fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntry)> {
+    let Ok(entries) = workspace.directory().read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<_> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            #[cfg(windows)]
+            crate::workspace_windows::check_name(name.as_ref()).ok()?;
+            (!name.starts_with('.')).then_some((name, entry))
+        })
+        .collect();
+    entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    entries
+}
+
+fn visit_directory(name: &str, _entry: &DirEntry) -> bool {
+    if SKIP_DIRECTORIES.contains(&name) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use cap_std::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        _entry
+            .metadata()
+            .is_ok_and(|m| m.file_attributes() & REPARSE_POINT == 0)
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+fn data_file(
+    workspace: &Workspace,
+    folder: &Path,
+    prefix: &str,
+    name: &str,
+    entry: DirEntry,
+    linked: bool,
+) -> Option<DataFile> {
+    let (extension, category, signals) = classify(name)?;
+    let metadata = if linked {
+        workspace.linked_metadata(&folder.join(name))
+    } else {
+        entry.metadata()
+    }
+    .ok()?;
+    metadata.is_file().then(|| DataFile {
+        path: format!("{prefix}{name}"),
+        extension,
+        bytes: metadata.len(),
+        category,
+        signals,
     })
 }
 

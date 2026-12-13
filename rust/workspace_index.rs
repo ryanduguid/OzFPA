@@ -166,6 +166,10 @@ pub(super) fn visit(
     while let Some(path) = pending.pop() {
         let parts = path.iter().map(String::as_str).collect::<Vec<_>>();
         let directory = storage::folder(memory, &parts, false).map_err(print_error)?;
+        let mut prefix = parts.join("/");
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
         for entry in directory.entries().map_err(print_error)? {
             let entry = entry.map_err(print_error)?;
             let Ok(name) = entry.file_name().into_string() else {
@@ -197,13 +201,7 @@ pub(super) fn visit(
                 .and_then(|stem| stem.to_str())
                 .unwrap_or(&name);
             let category = path.first().map_or(stem, String::as_str);
-            let relative = parts
-                .iter()
-                .copied()
-                .chain([name.as_str()])
-                .collect::<Vec<_>>()
-                .join("/");
-            document(relative, category, stem, text);
+            document(format!("{prefix}{name}"), category, stem, text);
         }
     }
     Ok(entry_count)

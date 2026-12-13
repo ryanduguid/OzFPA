@@ -26,6 +26,8 @@ fn windows_inspection_never_substitutes_a_neighbouring_directory() {
         let result = inspect_data_files(&base, NonZeroUsize::new(5).unwrap()).unwrap();
         assert_eq!(result.file_count, 1);
         assert_eq!(result.files[0].path, "Daily/ordinary.csv");
+        assert!(write_output_manifest(&base, &[]).is_err());
+        assert!(!base.join("manifest.json").exists());
         assert_eq!(fs::read(exact.join("selected.csv")).unwrap(), b"selected");
         fs::remove_dir_all(&exact).unwrap();
     }
