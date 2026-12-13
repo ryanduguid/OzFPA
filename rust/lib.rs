@@ -48,6 +48,8 @@ mod reforecast;
 mod reporting;
 mod research;
 mod role_payments;
+#[cfg(test)]
+mod schedule_precision_tests;
 mod schedules;
 mod score;
 mod segments;
