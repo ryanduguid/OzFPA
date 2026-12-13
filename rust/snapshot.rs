@@ -83,19 +83,11 @@ impl CompanyWorkspace {
         } else {
             monthly_cashflow(input.assumptions)?
         };
-        let totals = aggregate(
+        let predicted = aggregate(
             &forecast,
             input.score_lines.iter().map(String::as_str),
             true,
         )?;
-        if let Some((line, _)) = totals.iter().find(|(_, value)| !value.is_finite()) {
-            return Err(format!("non-finite forecast aggregate for {line}"));
-        }
-        let predicted: IndexMap<_, _> = input
-            .score_lines
-            .iter()
-            .map(|line| (line.clone(), totals[line.as_str()]))
-            .collect();
         let record = Value::Mapping(Mapping::from_iter([
             (Value::from("label"), Value::from(input.label)),
             (Value::from("created"), Value::from(input.created)),

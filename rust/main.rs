@@ -73,6 +73,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack predicted-receipts CONFIG.yaml
        au-fpa-pack reforecast CONFIG.yaml
        au-fpa-pack weekly-actuals-score CONFIG.yaml
+       au-fpa-pack score-forecast CONFIG.yaml
        au-fpa-pack monthly-actuals-score CONFIG.yaml
        au-fpa-pack schedules CONFIG.yaml
        au-fpa-pack payroll-forecast CONFIG.yaml
@@ -330,6 +331,7 @@ fn config_report(command: &str, file: &Path) -> Report {
         "risk-week-actions" => risk_week_actions,
         "predicted-receipts" => predicted_receipts,
         "weekly-actuals-score" => weekly_actuals_score,
+        "score-forecast" => score_forecast_from_config,
         "monthly-actuals-score" => monthly_actuals_score,
         "reforecast" => reforecast_from_actuals,
         "cash-floor-bands" => cash_floor_bands,

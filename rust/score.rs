@@ -77,23 +77,39 @@ pub fn persistent_miss(errors: &[f64], k: usize, threshold: f64) -> Result<bool,
     Ok(recent.iter().all(|&x| x > threshold) || recent.iter().all(|&x| x < -threshold))
 }
 
-// Preserve Python's compensated additions for actual totals, weights and fitness.
-pub(crate) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
-    let (mut total, mut correction) = (0.0_f64, 0.0);
-    for value in values {
-        let next = total + value;
-        correction += if total.abs() >= value.abs() {
-            (total - next) + value
+// Preserve Python's compensated additions while validating each observation.
+#[derive(Default)]
+pub(crate) struct Sum {
+    total: f64,
+    correction: f64,
+}
+
+impl Sum {
+    pub(crate) fn add(&mut self, value: f64) {
+        let next = self.total + value;
+        self.correction += if self.total.abs() >= value.abs() {
+            (self.total - next) + value
         } else {
-            (value - next) + total
+            (value - next) + self.total
         };
-        total = next;
+        self.total = next;
     }
-    if correction != 0.0 && correction.is_finite() {
-        total + correction
-    } else {
-        total
+
+    pub(crate) fn finish(self) -> f64 {
+        if self.correction != 0.0 && self.correction.is_finite() {
+            self.total + self.correction
+        } else {
+            self.total
+        }
     }
+}
+
+pub(crate) fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let mut sum = Sum::default();
+    for value in values {
+        sum.add(value);
+    }
+    sum.finish()
 }
 
 // Match the reference table's pairwise sum of a contiguous float column.
@@ -159,39 +175,51 @@ pub(crate) fn amount_sum(mut rest: impl Iterator<Item = Amount>) -> Amount {
     total
 }
 
+pub(crate) const DEFAULT_WEIGHTS: [(&str, f64); 4] = [
+    ("ending_cash", 0.4),
+    ("ebitda", 0.3),
+    ("revenue", 0.2),
+    ("gross_margin", 0.1),
+];
+
+pub(crate) fn yaml_weights<'a>(
+    weights: &'a yaml_serde::Mapping,
+    names: Option<&BTreeSet<&str>>,
+) -> Result<Vec<(&'a str, f64)>, String> {
+    let mut selected = Vec::with_capacity(weights.len());
+    for (key, value) in weights {
+        let line = key.as_str().ok_or("score line names must be text")?;
+        let yaml_serde::Value::Number(n) = value else {
+            return Err("score weights must be numbers".into());
+        };
+        let weight = Amount::from(n.clone());
+        magnitude(weight.value(), "weight")?;
+        if weight.value() > 0.0 {
+            if names.is_some_and(|allowed| !allowed.contains(line)) {
+                return Err(format!("weighted line {line} missing from score_lines"));
+            }
+            selected.push((line, weight));
+        }
+    }
+    normalise(&selected)
+}
+
 pub(crate) fn active<'a>(
     lines: &'a [String],
     weights: Option<&'a yaml_serde::Mapping>,
 ) -> Result<Vec<(&'a str, f64)>, String> {
     let mut names: BTreeSet<_> = lines.iter().map(String::as_str).collect();
-    let mut selected = Vec::new();
     if let Some(weights) = weights {
-        for (key, value) in weights {
-            let line = key.as_str().ok_or("score line names must be text")?;
-            let yaml_serde::Value::Number(n) = value else {
-                return Err("score weights must be numbers".into());
-            };
-            let weight = Amount::from(n.clone());
-            magnitude(weight.value(), "weight")?;
-            if weight.value() > 0.0 {
-                if !names.contains(line) {
-                    return Err(format!("weighted line {line} missing from score_lines"));
-                }
-                selected.push((line, weight));
-            }
-        }
-    } else {
-        for line in lines {
-            if names.remove(line.as_str()) {
-                let weight = match line.as_str() {
-                    "ending_cash" => 0.4,
-                    "ebitda" => 0.3,
-                    "revenue" => 0.2,
-                    "gross_margin" => 0.1,
-                    _ => 1.0,
-                };
-                selected.push((line.as_str(), Amount::Float(weight)));
-            }
+        return yaml_weights(weights, Some(&names));
+    }
+    let mut selected = Vec::with_capacity(names.len());
+    for line in lines {
+        if names.remove(line.as_str()) {
+            let weight = DEFAULT_WEIGHTS
+                .iter()
+                .find(|(name, _)| name == line)
+                .map_or(1.0, |&(_, weight)| weight);
+            selected.push((line.as_str(), Amount::Float(weight)));
         }
     }
     normalise(&selected)
@@ -239,13 +267,13 @@ fn totals(line: &str, path: &[Week], actual: &[&Actual]) -> LineValues {
         return pair(line, &path[last], actual[last]);
     }
     let mut forecast = Vec::with_capacity(path.len());
-    let mut observed = Vec::with_capacity(path.len());
+    let mut observed = Sum::default();
     for (week, row) in path.iter().zip(actual) {
         let (f, a) = pair(line, week, row)?;
         forecast.push(f);
-        observed.push(a);
+        observed.add(a);
     }
-    Ok((forecast_sum(&forecast), sum(observed)))
+    Ok((forecast_sum(&forecast), observed.finish()))
 }
 
 pub(crate) fn check_actual(line: &str, observed: f64) -> Result<(), String> {
@@ -261,7 +289,7 @@ pub(crate) fn score(
 ) -> Result<Score, String> {
     let mut per_line = BTreeMap::new();
     let mut actual_signs = BTreeMap::new();
-    let mut terms = Vec::with_capacity(weights.len());
+    let mut terms = Sum::default();
     for &(line, weight) in weights {
         let (predicted, observed) = values(line)?;
         check_actual(line, observed)?;
@@ -271,9 +299,9 @@ pub(crate) fn score(
         }
         per_line.insert(line.into(), error);
         actual_signs.insert(line.into(), if observed > 0.0 { 1 } else { -1 });
-        terms.push(weight * error.abs());
+        terms.add(weight * error.abs());
     }
-    let fitness = sum(terms);
+    let fitness = terms.finish();
     if !fitness.is_finite() {
         return Err("non-finite overall score".into());
     }

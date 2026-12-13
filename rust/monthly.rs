@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, Months, NaiveDate};
+use indexmap::IndexMap;
 use serde::Deserialize;
 use yaml_serde::{Mapping, Value};
 
 use crate::Score;
 use crate::actuals::Amount;
 use crate::inputs::{parse, parse_date};
-use crate::score::{active, check_actual, forecast_sum, score, sum};
+use crate::score::{DEFAULT_WEIGHTS, Sum, active, check_actual, forecast_sum, score};
 
 /// Rows keyed by YYYY-MM. Each row maps line names to their reported values.
 /// Only the fields needed for active lines must be numbers.
@@ -26,9 +27,7 @@ struct Input {
 }
 
 pub(crate) fn default_lines() -> Vec<String> {
-    ["ending_cash", "ebitda", "revenue", "gross_margin"]
-        .map(String::from)
-        .into()
+    DEFAULT_WEIGHTS.map(|(name, _)| name.to_owned()).into()
 }
 
 pub(crate) fn ordinal(day: NaiveDate) -> i32 {
@@ -65,27 +64,30 @@ pub(crate) fn number(
     Err(format!("{month} needs a finite {line}"))
 }
 
-fn total(rows: &MonthlyTable, line: &str, forecast: bool) -> Result<f64, String> {
+fn total(rows: &MonthlyTable, line: &str, column: Option<&mut Vec<f64>>) -> Result<f64, String> {
     if line == "ending_cash" {
         let (month, row) = rows.last_key_value().expect("nonempty period");
         return Ok(number(row, month, line)?.value());
     }
-    // The reference keeps all-integer forecast columns exact until the final
-    // conversion. Actuals convert each entry before compensated addition.
-    let mut exact = forecast.then_some(0_i128);
-    let mut values = Vec::with_capacity(rows.len());
-    for (month, row) in rows {
-        let value = number(row, month, line)?;
-        exact = match (exact, value) {
-            (Some(acc), Amount::Integer(n)) => Some(acc + n),
-            _ => None,
-        };
-        values.push(value.value());
-    }
-    let result = if forecast {
-        exact.map_or_else(|| forecast_sum(&values), |n| n as f64)
+    let result = if let Some(values) = column {
+        // Keep integer forecasts exact. Reuse one buffer for pairwise float sums.
+        values.clear();
+        let mut exact = Some(0_i128);
+        for (month, row) in rows {
+            let value = number(row, month, line)?;
+            exact = match (exact, value) {
+                (Some(acc), Amount::Integer(n)) => Some(acc + n),
+                _ => None,
+            };
+            values.push(value.value());
+        }
+        exact.map_or_else(|| forecast_sum(values), |n| n as f64)
     } else {
-        sum(values)
+        let mut observed = Sum::default();
+        for (month, row) in rows {
+            observed.add(number(row, month, line)?.value());
+        }
+        observed.finish()
     };
     if !result.is_finite() {
         return Err(format!("non-finite total for {line}"));
@@ -97,35 +99,61 @@ pub(crate) fn aggregate<'a>(
     rows: &MonthlyTable,
     lines: impl Iterator<Item = &'a str>,
     forecast: bool,
-) -> Result<BTreeMap<&'a str, f64>, String> {
-    let mut totals = BTreeMap::new();
-    let mut needs_margin = false;
-    for line in lines {
-        if line == "gross_margin" {
-            needs_margin = true;
-        } else {
-            totals.insert(line, total(rows, line, forecast)?);
-        }
+) -> Result<IndexMap<String, f64>, String> {
+    if rows.is_empty() {
+        return Err("at least one month is required".into());
     }
-    if needs_margin {
-        let value = |name| {
+    let mut column = forecast.then(|| Vec::with_capacity(rows.len()));
+    let mut totals = IndexMap::with_capacity(lines.size_hint().0);
+    for line in lines {
+        if totals.contains_key(line) {
+            continue;
+        }
+        // Reserve the margin's position until both source totals are available.
+        let value = if line == "gross_margin" {
+            0.0
+        } else {
+            total(rows, line, column.as_mut())?
+        };
+        totals.insert(line.to_owned(), value);
+    }
+    if totals.contains_key("gross_margin") {
+        let mut value = |name| {
             totals
                 .get(name)
                 .copied()
-                .map_or_else(|| total(rows, name, forecast), Ok)
+                .map_or_else(|| total(rows, name, column.as_mut()), Ok)
         };
         let revenue = value("revenue")?;
         let profit = value("gross_profit")?;
-        totals.insert(
-            "gross_margin",
-            if revenue == 0.0 {
-                0.0
-            } else {
-                profit / revenue
-            },
-        );
+        if revenue != 0.0 {
+            let margin = profit / revenue;
+            if !margin.is_finite() {
+                let kind = if forecast { "forecast" } else { "actual" };
+                return Err(format!("non-finite {kind} aggregate for gross_margin"));
+            }
+            totals["gross_margin"] = margin;
+        }
     }
     Ok(totals)
+}
+
+/// Reduce forecast rows in YYYY-MM order, preserving the requested line order.
+/// Take the final ending cash, divide total gross profit by total revenue
+/// for gross margin (zero for zero revenue) and sum the remaining flows.
+pub fn extract_lines(rows: &MonthlyTable, lines: &[&str]) -> Result<IndexMap<String, f64>, String> {
+    months(rows, false)?;
+    aggregate(rows, lines.iter().copied(), true)
+}
+
+/// Reduce actuals on the same basis as [extract_lines], with compensated
+/// addition in month order. Neither function fills gaps between supplied months.
+pub fn aggregate_periods(
+    rows: &MonthlyTable,
+    lines: &[&str],
+) -> Result<IndexMap<String, f64>, String> {
+    months(rows, false)?;
+    aggregate(rows, lines.iter().copied(), false)
 }
 
 impl Input {

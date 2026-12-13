@@ -82,9 +82,6 @@ impl Fold {
         // A stored zero weight disables scoring, but its forecast still has to
         // yield a finite aggregate because it was a line in the original score.
         let predicted = aggregate(&forecast, self.actuals.keys().map(String::as_str), true)?;
-        if predicted.values().any(|value| !value.is_finite()) {
-            return Err("non-finite forecast aggregate".into());
-        }
         let weights: Vec<_> = self
             .weights
             .iter()

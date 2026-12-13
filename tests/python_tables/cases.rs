@@ -374,6 +374,18 @@ fn scores(rows: &mut Vec<Value>) {
 }
 
 fn monthly(rows: &mut Vec<Value>) {
+    for case in [
+        json!({
+            "predicted": {"ending_cash": 90, "ebitda": 20, "revenue": 300, "gross_margin": 0.4},
+            "actual": {"ending_cash": 100, "ebitda": -10, "revenue": 240, "gross_margin": 1.0/3.0}
+        }),
+        json!({"predicted": {"loss": -5, "skip": null}, "actual": {"loss": -8},
+            "weights": {"loss": 2, "skip": 0}}),
+        json!({"predicted": {"x": 1, "y": -2}, "actual": {"x": -2, "y": 5},
+            "weights": {"x": 9007199254740993_u64, "y": 17}}),
+    ] {
+        rows.push(json!(["score-forecast", case, null]));
+    }
     let large = 5_000_000_000_000_000_000_i64;
     rows.push(json!(["monthly-actuals-score", {
         "score_lines": ["units", "adjustment"],

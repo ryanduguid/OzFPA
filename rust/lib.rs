@@ -20,6 +20,7 @@ mod entity;
 mod fbt;
 mod figures;
 mod forecast_review;
+mod forecast_score;
 mod gst;
 mod hardcodes;
 mod income_tax;
@@ -120,6 +121,7 @@ pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use figures::{FigureTie, figure_problems, figure_ties};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
+pub use forecast_score::{score_forecast, score_forecast_from_config};
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
 pub use gst::{Channel as LodgmentChannel, Cycle as BasCycle};
 pub use hardcodes::{Hardcode, HardcodeReport, KERNEL_LITERALS, formula_literals, hardcode_report};
@@ -131,7 +133,9 @@ pub use model::{apply_receipt_delay, cashflow_from_config};
 pub use model_registry::{
     ModelApproval, ModelRegistry, ModelVersion, PromotionRecord, load_model_registry,
 };
-pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
+pub use monthly::{
+    MonthlyTable, aggregate_periods, extract_lines, holdout_backtest, monthly_actuals_score,
+};
 pub use output_manifest::{OutputManifest, verify_output_manifest, write_output_manifest};
 pub use payday_super::{PaydaySuperDeadline, PaydaySuperKind, payday_super_deadline};
 pub use payg_instalments::{PaygInstalment, payg_instalment_schedule};

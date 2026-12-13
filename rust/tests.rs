@@ -12,6 +12,7 @@ mod company_cli_tests;
 mod connector_tests;
 mod dated_tests;
 mod depreciation_tests;
+mod forecast_score_tests;
 mod invoice_tests;
 mod learning_cli_tests;
 mod mcp_tests;

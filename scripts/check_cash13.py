@@ -482,6 +482,12 @@ def compare(command, config, changes):
         expected = by_month(table)
         delay = [str(value) for value in changes] if changes is not None else None
         return {"command": command, "config": source, "expected": expected, "delay": delay}
+    if command == "score-forecast":
+        from pyfpa.backtest.score import score_forecast
+
+        source = as_yaml(config)
+        result = score_forecast(**yaml.safe_load(source))
+        return {"command": command, "config": source, "expected": result.model_dump(mode="json")}
     if command == "monthly-actuals-score":
         source = as_yaml(config)
         return {"command": command, "config": source, "expected": month_reference(yaml.safe_load(source))}

@@ -186,7 +186,8 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `analysis/sku.py` | Product profitability, stable revenue ranking and cumulative shares with a configurable Pareto breakpoint |
 | `analysis/divestiture.py` | A transformed saved forecast, exact cash roll-forward and net debt over annualised EBITDA |
 | `backtest/weekly.py` and the weekly fields in `backtest/score.py` | Signed errors, actual signs, normalised weights and fitness for each week and all closed weeks together |
-| `backtest/score.py` and the split in `backtest/holdout.py` | Monthly flow totals, closing stocks, aggregate margin and weighted scores for saved tables or forecasts fitted on earlier months |
+| `backtest/score.py` | `extract_lines` and `aggregate_periods` reduce monthly tables. `score_forecast` scores any pair of line totals, including losses and custom metrics. |
+| `backtest/holdout.py` | Fit on earlier months and score only the held-out months. Saved monthly comparisons require matching consecutive periods. |
 | `backtest/snapshot.py` and snapshot scoring in `backtest/score.py` | Workspace forecast capture, matching the forecast months, saved predictions and signed actuals with atomic score updates |
 | `backtest/learn.py` | Relative adjustment caps, repeated directional misses and scorecards from in-memory scores or saved forecasts |
 | `io/reporting.py` | Markdown briefings with optional runway details and monthly or weekly XLSX exports with an optional scenario comparison |
@@ -307,8 +308,9 @@ Only those paths need the full calendar. The simulation works in whole cents.
 
 The comparison uses current source rules, including the limit of 3 alternatives,
 case-insensitive scenario names, opening overrides and extra weekly amounts.
-The checkout and wheel comparisons run the same 663 cases, including
-surrounding spaces on a scheduled flow name.
+The checkout and wheel comparisons run the same 666 cases, including
+surrounding spaces on a scheduled flow name, a disabled metric, negative
+actuals and integer weights larger than the exact range of binary64.
 The wheel comparison checks 7 older tax and payment amounts explicitly
 before comparing the corrected amounts. The checkout uses the corrections
 directly.

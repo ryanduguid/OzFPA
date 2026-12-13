@@ -1230,6 +1230,35 @@ For leverage, supply EBITDA by month and `debt_balance`. Optional `cash`
 defaults to zero. The output is net debt divided by annualised EBITDA.
 An empty forecast or exact-zero EBITDA returns JSON `null`.
 
+## Score forecast totals
+
+When you already have one value per line, run
+`au-fpa-pack score-forecast totals.yaml`. For example, save these figures
+in `totals.yaml`.
+
+```yaml
+predicted: {revenue: 90, ebitda: -3}
+actual: {revenue: 100, ebitda: -4}
+weights: {revenue: 3, ebitda: 1, ending_cash: 0}
+```
+
+Revenue came in above the forecast. Its signed error is −0.1. The forecast
+loss was smaller than the actual loss, giving an EBITDA error of +0.25.
+The normalised weights are 0.75 and 0.25, so fitness is 0.1375. The output
+includes the sign of each actual. Zero weight disables ending cash.
+
+In Rust, pass the same text to `score_forecast_from_config` or use
+`score_forecast` with ordered maps of values. The default weights are the
+same as for monthly scores. Each positive weight needs a finite forecast
+and a finite, nonzero actual in matching units. A negative weight, a
+positive weight that rounds to zero or a non-finite result stops the score.
+
+To calculate your own totals from a `MonthlyTable`, call `extract_lines`
+for the forecast and `aggregate_periods` for the actuals. Each function
+uses the supplied months in calendar order. A gap adds no observations.
+Use `monthly_actuals_score` to check that both series cover the same
+consecutive months.
+
 ## Score monthly forecasts
 
 Run `au-fpa-pack monthly-actuals-score rust/monthly.yaml` from the checkout
