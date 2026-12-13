@@ -8,13 +8,76 @@ fn input(text: &str) -> MonthlyTable {
 }
 
 #[test]
+fn reusable_model_starts_every_run_at_the_opening_balances() {
+    let model = load_config(MODEL).unwrap();
+    let first = model.schedules().unwrap();
+    let cash = model.cashflow().unwrap();
+    assert_eq!(first.debt["2026-07"]["principal"].as_f64(), Some(100.0));
+    assert_eq!(first.debt["2026-08"]["principal"].as_f64(), Some(50.0));
+    for _ in 0..2 {
+        assert_eq!(first.revenue, model.revenue().unwrap());
+        assert_eq!(first.cogs, model.cogs(&first.revenue).unwrap());
+        assert_eq!(first.opex, model.opex(&first.revenue).unwrap());
+        assert_eq!(first.debt, model.debt().unwrap());
+        assert_eq!(
+            first.working_capital,
+            model.working_capital(&first.revenue, &first.cogs).unwrap()
+        );
+        assert_eq!(cash, model.cashflow().unwrap());
+        assert_eq!(first.debt, model.schedules().unwrap().debt);
+    }
+}
+
+#[test]
+fn external_figures_cannot_replace_the_loaded_model() {
+    let model = load_config(MODEL).unwrap();
+    let original = model.revenue().unwrap();
+    let sales = input("2030-01: {Sales: 500, total: 800}");
+    let costs = model.cogs(&sales).unwrap();
+    assert_eq!(costs, cogs_from_config(MODEL, &sales).unwrap());
+    assert_eq!(model.opex(&sales), opex_from_config(MODEL, &sales));
+    assert_eq!(
+        model.working_capital(&sales, &costs),
+        working_capital_from_config(MODEL, &sales, &costs)
+    );
+    let wrong = input("2030-01: {Sales: nope}");
+    assert!(model.cogs(&wrong).is_err());
+    assert!(model.opex(&wrong).is_err());
+    assert!(model.working_capital(&original, &costs).is_err());
+    assert_eq!(original, model.revenue().unwrap());
+    assert_eq!(model.cashflow(), crate::cashflow_from_config(MODEL));
+}
+
+#[test]
+fn loaded_config_resolves_merges_and_rejects_ambiguous_keys() {
+    let inherited = MODEL.replace("tax_rate: 0.25", "<<: {tax_rate: 0.25}");
+    let cash = crate::cashflow_from_config(MODEL).unwrap();
+    assert_eq!(load_config(&inherited).unwrap().cashflow().unwrap(), cash);
+    let merged = MODEL.replace("tax_rate: 0.25", "<<: {tax_rate: 0.75}\ntax_rate: 0.25");
+    let model = load_config(&merged).unwrap();
+    assert_eq!(model.cashflow().unwrap(), cash);
+    for invalid in [
+        merged.replace("<<:", "'<<':"),
+        format!("{MODEL}tax_rate: 0.5\n"),
+        MODEL.replace("tax_rate: 0.25", "tax_rate: !custom 0.25"),
+        MODEL.replace("2026-07", "9999-12"),
+        MODEL.replace("annual_revenue: 14400", "annual_revenue: .nan"),
+    ] {
+        assert!(load_config(&invalid).is_err());
+    }
+}
+
+#[test]
 fn separate_schedules_reproduce_the_combined_projection_across_years() {
     let mut cfg: serde_json::Value = yaml_serde::from_str(MODEL).unwrap();
     cfg["horizon_months"] = json!(25);
     cfg["channels"][0]["growth_rate"] = json!(0.125);
     cfg["channels"][0]["seasonality"] = json!([2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1]);
     let cfg = cfg.to_string();
+    let model = load_config(&cfg).unwrap();
+    assert_eq!(model.cashflow(), crate::cashflow_from_config(&cfg));
     let combined = schedules_from_config(&cfg).unwrap();
+    assert_eq!(model.revenue().unwrap(), combined.revenue);
     let sales = revenue_from_config(&cfg).unwrap();
     let costs = cogs_from_config(&cfg, &sales).unwrap();
     assert_eq!(sales, combined.revenue);

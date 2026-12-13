@@ -8,7 +8,7 @@ use crate::MonthlyTable;
 use crate::capital::reconcile;
 use crate::entity::{Entity, finite};
 use crate::inputs::parse;
-use crate::schedules::{Month, Projection, Row};
+use crate::schedules::{EntityConfig, Month, Projection, Row};
 use crate::settlement::Payroll;
 
 #[derive(Default)]
@@ -78,7 +78,7 @@ impl Cash {
         activity: &Month,
         payroll: Option<&Payroll>,
     ) -> Result<Row, String> {
-        let cfg = &p.cfg;
+        let cfg = p.cfg;
         let month = &p.months[i];
         let Month {
             revenue,
@@ -248,18 +248,29 @@ pub fn cashflow_from_config(config: &str) -> Result<MonthlyTable, String> {
 }
 
 pub(crate) fn monthly_cashflow(config: Entity) -> Result<MonthlyTable, String> {
-    let mut rows = MonthlyTable::new();
-    run_cashflow(config, |month, row| {
-        rows.insert(month.to_owned(), row);
-    })?;
-    Ok(rows)
+    EntityConfig::new(config)?.cashflow()
 }
 
-pub(crate) fn run_cashflow(cfg: Entity, mut record: impl FnMut(&str, Row)) -> Result<(), String> {
-    let projection = Projection::new(cfg)?;
-    let mut cash = Cash::new(&projection.cfg);
-    projection.run(|p, i, activity| {
-        record(&p.months[i], cash.row(p, i, &activity, None)?);
-        Ok(())
-    })
+pub(crate) fn run_cashflow(cfg: Entity, record: impl FnMut(&str, Row)) -> Result<(), String> {
+    EntityConfig::new(cfg)?.run_cashflow(record)
+}
+
+impl EntityConfig {
+    /// Build the base cash flow table from the original monthly inputs.
+    pub fn cashflow(&self) -> Result<MonthlyTable, String> {
+        let mut rows = MonthlyTable::new();
+        self.run_cashflow(|month, row| {
+            rows.insert(month.to_owned(), row);
+        })?;
+        Ok(rows)
+    }
+
+    fn run_cashflow(&self, mut record: impl FnMut(&str, Row)) -> Result<(), String> {
+        let projection = self.projection();
+        let mut cash = Cash::new(projection.cfg);
+        projection.run(|p, i, activity| {
+            record(&p.months[i], cash.row(p, i, &activity, None)?);
+            Ok(())
+        })
+    }
 }

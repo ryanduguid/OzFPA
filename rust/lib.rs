@@ -168,8 +168,8 @@ pub use research::{
 };
 pub use role_payments::RolePayment;
 pub use schedules::{
-    Schedules, cogs_from_config, debt_from_config, opex_from_config, revenue_from_config,
-    schedules_from_config, working_capital_from_config,
+    EntityConfig, Schedules, cogs_from_config, debt_from_config, load_config, opex_from_config,
+    revenue_from_config, schedules_from_config, working_capital_from_config,
 };
 pub use score::{Score, WeeklyScore, magnitude_cap, persistent_miss, weekly_actuals_score};
 pub use segments::{

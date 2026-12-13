@@ -12,7 +12,7 @@ use crate::gst::{Assumptions, Calendar};
 use crate::inputs::{non_null, parse};
 use crate::model::{Cash, amount};
 use crate::monthly::month_start;
-use crate::schedules::{Month, Projection, Row, numbers};
+use crate::schedules::{EntityConfig, Month, Row, numbers};
 use crate::score::sum;
 use crate::settlement::{PayrollEvent, grouped, settle};
 
@@ -191,16 +191,17 @@ struct Changes {
 /// net income. A material reconciliation difference stops the forecast.
 pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
     let input: Input = parse(config)?;
-    let p = Projection::new(input.entity)?;
+    let config = EntityConfig::new(input.entity)?;
+    let p = config.projection();
     let before = month_start(&p.months[0])? - Months::new(1);
     if before.year() < 1 {
         return Err("opening balance sheet needs a month in year 1 or later".into());
     }
-    let mut gst = Gst::new(input.gst, &p.cfg, before)?;
+    let mut gst = Gst::new(input.gst, p.cfg, before)?;
     let (pay_opening, payroll) = if input.payroll.is_empty() {
         Default::default()
     } else {
-        settle(&input.payroll, &p.months)?
+        settle(&input.payroll, p.months)?
     };
     let opening = &p.cfg.opening_balances;
     let mut sheet = Sheet {
@@ -227,7 +228,7 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
     result
         .balance_sheet
         .insert(before.format("%Y-%m").to_string(), sheet.row(equity)?);
-    let mut cash = Cash::new(&p.cfg);
+    let mut cash = Cash::new(p.cfg);
     let mut changes = Changes::default();
     p.run(|p, i, m| {
         let key = &p.months[i];

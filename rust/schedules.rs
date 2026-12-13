@@ -8,7 +8,7 @@ use yaml_serde::Value;
 use crate::MonthlyTable;
 use crate::capital::{Balances, Movement, check_gap};
 use crate::entity::{Debt, DebtKind, Entity, Expense, ExpenseKind, finite};
-use crate::inputs::parse;
+use crate::inputs::{parse, parse_mapping};
 use crate::monthly::{months, number};
 use crate::score::forecast_sum;
 
@@ -44,28 +44,58 @@ pub(crate) struct Month {
     pub wc: Movement,
 }
 
-pub(crate) struct Projection {
-    pub cfg: Entity,
-    pub months: Vec<String>,
+/// A validated monthly model. Each calculation starts with the original
+/// balances, even after another calculation fails.
+pub struct EntityConfig {
+    cfg: Entity,
+    months: Vec<String>,
+    start: usize,
+}
+
+/// Load an entity from YAML, including the merge keys accepted by the workbook.
+/// The configured forecast must fit within years 1 to 9999.
+///
+/// ```
+/// # let yaml = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/rust/model.yaml"));
+/// let model = au_fpa_pack::load_config(yaml)?;
+/// let sales = model.revenue()?;
+/// let costs = model.cogs(&sales)?;
+/// let capital = model.working_capital(&sales, &costs)?;
+/// assert_eq!(capital.len(), sales.len());
+/// # Ok::<(), String>(())
+/// ```
+pub fn load_config(config: &str) -> Result<EntityConfig, String> {
+    EntityConfig::new(parse_mapping(crate::assumptions::model_yaml(config)?)?)
+}
+
+pub(crate) struct Projection<'a> {
+    pub cfg: &'a Entity,
+    pub months: &'a [String],
     start: usize,
     revenue: Vec<f64>,
     cogs: Vec<f64>,
     opex: Vec<f64>,
 }
 
-impl Projection {
-    pub fn new(mut cfg: Entity) -> Result<Self, String> {
+impl EntityConfig {
+    pub(crate) fn new(mut cfg: Entity) -> Result<Self, String> {
         let (start, months) = cfg.prepare()?;
-        Ok(Self {
-            revenue: Vec::with_capacity(cfg.channels.len()),
-            cogs: Vec::with_capacity(cfg.channels.len()),
-            opex: Vec::with_capacity(cfg.opex.len()),
-            cfg,
-            months,
-            start,
-        })
+        Ok(Self { cfg, months, start })
     }
 
+    pub(crate) fn projection(&self) -> Projection<'_> {
+        Projection {
+            revenue: Vec::with_capacity(self.cfg.channels.len()),
+            cogs: Vec::with_capacity(self.cfg.channels.len()),
+            opex: Vec::with_capacity(self.cfg.opex.len()),
+            cfg: &self.cfg,
+            months: &self.months,
+            start: self.start,
+        }
+    }
+}
+
+impl Projection<'_> {
     fn sales(&mut self, i: usize, growth: &mut [f64], with_costs: bool) -> Result<f64, String> {
         let calendar = (self.start + i) % 12;
         self.revenue.clear();
@@ -91,14 +121,14 @@ impl Projection {
         let mut balances = Balances::new(&self.cfg.opening_balances);
         let mut sales = Vec::with_capacity(self.months.len());
         let mut growth = vec![1.0; self.cfg.channels.len()];
-        let mut service = Vec::with_capacity(self.cfg.debt.len());
+        let mut service = opening_debt(&self.cfg.debt);
         for i in 0..self.months.len() {
             let revenue = self.sales(i, &mut growth, true)?;
             sales.push(revenue);
             expenses(&self.cfg.opex, revenue, &mut self.opex);
             let context = |e| format!("{}: {e}", self.months[i]);
             let cogs = total(&self.cogs, self.months.len(), "cogs").map_err(context)?;
-            advance_debt(&mut self.cfg.debt, &mut service).map_err(context)?;
+            advance_debt(&self.cfg.debt, &mut service).map_err(context)?;
             let wc = balances
                 .advance(&self.cfg.working_capital, &sales, cogs)
                 .map_err(context)?;
@@ -141,18 +171,21 @@ fn total(values: &[f64], periods: usize, label: &str) -> Result<f64, String> {
     Ok(total)
 }
 
-fn advance_debt(loans: &mut [Debt], service: &mut Vec<[f64; 3]>) -> Result<(), String> {
-    service.clear();
-    for loan in loans {
-        let opening = loan.balance;
+fn opening_debt(loans: &[Debt]) -> Vec<[f64; 3]> {
+    loans.iter().map(|loan| [0.0, 0.0, loan.balance]).collect()
+}
+
+fn advance_debt(loans: &[Debt], service: &mut [[f64; 3]]) -> Result<(), String> {
+    for (loan, row) in loans.iter().zip(service) {
+        let opening = row[2];
         let interest = opening * (loan.annual_rate / 12.0);
         let principal = match loan.kind {
             DebtKind::TermLoan => loan.monthly_principal.min(opening),
             DebtKind::Loc => 0.0,
         };
-        loan.balance -= principal;
-        check_gap([opening, -principal, -loan.balance], "loan balance")?;
-        service.push([interest, principal, loan.balance]);
+        let closing = opening - principal;
+        check_gap([opening, -principal, -closing], "loan balance")?;
+        *row = [interest, principal, closing];
     }
     Ok(())
 }
@@ -214,58 +247,110 @@ fn breakdown<'a>(
 /// Project revenue, cost of goods sold, operating expenses, debt and working
 /// capital directly from the entity YAML. No income tax calculation is needed.
 pub fn schedules_from_config(config: &str) -> Result<Schedules, String> {
-    let mut tables = Schedules::default();
-    Projection::new(parse(config)?)?.run(|p, i, m| {
-        let key = &p.months[i];
-        let channels = p.cfg.channels.iter().map(|c| c.name.as_str());
-        tables.revenue.insert(
-            key.clone(),
-            breakdown(channels.clone(), &p.revenue, m.revenue)?,
-        );
-        tables
-            .cogs
-            .insert(key.clone(), breakdown(channels, &p.cogs, m.cogs)?);
-        let expenses = p.cfg.opex.iter().map(|e| e.name.as_str());
-        tables
-            .opex
-            .insert(key.clone(), breakdown(expenses, &p.opex, m.opex)?);
-        tables.debt.insert(
-            key.clone(),
-            debt_row([m.interest, m.principal, m.ending_debt])?,
-        );
-        tables.working_capital.insert(
-            key.clone(),
-            capital_row(m.wc, p.cfg.working_capital.bad_debt_share > 0.0)?,
-        );
-        Ok(())
-    })?;
-    Ok(tables)
+    EntityConfig::new(parse(config)?)?.schedules()
 }
 
 /// Project sales by channel without calculating the other schedules.
 pub fn revenue_from_config(config: &str) -> Result<MonthlyTable, String> {
-    let mut p = Projection::new(parse(config)?)?;
-    let mut growth = vec![1.0; p.cfg.channels.len()];
-    let mut rows = MonthlyTable::new();
-    for i in 0..p.months.len() {
-        let sum = p.sales(i, &mut growth, false)?;
-        let names = p.cfg.channels.iter().map(|c| c.name.as_str());
-        rows.insert(p.months[i].clone(), breakdown(names, &p.revenue, sum)?);
-    }
-    Ok(rows)
+    EntityConfig::new(parse(config)?)?.revenue()
 }
 
-fn supplied_rows(config: &str, revenue: &MonthlyTable) -> Result<Entity, String> {
+/// Calculate interest, principal and closing balances for each configured month.
+pub fn debt_from_config(config: &str) -> Result<MonthlyTable, String> {
+    EntityConfig::new(parse(config)?)?.debt()
+}
+
+impl EntityConfig {
+    /// Project all five schedules in one pass.
+    pub fn schedules(&self) -> Result<Schedules, String> {
+        let mut tables = Schedules::default();
+        self.projection().run(|p, i, m| {
+            let key = &p.months[i];
+            let channels = p.cfg.channels.iter().map(|c| c.name.as_str());
+            tables.revenue.insert(
+                key.clone(),
+                breakdown(channels.clone(), &p.revenue, m.revenue)?,
+            );
+            tables
+                .cogs
+                .insert(key.clone(), breakdown(channels, &p.cogs, m.cogs)?);
+            let expenses = p.cfg.opex.iter().map(|e| e.name.as_str());
+            tables
+                .opex
+                .insert(key.clone(), breakdown(expenses, &p.opex, m.opex)?);
+            tables.debt.insert(
+                key.clone(),
+                debt_row([m.interest, m.principal, m.ending_debt])?,
+            );
+            tables.working_capital.insert(
+                key.clone(),
+                capital_row(m.wc, p.cfg.working_capital.bad_debt_share > 0.0)?,
+            );
+            Ok(())
+        })?;
+        Ok(tables)
+    }
+
+    /// Project sales by channel for the configured months.
+    pub fn revenue(&self) -> Result<MonthlyTable, String> {
+        let mut p = self.projection();
+        let mut growth = vec![1.0; p.cfg.channels.len()];
+        let mut rows = MonthlyTable::new();
+        for i in 0..p.months.len() {
+            let sum = p.sales(i, &mut growth, false)?;
+            let names = p.cfg.channels.iter().map(|c| c.name.as_str());
+            rows.insert(p.months[i].clone(), breakdown(names, &p.revenue, sum)?);
+        }
+        Ok(rows)
+    }
+
+    /// Project debt from the original loan balances.
+    pub fn debt(&self) -> Result<MonthlyTable, String> {
+        let mut service = opening_debt(&self.cfg.debt);
+        let mut rows = MonthlyTable::new();
+        for period in &self.months {
+            let context = |e| format!("{period}: {e}");
+            advance_debt(&self.cfg.debt, &mut service).map_err(context)?;
+            let row = debt_row(debt_totals(&service).map_err(context)?)?;
+            rows.insert(period.clone(), row);
+        }
+        Ok(rows)
+    }
+
+    /// Calculate costs for the channels and months in the supplied sales.
+    pub fn cogs(&self, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
+        costs(&self.cfg, revenue)
+    }
+
+    /// Calculate expenses using the supplied months and sales totals.
+    pub fn opex(&self, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
+        operating_expenses(&self.cfg, revenue)
+    }
+
+    /// Calculate working capital for matching sales and cost months.
+    pub fn working_capital(
+        &self,
+        revenue: &MonthlyTable,
+        cogs: &MonthlyTable,
+    ) -> Result<MonthlyTable, String> {
+        capital(&self.cfg, revenue, cogs)
+    }
+}
+
+fn supplied_rows(config: &str) -> Result<Entity, String> {
     let mut cfg: Entity = parse(config)?;
     cfg.validate_for_supplied_rows()?;
-    months(revenue, false)?;
     Ok(cfg)
 }
 
 /// Apply each configured cost percentage to that channel's supplied sales.
 /// Only the configured channel columns are used. The caller supplies the months.
 pub fn cogs_from_config(config: &str, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
-    let cfg = supplied_rows(config, revenue)?;
+    costs(&supplied_rows(config)?, revenue)
+}
+
+fn costs(cfg: &Entity, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
+    months(revenue, false)?;
     let mut costs = Vec::with_capacity(cfg.channels.len());
     let mut rows = MonthlyTable::new();
     for (period, row) in revenue {
@@ -284,7 +369,11 @@ pub fn cogs_from_config(config: &str, revenue: &MonthlyTable) -> Result<MonthlyT
 /// Calculate operating expenses for the supplied months. Variable expenses
 /// use the supplied total revenue. Fixed expenses only require month keys.
 pub fn opex_from_config(config: &str, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
-    let cfg = supplied_rows(config, revenue)?;
+    operating_expenses(&supplied_rows(config)?, revenue)
+}
+
+fn operating_expenses(cfg: &Entity, revenue: &MonthlyTable) -> Result<MonthlyTable, String> {
+    months(revenue, false)?;
     let mut amounts = Vec::with_capacity(cfg.opex.len());
     let variable = cfg
         .opex
@@ -305,21 +394,6 @@ pub fn opex_from_config(config: &str, revenue: &MonthlyTable) -> Result<MonthlyT
     Ok(rows)
 }
 
-/// Calculate interest, principal and closing balances for each configured month.
-pub fn debt_from_config(config: &str) -> Result<MonthlyTable, String> {
-    let mut cfg: Entity = parse(config)?;
-    let (_, periods) = cfg.prepare()?;
-    let mut service = Vec::with_capacity(cfg.debt.len());
-    let mut rows = MonthlyTable::new();
-    for period in periods {
-        let context = |e| format!("{period}: {e}");
-        advance_debt(&mut cfg.debt, &mut service).map_err(context)?;
-        let row = debt_row(debt_totals(&service).map_err(context)?)?;
-        rows.insert(period, row);
-    }
-    Ok(rows)
-}
-
 /// Calculate working capital from the total sales and cost of sales for
 /// the same months. Each row advances the collection schedule by one period.
 pub fn working_capital_from_config(
@@ -327,7 +401,15 @@ pub fn working_capital_from_config(
     revenue: &MonthlyTable,
     cogs: &MonthlyTable,
 ) -> Result<MonthlyTable, String> {
-    let cfg = supplied_rows(config, revenue)?;
+    capital(&supplied_rows(config)?, revenue, cogs)
+}
+
+fn capital(
+    cfg: &Entity,
+    revenue: &MonthlyTable,
+    cogs: &MonthlyTable,
+) -> Result<MonthlyTable, String> {
+    months(revenue, false)?;
     if revenue.keys().ne(cogs.keys()) {
         return Err("revenue and cogs must cover the same months".into());
     }

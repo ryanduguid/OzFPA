@@ -215,6 +215,14 @@ sales and cost of sales. Use `forecast_to_excel` to export a table.
 Rust refuses to generate periods beyond 9999-12. The Python package
 can continue into year 10000. Supplied rows do not require generation
 of the configured calendar.
+
+For repeated calculations, `load_config` takes the entity YAML text
+and returns an `EntityConfig` with a validated calendar. It accepts
+the same YAML merges as the workbook. Use `schedules` for all 5 tables,
+`cashflow` for the base cash flow or `revenue`, `debt`, `cogs`, `opex`
+and `working_capital` separately. Supplied tables affect only the call
+that receives them.
+
 Use YAML numbers, booleans, whole month counts and dates in years 1 to
 9999. Python can coerce some additional scalar spellings.
 

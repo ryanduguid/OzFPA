@@ -701,18 +701,22 @@ write-offs, gross debtors and the allowance. The library entry point is
 `schedules_from_config`.
 
 For a single schedule, use `revenue_from_config` or `debt_from_config`
-with the entity YAML. You can replace the sales or cost figures before
-calculating the other schedules.
+with the entity YAML. For repeated calculations, `load_config` validates
+the YAML once and prepares the monthly calendar. Each call starts with
+the same opening balances. You can change the sales or cost figures
+without changing the model.
 
 ```rust
 let config = std::fs::read_to_string("rust/model.yaml")?;
-let mut sales = au_fpa_pack::revenue_from_config(&config)?;
+let model = au_fpa_pack::load_config(&config)?;
+let mut sales = model.revenue()?;
 let july = sales.get_mut("2026-07").unwrap();
 july.insert("Sales".into(), 900.into());
 july.insert("total".into(), 900.into());
-let costs = au_fpa_pack::cogs_from_config(&config, &sales)?;
-let expenses = au_fpa_pack::opex_from_config(&config, &sales)?;
-let capital = au_fpa_pack::working_capital_from_config(&config, &sales, &costs)?;
+let costs = model.cogs(&sales)?;
+let expenses = model.opex(&sales)?;
+let capital = model.working_capital(&sales, &costs)?;
+let original = model.cashflow()?;
 ```
 
 The supplied months set the period for all 3 calls. Cost of goods sold
