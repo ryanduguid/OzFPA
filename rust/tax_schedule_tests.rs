@@ -134,6 +134,14 @@ fn fbt_refunds_need_an_expected_cash_date() {
 }
 
 #[test]
+fn weekly_payment_and_refund_labels_trim_python_whitespace() {
+    let padded = FBT_WEEKLY.replace("\"2027\"", "\"2027\\u001c\\u00a0\"");
+    let flows = fbt_weekly_flows(&padded).unwrap();
+    assert_eq!(flows.disbursements[0].name, "FBT 2027");
+    assert_eq!(flows.receipts[0].name, "FBT 2027");
+}
+
+#[test]
 fn income_tax_keeps_nominal_dates_and_refuses_unknown_categories() {
     let row = company_tax_schedule(COMPANY).unwrap().remove(0);
     assert_eq!(row.period_label, "2025-26");
