@@ -204,6 +204,22 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `au/tax_report.py` | Dated schedules with grouped payroll taxes and super |
 | `au/payday_super.py` and `au/tax_cashflow.py` | Fund receipt deadlines and all 8 cash categories, with original dates, source references, breach flags and out-of-window obligations |
 | `au/payment_plan.py` | Estimated ATO instalments, daily interest and weekly scenario disbursements |
+| `au/drivers.py` without downloads | RBA and ABS driver series from saved CSV text, with skipped observations in source order, and snapshots with the Python JSON bytes |
+
+The driver series port reads text that the caller has already downloaded.
+Rust refuses some inputs that Python reads or skips: RBA dates other than
+`DD-Mon-YYYY` and `YYYY-MM-DD`, ABS periods other than `YYYY-MM`, `YYYY-Qn`
+and `YYYYQn`, ABS `YYYY-MM` periods in years 1 to 12 with months 13 to 99,
+most of which pandas reads as other dates, empty or repeated ABS column names and an
+ABS data row longer than the header, where pandas would take an implicit
+index. For snapshots it
+also refuses a `source` or `name` that cannot form a file name, numeric
+strings and booleans as values, and `retrieved` given as a timestamp or
+date-time. It refuses JSON that repeats a known key or contains a lone
+surrogate, `NaN` or `Infinity`, a number outside the binary64 range,
+nesting deeper than serde_json allows or an object whose first key is
+serde_json's private raw-value marker. Rust writes snapshots with LF line
+endings everywhere, whereas Python on Windows writes CRLF. Both read either.
 
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates

@@ -1428,3 +1428,19 @@ its due date. The revised date is the latest of the shifted date, the due
 date and the first day. This can move an early receipt later and reduce cash. Receipts outside the window
 count towards the ranking but affect cash only on dates inside it. These
 calculations do not predict when debtors will pay.
+
+## Read economic driver series
+
+The library reads RBA and ABS driver series from CSV text that you have
+already downloaded. It does not fetch them. Call `rba_series` with a name
+from `RBA_SERIES`, such as `cash_rate_target`, the text of its RBA table and
+the retrieval date. The latest day in each month supplies that month's
+value. Call `abs_series` with a name from `ABS_DATAFLOWS` and the SDMX-CSV
+text, selecting a single series with column and value pairs in `dimensions`.
+Both functions record blank, out-of-range and unreadable observations, such
+as `n/a`, as skipped. They refuse other date or period spellings,
+conflicting values and ambiguous selections.
+
+`save_snapshot` writes the series as JSON with the bytes of the Python
+package, apart from Python's CRLF line endings on Windows, and never replaces
+an existing file. `load_snapshot` reads a snapshot from either implementation.

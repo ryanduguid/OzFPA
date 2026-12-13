@@ -16,6 +16,8 @@ mod depreciation_amount;
 mod depreciation_json;
 mod divestiture;
 mod divestiture_amount;
+mod driver_snapshot;
+mod drivers;
 mod entity;
 mod fbt;
 mod figures;
@@ -117,6 +119,10 @@ pub use depreciation::{
     load_depreciation_evidence,
 };
 pub use divestiture::{DivestedForecast, ForecastCell, divest, net_debt_to_ebitda};
+pub use drivers::{
+    ABS_BASE, ABS_DATAFLOWS, ABS_FREQUENCIES, DriverSeries, RBA_BASE, RBA_SERIES, SkipReason,
+    SkippedObservation, abs_series, rba_series,
+};
 pub use entity::Channel;
 pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use figures::{FigureTie, figure_problems, figure_ties};
