@@ -452,46 +452,5 @@ impl Drop for Staged {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{fs, io::Write};
-
-    #[test]
-    fn unsuccessful_workbook_publication_removes_the_new_config() {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open(root.path()).unwrap();
-        let layout = root.path().join("workbook.xlsx");
-        fs::create_dir(&layout).unwrap();
-        let marker = layout.join("existing");
-        fs::write(&marker, "keep").unwrap();
-        let workbook = workspace.stage(Path::new("workbook.xlsx")).unwrap();
-        workbook.open().unwrap().write_all(b"workbook").unwrap();
-        let config = workspace.stage(Path::new("cash.yaml")).unwrap();
-        config
-            .open()
-            .unwrap()
-            .write_all(b"opening_cash: 10\n")
-            .unwrap();
-
-        assert!(config.install_new(|| workbook.replace()).is_err());
-        assert!(!root.path().join("cash.yaml").exists());
-        assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
-        drop(config);
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_absolute_aliases_match_the_open_directory() {
-        let root = tempfile::tempdir().unwrap();
-        let named = root.path().join("FinanceWorkspace");
-        fs::create_dir(&named).unwrap();
-        let workspace = Workspace::open(&named).unwrap();
-        let alternate = root.path().join("FINANCEWORKSPACE");
-        let expected = alternate.is_dir().then(|| PathBuf::from("forecast.yaml"));
-        assert_eq!(
-            workspace.absolute_within(&alternate.join("forecast.yaml")),
-            expected
-        );
-    }
-}
+#[path = "mcp_workspace_tests.rs"]
+mod tests;

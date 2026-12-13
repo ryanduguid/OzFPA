@@ -276,6 +276,9 @@ fn correction_fields_round_trip_wrapping_quotes_and_escaped_whitespace() {
         "ordinary  words and a long description ".repeat(5),
         "ß \x07 \x0b \x1b \0 ".repeat(6),
         "€".repeat(45) + " quoted",
+        "1:20".into(),
+        "<<".into(),
+        "0o10".into(),
     ];
     for (i, target) in targets.iter().enumerate() {
         company
@@ -295,6 +298,21 @@ fn correction_fields_round_trip_wrapping_quotes_and_escaped_whitespace() {
         read.into_iter().map(|c| c.target).collect::<Vec<_>>(),
         targets
     );
+}
+
+#[test]
+fn corrections_preserve_unquoted_labels_from_earlier_native_writers() {
+    let root = tempfile::tempdir().unwrap();
+    let company = workspace(root.path());
+    let path = root.path().join(".fpa/corrections/terms.md");
+    for target in [
+        "1:20", "1:20.5", "1:2:3", "<<", "1.0_0", "0x1_2", "0b1_0", "1_2.0",
+    ] {
+        let text = format!("---\ntype: context\ntarget: {target}\ndate: '2026-12-01'\n---\n");
+        fs::write(&path, &text).unwrap();
+        assert_eq!(company.corrections().unwrap()[0].target, target);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
 }
 
 #[test]

@@ -354,6 +354,14 @@ before switching the champion and marking the epoch promoted. The native
 updates hold the workspace lock and retain the former champion in history.
 Schedule direct Python research file writes apart from native writes.
 
+To inspect a copy without opening a workspace, pass file paths to
+`load_research_objective`, `load_epoch` and `load_model_registry`. Pass the
+research directory to `load_epochs` to read `*.epoch.yaml` files in filename
+order. It validates each file before reading the next. A missing directory
+returns an empty list. A missing registry returns the default registry,
+but an existing empty or invalid file returns an error. Use the
+`CompanyWorkspace` methods for live records so reads share the workspace lock.
+
 ## Capture and score forecast snapshots
 
 ```sh

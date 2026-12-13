@@ -88,6 +88,12 @@ before normalisation, both implementations divide the operands first to
 recover a finite relative change. The regression limit still applies before
 clamping. An unrepresentable ratio still fails.
 
+Compare both the accepted values and the rejected records when testing
+research files. Saved rows must have named fields, including nested checks.
+In a numeric field, YAML `010` means 8 whilst the string `"010"` converts to
+decimal 10. Quote labels such as `"1:20"` so Python reads them as text.
+The native reader still accepts unquoted labels saved by earlier versions.
+
 Snapshot capture runs the monthly model or reduces a forecast covering the
 same configured months. Snapshot scoring uses the stored predictions with
 aggregate actuals or monthly actuals covering those months. The saved record

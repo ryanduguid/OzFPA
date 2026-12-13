@@ -4,7 +4,7 @@ use crate::cash13_exports::yaml_label;
 use chrono::{NaiveDate, NaiveTime};
 use regex::Regex;
 use saphyr_parser::{Event, Parser, ScalarStyle, Span};
-use serde::{Deserializer, de};
+use serde::{Deserialize, Deserializer, de};
 use std::{borrow::Cow, sync::LazyLock};
 use yaml_serde::Value;
 
@@ -15,15 +15,13 @@ pub(crate) fn numeric_scalar(value: &Value) -> Option<f64> {
 }
 
 pub(crate) fn numeric_string(text: &str) -> Option<Cow<'_, str>> {
-    let text = text.trim();
+    if !text.contains('_') {
+        return Some(Cow::Borrowed(text.trim()));
+    }
     if text.starts_with('_') || text.ends_with('_') || text.contains("__") {
         return None;
     }
-    Some(if text.contains('_') {
-        Cow::Owned(text.replace('_', ""))
-    } else {
-        Cow::Borrowed(text)
-    })
+    Some(Cow::Owned(text.replace('_', "")))
 }
 
 /// Parse a workspace record with the scalar rules used by existing Python workspaces.
@@ -33,6 +31,13 @@ pub(crate) fn numeric_string(text: &str) -> Option<Cow<'_, str>> {
 /// Returns an error when the YAML or requested record schema is invalid.
 pub fn saved_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
     T::deserialize(SavedValue(saved_value(contents)?)).map_err(|error| error.to_string())
+}
+
+// Earlier native corrections and connector manifests left labels such as
+// `1:20` and `<<` unquoted. New writers quote them for Python as well.
+pub(crate) fn labelled_record<T: de::DeserializeOwned>(contents: &str) -> Result<T, String> {
+    let value = parse_saved_value(contents, Document::Labels)?;
+    T::deserialize(SavedValue(value)).map_err(|error| error.to_string())
 }
 
 pub(crate) fn saved_value(contents: &str) -> Result<Value, String> {
@@ -46,42 +51,28 @@ pub(crate) fn snapshot_value(contents: &str) -> Result<Value, String> {
 #[derive(Clone, Copy)]
 enum Document {
     Record,
+    Labels,
     Snapshot,
-    Intake,
 }
 
 // Python treats an empty frontmatter value as an empty mapping. A non-empty
 // sequence must never be interpreted as a record with positional fields.
 pub(crate) fn intake_header(contents: &str) -> Result<crate::Intake, String> {
-    let value = parse_saved_value(contents, Document::Intake)?;
+    let value = saved_value(contents)?;
     match value {
         Value::Null | Value::Bool(false) => Ok(crate::Intake::default()),
         Value::Number(n) if n.as_f64() == Some(0.) => Ok(crate::Intake::default()),
         Value::String(s) if s.is_empty() => Ok(crate::Intake::default()),
         Value::Sequence(s) if s.is_empty() => Ok(crate::Intake::default()),
-        _ => named_rows(value, "facts"),
+        _ => crate::Intake::deserialize(SavedValue(value)).map_err(|error| error.to_string()),
     }
-}
-
-// Serde also accepts positional sequences for structs. The Python workspace
-// requires names at both the document and row boundaries.
-pub(crate) fn named_rows<T: de::DeserializeOwned>(value: Value, key: &str) -> Result<T, String> {
-    if !value.is_mapping() {
-        return Err("expected a mapping".into());
-    }
-    if let Some(Value::Sequence(rows)) = value.get(key)
-        && rows.iter().any(|row| !row.is_mapping())
-    {
-        return Err(format!("{key} must contain mappings"));
-    }
-    T::deserialize(SavedValue(value)).map_err(|error| error.to_string())
 }
 
 fn parse_saved_value(contents: &str, document: Document) -> Result<Value, String> {
     let contents = saved_yaml(contents, document)?;
     let mut value: Value = yaml_serde::from_str(&contents).map_err(|error| error.to_string())?;
     value.apply_merge().map_err(|error| error.to_string())?;
-    if matches!(document, Document::Intake) && contents.contains("<<") && has_merge_value(&value) {
+    if matches!(document, Document::Record) && contents.contains("<<") && has_merge_value(&value) {
         return Err("a merge key cannot be used as a value".into());
     }
     Ok(value)
@@ -159,6 +150,20 @@ impl<'de> de::IntoDeserializer<'de, yaml_serde::Error> for SavedValue {
 impl<'de> Deserializer<'de> for SavedValue {
     type Error = yaml_serde::Error;
 
+    // Serde normally accepts a list in field order. Python requires names
+    // even for records nested in lists, such as metrics and epoch checks.
+    fn deserialize_struct<V: de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        _: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if !self.0.is_mapping() {
+            return Err(de::Error::custom(format!("expected a mapping for {name}")));
+        }
+        self.deserialize_any(visitor)
+    }
+
     fn deserialize_any<V: de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         match self.checked()? {
             Value::Sequence(items) => {
@@ -207,7 +212,7 @@ impl<'de> Deserializer<'de> for SavedValue {
 
     serde::forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier
+        bytes byte_buf unit unit_struct seq tuple tuple_struct map identifier
     }
 }
 
@@ -251,12 +256,9 @@ fn standard_tag<'a>(event: &'a Event<'_>, line: usize) -> Result<Option<&'a str>
 
 // PyYAML reads 010 as eight and 0o10 as text. Keep the original spelling
 // of plain strings, even when a newer YAML reader would parse them as numbers.
-fn intake_number(value: &str, explicit: bool) -> Result<Option<String>, String> {
+fn record_number(value: &str, explicit: bool) -> Result<Option<String>, String> {
     let body = value.strip_prefix(['+', '-']).unwrap_or(value);
     let sign = if value.starts_with('-') { "-" } else { "" };
-    if body.starts_with("0o") {
-        return Ok((!explicit).then(|| yaml_label(value)));
-    }
     if let Some(digits) = body.strip_prefix('0')
         && !digits.is_empty()
         && digits.bytes().all(|b| matches!(b, b'0'..=b'7' | b'_'))
@@ -267,10 +269,10 @@ fn intake_number(value: &str, explicit: bool) -> Result<Option<String>, String> 
         return base_sixty(body, sign, explicit);
     }
     static SEPARATED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\A(?:[1-9][0-9_]*|0x[0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?)\z")
-            .expect("intake numeric scalar")
+        Regex::new(r"\A(?:[-+]?(?:[1-9][0-9_]*|0x[0-9A-Fa-f_]+|0b[01_]+)|(?:[-+]?[0-9][0-9_]*\.[0-9_]*|\.[0-9][0-9_]*)(?:[eE][-+][0-9]+)?)\z")
+            .expect("workspace numeric scalar")
     });
-    Ok((body.contains('_') && SEPARATED.is_match(body)).then(|| value.replace('_', "")))
+    Ok((value.contains('_') && SEPARATED.is_match(value)).then(|| value.replace('_', "")))
 }
 
 fn base_sixty(body: &str, sign: &str, explicit: bool) -> Result<Option<String>, String> {
@@ -298,7 +300,7 @@ fn base_sixty(body: &str, sign: &str, explicit: bool) -> Result<Option<String>, 
                 .checked_mul(60)?
                 .checked_add(part.replace('_', "").parse().ok()?)
         })
-        .ok_or("intake number out of range")?;
+        .ok_or("workspace number out of range")?;
     let fraction = parts
         .get(2)
         .map_or("", |digits| digits.as_str())
@@ -314,10 +316,16 @@ fn implicit(value: &str, document: Document) -> Result<Option<Cow<'static, str>>
         value if yaml_timestamp(value, false)? => {
             Cow::Owned(format!("!ozfpa-timestamp {}", yaml_label(value)))
         }
-        value if matches!(document, Document::Intake) => {
-            return Ok(intake_number(value, false)?.map(Cow::Owned));
+        _ if matches!(document, Document::Snapshot) => return Ok(None),
+        _ if value
+            .strip_prefix(['+', '-'])
+            .unwrap_or(value)
+            .starts_with("0o") =>
+        {
+            Cow::Owned(yaml_label(value))
         }
-        _ => return Ok(None),
+        _ if matches!(document, Document::Labels) => return Ok(None),
+        _ => return Ok(record_number(value, false)?.map(Cow::Owned)),
     };
     Ok(Some(replacement))
 }
@@ -368,7 +376,7 @@ fn scalar_edit<'a>(
         return Ok(implicit(value, document)?
             .map(|replacement| (span, Target::Scalar(value.clone()), replacement)));
     }
-    if !matches!(document, Document::Intake) {
+    if matches!(document, Document::Snapshot) {
         return Ok(None);
     }
     if value == "<<" && (standard == Some("str") || tag.is_none()) {
@@ -381,7 +389,7 @@ fn scalar_edit<'a>(
         return Ok(Some((span, target, Cow::Borrowed("!ozfpa-literal "))));
     }
     if explicit_number(standard, value)
-        && let Some(replacement) = intake_number(value, true)?
+        && let Some(replacement) = record_number(value, true)?
     {
         let target = if plain {
             Target::Scalar(value.clone())
@@ -400,7 +408,7 @@ enum Target<'a> {
     Styled,
 }
 impl Target<'_> {
-    fn range(self, raw: &str) -> Result<std::ops::Range<usize>, String> {
+    fn range(&self, raw: &str) -> Result<std::ops::Range<usize>, String> {
         let unreconciled = || String::from("could not resolve a YAML scalar");
         Ok(match self {
             Self::Scalar(value) => {
@@ -427,34 +435,41 @@ impl Target<'_> {
 
 type Edit<'a> = (Span, Target<'a>, Cow<'static, str>);
 
-// Parser spans count characters, including those in non-ASCII field names.
+// Parser spans count characters. Visit them in source order so a single
+// legacy scalar does not need a table of offsets for the entire document.
 fn apply_edits<'a>(contents: &'a str, replacements: Vec<Edit<'_>>) -> Result<Cow<'a, str>, String> {
     if replacements.is_empty() {
         return Ok(Cow::Borrowed(contents));
     }
-    let offsets: Vec<_> = contents
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain([contents.len()])
-        .collect();
+    let mut chars = contents.char_indices();
+    let mut position = 0;
+    let mut byte_at = |to: usize| {
+        let skip = to.checked_sub(position)?;
+        if skip > 0 {
+            chars.nth(skip - 1)?;
+            position = to;
+        }
+        Some(chars.offset())
+    };
     let mut output = String::with_capacity(contents.len());
     let mut end = 0;
-    for (span, value, replacement) in replacements {
+    // A binary tag and its payload share a span.
+    for group in replacements.chunk_by(|a, b| a.0 == b.0) {
+        let span = group[0].0;
         let unreconciled = || String::from("could not resolve a YAML scalar");
-        let raw_start = *offsets.get(span.start.index()).ok_or_else(unreconciled)?;
-        let token_end = *offsets.get(span.end.index()).ok_or_else(unreconciled)?;
-        let raw = contents
-            .get(raw_start..token_end)
-            .ok_or_else(unreconciled)?
-            .trim_end();
-        let changed = value.range(raw)?;
-        output.push_str(
-            contents
-                .get(end..raw_start + changed.start)
-                .ok_or_else(unreconciled)?,
-        );
-        output.push_str(&replacement);
-        end = raw_start + changed.end;
+        let raw_start = byte_at(span.start.index()).ok_or_else(unreconciled)?;
+        let token_end = byte_at(span.end.index()).ok_or_else(unreconciled)?;
+        let raw = contents[raw_start..token_end].trim_end();
+        for (_, value, replacement) in group {
+            let changed = value.range(raw)?;
+            output.push_str(
+                contents
+                    .get(end..raw_start + changed.start)
+                    .ok_or_else(unreconciled)?,
+            );
+            output.push_str(replacement);
+            end = raw_start + changed.end;
+        }
     }
     output.push_str(&contents[end..]);
     Ok(Cow::Owned(output))
@@ -468,3 +483,7 @@ fn legacy_exponent_string(value: &str) -> bool {
                 && numeric_string(value).is_some_and(|text| text.parse::<f64>().is_ok())
         })
 }
+
+#[cfg(test)]
+#[path = "workspace_yaml_tests.rs"]
+mod tests;

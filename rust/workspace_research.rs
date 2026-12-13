@@ -1,8 +1,8 @@
 //! Persist research records and model history in the existing workspace layout.
 
-use std::path::Path;
+use std::{fs, io, path::Path};
 
-use cap_std::fs::Dir;
+use cap_std::{ambient_authority, fs::Dir};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     },
     research::{EpochStatus, ResearchEpoch, ResearchObjective, check_epoch_id},
     workspace_admin::{MEMORY, print_error},
-    workspace_learning::{read_records, saved_record},
+    workspace_learning::saved_record,
     workspace_storage as storage,
 };
 
@@ -30,9 +30,23 @@ pub(crate) fn read_objective(memory: &Dir, path: &Path) -> Result<ResearchObject
                 path.join(RESEARCH).join(OBJECTIVE).display()
             )
         })?;
-    let objective: ResearchObjective = saved_record(&text)?;
+    parse_objective(&text)
+}
+
+fn parse_objective(text: &str) -> Result<ResearchObjective, String> {
+    let objective: ResearchObjective = saved_record(text)?;
     objective.validate()?;
     Ok(objective)
+}
+
+/// Load and validate one research objective outside a company workspace.
+///
+/// # Errors
+///
+/// Returns an error if the file is missing, unreadable or has invalid metrics or checks.
+pub fn load_research_objective(path: &Path) -> Result<ResearchObjective, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse_objective(&text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn parse_epoch(name: &str, text: &str) -> Result<ResearchEpoch, String> {
@@ -42,6 +56,37 @@ fn parse_epoch(name: &str, text: &str) -> Result<ResearchEpoch, String> {
         Ok(epoch)
     })()
     .map_err(|error: String| format!("{name}: {error}"))
+}
+
+/// Read one saved epoch and validate its evidence and status.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or fails validation.
+pub fn load_epoch(path: &Path) -> Result<ResearchEpoch, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse_epoch(&path.to_string_lossy(), &text)
+}
+
+fn epochs_in(directory: Dir) -> Result<Vec<ResearchEpoch>, String> {
+    storage::records_in(directory, EPOCH_SUFFIX)?
+        .map(|(name, contents)| parse_epoch(&name, &contents?))
+        .collect()
+}
+
+/// Read `*.epoch.yaml` files in filename order. A missing directory yields no epochs.
+/// For a live workspace use [`CompanyWorkspace::research_epochs`] to share its lock.
+///
+/// # Errors
+///
+/// Returns an error if the directory cannot be opened or a record is linked,
+/// unreadable or invalid. No partial history is returned.
+pub fn load_epochs(directory: &Path) -> Result<Vec<ResearchEpoch>, String> {
+    match Dir::open_ambient_dir(directory, ambient_authority()) {
+        Ok(directory) => epochs_in(directory),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(print_error(error)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -105,10 +150,9 @@ impl CompanyWorkspace {
     pub fn research_epochs(&self) -> Result<Vec<ResearchEpoch>, String> {
         let storage = self.storage();
         storage.read_consistent(|| {
-            read_records(&storage.memory, RESEARCH, EPOCH_SUFFIX)?
-                .into_iter()
-                .map(|(name, contents)| parse_epoch(&name, &contents?))
-                .collect()
+            storage::existing_folder(&storage.memory, &[RESEARCH])
+                .map_err(print_error)?
+                .map_or_else(|| Ok(Vec::new()), epochs_in)
         })
     }
 

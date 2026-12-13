@@ -3,12 +3,11 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    fs,
-    io::{self, Write as _},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::Dir;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
@@ -16,15 +15,19 @@ use crate::{
     cash13_exports::yaml_float,
     inputs::space,
     lineage_registry::check_source_id,
-    mcp_workspace::staging_directory,
     source_reconciliation::reconcile_account_csv,
     workspace_admin::print_error,
     workspace_connector_templates as templates,
     workspace_entrypoints::normalise_path,
-    workspace_learning::{finite_float, saved_record, yaml_key, yaml_scalar},
+    workspace_learning::{finite_float, yaml_key, yaml_scalar},
     workspace_storage as storage,
+    workspace_yaml::labelled_record,
     xero_csv::file_error,
 };
+
+#[path = "workspace_connector_install.rs"]
+mod install;
+use install::{install_bundle, write_new, write_text};
 
 const GENERATED: &[&str] = &["connectors", "generated"];
 const MANIFEST: &str = "connector.yaml";
@@ -110,6 +113,35 @@ impl ConnectorManifest {
         Ok(self)
     }
 
+    fn write_bundle(
+        &self,
+        bundle: &Dir,
+        bundle_path: &Path,
+        raw: &[u8],
+        columns: AccountColumns<'_>,
+        order: &[String],
+        mappings: &[crate::MappingRule],
+    ) -> io::Result<()> {
+        let fixtures = storage::folder(bundle, &["fixtures"], true)?;
+        write_new(&fixtures, "source.csv", raw)?;
+        write_text(bundle, MANIFEST, &self.yaml(order))?;
+        let checked =
+            check_bundle(bundle, bundle_path, &self.name, mappings).map_err(io::Error::other)?;
+        if !checked.passed {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "fixture does not reconcile against the saved control totals",
+            ));
+        }
+        write_text(
+            bundle,
+            "connector.py",
+            &templates::module(columns.account, columns.amount),
+        )?;
+        write_text(bundle, "run.py", templates::RUNNER)?;
+        write_text(bundle, "README.md", &templates::readme(self))
+    }
+
     fn yaml(&self, target_order: &[String]) -> String {
         let mut yaml = format!("schema_version: {}\n", self.schema_version);
         for (key, value) in [
@@ -150,6 +182,75 @@ pub struct ConnectorScaffold<'a> {
     pub fixture: &'a Path,
     pub columns: AccountColumns<'a>,
     pub overwrite: bool,
+}
+
+fn read_fixture(fixture: &Path) -> Result<String, String> {
+    let metadata = fs::metadata(fixture).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            format!("connector fixture not found: {}", fixture.display())
+        } else {
+            file_error(fixture, error)
+        }
+    })?;
+    if !fixture
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
+    {
+        return Err("connector scaffold currently requires a CSV fixture".into());
+    }
+    if !metadata.is_file() {
+        return Err(format!(
+            "connector fixture is not a regular file: {}",
+            fixture.display()
+        ));
+    }
+    let bytes = fs::read(fixture).map_err(|error| file_error(fixture, error))?;
+    String::from_utf8(bytes).map_err(|error| format!("{}: {error}", fixture.display()))
+}
+
+impl ConnectorScaffold<'_> {
+    fn reconcile(
+        &self,
+        text: &str,
+        mappings: &[crate::MappingRule],
+    ) -> Result<(AccountReconciliation, Vec<String>), String> {
+        let (reconciliation, order) = reconcile_account_csv(
+            self.fixture,
+            Some(text),
+            self.source_id,
+            mappings,
+            self.columns,
+            ReconciliationControls::default(),
+        )?;
+        if !reconciliation.passed {
+            return Err(
+                "fixture must have no duplicate or unmapped accounts before scaffolding".into(),
+            );
+        }
+        if reconciliation.mapped_totals.is_empty() {
+            return Err("fixture must produce at least one mapped total".into());
+        }
+        Ok((reconciliation, order))
+    }
+
+    fn manifest(
+        &self,
+        reconciliation: &AccountReconciliation,
+    ) -> Result<ConnectorManifest, String> {
+        ConnectorManifest {
+            schema_version: version(),
+            name: self.name.into(),
+            source_id: self.source_id.into(),
+            description: self.description.into(),
+            auth_method: self.auth_method.into(),
+            source_account_column: self.columns.account.into(),
+            source_amount_column: self.columns.amount.into(),
+            fixture_path: FIXTURE.into(),
+            fixture_adapter: adapter(),
+            expected_totals: reconciliation.mapped_totals.clone(),
+        }
+        .checked()
+    }
 }
 
 /// The new connector and the source evidence used to generate its contract.
@@ -235,59 +336,10 @@ impl CompanyWorkspace {
             return Err(format!("source is not registered: {}", options.source_id));
         }
         check_name(options.name)?;
-        let fixture = options.fixture;
-        let metadata = fs::metadata(fixture).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                format!("connector fixture not found: {}", fixture.display())
-            } else {
-                file_error(fixture, error)
-            }
-        })?;
-        if !fixture
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
-        {
-            return Err("connector scaffold currently requires a CSV fixture".into());
-        }
-        if !metadata.is_file() {
-            return Err(format!(
-                "connector fixture is not a regular file: {}",
-                fixture.display()
-            ));
-        }
-        let raw = fs::read(fixture).map_err(|error| file_error(fixture, error))?;
-        let text =
-            std::str::from_utf8(&raw).map_err(|error| format!("{}: {error}", fixture.display()))?;
+        let raw = read_fixture(options.fixture)?;
         let mappings = self.mappings()?;
-        let (reconciliation, order) = reconcile_account_csv(
-            fixture,
-            Some(text),
-            options.source_id,
-            &mappings,
-            options.columns,
-            ReconciliationControls::default(),
-        )?;
-        if !reconciliation.passed {
-            return Err(
-                "fixture must have no duplicate or unmapped accounts before scaffolding".into(),
-            );
-        }
-        if reconciliation.mapped_totals.is_empty() {
-            return Err("fixture must produce at least one mapped total".into());
-        }
-        let manifest = ConnectorManifest {
-            schema_version: version(),
-            name: options.name.into(),
-            source_id: options.source_id.into(),
-            description: options.description.into(),
-            auth_method: options.auth_method.into(),
-            source_account_column: options.columns.account.into(),
-            source_amount_column: options.columns.amount.into(),
-            fixture_path: FIXTURE.into(),
-            fixture_adapter: adapter(),
-            expected_totals: reconciliation.mapped_totals.clone(),
-        }
-        .checked()?;
+        let (reconciliation, order) = options.reconcile(&raw, &mappings)?;
+        let manifest = options.manifest(&reconciliation)?;
         let parent = storage::folder(&storage.root, GENERATED, true).map_err(print_error)?;
         let bundle_path = self.connector_path(options.name);
         let cleanup_warning = install_bundle(
@@ -296,24 +348,14 @@ impl CompanyWorkspace {
             &bundle_path,
             options.overwrite,
             |bundle| {
-                let fixtures = storage::folder(bundle, &["fixtures"], true)?;
-                write_new(&fixtures, "source.csv", &raw)?;
-                write_text(bundle, MANIFEST, &manifest.yaml(&order))?;
-                let checked = check_bundle(bundle, &bundle_path, options.name, &mappings)
-                    .map_err(io::Error::other)?;
-                if !checked.passed {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "fixture does not reconcile against the saved control totals",
-                    ));
-                }
-                write_text(
+                manifest.write_bundle(
                     bundle,
-                    "connector.py",
-                    &templates::module(options.columns.account, options.columns.amount),
-                )?;
-                write_text(bundle, "run.py", templates::RUNNER)?;
-                write_text(bundle, "README.md", &templates::readme(&manifest))
+                    &bundle_path,
+                    raw.as_bytes(),
+                    options.columns,
+                    &order,
+                    &mappings,
+                )
             },
         )?;
         Ok(ScaffoldedConnector {
@@ -417,7 +459,7 @@ fn read_manifest(bundle: &Dir, path: &Path, name: &str) -> Result<ConnectorManif
                 path.join(MANIFEST).display()
             )
         })?;
-    let manifest = saved_record::<ConnectorManifest>(&text)
+    let manifest = labelled_record::<ConnectorManifest>(&text)
         .and_then(ConnectorManifest::checked)
         .map_err(|error| {
             format!(
@@ -433,105 +475,4 @@ fn read_manifest(bundle: &Dir, path: &Path, name: &str) -> Result<ConnectorManif
         ));
     }
     Ok(manifest)
-}
-
-fn inspect_bundle(parent: &Dir, name: &str, path: &Path, overwrite: bool) -> Result<bool, String> {
-    match parent.symlink_metadata(name) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(print_error(error)),
-        Ok(meta) => {
-            storage::check_plain(&meta, name).map_err(print_error)?;
-            if !meta.is_dir() {
-                return Err(format!(
-                    "connector bundle is not a directory: {}",
-                    path.display()
-                ));
-            }
-        }
-    }
-    if !overwrite {
-        return Err(format!(
-            "connector bundle already exists: {}",
-            path.display()
-        ));
-    }
-    let mut pending = vec![storage::folder(parent, &[name], false).map_err(print_error)?];
-    while let Some(directory) = pending.pop() {
-        for entry in directory.entries().map_err(print_error)? {
-            let child = entry
-                .map_err(print_error)?
-                .file_name()
-                .into_string()
-                .map_err(|_| "connector tree paths must be UTF-8")?;
-            let meta = directory.symlink_metadata(&child).map_err(print_error)?;
-            storage::check_plain(&meta, &child).map_err(print_error)?;
-            if meta.is_dir() {
-                pending.push(storage::folder(&directory, &[&child], false).map_err(print_error)?);
-            }
-        }
-    }
-    Ok(true)
-}
-
-fn install_bundle(
-    parent: &Dir,
-    name: &str,
-    path: &Path,
-    overwrite: bool,
-    build: impl FnOnce(&Dir) -> io::Result<()>,
-) -> Result<Option<String>, String> {
-    inspect_bundle(parent, name, path, overwrite)?;
-    let (temporary, stage) = staging_directory(parent).map_err(print_error)?;
-    let stage_path = path.with_file_name(temporary);
-    let mut keep_backup = false;
-    let result = (|| {
-        let bundle = storage::folder(&stage, &["bundle"], true).map_err(print_error)?;
-        build(&bundle).map_err(print_error)?;
-        drop(bundle);
-        let existing = inspect_bundle(parent, name, path, overwrite)?;
-        if existing {
-            parent
-                .rename(name, &stage, "previous")
-                .map_err(print_error)?;
-        }
-        if let Err(error) = stage.rename("bundle", parent, name) {
-            if existing && let Err(rollback) = stage.rename("previous", parent, name) {
-                keep_backup = true;
-                return Err(format!(
-                    "connector install failed: {error}. Previous bundle retained at {}: {rollback}",
-                    stage_path.join("previous").display()
-                ));
-            }
-            return Err(print_error(error));
-        }
-        Ok(())
-    })();
-    if keep_backup {
-        return result.map(|()| None);
-    }
-    let cleanup = stage.remove_open_dir_all().err().map(|error| {
-        format!(
-            "could not remove connector staging directory {}: {error}",
-            stage_path.display()
-        )
-    });
-    match (result, cleanup) {
-        (Ok(()), warning) => Ok(warning),
-        (Err(error), Some(cleanup)) => Err(format!("{error}. {cleanup}")),
-        (Err(error), None) => Err(error),
-    }
-}
-
-fn write_new(dir: &Dir, name: &str, content: &[u8]) -> io::Result<()> {
-    let mut file = dir.open_with(name, OpenOptions::new().write(true).create_new(true))?;
-    file.write_all(content)?;
-    file.sync_all()
-}
-
-fn write_text(dir: &Dir, name: &str, text: &str) -> io::Result<()> {
-    if cfg!(windows) {
-        write_new(dir, name, text.replace('\n', "\r\n").as_bytes())
-    } else {
-        write_new(dir, name, text.as_bytes())
-    }
 }

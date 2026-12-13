@@ -146,10 +146,26 @@ pub struct EpochEvaluation {
     pub challenger_complexity: Option<f64>,
     #[serde(deserialize_with = "finite_float")]
     pub objective_gain: f64,
+    #[serde(deserialize_with = "saved_flag")]
     pub hard_checks_passed: bool,
-    #[serde(default = "guard_passed")]
+    #[serde(default = "guard_passed", deserialize_with = "saved_flag")]
     pub regression_guard_passed: bool,
+    #[serde(deserialize_with = "saved_flag")]
     pub promotion_eligible: bool,
+}
+
+fn saved_flag<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    let value = Value::deserialize(input)?;
+    match numeric_scalar(&value) {
+        Some(1.0) => return Ok(true),
+        Some(0.0) => return Ok(false),
+        _ => {}
+    }
+    match value.as_str().map(str::to_ascii_lowercase).as_deref() {
+        Some("1" | "true" | "t" | "yes" | "y" | "on") => Ok(true),
+        Some("0" | "false" | "f" | "no" | "n" | "off") => Ok(false),
+        _ => Err(de::Error::custom("expected a boolean flag")),
+    }
 }
 
 fn guard_passed() -> bool {
@@ -302,71 +318,15 @@ fn named_checks(checks: &[ExperimentCheck]) -> Result<HashMap<&str, CheckResult>
     Ok(results)
 }
 
-/// Compare a challenger with a champion using the objective's weighted improvement.
-///
-/// # Errors
-///
-/// Returns an error for invalid objectives, incomplete checks or non-finite evidence.
-pub fn evaluate_challenger(
-    objective: &ResearchObjective,
-    evidence: EpochEvidence,
-) -> Result<EpochEvaluation, String> {
-    objective.validate()?;
-    let EpochEvidence {
-        champion_metrics,
-        challenger_metrics,
-        checks,
-        champion_complexity,
-        challenger_complexity,
-    } = evidence;
-    let missing: Vec<_> = objective
-        .metrics
-        .iter()
-        .map(|metric| metric.name.as_str())
-        .filter(|name| {
-            !champion_metrics.contains_key(*name) || !challenger_metrics.contains_key(*name)
-        })
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "missing objective metrics: {}",
-            quoted_list(missing)
-        ));
-    }
-    let check_results = named_checks(&checks)?;
-    let missing_checks: Vec<_> = objective
-        .hard_checks
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !check_results.contains_key(name))
-        .collect();
-    if !missing_checks.is_empty() {
-        return Err(format!(
-            "missing hard checks: {}",
-            quoted_list(missing_checks)
-        ));
-    }
-    validate_complexity(champion_complexity, challenger_complexity)?;
-    let weights = || objective.metrics.iter().map(|metric| metric.weight);
-    let mut total_weight = score::sum(weights());
-    let mut scale = 1.0;
-    if !total_weight.is_finite() {
-        scale = weights().fold(0.0_f64, f64::max);
-        total_weight = score::sum(weights().map(|weight| weight / scale));
-    }
-    let mut per_metric_improvement = IndexMap::new();
-    let mut weighted_improvement = 0.0;
-    let mut regression_guard_passed = true;
-    for metric in &objective.metrics {
-        let champion = champion_metrics[&metric.name];
-        let challenger = challenger_metrics[&metric.name];
+impl MetricObjective {
+    fn raw_improvement(&self, champion: f64, challenger: f64) -> Result<f64, String> {
         if !champion.is_finite() || !challenger.is_finite() {
             return Err(format!(
                 "metric {} requires finite numbers",
-                quote(&metric.name)
+                quote(&self.name)
             ));
         }
-        let (start, end) = match metric.direction {
+        let (start, end) = match self.direction {
             MetricDirection::Lower => (champion, challenger),
             MetricDirection::Higher => (challenger, champion),
         };
@@ -383,9 +343,88 @@ pub fn evaluate_challenger(
         if !raw.is_finite() {
             return Err(format!(
                 "metric {} improvement must be finite",
-                quote(&metric.name)
+                quote(&self.name)
             ));
         }
+        Ok(raw)
+    }
+}
+
+impl ResearchObjective {
+    fn check_evidence(&self, evidence: &EpochEvidence) -> Result<bool, String> {
+        let missing: Vec<_> = self
+            .metrics
+            .iter()
+            .map(|metric| metric.name.as_str())
+            .filter(|name| {
+                !evidence.champion_metrics.contains_key(*name)
+                    || !evidence.challenger_metrics.contains_key(*name)
+            })
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "missing objective metrics: {}",
+                quoted_list(missing)
+            ));
+        }
+        let check_results = named_checks(&evidence.checks)?;
+        let missing_checks: Vec<_> = self
+            .hard_checks
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !check_results.contains_key(name))
+            .collect();
+        if !missing_checks.is_empty() {
+            return Err(format!(
+                "missing hard checks: {}",
+                quoted_list(missing_checks)
+            ));
+        }
+        validate_complexity(evidence.champion_complexity, evidence.challenger_complexity)?;
+        Ok(self
+            .hard_checks
+            .iter()
+            .all(|name| check_results[name.as_str()] == CheckResult::Pass))
+    }
+
+    fn weight_scale(&self) -> (f64, f64) {
+        let weights = || self.metrics.iter().map(|metric| metric.weight);
+        let mut total_weight = score::sum(weights());
+        let mut scale = 1.0;
+        if !total_weight.is_finite() {
+            scale = weights().fold(0.0_f64, f64::max);
+            total_weight = score::sum(weights().map(|weight| weight / scale));
+        }
+        (scale, total_weight)
+    }
+}
+
+/// Compare a challenger with a champion using the objective's weighted improvement.
+///
+/// # Errors
+///
+/// Returns an error for invalid objectives, incomplete checks or non-finite evidence.
+pub fn evaluate_challenger(
+    objective: &ResearchObjective,
+    evidence: EpochEvidence,
+) -> Result<EpochEvaluation, String> {
+    objective.validate()?;
+    let hard_checks_passed = objective.check_evidence(&evidence)?;
+    let EpochEvidence {
+        champion_metrics,
+        challenger_metrics,
+        champion_complexity,
+        challenger_complexity,
+        ..
+    } = evidence;
+    let (scale, total_weight) = objective.weight_scale();
+    let mut per_metric_improvement = IndexMap::with_capacity(objective.metrics.len());
+    let mut weighted_improvement = 0.0;
+    let mut regression_guard_passed = true;
+    for metric in &objective.metrics {
+        let champion = champion_metrics[&metric.name];
+        let challenger = challenger_metrics[&metric.name];
+        let raw = metric.raw_improvement(champion, challenger)?;
         if objective
             .max_metric_regression
             .is_some_and(|limit| raw < -limit)
@@ -399,10 +438,6 @@ pub fn evaluate_challenger(
     let complexity_cost =
         objective.complexity_penalty * (challenger_complexity - champion_complexity).max(0.0);
     let objective_gain = weighted_improvement - complexity_cost;
-    let hard_checks_passed = objective
-        .hard_checks
-        .iter()
-        .all(|name| check_results[name.as_str()] == CheckResult::Pass);
     let evaluation = EpochEvaluation {
         champion_metrics,
         challenger_metrics,

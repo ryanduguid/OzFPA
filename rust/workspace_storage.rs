@@ -10,7 +10,10 @@ use cap_std::{
     fs::{Dir, Metadata, OpenOptions},
 };
 
-use crate::{mcp_workspace::Staged, workspace_admin::MEMORY};
+use crate::{
+    mcp_workspace::Staged,
+    workspace_admin::{MEMORY, print_error},
+};
 const LOCK_FILE: &str = ".registry.lock";
 
 pub(crate) struct WorkspaceStorage {
@@ -126,14 +129,15 @@ pub(crate) fn open_directory(parent: &Dir, name: &Path) -> io::Result<Dir> {
 }
 
 pub(crate) fn folder(root: &Dir, components: &[&str], create: bool) -> io::Result<Dir> {
-    let mut current = root.try_clone()?;
+    let mut opened = None;
     for name in components {
+        let parent = opened.as_ref().unwrap_or(root);
         if create {
-            make_directory(&current, name)?;
+            make_directory(parent, name)?;
         }
-        current = open_directory(&current, Path::new(name))?;
+        opened = Some(open_directory(parent, Path::new(name))?);
     }
-    Ok(current)
+    opened.map_or_else(|| root.try_clone(), Ok)
 }
 
 pub(crate) fn existing_folder(root: &Dir, components: &[&str]) -> io::Result<Option<Dir>> {
@@ -189,7 +193,11 @@ pub(crate) fn open_regular(parent: &Dir, name: &str, create: bool) -> io::Result
 }
 
 pub(crate) fn read(root: &Dir, dirs: &[&str], name: &str) -> io::Result<Option<String>> {
-    let file = folder(root, dirs, false).and_then(|parent| open_regular(&parent, name, false));
+    let file = if dirs.is_empty() {
+        open_regular(root, name, false)
+    } else {
+        folder(root, dirs, false).and_then(|parent| open_regular(&parent, name, false))
+    };
     match file {
         Ok(mut file) => {
             let mut text = String::new();
@@ -199,6 +207,69 @@ pub(crate) fn read(root: &Dir, dirs: &[&str], name: &str) -> io::Result<Option<S
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+type Record = (String, Result<String, String>);
+
+pub(crate) fn read_records(
+    memory: &Dir,
+    folder: &str,
+    suffix: &str,
+) -> Result<impl Iterator<Item = Record>, String> {
+    let records = existing_folder(memory, &[folder])
+        .map_err(print_error)?
+        .map(|directory| records_in(directory, suffix))
+        .transpose()?;
+    Ok(records.into_iter().flatten())
+}
+
+// Sort the names once. Read each document only when its caller needs it.
+pub(crate) fn records_in(
+    directory: Dir,
+    suffix: &str,
+) -> Result<impl Iterator<Item = Record>, String> {
+    Ok(record_names(&directory, suffix)?
+        .into_iter()
+        .map(move |name| {
+            let result = read_record(&directory, &name);
+            (name, result)
+        }))
+}
+
+pub(crate) fn read_record(directory: &Dir, name: &str) -> Result<String, String> {
+    read(directory, &[], name)
+        .map_err(print_error)?
+        .ok_or_else(|| format!("record not found: {name}"))
+}
+
+pub(crate) fn record_names(directory: &Dir, suffix: &str) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for entry in directory.entries().map_err(print_error)? {
+        let name = entry.map_err(print_error)?.file_name();
+        let bytes = name.as_encoded_bytes();
+        let suffix = suffix.as_bytes();
+        if bytes
+            .get(bytes.len().saturating_sub(suffix.len())..)
+            .is_some_and(|end| {
+                if cfg!(windows) {
+                    end.eq_ignore_ascii_case(suffix)
+                } else {
+                    end == suffix
+                }
+            })
+        {
+            names.push(
+                name.into_string()
+                    .map_err(|_| "workspace record filename is not UTF-8")?,
+            );
+        }
+    }
+    if cfg!(windows) {
+        names.sort_by_cached_key(|name| name.to_lowercase());
+    } else {
+        names.sort();
+    }
+    Ok(names)
 }
 
 pub(crate) fn require_writable(parent: &Dir, name: &str) -> io::Result<()> {
@@ -363,6 +434,19 @@ pub(crate) fn has_file(root: &Dir, dirs: &[&str], name: &str) -> io::Result<bool
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn history_reads_contents_only_when_visiting_each_name() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+        fs::write(root.path().join("b.md"), b"original").unwrap();
+        fs::write(root.path().join("a.md"), b"first").unwrap();
+        let mut entries = records_in(directory, ".md").unwrap();
+        assert_eq!(entries.next().unwrap(), ("a.md".into(), Ok("first".into())));
+        fs::write(root.path().join("b.md"), b"now").unwrap();
+        assert_eq!(entries.next().unwrap(), ("b.md".into(), Ok("now".into())));
+        assert!(entries.next().is_none());
+    }
 
     #[test]
     fn a_read_retries_if_a_copied_workspace_gains_its_first_lock() {

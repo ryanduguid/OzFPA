@@ -10,10 +10,11 @@ use yaml_serde::Value;
 use crate::{
     cash13_exports::yaml_float,
     workspace_admin::print_error,
-    workspace_storage as storage,
-    workspace_yaml::{SavedValue, numeric_string},
+    workspace_storage::{self as storage, read_records},
+    workspace_yaml::{SavedValue, labelled_record, numeric_string},
 };
 
+pub(crate) use crate::workspace_storage::{read_record, record_names};
 pub use crate::workspace_yaml::saved_record;
 pub(crate) use crate::workspace_yaml::{numeric_scalar, saved_value, snapshot_value};
 pub(crate) use crate::workspace_yaml_text::{yaml_key, yaml_scalar};
@@ -143,7 +144,7 @@ impl Correction {
         if !closed {
             return Err("missing closing frontmatter delimiter".into());
         }
-        let mut correction: Self = saved_record(&header)?;
+        let mut correction: Self = labelled_record(&header)?;
         correction.validate_fields()?;
         correction.slug = Path::new(name)
             .file_stem()
@@ -423,7 +424,6 @@ pub(crate) fn universal_newlines(text: &str) -> String {
 
 pub(crate) fn corrections(memory: &Dir) -> Result<Vec<Correction>, String> {
     read_records(memory, "corrections", ".md")?
-        .into_iter()
         .map(|(name, contents)| {
             Correction::from_record(&name, &contents?).map_err(|error| format!("{name}: {error}"))
         })
@@ -432,7 +432,6 @@ pub(crate) fn corrections(memory: &Dir) -> Result<Vec<Correction>, String> {
 
 pub(crate) fn experiments(memory: &Dir) -> Result<Vec<Experiment>, String> {
     read_records(memory, "experiments", ".experiment.yaml")?
-        .into_iter()
         .map(|(name, contents)| {
             let experiment: Experiment =
                 saved_record(&contents?).map_err(|error| format!("{name}: {error}"))?;
@@ -442,55 +441,4 @@ pub(crate) fn experiments(memory: &Dir) -> Result<Vec<Experiment>, String> {
             Ok(experiment)
         })
         .collect()
-}
-
-type Records = Vec<(String, Result<String, String>)>;
-
-pub(crate) fn read_records(memory: &Dir, folder: &str, suffix: &str) -> Result<Records, String> {
-    let Some(directory) = storage::existing_folder(memory, &[folder]).map_err(print_error)? else {
-        return Ok(Vec::new());
-    };
-    Ok(record_names(&directory, suffix)?
-        .into_iter()
-        .map(|name| {
-            let result = read_record(&directory, &name);
-            (name, result)
-        })
-        .collect())
-}
-
-pub(crate) fn read_record(directory: &Dir, name: &str) -> Result<String, String> {
-    storage::read(directory, &[], name)
-        .map_err(print_error)?
-        .ok_or_else(|| format!("record not found: {name}"))
-}
-
-pub(crate) fn record_names(directory: &Dir, suffix: &str) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
-    for entry in directory.entries().map_err(print_error)? {
-        let name = entry.map_err(print_error)?.file_name();
-        let bytes = name.as_encoded_bytes();
-        let suffix = suffix.as_bytes();
-        if bytes
-            .get(bytes.len().saturating_sub(suffix.len())..)
-            .is_some_and(|end| {
-                if cfg!(windows) {
-                    end.eq_ignore_ascii_case(suffix)
-                } else {
-                    end == suffix
-                }
-            })
-        {
-            names.push(
-                name.into_string()
-                    .map_err(|_| "workspace record filename is not UTF-8")?,
-            );
-        }
-    }
-    if cfg!(windows) {
-        names.sort_by_cached_key(|name| name.to_lowercase());
-    } else {
-        names.sort();
-    }
-    Ok(names)
 }

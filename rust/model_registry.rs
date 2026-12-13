@@ -1,16 +1,17 @@
 //! Model version history and the checked promotion transition.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fs, io, path::Path};
 
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     inputs::space,
-    lineage_registry::{parse_optional, saved_version, version_one},
+    lineage_registry::{saved_version, version_one},
     research::{EpochEvidence, EpochStatus, ResearchEpoch, ResearchObjective, evaluate_challenger},
     workspace_admin::print_error,
     workspace_storage as storage,
+    workspace_yaml::saved_record,
 };
 
 pub(crate) const MODEL_DIR: &str = "models";
@@ -199,8 +200,44 @@ impl ModelRegistry {
 }
 
 pub(crate) fn read_registry(memory: &Dir) -> Result<ModelRegistry, String> {
-    let text = storage::read(memory, &[MODEL_DIR], MODEL_REGISTRY).map_err(print_error)?;
-    let registry: ModelRegistry = parse_optional(text.as_deref().unwrap_or(""))?;
+    let Some(text) = storage::read(memory, &[MODEL_DIR], MODEL_REGISTRY).map_err(print_error)?
+    else {
+        return Ok(ModelRegistry::default());
+    };
+    parse_registry(&text)
+}
+
+fn parse_registry(text: &str) -> Result<ModelRegistry, String> {
+    let registry: ModelRegistry = saved_record(text)?;
     registry.validate()?;
     Ok(registry)
+}
+
+// A broken link can also report NotFound. Only a genuinely missing
+// registry, possibly below missing directories, denotes an empty ledger.
+fn absent(path: &Path) -> bool {
+    for entry in path.ancestors() {
+        match entry.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Ok(_) => return entry != path && entry.is_dir(),
+            Err(_) => return false,
+        }
+    }
+    !path.as_os_str().is_empty()
+}
+
+/// Read model versions and approval history. A missing file yields an empty registry.
+/// For a live workspace use [`crate::CompanyWorkspace::model_registry`] to share its lock.
+///
+/// # Errors
+///
+/// Returns an error for a broken path, unreadable or malformed file or repeated model ID.
+pub fn load_model_registry(path: &Path) -> Result<ModelRegistry, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_registry(&text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(path) => {
+            Ok(ModelRegistry::default())
+        }
+        Err(error) => Err(print_error(error)),
+    }
 }

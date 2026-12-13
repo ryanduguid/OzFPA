@@ -11,7 +11,7 @@ use crate::{
     workspace_context::{entry_tokens, title},
     workspace_learning::universal_newlines,
     workspace_storage as storage,
-    workspace_yaml::{named_rows, saved_value},
+    workspace_yaml::saved_record,
 };
 
 /// A single document with its path relative to the memory directory.
@@ -94,7 +94,7 @@ pub fn load_memory_index(path: &Path) -> Result<MemoryIndex, String> {
             print_error(error)
         }
     })?;
-    named_rows(saved_value(&contents)?, "entries")
+    saved_record(&contents)
 }
 
 /// Atomically replace the derived YAML file at `path`. It contains the full text

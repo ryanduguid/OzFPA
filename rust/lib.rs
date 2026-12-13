@@ -118,7 +118,9 @@ pub use inputs::{Config, Flow, Recurrence};
 pub use lineage_registry::{MappingRule, SourceRecord};
 pub use mcp::McpServer;
 pub use model::{apply_receipt_delay, cashflow_from_config};
-pub use model_registry::{ModelApproval, ModelRegistry, ModelVersion, PromotionRecord};
+pub use model_registry::{
+    ModelApproval, ModelRegistry, ModelVersion, PromotionRecord, load_model_registry,
+};
 pub use monthly::{MonthlyTable, holdout_backtest, monthly_actuals_score};
 pub use output_manifest::{OutputManifest, verify_output_manifest, write_output_manifest};
 pub use payday_super::{PaydaySuperDeadline, PaydaySuperKind, payday_super_deadline};
@@ -201,6 +203,7 @@ pub use workspace_learning::{
     saved_record,
 };
 pub use workspace_onboarding::{ArchitectureProposal, OnboardingOutputs};
+pub use workspace_research::{load_epoch, load_epochs, load_research_objective};
 pub use workspace_status::WorkspaceStatus;
 pub use xero_budget::{XeroBudget, read_xero_budget, read_xero_budget_controls};
 pub use xero_reimport::{
