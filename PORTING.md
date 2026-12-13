@@ -206,8 +206,15 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 
 The cash flow command returns the same forecast columns as
 `cashflow_from_config`, keyed by month. The schedules command calculates
-all 5 tables from the same entity. Use Python to substitute external
-revenue or cost tables or export a workbook.
+all 5 tables from the same entity. For an individual schedule, call
+`revenue_from_config`, `cogs_from_config`, `opex_from_config`,
+`debt_from_config` or `working_capital_from_config`. The cost and
+working capital functions also accept external monthly tables. Compare
+the columns by name. Supply finite numbers and matching months for
+sales and cost of sales. Use `forecast_to_excel` to export a table.
+Rust refuses to generate periods beyond 9999-12. The Python package
+can continue into year 10000. Supplied rows do not require generation
+of the configured calendar.
 Use YAML numbers, booleans, whole month counts and dates in years 1 to
 9999. Python can coerce some additional scalar spellings.
 

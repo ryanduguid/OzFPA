@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use caseless::default_case_fold_str;
-use chrono::{Datelike, Months};
+use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::capital::WorkingCapital;
 use crate::inputs::{magnitude, name, non_null};
-use crate::monthly::month_start;
+use crate::monthly::{month_start, ordinal};
 use crate::score::sum;
 
 #[derive(Deserialize, Serialize)]
@@ -168,11 +168,18 @@ impl Channel {
     }
 }
 
-pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>), String> {
+fn forecast_start(first: &str, count: usize) -> Result<NaiveDate, String> {
     if !(1..=120).contains(&count) {
         return Err("supply 1 to 120 months".into());
     }
-    let start = month_start(first)?;
+    month_start(first)
+}
+
+pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>), String> {
+    calendar(forecast_start(first, count)?, count)
+}
+
+fn calendar(start: NaiveDate, count: usize) -> Result<(usize, Vec<String>), String> {
     let mut months = Vec::with_capacity(count);
     for offset in 0..count {
         let day = start + Months::new(offset as u32);
@@ -185,6 +192,19 @@ pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>),
 }
 
 impl Entity {
+    fn start(&self) -> Result<NaiveDate, String> {
+        if self.channels.is_empty() {
+            return Err("supply at least one channel".into());
+        }
+        forecast_start(&self.start_month, self.horizon_months)
+    }
+
+    pub(crate) fn validate_for_supplied_rows(&mut self) -> Result<(), String> {
+        self.validate(self.start()?, |channel| {
+            channel.seasonality_total().map(|_| ())
+        })
+    }
+
     pub fn prepare(&mut self) -> Result<(usize, Vec<String>), String> {
         self.check(Channel::normalise)
     }
@@ -197,11 +217,18 @@ impl Entity {
         &mut self,
         seasonality: impl Fn(&mut Channel) -> Result<(), String>,
     ) -> Result<(usize, Vec<String>), String> {
-        if self.channels.is_empty() {
-            return Err("supply at least one channel".into());
-        }
-        let (start, months) = periods(&self.start_month, self.horizon_months)?;
-        self.check_opening_and_tax(&months, start as u32 + 1)?;
+        let start = self.start()?;
+        let periods = calendar(start, self.horizon_months)?;
+        self.validate(start, seasonality)?;
+        Ok(periods)
+    }
+
+    fn validate(
+        &mut self,
+        start: NaiveDate,
+        seasonality: impl Fn(&mut Channel) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.check_opening_and_tax(start)?;
         self.working_capital.validate(self.opening_balances.ar)?;
         magnitude(self.da_monthly, "da_monthly")?;
         magnitude(self.capex_monthly, "capex_monthly")?;
@@ -223,10 +250,10 @@ impl Entity {
             magnitude(loan.annual_rate, "annual_rate")?;
             magnitude(loan.monthly_principal, "monthly_principal")?;
         }
-        Ok((start, months))
+        Ok(())
     }
 
-    fn check_opening_and_tax(&self, months: &[String], first: u32) -> Result<(), String> {
+    fn check_opening_and_tax(&self, start: NaiveDate) -> Result<(), String> {
         let opening = &self.opening_balances;
         finite(opening.cash, "cash")?;
         finite(opening.ar, "ar")?;
@@ -238,11 +265,13 @@ impl Entity {
         magnitude(opening.nol, "nol")?;
         fraction(self.tax_rate, "tax_rate")?;
         if let Some(tax) = &self.income_tax {
-            if first != 7 {
+            if start.month() != 7 {
                 return Err("income_tax requires a July start".into());
             }
             for (month, amount) in &tax.payments {
-                if months.binary_search(month).is_err() {
+                if !month_start(month).is_ok_and(|day| {
+                    (0..self.horizon_months as i32).contains(&(ordinal(day) - ordinal(start)))
+                }) {
                     return Err(format!("tax payment outside forecast: {month}"));
                 }
                 finite(*amount, "income_tax payment")?;

@@ -668,6 +668,27 @@ orders under replenishment. When bad debts apply it also shows receipts,
 write-offs, gross debtors and the allowance. The library entry point is
 `schedules_from_config`.
 
+For a single schedule, use `revenue_from_config` or `debt_from_config`
+with the entity YAML. You can replace the sales or cost figures before
+calculating the other schedules.
+
+```rust
+let config = std::fs::read_to_string("rust/model.yaml")?;
+let mut sales = au_fpa_pack::revenue_from_config(&config)?;
+let july = sales.get_mut("2026-07").unwrap();
+july.insert("Sales".into(), 900.into());
+july.insert("total".into(), 900.into());
+let costs = au_fpa_pack::cogs_from_config(&config, &sales)?;
+let expenses = au_fpa_pack::opex_from_config(&config, &sales)?;
+let capital = au_fpa_pack::working_capital_from_config(&config, &sales, &costs)?;
+```
+
+The supplied months set the period for all 3 calls. Cost of goods sold
+uses the named sales channels. Variable expenses use `total`. Working
+capital uses `total` from each table and checks that the month keys
+match. Each row advances collections by one month. Include zero sales
+and costs for idle months. Required amounts must be finite numbers.
+
 Run `au-fpa-pack three-way rust/statements.yaml` to see profit and loss,
 the balance sheet and the cash flow statement. Put the base configuration
 under `entity`. Both `gst` and `payroll` are optional. In the example, July

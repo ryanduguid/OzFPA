@@ -51,7 +51,11 @@ pub(crate) fn months<T>(rows: &BTreeMap<String, T>, consecutive: bool) -> Result
     Ok(())
 }
 
-fn number(row: &BTreeMap<String, Value>, month: &str, line: &str) -> Result<Amount, String> {
+pub(crate) fn number(
+    row: &BTreeMap<String, Value>,
+    month: &str,
+    line: &str,
+) -> Result<Amount, String> {
     if let Some(Value::Number(n)) = row.get(line) {
         let value = Amount::from(n.clone());
         if value.value().is_finite() {
