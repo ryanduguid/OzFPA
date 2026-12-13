@@ -104,6 +104,31 @@ fn runway_text(text: &mut String, runway: BriefingRunway<'_>) -> Result<(), Stri
     Ok(())
 }
 
+fn briefing_rows(forecast: &MonthlyTable) -> Result<Vec<[Amount; 4]>, String> {
+    if forecast.is_empty() {
+        return Err("forecast_df has no rows to brief".into());
+    }
+    let mut missing = COLUMNS
+        .iter()
+        .filter(|&&name| !forecast.values().any(|row| row.contains_key(name)))
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        return Err(format!(
+            "forecast_df missing required columns: [{}]",
+            missing.join(", ")
+        ));
+    }
+    forecast
+        .values()
+        .map(|row| {
+            let [revenue, ebitda, income, cash] = COLUMNS.map(|key| amount(row.get(key)));
+            Ok([revenue?, ebitda?, income?, cash?])
+        })
+        .collect()
+}
+
 /// Render a Markdown briefing in [MonthlyTable] key order. Revenue, EBITDA and
 /// net income are totals. Ending cash is the final balance. No file is written.
 ///
@@ -121,26 +146,7 @@ pub fn to_briefing_md(
     title: Option<&str>,
     runway: Option<BriefingRunway<'_>>,
 ) -> Result<String, String> {
-    if forecast.is_empty() {
-        return Err("forecast_df has no rows to brief".into());
-    }
-    let mut missing = COLUMNS
-        .iter()
-        .filter(|&&name| !forecast.values().any(|row| row.contains_key(name)))
-        .map(|name| format!("'{name}'"))
-        .collect::<Vec<_>>();
-    if !missing.is_empty() {
-        missing.sort_unstable();
-        return Err(format!(
-            "forecast_df missing required columns: [{}]",
-            missing.join(", ")
-        ));
-    }
-    let mut rows = Vec::with_capacity(forecast.len());
-    for row in forecast.values() {
-        let [revenue, ebitda, income, cash] = COLUMNS.map(|key| amount(row.get(key)));
-        rows.push([revenue?, ebitda?, income?, cash?]);
-    }
+    let rows = briefing_rows(forecast)?;
     let mut text = format!(
         "# {}\n\n## Headline\n\n",
         title.unwrap_or("Cash Flow Briefing")

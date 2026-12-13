@@ -339,23 +339,32 @@ fn scenarios_sheet(sheet: &mut Worksheet, scenarios: &[Summary]) -> Result<(), X
     };
     sheet.write_string(0, ending, "ending_cash")?;
     for (index, scenario) in scenarios.iter().enumerate() {
-        let row = index as u32 + 1;
-        sheet.write_string(row, 0, &scenario.scenario)?;
-        sheet.write_number(row, 1, workbook_number(scenario.min_cash))?;
-        sheet.write_number(row, 2, scenario.min_week as u32)?;
-        if let Some(week) = scenario.first_negative_week {
-            sheet.write_number(row, 3, week as u32)?;
-        }
-        write_weeks(sheet, row, 4, &scenario.negative_weeks)?;
-        if let Some(facility) = &scenario.facility {
-            sheet.write_number(row, 5, workbook_number(facility.min_headroom))?;
-            if let Some(week) = facility.first_headroom_breach_week {
-                sheet.write_number(row, 6, week as u32)?;
-            }
-            write_weeks(sheet, row, 7, &facility.headroom_breach_weeks)?;
-        }
-        sheet.write_number(row, ending, workbook_number(scenario.ending_cash))?;
+        scenario_row(sheet, index as u32 + 1, ending, scenario)?;
     }
+    Ok(())
+}
+
+fn scenario_row(
+    sheet: &mut Worksheet,
+    row: u32,
+    ending: u16,
+    scenario: &Summary,
+) -> Result<(), XlsxError> {
+    sheet.write_string(row, 0, &scenario.scenario)?;
+    sheet.write_number(row, 1, workbook_number(scenario.min_cash))?;
+    sheet.write_number(row, 2, scenario.min_week as u32)?;
+    if let Some(week) = scenario.first_negative_week {
+        sheet.write_number(row, 3, week as u32)?;
+    }
+    write_weeks(sheet, row, 4, &scenario.negative_weeks)?;
+    if let Some(facility) = &scenario.facility {
+        sheet.write_number(row, 5, workbook_number(facility.min_headroom))?;
+        if let Some(week) = facility.first_headroom_breach_week {
+            sheet.write_number(row, 6, week as u32)?;
+        }
+        write_weeks(sheet, row, 7, &facility.headroom_breach_weeks)?;
+    }
+    sheet.write_number(row, ending, workbook_number(scenario.ending_cash))?;
     Ok(())
 }
 

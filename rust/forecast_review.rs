@@ -17,6 +17,12 @@ struct Identity {
     terms: &'static [(&'static str, bool)],
 }
 
+impl Identity {
+    fn columns(&self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.column).chain(self.terms.iter().map(|&(name, _)| name))
+    }
+}
+
 // A true term is subtracted. Apply each term in the order used in the forecast.
 const IDENTITIES: [Identity; 7] = [
     Identity {
@@ -337,11 +343,7 @@ fn checked_columns(
 ) -> BTreeMap<&'static str, usize> {
     let needed: BTreeSet<_> = identities
         .iter()
-        .flat_map(|identity| {
-            [identity.column]
-                .into_iter()
-                .chain(identity.terms.iter().map(|&(name, _)| name))
-        })
+        .flat_map(Identity::columns)
         .chain(ROLL_FORWARD)
         .collect();
     let mut locations = BTreeMap::new();

@@ -8,14 +8,9 @@ pub(super) fn check_identity(
     findings: &mut Vec<ForecastFinding>,
 ) {
     let column = identity.column;
-    let code = format!(
-        "FR-IDENTITY-{}",
-        column.to_ascii_uppercase().replace('_', "-")
-    );
-    let names: Vec<_> = [column]
-        .into_iter()
-        .chain(identity.terms.iter().map(|&(name, _)| name))
-        .collect();
+    let key = column.to_ascii_uppercase().replace('_', "-");
+    let code = format!("FR-IDENTITY-{key}");
+    let names: Vec<_> = identity.columns().collect();
     let Some(indices): Option<Vec<_>> = names
         .iter()
         .map(|name| positions.get(name).copied())
@@ -110,17 +105,14 @@ pub(super) fn check_roll_forward(
     findings: &mut Vec<ForecastFinding>,
 ) {
     let code = "FR-CASH-ROLLFORWARD";
-    let (Some(&closing), Some(&change)) = (
+    let (true, Some(&closing), Some(&change)) = (
+        ordered,
         positions.get(ROLL_FORWARD[0]),
         positions.get(ROLL_FORWARD[1]),
     ) else {
         missing_roll_forward(findings);
         return;
     };
-    if !ordered {
-        missing_roll_forward(findings);
-        return;
-    }
     let mut previous = Some(opening_cash);
     for (period, row) in periods.iter().zip(data) {
         let observed = row[closing].as_ref();
