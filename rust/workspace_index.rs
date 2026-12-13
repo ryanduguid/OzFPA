@@ -183,12 +183,8 @@ pub(super) fn visit(
             if !metadata.is_file() || !is_document(&name) {
                 continue;
             }
-            let text = match storage::read(&directory, &[], &name) {
-                Ok(Some(text)) if text.contains('\r') => universal_newlines(&text),
-                Ok(Some(text)) => text,
-                Ok(None) => continue,
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => continue,
-                Err(error) => return Err(print_error(error)),
+            let Some(text) = read_document(&directory, &name)? else {
+                continue;
             };
             entry_count += 1;
             let stem = Path::new(&name)
@@ -206,4 +202,27 @@ pub(super) fn visit(
         }
     }
     Ok(entry_count)
+}
+
+fn read_document(directory: &Dir, name: &str) -> Result<Option<String>, String> {
+    match storage::read(directory, &[], name) {
+        Ok(Some(text)) if text.contains('\r') => Ok(Some(universal_newlines(&text))),
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(None),
+        Err(error) => Err(print_error(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disappearing_document_is_skipped_but_a_replaced_file_reports_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(temp.path(), ambient_authority()).unwrap();
+        assert_eq!(read_document(&directory, "terms.md").unwrap(), None);
+        directory.create_dir("terms.md").unwrap();
+        assert!(read_document(&directory, "terms.md").is_err());
+    }
 }

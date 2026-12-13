@@ -121,16 +121,7 @@ fn double_quoted_scalar(text: &str, column: usize, indent: &str, wrap: bool) -> 
             column += 1;
         } else {
             let start = out.len();
-            match ch {
-                '\0' => out.push_str("\\0"),
-                '\x07' => out.push_str("\\a"),
-                '\x0b' => out.push_str("\\v"),
-                '\x1b' => out.push_str("\\e"),
-                ch => {
-                    let quoted = yaml_label(ch.encode_utf8(&mut [0; 4]));
-                    out.push_str(&quoted[1..quoted.len() - 1]);
-                }
-            }
+            push_escape(&mut out, ch);
             column += out.len() - start;
             if wrap && interior && column > 81 {
                 column = continuation(&mut out, chars.peek().is_some_and(|&(_, ch)| ch == ' '));
@@ -140,4 +131,17 @@ fn double_quoted_scalar(text: &str, column: usize, indent: &str, wrap: bool) -> 
     }
     out.push('"');
     out
+}
+
+fn push_escape(out: &mut String, ch: char) {
+    match ch {
+        '\0' => out.push_str("\\0"),
+        '\x07' => out.push_str("\\a"),
+        '\x0b' => out.push_str("\\v"),
+        '\x1b' => out.push_str("\\e"),
+        ch => {
+            let quoted = yaml_label(ch.encode_utf8(&mut [0; 4]));
+            out.push_str(&quoted[1..quoted.len() - 1]);
+        }
+    }
 }

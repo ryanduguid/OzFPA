@@ -96,6 +96,34 @@ fn evidence(answer: &str) -> IntakeRecord {
 }
 
 #[test]
+fn intake_updates_use_the_last_previous_fact_and_preserve_other_keys() {
+    let mut intake = au_fpa_pack::Intake::default();
+    intake.record(evidence("10 days")).unwrap();
+    intake
+        .record(IntakeRecord {
+            key: "terms".into(),
+            ..evidence("fixed")
+        })
+        .unwrap();
+    let mut newer = intake.facts[0].clone();
+    newer.answer = "30 days".into();
+    newer.sources = vec!["current.csv".into()];
+    intake.facts.push(newer);
+    let mut invalid = evidence("60 days");
+    invalid.confidence = Some(1.1);
+    assert!(intake.record(invalid).is_err());
+    assert_eq!(intake.facts.len(), 3);
+    intake.record(evidence("45 days")).unwrap();
+    assert_eq!(intake.facts.len(), 2);
+    assert_eq!(intake.facts[0].key, "terms");
+    let changed = &intake.facts[1];
+    assert_eq!(changed.answer, "30 days");
+    assert_eq!(changed.alternatives, ["45 days"]);
+    assert_eq!(changed.status, "conflict");
+    assert_eq!(changed.sources, ["current.csv", "review.csv"]);
+}
+
+#[test]
 fn intake_preserves_notes_and_refuses_invalid_updates_before_writing() {
     let root = tempfile::tempdir().unwrap();
     let company = workspace(root.path());

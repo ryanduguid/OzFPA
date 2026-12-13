@@ -72,33 +72,37 @@ fn push_title_char(title: &mut String, ch: char) {
         0x1fc3 | 0x1fcc => 0x1fcc,
         0x1ff3 | 0x1ffc => 0x1ffc,
         _ => {
-            let special = match ch {
-                '\u{0149}' => "\u{02bc}N",
-                '\u{1fb2}' => "\u{1fba}\u{0345}",
-                '\u{1fb4}' => "\u{0386}\u{0345}",
-                '\u{1fb7}' => "\u{0391}\u{0342}\u{0345}",
-                '\u{1fc2}' => "\u{1fca}\u{0345}",
-                '\u{1fc4}' => "\u{0389}\u{0345}",
-                '\u{1fc7}' => "\u{0397}\u{0342}\u{0345}",
-                '\u{1ff2}' => "\u{1ffa}\u{0345}",
-                '\u{1ff4}' => "\u{038f}\u{0345}",
-                '\u{1ff7}' => "\u{03a9}\u{0342}\u{0345}",
-                _ => {
-                    let mut upper = ch.to_uppercase();
-                    title.push(
-                        upper
-                            .next()
-                            .expect("uppercase always has a first character"),
-                    );
-                    title.extend(upper.flat_map(char::to_lowercase));
-                    return;
-                }
-            };
-            title.push_str(special);
+            push_title_expansion(title, ch);
             return;
         }
     };
     title.push(char::from_u32(mapped).expect("valid titlecase mapping"));
+}
+
+fn push_title_expansion(title: &mut String, ch: char) {
+    let special = match ch {
+        '\u{0149}' => "\u{02bc}N",
+        '\u{1fb2}' => "\u{1fba}\u{0345}",
+        '\u{1fb4}' => "\u{0386}\u{0345}",
+        '\u{1fb7}' => "\u{0391}\u{0342}\u{0345}",
+        '\u{1fc2}' => "\u{1fca}\u{0345}",
+        '\u{1fc4}' => "\u{0389}\u{0345}",
+        '\u{1fc7}' => "\u{0397}\u{0342}\u{0345}",
+        '\u{1ff2}' => "\u{1ffa}\u{0345}",
+        '\u{1ff4}' => "\u{038f}\u{0345}",
+        '\u{1ff7}' => "\u{03a9}\u{0342}\u{0345}",
+        _ => {
+            let mut upper = ch.to_uppercase();
+            title.push(
+                upper
+                    .next()
+                    .expect("uppercase always has a first character"),
+            );
+            title.extend(upper.flat_map(char::to_lowercase));
+            return;
+        }
+    };
+    title.push_str(special);
 }
 
 pub(super) fn title(stem: &str, text: &str) -> String {

@@ -1,11 +1,11 @@
 use std::{fs, path::Path};
 
 use au_fpa_pack::{CompanyWorkspace, DEFAULT_INTAKE_QUESTION_LIMIT, IntakeRecord};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::run;
 
-const FIXTURE: &[u8] = b"\xef\xbb\xbfAccount,Amount\r\nRevenue,120\r\nRent,(25)\r\n";
+pub(super) const FIXTURE: &[u8] = b"\xef\xbb\xbfAccount,Amount\r\nRevenue,120\r\nRent,(25)\r\n";
 
 pub(super) fn source(root: &str) {
     assert!(
@@ -52,7 +52,7 @@ pub(super) fn source(root: &str) {
     fs::write(Path::new(root).join("actuals.csv"), FIXTURE).unwrap();
 }
 
-fn scaffold(root: &str) -> [&str; 12] {
+pub(super) fn scaffold(root: &str) -> [&str; 12] {
     [
         "connector-scaffold",
         root,
@@ -137,15 +137,10 @@ fn scaffold_checks_saved_controls_before_install_or_overwrite() {
     );
 }
 
-#[test]
-fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
-    let company = tempfile::tempdir().unwrap();
-    let root = company.path().to_str().unwrap();
-    source(root);
-    let args = scaffold(root);
+fn race_scaffolds(args: &[&str]) {
     let (first, second) = std::thread::scope(|scope| {
-        let left = scope.spawn(|| run(&args));
-        let right = scope.spawn(|| run(&args));
+        let left = scope.spawn(|| run(args));
+        let right = scope.spawn(|| run(args));
         (left.join().unwrap(), right.join().unwrap())
     });
     assert_ne!(
@@ -166,7 +161,15 @@ fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
             .unwrap()
             .contains("already exists")
     );
+}
 
+#[test]
+fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    source(root);
+    let args = scaffold(root);
+    race_scaffolds(&args);
     let parent = company.path().join("connectors/generated");
     let bundle = parent.join("ledger");
     let fixture = bundle.join("fixtures/source.csv");
@@ -218,66 +221,6 @@ fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
     assert!(run(&options).status.success());
     assert_eq!(fs::read(&fixture).unwrap(), FIXTURE);
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
-}
-
-#[test]
-fn connector_reads_refuse_malformed_saved_manifests_without_writes() {
-    let company = tempfile::tempdir().unwrap();
-    let root = company.path().to_str().unwrap();
-    source(root);
-    assert!(run(&scaffold(root)).status.success());
-    let workspace = CompanyWorkspace::open(company.path()).unwrap().unwrap();
-    let bundle = company.path().join("connectors/generated/ledger");
-    let manifest = bundle.join("connector.yaml");
-    let valid = serde_json::to_value(&workspace.connectors().unwrap()[0]).unwrap();
-    for (field, value, diagnostic) in [
-        ("description", json!(" "), "must not be empty"),
-        (
-            "source_amount_column",
-            json!("Account"),
-            "columns must differ",
-        ),
-        (
-            "auth_method",
-            json!("unknown"),
-            "invalid connector authentication method",
-        ),
-        ("schema_version", json!(1), "expected a version 2"),
-        (
-            "fixture_path",
-            json!("fixtures/drive:name.csv"),
-            "path must be portable",
-        ),
-        (
-            "expected_totals",
-            json!({}),
-            "expected totals need non-empty names",
-        ),
-        ("name", json!("wrong-name"), "contains manifest for"),
-    ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
-        let saved = serde_json::to_vec(&invalid).unwrap();
-        fs::write(&manifest, &saved).unwrap();
-        for refusal in [
-            workspace.connectors().unwrap_err(),
-            workspace.validate_connector("ledger").unwrap_err(),
-        ] {
-            assert!(refusal.contains(diagnostic), "{field}: {refusal}");
-        }
-        assert_eq!(fs::read(&manifest).unwrap(), saved);
-        assert_eq!(
-            fs::read(bundle.join("fixtures/source.csv")).unwrap(),
-            FIXTURE
-        );
-    }
-    fs::rename(&manifest, bundle.join("invalid-connector.yaml")).unwrap();
-    assert!(
-        workspace
-            .connectors()
-            .unwrap_err()
-            .contains("manifest not found")
-    );
 }
 
 #[test]
@@ -364,8 +307,12 @@ fn onboarding_cli_preserves_an_edited_profile_and_doctor_reports_all_failures() 
             .contains("- [ ] Approved to scaffold")
     );
 
+    check_doctor_failures(root, &memory, &profile);
+}
+
+fn check_doctor_failures(root: &str, memory: &Path, profile: &Path) {
     assert!(run(&["doctor", root]).status.success());
-    let before = fs::read(&profile).unwrap();
+    let before = fs::read(profile).unwrap();
     fs::remove_file(memory.join("sources/registry.yaml")).unwrap();
     fs::write(
         memory.join("research/objective.yaml"),
@@ -464,6 +411,13 @@ fn linked_fixture_and_decision_directory_leave_existing_files_intact() {
     );
     assert_eq!(fs::read(&outside).unwrap(), FIXTURE);
 
+    check_linked_directories(&company, scratch.path());
+}
+
+#[cfg(unix)]
+fn check_linked_directories(company: &Path, scratch: &Path) {
+    use std::os::unix::fs::symlink;
+    let root = company.to_str().unwrap();
     symlink(
         company.join("connectors/generated/ledger"),
         company.join("connectors/generated/linked"),
@@ -485,7 +439,7 @@ fn linked_fixture_and_decision_directory_leave_existing_files_intact() {
     let memory = company.join(".fpa");
     let profile = memory.join("business-profile.md");
     let original = fs::read(&profile).unwrap();
-    let outside = scratch.path().join("outside");
+    let outside = scratch.join("outside");
     fs::create_dir(&outside).unwrap();
     fs::remove_dir(memory.join("decisions")).unwrap();
     symlink(&outside, memory.join("decisions")).unwrap();

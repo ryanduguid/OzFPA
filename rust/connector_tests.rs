@@ -2,7 +2,11 @@ use std::{fs, path::Path};
 
 use au_fpa_pack::{AccountColumns, CompanyWorkspace, ConnectorScaffold};
 
-use super::workspace_contract_tests::source;
+use super::{
+    run,
+    workspace_contract_tests::{FIXTURE, scaffold as scaffold_args, source},
+};
+use serde_json::{Value, json};
 
 fn scaffold(fixture: &Path) -> ConnectorScaffold<'_> {
     ConnectorScaffold {
@@ -130,4 +134,68 @@ fn connector_overwrite_refuses_a_regular_file_at_the_destination() {
         .unwrap_err();
     assert!(err.contains("not a directory"), "{err}");
     assert_eq!(fs::read_to_string(&occupied).unwrap(), "unrelated");
+}
+
+fn invalid_manifest_fields() -> [(&'static str, Value, &'static str); 7] {
+    [
+        ("description", json!(" "), "must not be empty"),
+        (
+            "source_amount_column",
+            json!("Account"),
+            "columns must differ",
+        ),
+        (
+            "auth_method",
+            json!("unknown"),
+            "invalid connector authentication method",
+        ),
+        ("schema_version", json!(1), "expected a version 2"),
+        (
+            "fixture_path",
+            json!("fixtures/drive:name.csv"),
+            "path must be portable",
+        ),
+        (
+            "expected_totals",
+            json!({}),
+            "expected totals need non-empty names",
+        ),
+        ("name", json!("wrong-name"), "contains manifest for"),
+    ]
+}
+
+#[test]
+fn connector_reads_refuse_malformed_saved_manifests_without_writes() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    source(root);
+    assert!(run(&scaffold_args(root)).status.success());
+    let workspace = CompanyWorkspace::open(company.path()).unwrap().unwrap();
+    let bundle = company.path().join("connectors/generated/ledger");
+    let manifest = bundle.join("connector.yaml");
+    let valid = serde_json::to_value(&workspace.connectors().unwrap()[0]).unwrap();
+    for (field, value, diagnostic) in invalid_manifest_fields() {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        let saved = serde_json::to_vec(&invalid).unwrap();
+        fs::write(&manifest, &saved).unwrap();
+        for refusal in [
+            workspace.connectors().unwrap_err(),
+            workspace.validate_connector("ledger").unwrap_err(),
+        ] {
+            assert!(refusal.contains(diagnostic), "{field}: {refusal}");
+        }
+        assert_eq!(fs::read(&manifest).unwrap(), saved);
+        assert_eq!(
+            fs::read(bundle.join("fixtures/source.csv")).unwrap(),
+            FIXTURE
+        );
+    }
+    fs::rename(&manifest, bundle.join("invalid-connector.yaml")).unwrap();
+    assert!(
+        workspace
+            .connectors()
+            .unwrap_err()
+            .contains("manifest not found")
+    );
 }

@@ -48,6 +48,20 @@ fn saved_confidence<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error
 }
 
 impl IntakeFact {
+    fn add_evidence(&mut self, answer: &str, confidence: f64) {
+        if default_case_fold_str(&self.answer) == default_case_fold_str(answer) {
+            self.confidence = self.confidence.max(confidence);
+        } else {
+            self.status = "conflict".into();
+            self.confidence = self.confidence.min(confidence);
+            self.alternatives = unique(
+                std::mem::take(&mut self.alternatives)
+                    .into_iter()
+                    .chain([answer.into()]),
+            );
+        }
+    }
+
     pub(crate) fn known(&self) -> bool {
         self.status == "confirmed"
             || (self.status == "inferred" && self.confidence >= KNOWN_CONFIDENCE)
@@ -68,6 +82,22 @@ pub struct IntakeRecord {
 
 impl IntakeRecord {
     pub const SOURCE_TYPES: &[&str] = &["user", "local_file", "external", "inference"];
+
+    fn validated_confidence(&self) -> Result<(bool, f64), String> {
+        if !IntakeRecord::SOURCE_TYPES.contains(&self.source_type.as_str()) {
+            return Err(format!("invalid intake source type: {}", self.source_type));
+        }
+        let confirmed = self.source_type == "user";
+        let confidence = if confirmed {
+            1.0
+        } else {
+            self.confidence.unwrap_or(0.8)
+        };
+        if !(0.0..=1.0).contains(&confidence) {
+            return Err("confidence must be between 0 and 1".into());
+        }
+        Ok((confirmed, confidence))
+    }
 }
 
 /// One unresolved question in the next topic.
@@ -310,35 +340,21 @@ impl Intake {
         if answer.is_empty() {
             return Err("intake answer must not be empty".into());
         }
-        if !IntakeRecord::SOURCE_TYPES.contains(&input.source_type.as_str()) {
-            return Err(format!("invalid intake source type: {}", input.source_type));
-        }
-        let confirmed = input.source_type == "user";
-        let confidence = if confirmed {
-            1.0
-        } else {
-            input.confidence.unwrap_or(0.8)
-        };
-        if !(0.0..=1.0).contains(&confidence) {
-            return Err("confidence must be between 0 and 1".into());
-        }
-        let prior = self.fact(&input.key);
-        let sources = unique(
-            prior
-                .into_iter()
-                .flat_map(|fact| fact.sources.iter().cloned())
-                .chain(input.sources),
-        );
-        let fact = if let Some(prior) = prior.filter(|_| !confirmed) {
-            let mut fact = prior.clone();
+        let (confirmed, confidence) = input.validated_confidence()?;
+        // Validate before extracting. For legacy duplicate keys the last fact
+        // supplies the evidence, just as it does when reading the intake.
+        let mut prior = self
+            .facts
+            .extract_if(.., |fact| fact.key == input.key)
+            .last();
+        let previous = prior
+            .as_mut()
+            .map(|fact| std::mem::take(&mut fact.sources))
+            .unwrap_or_default();
+        let sources = unique(previous.into_iter().chain(input.sources));
+        let fact = if let Some(mut fact) = prior.filter(|_| !confirmed) {
             fact.sources = sources;
-            if default_case_fold_str(&fact.answer) == default_case_fold_str(answer) {
-                fact.confidence = fact.confidence.max(confidence);
-            } else {
-                fact.status = "conflict".into();
-                fact.confidence = fact.confidence.min(confidence);
-                fact.alternatives = unique(fact.alternatives.into_iter().chain([answer.into()]));
-            }
+            fact.add_evidence(answer, confidence);
             fact
         } else {
             let template = QUESTION_BANK.iter().find(|item| item.key == input.key);
@@ -366,7 +382,6 @@ impl Intake {
                 alternatives: Vec::new(),
             }
         };
-        self.facts.retain(|prior| prior.key != fact.key);
         self.facts.push(fact);
         Ok(())
     }

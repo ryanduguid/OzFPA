@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub use crate::workspace_yaml::saved_record;
-pub(crate) use crate::workspace_yaml::{saved_value, snapshot_value};
+pub(crate) use crate::workspace_yaml::{numeric_scalar, saved_value, snapshot_value};
 pub(crate) use crate::workspace_yaml_text::{yaml_key, yaml_scalar};
 
 /// A human correction recorded as Markdown with YAML frontmatter.
@@ -256,6 +256,10 @@ impl Experiment {
         if self.status != "accepted" {
             return Ok(());
         }
+        self.validate_acceptance()
+    }
+
+    fn validate_acceptance(&self) -> Result<(), String> {
         if self.evidence.is_empty() {
             return Err("accepted experiments require evidence".into());
         }
@@ -286,12 +290,6 @@ pub(crate) fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D
         .or_else(|| numeric_string(value.as_str()?)?.parse().ok())
         .filter(|value| value.is_finite())
         .ok_or_else(|| de::Error::custom("expected a finite number"))
-}
-
-pub(crate) fn numeric_scalar(value: &Value) -> Option<f64> {
-    value
-        .as_f64()
-        .or_else(|| value.as_bool().map(|flag| f64::from(u8::from(flag))))
 }
 
 fn schema_version<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {

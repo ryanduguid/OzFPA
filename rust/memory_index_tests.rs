@@ -13,6 +13,30 @@ fn write(folder: &Path, name: &str, body: &str) {
     fs::write(folder.join(name), body).unwrap();
 }
 
+fn check_document_contents(index: &MemoryIndex) {
+    let first = &index.entries[0];
+    assert_eq!(first.path, "notes/costs.MD");
+    assert_eq!(first.category, "notes");
+    assert_eq!(first.title, "2026-12-01");
+    assert_eq!(first.text, "# 2026-12-01\nP&L\tß 01 on On\nCafe\u{85}✅");
+    assert_eq!(
+        first.tokens,
+        [
+            "01",
+            "2026-12-01",
+            "cafe",
+            "costs",
+            "l",
+            "md",
+            "notes",
+            "on",
+            "p",
+            "ss"
+        ]
+    );
+    assert_eq!(index.entries[1].category, "on");
+}
+
 #[test]
 fn memory_index_preserves_documents_and_survives_source_changes() {
     let root = tempfile::tempdir().unwrap();
@@ -41,27 +65,7 @@ fn memory_index_preserves_documents_and_survives_source_changes() {
     fs::write(memory.join("broken.md"), [0xff]).unwrap();
     let index = build_memory_index(&memory).unwrap();
     assert_eq!(index.entries.len(), 2);
-    let first = &index.entries[0];
-    assert_eq!(first.path, "notes/costs.MD");
-    assert_eq!(first.category, "notes");
-    assert_eq!(first.title, "2026-12-01");
-    assert_eq!(first.text, "# 2026-12-01\nP&L\tß 01 on On\nCafe\u{85}✅");
-    assert_eq!(
-        first.tokens,
-        [
-            "01",
-            "2026-12-01",
-            "cafe",
-            "costs",
-            "l",
-            "md",
-            "notes",
-            "on",
-            "p",
-            "ss"
-        ]
-    );
-    assert_eq!(index.entries[1].category, "on");
+    check_document_contents(&index);
     save_memory_index(&index, &saved).unwrap();
     assert_eq!(build_memory_index(&memory).unwrap(), index);
     write(&notes, "costs.MD", "a later period");
@@ -100,6 +104,19 @@ fn memory_index_uses_platform_path_order_but_search_ties_use_original_spelling()
         hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(),
         ["Z.md", "a.md", "a/note.md"]
     );
+}
+
+#[test]
+fn memory_index_fallback_titles_follow_python_unicode_titlecase() {
+    let root = tempfile::tempdir().unwrap();
+    let stem = "ǆ-ǉ-ǌ-ǳ-ქ-ᾀ-ᾳ-ῃ-ῳ-ŉ-ᾲ-ᾴ-ᾷ-ῂ-ῄ-ῇ-ῲ-ῴ-ῷ-ß-ﬀ";
+    write(root.path(), &format!("{stem}.md"), "No heading");
+    let title = build_memory_index(root.path())
+        .unwrap()
+        .entries
+        .remove(0)
+        .title;
+    assert_eq!(title, "ǅ ǈ ǋ ǲ ქ ᾈ ᾼ ῌ ῼ ʼN Ὰͅ Άͅ ᾼ͂ Ὴͅ Ήͅ ῌ͂ Ὼͅ Ώͅ ῼ͂ Ss Ff");
 }
 
 #[test]

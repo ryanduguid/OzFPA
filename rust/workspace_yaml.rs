@@ -8,6 +8,12 @@ use serde::{Deserializer, de};
 use std::{borrow::Cow, sync::LazyLock};
 use yaml_serde::Value;
 
+pub(crate) fn numeric_scalar(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_bool().map(|flag| f64::from(u8::from(flag))))
+}
+
 pub(crate) fn numeric_string(text: &str) -> Option<Cow<'_, str>> {
     let text = text.trim();
     if text.starts_with('_') || text.ends_with('_') || text.contains("__") {
@@ -344,6 +350,10 @@ fn saved_yaml(contents: &str, document: Document) -> Result<Cow<'_, str>, String
     apply_edits(contents, replacements)
 }
 
+fn explicit_number(standard: Option<&str>, value: &str) -> bool {
+    standard == Some("int") || (standard == Some("float") && value.contains(':'))
+}
+
 fn scalar_edit<'a>(
     event: &Event<'a>,
     span: Span,
@@ -370,7 +380,7 @@ fn scalar_edit<'a>(
         };
         return Ok(Some((span, target, Cow::Borrowed("!ozfpa-literal "))));
     }
-    if (standard == Some("int") || (standard == Some("float") && value.contains(':')))
+    if explicit_number(standard, value)
         && let Some(replacement) = intake_number(value, true)?
     {
         let target = if plain {
