@@ -45,7 +45,10 @@ def run_case(root: Path, test: str) -> bool:
             line.startswith(f"{TEST}:") and f"in {test}" in line
             for line in output.splitlines()
         )
-        and "E   assert " in output
+        and any(
+            line.startswith(("E   assert ", "E   AssertionError: assert "))
+            for line in output.splitlines()
+        )
         and "ERROR " not in output
     ):
         return True

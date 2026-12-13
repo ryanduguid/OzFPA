@@ -11,6 +11,7 @@
 
 [![tests](https://img.shields.io/github/actions/workflow/status/ryanduguid/OzFPA/ci.yml?branch=main&label=tests&labelColor=000000&style=flat)](https://github.com/ryanduguid/OzFPA/actions/workflows/ci.yml)
 [![Codecov](https://img.shields.io/codecov/c/github/ryanduguid/OzFPA?label=Codecov&labelColor=000000&style=flat)](https://codecov.io/gh/ryanduguid/OzFPA)
+[![Mutation score (AU calendar cases)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fryanduguid%2FOzFPA%2Fmain%2F.github%2Fmutation-score%2Fbadge.json)](.github/mutation-score/report.md)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/ryanduguid/OzFPA/codeql.yml?branch=main&label=CodeQL&labelColor=000000&style=flat)](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml)
 [![SonarCloud](https://img.shields.io/sonar/quality_gate/ryanduguid_au-fpa-pack?server=https%3A%2F%2Fsonarcloud.io&label=SonarCloud&labelColor=000000&style=flat)](https://sonarcloud.io/summary/new_code?id=ryanduguid_au-fpa-pack)
 [![Codacy code quality](https://img.shields.io/codacy/grade/04c98b58f66e4339b598720a05aa6bc7?label=Codacy&labelColor=000000&style=flat)](https://app.codacy.com/gh/ryanduguid/OzFPA/dashboard)<br>
