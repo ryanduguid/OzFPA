@@ -1,6 +1,80 @@
 use super::run;
 
 #[test]
+fn monthly_exports_distinguish_real_dates_around_excels_fictitious_leap_day() {
+    use calamine::{Data, Reader, Xlsx, open_workbook};
+    use chrono::NaiveDate;
+
+    let folder = tempfile::tempdir().unwrap();
+    let target = folder.path().join("dated.xlsx");
+    let export = |year, month, day| {
+        let date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        au_fpa_pack::model_to_excel(include_str!("model.yaml"), &target, Some(date))
+    };
+    for (month, day, serial) in [(2, 28, 59.0), (3, 1, 61.0)] {
+        export(1900, month, day).unwrap();
+        let mut book: Xlsx<_> = open_workbook(&target).unwrap();
+        let sheet = book.worksheet_range("Assumptions").unwrap();
+        let Some(Data::DateTime(date)) = sheet.get_value((0, 3)) else {
+            panic!("missing input date in Assumptions!D1");
+        };
+        assert_eq!(date.as_f64(), serial);
+    }
+    let saved = std::fs::read(&target).unwrap();
+    for year in [0, 10_000] {
+        let error = export(year, 1, 1).unwrap_err();
+        assert!(error.contains("input date is out of range"), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), saved);
+    }
+}
+
+#[test]
+fn monthly_commands_compare_inputs_and_export_without_debt() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("company.yaml");
+    let path = folder.path().join("forecast.xlsx");
+    let mut config: serde_json::Value = yaml_serde::from_str(include_str!("model.yaml")).unwrap();
+    config["debt"] = serde_json::json!([]);
+    let input = config.to_string();
+    std::fs::write(&source, &input).unwrap();
+    let file = source.to_str().unwrap();
+    let compare = |other| run(&["model-assumptions", file, "--previous", other]);
+    let valid = compare("rust/model.yaml");
+    assert!(valid.status.success(), "{valid:?}");
+    let report: serde_json::Value = serde_json::from_slice(&valid.stdout).unwrap();
+    let expected =
+        au_fpa_pack::model_assumptions(&input, Some(include_str!("model.yaml"))).unwrap();
+    assert_eq!(report, serde_json::to_value(expected).unwrap());
+    let invalid = compare("rust/example.yaml");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("previous configuration:"));
+    let export = run(&["model-export", file, path.to_str().unwrap()]);
+    assert!(export.status.success(), "{export:?}");
+    assert!(au_fpa_pack::verify_structure(&path).unwrap().passed);
+    assert_eq!(std::fs::read_to_string(source).unwrap(), input);
+}
+
+#[test]
+fn figure_ties_distinguishes_mismatches_from_usage_errors() {
+    let missing = run(&["figure-ties"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
+    let matched = run(&["figure-ties", "rust/figure-ties.json"]);
+    assert!(matched.status.success());
+    assert_eq!(String::from_utf8(matched.stdout).unwrap().trim(), "[]");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("different.json");
+    let changed = include_str!("figure-ties.json").replace("12 visits", "13 visits");
+    std::fs::write(&file, changed).unwrap();
+    let result = run(&["figure-ties", file.to_str().unwrap()]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stderr.is_empty());
+    let problems: Vec<String> = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(problems, ["Visits and cash: text 13, source 12"]);
+}
+
+#[test]
 fn verify_structure_reads_the_exported_file_without_changing_it() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("forecast.xlsx");
