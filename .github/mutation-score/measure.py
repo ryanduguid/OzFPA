@@ -22,7 +22,12 @@ CASES = (
 def run_case(root: Path, test: str) -> bool:
     """Require the chosen test to run and accept only its own assertion failure."""
     result = subprocess.run(
-        [sys.executable, "-B", "-m", "pytest", "-q", "--tb=short", f"{TEST}::{test}"],
+        ["python", "-B", "-m", "pytest", "-q", "--tb=short"],
+        env={
+            **os.environ,
+            "PATH": str(Path(sys.executable).parent),
+            "PYTEST_ADDOPTS": f"{TEST}::{test}",
+        },
         cwd=root,
         text=True,
         capture_output=True,
@@ -36,7 +41,10 @@ def run_case(root: Path, test: str) -> bool:
         result.returncode == 1
         and f"FAILED {TEST}::{test}" in output
         and "1 failed" in output
-        and any(line.startswith(f"{TEST}:") and f"in {test}" in line for line in output.splitlines())
+        and any(
+            line.startswith(f"{TEST}:") and f"in {test}" in line
+            for line in output.splitlines()
+        )
         and "E   assert " in output
         and "ERROR " not in output
     ):
@@ -49,7 +57,9 @@ def measure() -> list[tuple[str, bool]]:
     results = []
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        shutil.copytree("pyfpa", root / "pyfpa", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(
+            "pyfpa", root / "pyfpa", ignore=shutil.ignore_patterns("__pycache__")
+        )
         (root / "tests").mkdir()
         shutil.copyfile(TEST, root / TEST)
         for test, old, new in CASES:
@@ -91,4 +101,4 @@ def report(results: list[tuple[str, bool]], output: Path, revision: str) -> None
 
 
 if __name__ == "__main__":
-    report(measure(), Path(sys.argv[1]), os.environ["GITHUB_SHA"])
+    report(measure(), Path("mutation-summary"), os.environ["GITHUB_SHA"])
