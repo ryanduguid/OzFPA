@@ -228,10 +228,18 @@ impl Entity {
         start: NaiveDate,
         seasonality: impl Fn(&mut Channel) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.check_opening_and_tax(start)?;
+        self.check_opening()?;
+        self.check_tax(start)?;
         self.working_capital.validate(self.opening_balances.ar)?;
         magnitude(self.da_monthly, "da_monthly")?;
         magnitude(self.capex_monthly, "capex_monthly")?;
+        self.check_lines(seasonality)
+    }
+
+    fn check_lines(
+        &mut self,
+        seasonality: impl Fn(&mut Channel) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         for channel in &mut self.channels {
             add_name(&mut seen, &mut channel.name, "channel")?;
@@ -253,7 +261,7 @@ impl Entity {
         Ok(())
     }
 
-    fn check_opening_and_tax(&self, start: NaiveDate) -> Result<(), String> {
+    fn check_opening(&self) -> Result<(), String> {
         let opening = &self.opening_balances;
         finite(opening.cash, "cash")?;
         finite(opening.ar, "ar")?;
@@ -262,7 +270,10 @@ impl Entity {
         finite(opening.income_tax_payable, "income_tax_payable")?;
         finite(opening.gst_payable, "gst_payable")?;
         magnitude(opening.fixed_assets, "fixed_assets")?;
-        magnitude(opening.nol, "nol")?;
+        magnitude(opening.nol, "nol")
+    }
+
+    fn check_tax(&self, start: NaiveDate) -> Result<(), String> {
         fraction(self.tax_rate, "tax_rate")?;
         if let Some(tax) = &self.income_tax {
             if start.month() != 7 {
@@ -276,7 +287,7 @@ impl Entity {
                 }
                 finite(*amount, "income_tax payment")?;
             }
-        } else if opening.income_tax_payable != 0.0 {
+        } else if self.opening_balances.income_tax_payable != 0.0 {
             return Err("income_tax_payable needs income_tax".into());
         }
         Ok(())
