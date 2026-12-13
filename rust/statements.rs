@@ -12,7 +12,7 @@ use crate::gst::{Assumptions, Calendar};
 use crate::inputs::{non_null, parse};
 use crate::model::{Cash, amount, profit_and_loss};
 use crate::monthly::month_start;
-use crate::schedules::{EntityConfig, Month, Row, numbers};
+use crate::schedules::{EntityConfig, Month, Projection, Row, numbers};
 use crate::score::sum;
 use crate::settlement::{Payroll, PayrollEvent, grouped, settle};
 
@@ -442,14 +442,24 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
     if before.year() < 1 {
         return Err("opening balance sheet needs a month in year 1 or later".into());
     }
-    let mut gst = Gst::new(input.gst, p.cfg, before)?;
+    let gst = Gst::new(input.gst, p.cfg, before)?;
     let (pay_opening, payroll) = if input.payroll.is_empty() {
         Default::default()
     } else {
         settle(&input.payroll, p.months)?
     };
 
-    let mut sheet = Sheet::opening(p.cfg, &gst, grouped(pay_opening, true)?)?;
+    let sheet = Sheet::opening(p.cfg, &gst, grouped(pay_opening, true)?)?;
+    project_statements(p, before, sheet, gst, &payroll)
+}
+
+fn project_statements(
+    p: Projection,
+    before: NaiveDate,
+    mut sheet: Sheet,
+    mut gst: Gst,
+    payroll: &[Payroll],
+) -> Result<ThreeWayForecast, String> {
     let equity = sheet.net_assets();
     let mut result = ThreeWayForecast::default();
     result
