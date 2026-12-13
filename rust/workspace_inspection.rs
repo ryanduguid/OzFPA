@@ -185,19 +185,18 @@ fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntr
 }
 
 fn visit_directory(name: &str, _entry: &DirEntry) -> bool {
-    if SKIP_DIRECTORIES.contains(&name) {
-        return false;
-    }
+    let included = !SKIP_DIRECTORIES.contains(&name);
     #[cfg(windows)]
     {
         use cap_std::fs::MetadataExt;
         const REPARSE_POINT: u32 = 0x400;
-        _entry
-            .metadata()
-            .is_ok_and(|m| m.file_attributes() & REPARSE_POINT == 0)
+        included
+            && _entry
+                .metadata()
+                .is_ok_and(|m| m.file_attributes() & REPARSE_POINT == 0)
     }
     #[cfg(not(windows))]
-    true
+    included
 }
 
 fn data_file(
