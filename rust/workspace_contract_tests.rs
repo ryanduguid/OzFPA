@@ -163,6 +163,22 @@ fn race_scaffolds(args: &[&str]) {
     );
 }
 
+fn check_builtin_adapter(root: &str, bundle: &Path) {
+    fs::write(
+        bundle.join("run.py"),
+        "raise RuntimeError('validation must use the built-in adapter')\n",
+    )
+    .unwrap();
+    let validated = run(&["connector-validate", root, "--name", "ledger"]);
+    assert!(validated.status.success(), "{validated:?}");
+    let receipt: Value = serde_json::from_slice(&validated.stdout).unwrap();
+    assert_eq!(receipt["data"]["command"][0], "builtin:account-amount-csv");
+    assert_eq!(receipt["data"]["passed"], true);
+    let listed = run(&["connector-list", root, "--source-id", "ledger"]);
+    let receipt: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(receipt["data"]["connector_count"], 1);
+}
+
 #[test]
 fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
     let company = tempfile::tempdir().unwrap();
@@ -179,19 +195,7 @@ fn connector_cli_serialises_scaffolds_and_checks_the_frozen_fixture() {
     let text = std::str::from_utf8(&initial).unwrap().replace("\r\n", "\n");
     assert!(text.ends_with("expected_totals:\n  sales: 120.0\n  cost.rent: -25.0\n"));
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
-    fs::write(
-        bundle.join("run.py"),
-        "raise RuntimeError('validation must use the built-in adapter')\n",
-    )
-    .unwrap();
-    let validated = run(&["connector-validate", root, "--name", "ledger"]);
-    assert!(validated.status.success(), "{validated:?}");
-    let receipt: Value = serde_json::from_slice(&validated.stdout).unwrap();
-    assert_eq!(receipt["data"]["command"][0], "builtin:account-amount-csv");
-    assert_eq!(receipt["data"]["passed"], true);
-    let listed = run(&["connector-list", root, "--source-id", "ledger"]);
-    let receipt: Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(receipt["data"]["connector_count"], 1);
+    check_builtin_adapter(root, &bundle);
 
     fs::remove_file(&fixture).unwrap();
     let missing = run(&["connector-validate", root, "--name", "ledger"]);
