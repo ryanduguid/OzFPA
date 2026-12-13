@@ -271,6 +271,10 @@ impl IntegerRange {
         }
     }
 
+    fn mixed_unsigned(&self, missing: bool, native_bool: bool) -> bool {
+        self.unsigned && (self.negative || missing || native_bool)
+    }
+
     fn numeric_kind(
         &self,
         source: Source,
@@ -278,7 +282,7 @@ impl IntegerRange {
         missing: bool,
         native_bool: bool,
     ) -> Kind {
-        let mixed_unsigned = self.unsigned && (self.negative || missing || native_bool);
+        let mixed_unsigned = self.mixed_unsigned(missing, native_bool);
         // The text parser retains integers outside the 64-bit range. In
         // Excel a fractional or missing value can instead force floats.
         match source {

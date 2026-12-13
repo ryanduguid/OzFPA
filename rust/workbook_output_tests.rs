@@ -65,6 +65,20 @@ fn ordinary_missing_output_paths_preserve_their_filename() {
 }
 
 #[test]
+#[cfg(unix)]
+fn unresolved_workbook_parent_can_be_a_link_to_a_future_folder() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    std::os::unix::fs::symlink("next", root.join("monthly")).unwrap();
+    let path = root.join("monthly").join("plan.xlsx");
+    assert_eq!(
+        destination_with_missing_parents(&path).unwrap(),
+        root.join("next").join("plan.xlsx")
+    );
+    assert!(!root.join("next").exists());
+}
+
+#[test]
 fn modification_dates_include_both_sides_of_the_epoch() {
     let second = std::time::Duration::from_secs(1);
     let epoch = SystemTime::UNIX_EPOCH;

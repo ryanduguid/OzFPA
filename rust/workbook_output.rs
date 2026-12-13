@@ -154,35 +154,36 @@ fn resolve_components(
                 resolved.pop();
             }
             Component::RootDir | Component::Prefix(_) => resolved.push(part.as_os_str()),
-            Component::Normal(name) => {
-                let candidate = resolved.join(name);
-                match fs::canonicalize(&candidate) {
-                    Ok(found) => resolved = found,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        match fs::symlink_metadata(&candidate) {
-                            Ok(meta) if meta.is_symlink() => {
-                                *links = links.checked_sub(1).ok_or_else(|| {
-                                    io::Error::new(
-                                        io::ErrorKind::InvalidInput,
-                                        "too many output symlinks",
-                                    )
-                                })?;
-                                let target = fs::read_link(&candidate)?;
-                                resolved = resolve_components(resolved, &target, links)?;
-                            }
-                            Ok(_) => resolved = candidate,
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                                resolved = candidate;
-                            }
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
+            Component::Normal(name) => resolved = resolve_child(resolved, name, links)?,
         }
     }
     Ok(resolved)
+}
+
+fn resolve_child(
+    parent: PathBuf,
+    name: &std::ffi::OsStr,
+    links: &mut usize,
+) -> io::Result<PathBuf> {
+    let candidate = parent.join(name);
+    match fs::canonicalize(&candidate) {
+        Ok(found) => return Ok(found),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    // An unresolved component may be a dangling link to a new directory.
+    match fs::symlink_metadata(&candidate) {
+        Ok(meta) if meta.is_symlink() => {
+            *links = links.checked_sub(1).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "too many output symlinks")
+            })?;
+            let target = fs::read_link(candidate)?;
+            resolve_components(parent, &target, links)
+        }
+        Ok(_) => Ok(candidate),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(candidate),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn existing_output(
