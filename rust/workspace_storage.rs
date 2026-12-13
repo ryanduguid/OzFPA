@@ -16,6 +16,13 @@ use crate::{
 };
 const LOCK_FILE: &str = ".registry.lock";
 
+pub(crate) fn entry_name(entry: &cap_std::fs::DirEntry) -> Option<String> {
+    let name = entry.file_name().into_string().ok()?;
+    #[cfg(windows)]
+    crate::workspace_windows::check_name(name.as_ref()).ok()?;
+    Some(name)
+}
+
 pub(crate) fn open_root(path: &Path) -> io::Result<Dir> {
     let dir = Dir::open_ambient_dir(path, ambient_authority())?;
     #[cfg(windows)]

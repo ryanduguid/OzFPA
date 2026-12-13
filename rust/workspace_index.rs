@@ -172,13 +172,9 @@ pub(super) fn visit(
         }
         for entry in directory.entries().map_err(print_error)? {
             let entry = entry.map_err(print_error)?;
-            let Ok(name) = entry.file_name().into_string() else {
+            let Some(name) = storage::entry_name(&entry) else {
                 continue;
             };
-            #[cfg(windows)]
-            if crate::workspace_windows::check_name(name.as_ref()).is_err() {
-                continue;
-            }
             let metadata = directory.symlink_metadata(&name).map_err(print_error)?;
             if storage::check_plain(&metadata, &name).is_err() {
                 continue;

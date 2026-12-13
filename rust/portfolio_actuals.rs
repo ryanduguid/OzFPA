@@ -61,10 +61,7 @@ pub(super) fn recover_saved_actuals(
         return Ok(IndexMap::new());
     };
     let signs = &score.actual_signs;
-    let sign = |line: &str| match signs {
-        Some(signs) => signs.get(line).copied(),
-        None => Some(1),
-    };
+    let sign = |line: &str| signs.as_ref().map_or(Some(1), |s| s.get(line).copied());
     let missing: Vec<_> = score
         .per_line
         .iter()
@@ -83,10 +80,9 @@ pub(super) fn recover_saved_actuals(
     let mut actuals = IndexMap::with_capacity(score.per_line.len());
     let mut refused = Vec::new();
     for (line, error) in &score.per_line {
-        let error = error.0;
         let predicted = snapshot.predicted[line].0;
         let sign = sign(line).expect("all scored lines were checked");
-        match recover_line(line, predicted, error, sign, signs.is_none())? {
+        match recover_line(line, predicted, error.0, sign, signs.is_none())? {
             Some(value) => {
                 actuals.insert(line.clone(), value);
             }

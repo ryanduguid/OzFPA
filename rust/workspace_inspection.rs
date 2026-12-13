@@ -176,9 +176,7 @@ fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntr
     let mut entries: Vec<_> = entries
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let name = entry.file_name().into_string().ok()?;
-            #[cfg(windows)]
-            crate::workspace_windows::check_name(name.as_ref()).ok()?;
+            let name = crate::workspace_storage::entry_name(&entry)?;
             (!name.starts_with('.')).then_some((name, entry))
         })
         .collect();
