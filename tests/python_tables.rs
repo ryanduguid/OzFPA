@@ -182,42 +182,46 @@ fn python_cases(wheel: bool) -> Vec<Case> {
     cases
 }
 
+fn adjust_legacy_amounts(cases: &mut [Case]) {
+    // Assert each legacy amount before comparing the corrected result. The
+    // remaining fields still match the wheel without adjustment.
+    let mut corrected = 0;
+    for case in cases {
+        match case.command.as_str() {
+            "payg-instalment-schedule" => {
+                let config: Value = yaml_serde::from_str(&case.config).unwrap();
+                let (index, legacy, revised) = match config["rate"].as_f64() {
+                    Some(0.085) => (1, 969.1785, 969.1785000000001),
+                    Some(0.5) => (0, 5000000000000000.0, 5000000000000001.0),
+                    _ => continue,
+                };
+                let amount = &mut case.expected[index]["amount"];
+                assert_eq!(amount.as_f64(), Some(legacy));
+                *amount = Value::from(revised);
+                corrected += 1;
+            }
+            "payments-by-month" => {
+                let config: Value = yaml_serde::from_str(&case.config).unwrap();
+                let (legacy, revised) = match config["schedule"][0]["amount"].as_f64() {
+                    Some(1e16) => (10.0, 9.99),
+                    Some(f64::MAX) => (0.0, 2.0_f64.powi(970)),
+                    _ => continue,
+                };
+                let amount = &mut case.expected["2027-03"];
+                assert_eq!(amount.as_f64(), Some(legacy));
+                *amount = Value::from(revised);
+                corrected += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(corrected, 7);
+}
+
 fn check(wheel: bool, label: &str) {
     let mut cases = python_cases(wheel);
     if wheel {
-        // Assert each legacy amount before comparing the corrected result. The
-        // remaining fields still match the wheel without adjustment.
-        let mut corrected = 0;
-        for case in &mut cases {
-            match case.command.as_str() {
-                "payg-instalment-schedule" => {
-                    let config: Value = yaml_serde::from_str(&case.config).unwrap();
-                    let (index, legacy, revised) = match config["rate"].as_f64() {
-                        Some(0.085) => (1, 969.1785, 969.1785000000001),
-                        Some(0.5) => (0, 5000000000000000.0, 5000000000000001.0),
-                        _ => continue,
-                    };
-                    let amount = &mut case.expected[index]["amount"];
-                    assert_eq!(amount.as_f64(), Some(legacy));
-                    *amount = Value::from(revised);
-                    corrected += 1;
-                }
-                "payments-by-month" => {
-                    let config: Value = yaml_serde::from_str(&case.config).unwrap();
-                    let (legacy, revised) = match config["schedule"][0]["amount"].as_f64() {
-                        Some(1e16) => (10.0, 9.99),
-                        Some(f64::MAX) => (0.0, 2.0_f64.powi(970)),
-                        _ => continue,
-                    };
-                    let amount = &mut case.expected["2027-03"];
-                    assert_eq!(amount.as_f64(), Some(legacy));
-                    *amount = Value::from(revised);
-                    corrected += 1;
-                }
-                _ => {}
-            }
-        }
-        assert_eq!(corrected, 7);
+        adjust_legacy_amounts(&mut cases);
     }
     let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

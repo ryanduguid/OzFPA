@@ -142,35 +142,7 @@ impl CompanyWorkspace {
             default_lines()
         };
         let weights = active(&lines, input.weights.as_ref())?;
-        let predicted = |line: &str| {
-            snapshot
-                .predicted
-                .get(line)
-                .map(|value| value.0)
-                .ok_or_else(|| format!("snapshot is missing a prediction for {line}"))
-        };
-        let result = match (&input.actuals, &input.actuals_by_month) {
-            (Some(actuals), None) => score(&weights, &|line| {
-                let actual = actuals
-                    .get(line)
-                    .and_then(Value::as_f64)
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| format!("actuals need a finite {line}"))?;
-                Ok((predicted(line)?, actual))
-            })?,
-            (None, Some(actuals)) => {
-                let assumptions = record
-                    .get("assumptions")
-                    .ok_or("snapshot needs assumptions")?;
-                let calendar: Calendar = yaml_serde::from_value(assumptions.clone())
-                    .map_err(|error| format!("snapshot calendar: {error}"))?;
-                let (_, months) = periods(&calendar.start_month, calendar.horizon_months)?;
-                match_months(actuals, &months, "actual")?;
-                let values = aggregate(actuals, weights.iter().map(|&(line, _)| line), false)?;
-                score(&weights, &|line| Ok((predicted(line)?, values[line])))?
-            }
-            _ => return Err("supply exactly one of actuals and actuals_by_month".into()),
-        };
+        let result = input.score(&snapshot, &record, &weights)?;
         let fields = record
             .as_mapping_mut()
             .ok_or("snapshot must be a YAML mapping")?;
@@ -189,6 +161,49 @@ impl CompanyWorkspace {
         .map_err(print_error)?;
         Ok(result)
     }
+}
+
+impl Observations {
+    fn score(
+        &self,
+        snapshot: &SavedSnapshot,
+        record: &Value,
+        weights: &[(&str, f64)],
+    ) -> Result<Score, String> {
+        let predicted = |line: &str| {
+            snapshot
+                .predicted
+                .get(line)
+                .map(|value| value.0)
+                .ok_or_else(|| format!("snapshot is missing a prediction for {line}"))
+        };
+        match (&self.actuals, &self.actuals_by_month) {
+            (Some(actuals), None) => score(weights, &|line| {
+                let actual = actuals
+                    .get(line)
+                    .and_then(Value::as_f64)
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| format!("actuals need a finite {line}"))?;
+                Ok((predicted(line)?, actual))
+            }),
+            (None, Some(actuals)) => {
+                match_months(actuals, &snapshot_months(record)?, "actual")?;
+                let values = aggregate(actuals, weights.iter().map(|&(line, _)| line), false)?;
+                score(weights, &|line| Ok((predicted(line)?, values[line])))
+            }
+            _ => Err("supply exactly one of actuals and actuals_by_month".into()),
+        }
+    }
+}
+
+fn snapshot_months(record: &Value) -> Result<Vec<String>, String> {
+    let assumptions = record
+        .get("assumptions")
+        .ok_or("snapshot needs assumptions")?;
+    let calendar: Calendar = yaml_serde::from_value(assumptions.clone())
+        .map_err(|error| format!("snapshot calendar: {error}"))?;
+    let (_, months) = periods(&calendar.start_month, calendar.horizon_months)?;
+    Ok(months)
 }
 
 fn match_months(table: &MonthlyTable, expected: &[String], label: &str) -> Result<(), String> {
@@ -259,22 +274,7 @@ fn write_yaml(out: &mut String, input: &Value, indent: usize) -> Result<(), Stri
             }
             out.push(']');
         }
-        Value::Mapping(values) => {
-            out.push('{');
-            for (index, (key, value)) in values.iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
-                }
-                write!(out, "\n{:width$}", "", width = indent + 2).expect("writing to a string");
-                write_yaml(out, key, indent + 2)?;
-                out.push_str(": ");
-                write_yaml(out, value, indent + 2)?;
-            }
-            if !values.is_empty() {
-                write!(out, "\n{:indent$}", "").expect("writing to a string");
-            }
-            out.push('}');
-        }
+        Value::Mapping(values) => write_mapping(out, values, indent)?,
         Value::Tagged(tagged) => {
             let tag = tagged.tag.to_string();
             let name = tag
@@ -285,6 +285,24 @@ fn write_yaml(out: &mut String, input: &Value, indent: usize) -> Result<(), Stri
             write_yaml(out, &tagged.value, indent)?;
         }
     }
+    Ok(())
+}
+
+fn write_mapping(out: &mut String, values: &Mapping, indent: usize) -> Result<(), String> {
+    out.push('{');
+    for (index, (key, value)) in values.iter().enumerate() {
+        if index != 0 {
+            out.push(',');
+        }
+        write!(out, "\n{:width$}", "", width = indent + 2).expect("writing to a string");
+        write_yaml(out, key, indent + 2)?;
+        out.push_str(": ");
+        write_yaml(out, value, indent + 2)?;
+    }
+    if !values.is_empty() {
+        write!(out, "\n{:indent$}", "").expect("writing to a string");
+    }
+    out.push('}');
     Ok(())
 }
 

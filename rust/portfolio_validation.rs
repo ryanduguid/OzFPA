@@ -114,24 +114,7 @@ impl Portfolio {
         driver: &str,
         tolerance: f64,
     ) -> Result<PriorValidation, String> {
-        let mut folds = Vec::new();
-        for client in self.of_type(kind) {
-            let Some(directory) = &client.directory else {
-                continue;
-            };
-            let fold = with_client_snapshot(directory, |memory, snapshot| {
-                let value = applied_overrides(memory)?
-                    .find(|change| change.path == driver)
-                    .map(|change| change.value)
-                    .or_else(|| assumption(&snapshot.assumptions, driver));
-                Ok(value.and_then(|value| Fold::from_snapshot(snapshot, value)))
-            })
-            .map_err(|error| format!("{}: {error}", quote(&client.reference.path)))?;
-            if let Some(Some(fold)) = fold {
-                folds.push(fold);
-            }
-        }
-
+        let folds = self.prior_folds(kind, driver)?;
         let n_folds = folds.len();
         if n_folds < 2 {
             return Ok(PriorValidation {
@@ -168,6 +151,28 @@ impl Portfolio {
             validated: mean_delta.is_some_and(|mean| mean <= tolerance),
             refused_folds,
         })
+    }
+
+    fn prior_folds(&self, kind: &str, driver: &str) -> Result<Vec<Fold>, String> {
+        let mut folds = Vec::new();
+        for client in self.of_type(kind) {
+            let Some(directory) = &client.directory else {
+                continue;
+            };
+            let fold = with_client_snapshot(directory, |memory, snapshot| {
+                let value = applied_overrides(memory)?
+                    .find(|change| change.path == driver)
+                    .map(|change| change.value)
+                    .or_else(|| assumption(&snapshot.assumptions, driver));
+                Ok(value.and_then(|value| Fold::from_snapshot(snapshot, value)))
+            })
+            .map_err(|error| format!("{}: {error}", quote(&client.reference.path)))?;
+            if let Some(Some(fold)) = fold {
+                folds.push(fold);
+            }
+        }
+
+        Ok(folds)
     }
 }
 

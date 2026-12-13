@@ -306,7 +306,7 @@ fn receipts(rows: &mut Vec<Value>) {
     }
 }
 
-fn scores(rows: &mut Vec<Value>) {
+fn weekly_score_boundaries(rows: &mut Vec<Value>) {
     // Exercise both C long widths used by the Python reference.
     for (large, small) in [(1_u64 << 53, 1.0), (1_u64 << 63, 1024.0)] {
         rows.push(json!(["weekly-actuals-score", {
@@ -344,6 +344,9 @@ fn scores(rows: &mut Vec<Value>) {
         "score_lines":["net_cash","headroom","ending_cash"],
         "weights":{"net_cash":2,"headroom":3,"ending_cash":0}
     },null]));
+}
+
+fn weekly_scores(rows: &mut Vec<Value>) {
     let mut rng = random::generator(108);
     let start = NaiveDate::from_ymd_opt(2025, 7, 1).unwrap();
     for count in 1..=52 {
@@ -373,7 +376,7 @@ fn scores(rows: &mut Vec<Value>) {
     }
 }
 
-fn monthly(rows: &mut Vec<Value>) {
+fn direct_scores(rows: &mut Vec<Value>) {
     for case in [
         json!({
             "predicted": {"ending_cash": 90, "ebitda": 20, "revenue": 300, "gross_margin": 0.4},
@@ -386,6 +389,9 @@ fn monthly(rows: &mut Vec<Value>) {
     ] {
         rows.push(json!(["score-forecast", case, null]));
     }
+}
+
+fn monthly(rows: &mut Vec<Value>) {
     let large = 5_000_000_000_000_000_000_i64;
     rows.push(json!(["monthly-actuals-score", {
         "score_lines": ["units", "adjustment"],
@@ -466,7 +472,9 @@ pub fn inputs() -> Vec<Value> {
     delays(&mut rows);
     collections(&mut rows);
     actions(&mut rows);
-    scores(&mut rows);
+    weekly_score_boundaries(&mut rows);
+    weekly_scores(&mut rows);
+    direct_scores(&mut rows);
     monthly(&mut rows);
     models::models(&mut rows);
     tax::schedules(&mut rows);
