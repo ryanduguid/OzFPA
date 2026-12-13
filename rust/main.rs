@@ -126,6 +126,26 @@ fn json(report: impl serde::Serialize) -> Report {
     Ok(serde_json::to_string(&report)?)
 }
 
+fn is_positional(arg: &std::ffi::OsStr, after_separator: bool) -> bool {
+    after_separator || !arg.as_encoded_bytes().starts_with(b"-") || arg == "-"
+}
+
+// Python's integer arguments allow surrounding spaces and separators between digits.
+fn integer_arg<T: std::str::FromStr>(text: &str) -> Option<T> {
+    let value = text.trim();
+    if !value.contains('_') {
+        return value.parse().ok();
+    }
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if digits
+        .split('_')
+        .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    value.replace('_', "").parse().ok()
+}
+
 fn option<'a>(args: &'a [OsString], name: &str) -> Result<Option<&'a Path>, &'static str> {
     match args {
         [] => Ok(None),

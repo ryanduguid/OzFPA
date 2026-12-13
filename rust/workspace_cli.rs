@@ -17,7 +17,7 @@ use crate::{
     python_text::quote,
 };
 
-fn parse(args: &[OsString], option: &str) -> Result<(PathBuf, Option<OsString>), String> {
+fn parse<'a>(args: &'a [OsString], option: &str) -> Result<(&'a Path, Option<&'a OsStr>), String> {
     let mut root = None;
     let mut value = None;
     let mut positional = false;
@@ -35,23 +35,21 @@ fn parse(args: &[OsString], option: &str) -> Result<(PathBuf, Option<OsString>),
                 return Err(format!("unrecognized arguments: {text}"));
             }
             let argument = match inline {
-                Some(text) => OsString::from(text),
+                Some(text) => OsStr::new(text),
                 None => args
                     .next()
                     .filter(|part| !part.as_encoded_bytes().starts_with(b"--"))
-                    .ok_or_else(|| format!("argument {option}: expected one argument"))?
-                    .clone(),
+                    .map(OsString::as_os_str)
+                    .ok_or_else(|| format!("argument {option}: expected one argument"))?,
             };
             value = Some(argument);
-        } else if root.is_none()
-            && (positional || !arg.as_encoded_bytes().starts_with(b"-") || arg == "-")
-        {
-            root = Some(PathBuf::from(arg));
+        } else if root.is_none() && crate::is_positional(arg, positional) {
+            root = Some(Path::new(arg));
         } else {
             return Err(format!("unrecognized arguments: {}", arg.to_string_lossy()));
         }
     }
-    Ok((root.unwrap_or_else(|| PathBuf::from(".")), value))
+    Ok((root.unwrap_or_else(|| Path::new(".")), value))
 }
 
 fn positive_limit(value: Option<&OsStr>) -> Result<NonZeroUsize, String> {
@@ -59,26 +57,15 @@ fn positive_limit(value: Option<&OsStr>) -> Result<NonZeroUsize, String> {
         return Ok(NonZeroUsize::new(500).expect("positive default"));
     };
     let text = value.to_string_lossy();
-    let number = text.trim();
-    let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
-    if !digits
-        .split('_')
-        .all(|piece| !piece.is_empty() && piece.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return Err(format!(
-            "argument --max-files: invalid int value: {}",
-            quote(&text)
-        ));
-    }
-    let number = number.replace('_', "");
-    if let Ok(integer) = number.parse::<i128>()
-        && integer <= 0
-    {
+    let invalid = || format!("argument --max-files: invalid int value: {}", quote(&text));
+    let number = crate::integer_arg::<i128>(&text).ok_or_else(invalid)?;
+    if number <= 0 {
         return Err("--max-files must be at least 1".into());
     }
-    number
-        .parse::<NonZeroUsize>()
-        .map_err(|_| format!("argument --max-files: invalid int value: {}", quote(&text)))
+    usize::try_from(number)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .ok_or_else(invalid)
 }
 
 pub(super) fn expand_user(path: &Path) -> PathBuf {
@@ -174,7 +161,7 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
         Err(message) => return usage(&message),
     };
     let limit = if inspect {
-        match positive_limit(value.as_deref()) {
+        match positive_limit(value) {
             Ok(limit) => Some(limit),
             Err(message) => return usage(&message),
         }
@@ -183,21 +170,38 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
     } else {
         None
     };
-    let root = resolved(&expand_user(&requested))?;
-    let root_text = receipt_path(&root, &requested)?;
+    let root = resolved(&expand_user(requested))?;
+    let root_text = receipt_path(&root, requested)?;
     if let Some(limit) = limit {
-        let result = match inspect_data_files(&root, limit) {
-            Ok(value) => Ok(serde_json::to_value(value)?),
-            Err(_) if !root.is_dir() => Err((
-                "path_not_found",
-                "inspection path is not a directory".into(),
-            )),
-            Err(error) => Err(("unexpected_error", error.to_string())),
-        };
-        return reply(command, &root_text, result.map(read_result));
+        return inspect_folder(command, &root, &root_text, limit);
     }
-    let file = expand_user(Path::new(value.as_deref().expect("--file was checked")));
-    let path = resolved(&Path::new(&root_text).join(&file))?;
+    profile_file(command, &root_text, value.expect("--file was checked"))
+}
+
+fn inspect_folder(
+    command: &str,
+    root: &Path,
+    root_text: &str,
+    limit: NonZeroUsize,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let result = match inspect_data_files(root, limit) {
+        Ok(value) => Ok(serde_json::to_value(value)?),
+        Err(_) if !root.is_dir() => Err((
+            "path_not_found",
+            "inspection path is not a directory".into(),
+        )),
+        Err(error) => Err(("unexpected_error", error.to_string())),
+    };
+    reply(command, root_text, result.map(read_result))
+}
+
+fn profile_file(
+    command: &str,
+    root_text: &str,
+    requested: &OsStr,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let file = expand_user(Path::new(requested));
+    let path = resolved(&Path::new(root_text).join(&file))?;
     let display = receipt_path(&path, &file)?;
     let result = match profile_table(Path::new(&display)) {
         Ok(profile) => {
@@ -207,7 +211,7 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
         }
         Err(message) => Err(("profile_failed", message)),
     };
-    reply(command, &root_text, result.map(read_result))
+    reply(command, root_text, result.map(read_result))
 }
 
 fn read_result(mut data: Value) -> Value {
