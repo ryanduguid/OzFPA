@@ -1,14 +1,12 @@
 //! Monthly operating, financing and cash projections for an entity configuration.
 
-use std::collections::BTreeMap;
-
 use yaml_serde::Value;
 
 use crate::MonthlyTable;
 use crate::capital::reconcile;
 use crate::entity::{Entity, finite};
 use crate::inputs::parse;
-use crate::schedules::{EntityConfig, Month, Projection, Row};
+use crate::schedules::{EntityConfig, Month, Projection, Row, numbers};
 use crate::settlement::Payroll;
 
 #[derive(Default)]
@@ -71,75 +69,71 @@ impl Cash {
         cash
     }
 
-    pub fn row(
+    fn income(
         &mut self,
         p: &Projection,
         i: usize,
-        activity: &Month,
+        m: &Month,
         payroll: Option<&Payroll>,
-    ) -> Result<Row, String> {
+    ) -> Result<(Row, f64), String> {
         let cfg = p.cfg;
-        let month = &p.months[i];
-        let Month {
-            revenue,
-            cogs,
-            opex,
-            interest,
-            principal,
-            ..
-        } = *activity;
-        let wc = &cfg.working_capital;
-        let impact = activity.wc.impact();
-        let scheduled = activity.wc.scheduled;
-        let gross = revenue - cogs;
-        let bad = revenue * wc.bad_debt_share;
-        let mut ebitda = gross - opex - bad;
-        let mut row = BTreeMap::new();
+        let gross = m.revenue - m.cogs;
+        let bad = m.revenue * cfg.working_capital.bad_debt_share;
+        let cost = payroll.map_or(0.0, Payroll::cost);
+        let ebitda = gross - m.opex - bad - cost;
+        let pretax = ebitda - cfg.da_monthly - m.interest;
+        let tax = self.tax.expense(cfg, i, pretax)?;
+        let mut row = numbers([
+            ("revenue", m.revenue),
+            ("cogs", m.cogs),
+            ("gross_profit", gross),
+            ("opex", m.opex),
+            ("ebitda", ebitda),
+            ("da", cfg.da_monthly),
+            ("interest", m.interest),
+            ("pretax_income", pretax),
+            ("tax", tax),
+            ("net_income", pretax - tax),
+            ("wc_cash_impact", m.wc.impact()),
+            ("capex", cfg.capex_monthly),
+            ("principal", m.principal),
+        ])?;
         if let Some(pay) = payroll {
-            ebitda -= pay.cost();
-            row.insert("payroll".into(), Value::from(pay.cost()));
+            row.insert("payroll".into(), Value::from(cost));
             row.insert("payroll_paid".into(), Value::from(pay.paid()));
         }
-        let pretax = ebitda - cfg.da_monthly - interest;
-        let tax = self.tax.expense(cfg, i, pretax)?;
-        if wc.bad_debt_share > 0.0 {
+        if cfg.working_capital.bad_debt_share > 0.0 {
             row.insert("bad_debts".into(), Value::from(bad));
         }
         let paid = if let Some(annual) = &cfg.income_tax {
-            let paid = annual.payments.get(month).copied().unwrap_or(0.0);
+            let paid = annual.payments.get(&p.months[i]).copied().unwrap_or(0.0);
             row.insert("tax_paid".into(), Value::from(paid));
             paid
         } else {
             tax
         };
-        for (line, value) in [
-            ("revenue", revenue),
-            ("cogs", cogs),
-            ("gross_profit", gross),
-            ("opex", opex),
-            ("ebitda", ebitda),
-            ("da", cfg.da_monthly),
-            ("interest", interest),
-            ("pretax_income", pretax),
-            ("tax", tax),
-            ("net_income", pretax - tax),
-            ("wc_cash_impact", impact),
-            ("capex", cfg.capex_monthly),
-            ("principal", principal),
-        ] {
-            finite(value, line)?;
-            row.insert(line.into(), Value::from(value));
-        }
+        Ok((row, paid))
+    }
+
+    pub fn row(
+        &mut self,
+        p: &Projection,
+        i: usize,
+        m: &Month,
+        payroll: Option<&Payroll>,
+    ) -> Result<Row, String> {
+        let (mut row, paid) = self.income(p, i, m, payroll)?;
+        let cfg = p.cfg;
         let opening = cfg.opening_balances.cash + self.change;
         complete(&mut row, cfg.opening_balances.cash, &mut self.change)?;
-        if let Some([receipts, purchase, stock_change, payables]) = scheduled {
+        if let Some([receipts, purchase, stock_change, payables]) = m.wc.scheduled {
             let cash = [
                 receipts,
                 purchase,
                 stock_change,
                 payables,
-                -opex,
-                -interest,
+                -m.opex,
+                -m.interest,
                 -paid,
                 -payroll.map_or(0.0, Payroll::paid),
             ];
@@ -152,7 +146,7 @@ impl Cash {
             let closing = [
                 opening,
                 -cfg.capex_monthly,
-                -principal,
+                -m.principal,
                 -amount(&row, "ending_cash")?,
                 self.residual,
             ];
@@ -162,6 +156,27 @@ impl Cash {
     }
 }
 
+pub(crate) fn profit_and_loss(mut forecast: Row) -> Row {
+    forecast.retain(|line, _| {
+        matches!(
+            line.as_str(),
+            "revenue"
+                | "cogs"
+                | "gross_profit"
+                | "opex"
+                | "bad_debts"
+                | "payroll"
+                | "ebitda"
+                | "da"
+                | "interest"
+                | "pretax_income"
+                | "tax"
+                | "net_income"
+        )
+    });
+    forecast
+}
+
 pub(crate) fn amount(row: &Row, line: &str) -> Result<f64, String> {
     row.get(line)
         .and_then(Value::as_f64)
@@ -169,11 +184,7 @@ pub(crate) fn amount(row: &Row, line: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("need a finite {line}"))
 }
 
-fn complete(
-    row: &mut BTreeMap<String, Value>,
-    opening: f64,
-    cumulative: &mut f64,
-) -> Result<(), String> {
+fn complete(row: &mut Row, opening: f64, cumulative: &mut f64) -> Result<(), String> {
     let mut operating =
         amount(row, "net_income")? + amount(row, "da")? + amount(row, "wc_cash_impact")?;
     if row.contains_key("tax_paid") {
@@ -193,6 +204,16 @@ fn complete(
     ] {
         finite(value, line)?;
         row.insert(line.into(), Value::from(value));
+    }
+    Ok(())
+}
+
+fn check_base_row(row: &Row, first: &Row) -> Result<(), String> {
+    if row.contains_key("payroll")
+        || row.contains_key("payroll_paid")
+        || row.contains_key("tax_paid") != first.contains_key("tax_paid")
+    {
+        return Err("receipt shifts require a consistent base cash flow table".into());
     }
     Ok(())
 }
@@ -219,12 +240,7 @@ pub fn apply_receipt_delay(
     let opening = amount(first, "ending_cash")? - amount(first, "change_in_cash")?;
     let mut cumulative = 0.0;
     for (key, row) in &mut rows {
-        if row.contains_key("payroll")
-            || row.contains_key("payroll_paid")
-            || row.contains_key("tax_paid") != first.contains_key("tax_paid")
-        {
-            return Err("receipt shifts require a consistent base cash flow table".into());
-        }
+        check_base_row(row, first)?;
         if key == month || key == to_month {
             let old = amount(row, "wc_cash_impact")?;
             let shifted = if key == month {
