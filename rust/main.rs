@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cash13_export_cli;
+mod driver_cli;
 mod output_manifest_cli;
 mod portfolio_cli;
 mod python_text;
@@ -111,6 +112,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack asset-movement CONFIG.yaml
        au-fpa-pack depreciation-evidence EVIDENCE.json
        au-fpa-pack depreciation-schedule EVIDENCE.json CONFIG.yaml
+       au-fpa-pack driver-snapshot rba|abs NAME FILE.csv RETRIEVED_DATE OUT_DIR [COLUMN=VALUE]...
        au-fpa-pack payments-by-month CONFIG.yaml
        au-fpa-pack tax-cashflow-overlay CONFIG.yaml
        au-fpa-pack tax-report CONFIG.yaml
@@ -353,6 +355,7 @@ fn file_report(command: &str, args: &[OsString]) -> Report {
             )?)
         }
         ("model-export", [config, output]) => json(au_fpa_pack::model_export(config, output)?),
+        ("driver-snapshot", _) => driver_cli::run(args),
         _ => calculation(command, args),
     }
 }

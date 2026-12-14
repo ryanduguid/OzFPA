@@ -117,7 +117,7 @@ fn invalid_snapshots_create_nothing() {
 fn a_file_name_the_system_refuses_is_reported() {
     let root = tempfile::tempdir().unwrap();
     let mut series = edge_series();
-    series.name = "n".repeat(300);
+    series.name = "n".repeat(5_000);
     let error = series.save_snapshot(root.path()).unwrap_err();
     assert!(error.contains(&series.name), "{error}");
     assert_eq!(root.path().read_dir().unwrap().count(), 0);

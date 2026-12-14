@@ -37,7 +37,8 @@ impl DriverSeries {
         self.check_snapshot()?;
         let mut bytes = Vec::new();
         let mut json = Serializer::with_formatter(&mut bytes, Python(PrettyFormatter::new()));
-        self.serialize(&mut json).expect("write to Vec");
+        self.serialize(&mut json)
+            .expect("string keys, strings, dates and floats serialise into a Vec without error");
         fs::create_dir_all(directory).map_err(|error| file_error(directory, error))?;
         let base = format!("{}_{}_{}", self.source, self.name, self.retrieved);
         let mut path = directory.join(format!("{base}.json"));
@@ -281,10 +282,9 @@ impl Formatter for Python {
     }
 }
 
-#[cfg(test)]
 #[test]
-fn nested_values_must_be_containers() {
+fn nested_visitor_names_what_it_expects() {
     let error = Nested(0).visit_bool::<serde_json::Error>(true);
     let message = error.unwrap_err().to_string();
-    assert!(message.contains("expected a JSON array or object"));
+    assert!(message.ends_with("a JSON array or object"), "{message}");
 }

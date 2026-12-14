@@ -1444,3 +1444,16 @@ conflicting values and ambiguous selections.
 `save_snapshot` writes the series as JSON with the bytes of the Python
 package, apart from Python's CRLF line endings on Windows, and never replaces
 an existing file. `load_snapshot` reads a snapshot from either implementation.
+
+The `driver-snapshot` command reads one saved table and saves its snapshot.
+Give the source, `rba` or `abs`, the series name, the file, the date you
+downloaded it as `YYYY-MM-DD` and the output folder. For an ABS series, add
+a `COLUMN=VALUE` pair for each dimension that selects it, using the columns
+and codes in the file. An RBA series takes no pairs. The command prints the
+path it wrote. It creates nothing when it refuses the source, the name, the
+date, a pair or the contents of the file.
+
+```text
+au-fpa-pack driver-snapshot rba cash_rate_target f1-data.csv 2026-08-28 data/drivers
+au-fpa-pack driver-snapshot abs wpi wpi.csv 2026-08-28 data/drivers REGION=AUS
+```

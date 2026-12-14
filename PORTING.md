@@ -207,6 +207,9 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `au/drivers.py` without downloads | RBA and ABS driver series from saved CSV text, with skipped observations in source order, and snapshots with the Python JSON bytes |
 
 The driver series port reads text that the caller has already downloaded.
+The `driver-snapshot` command saves one series from one saved file, with the
+download date given by the caller. The downloads and the batch report of
+`scripts/au_drivers_snapshot.py` stay in Python.
 Rust refuses some inputs that Python reads or skips: RBA dates other than
 `DD-Mon-YYYY` and `YYYY-MM-DD`, ABS periods other than `YYYY-MM`, `YYYY-Qn`
 and `YYYYQn`, ABS `YYYY-MM` periods in years 1 to 12 with months 13 to 99,
