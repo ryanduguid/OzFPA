@@ -21,6 +21,48 @@ pub struct VarianceLine {
     pub within_tolerance: bool,
 }
 
+fn reconcile_line(
+    line: &str,
+    model: f64,
+    actual: f64,
+    tolerance: f64,
+) -> Result<VarianceLine, String> {
+    if !model.is_finite() || !actual.is_finite() {
+        return Err(format!(
+            "reconciliation {} operands must be finite",
+            quote(line)
+        ));
+    }
+    let variance = model - actual;
+    if !variance.is_finite() {
+        return Err(format!(
+            "reconciliation {} variance must be finite",
+            quote(line)
+        ));
+    }
+    let (variance_pct, within_tolerance) = if actual == 0.0 {
+        let equal = model == 0.0;
+        (equal.then_some(0.0), equal)
+    } else {
+        let pct = variance / actual.abs();
+        if !pct.is_finite() {
+            return Err(format!(
+                "reconciliation {} percentage must be finite",
+                quote(line)
+            ));
+        }
+        (Some(pct), pct.abs() <= tolerance)
+    };
+    Ok(VarianceLine {
+        line: line.to_string(),
+        model,
+        actual,
+        variance,
+        variance_pct,
+        within_tolerance,
+    })
+}
+
 /// Compare matching line sets in actuals order. Percentages use the absolute actual.
 pub fn reconcile(
     model: &IndexMap<String, f64>,
@@ -45,43 +87,7 @@ pub fn reconcile(
     }
     actual
         .iter()
-        .map(|(line, &actual)| {
-            let model = model[line];
-            if !model.is_finite() || !actual.is_finite() {
-                return Err(format!(
-                    "reconciliation {} operands must be finite",
-                    quote(line)
-                ));
-            }
-            let variance = model - actual;
-            if !variance.is_finite() {
-                return Err(format!(
-                    "reconciliation {} variance must be finite",
-                    quote(line)
-                ));
-            }
-            let (variance_pct, within_tolerance) = if actual == 0.0 {
-                let equal = model == 0.0;
-                (equal.then_some(0.0), equal)
-            } else {
-                let pct = variance / actual.abs();
-                if !pct.is_finite() {
-                    return Err(format!(
-                        "reconciliation {} percentage must be finite",
-                        quote(line)
-                    ));
-                }
-                (Some(pct), pct.abs() <= tolerance)
-            };
-            Ok(VarianceLine {
-                line: line.clone(),
-                model,
-                actual,
-                variance,
-                variance_pct,
-                within_tolerance,
-            })
-        })
+        .map(|(line, &actual)| reconcile_line(line, model[line], actual, tolerance))
         .collect()
 }
 

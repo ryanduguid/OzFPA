@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use indexmap::IndexMap;
@@ -131,14 +131,7 @@ fn schedule_list<T: serde::de::DeserializeOwned>(
         .transpose()
 }
 
-fn derive(
-    workspace: &Workspace,
-    config: &Path,
-    out: &Path,
-    export: &RawValue,
-    protected: &mut Protected,
-) -> Result<Cash13TaxExport, String> {
-    let export = object(export).ok_or("export must be an object")?;
+fn check_export_keys(export: &Fields<'_>) -> Result<(), String> {
     let mut unknown: Vec<_> = export
         .keys()
         .filter(|key| {
@@ -177,6 +170,10 @@ fn derive(
                 .join(", ")
         ));
     }
+    Ok(())
+}
+
+fn check_export_config(workspace: &Workspace, config: &Path) -> Result<(), String> {
     if workspace
         .exists(config)
         .map_err(|error| file_error(config, error))?
@@ -195,6 +192,65 @@ fn derive(
     {
         return Err("the config must be written to a .yaml or .yml file".into());
     }
+    Ok(())
+}
+
+fn export_tax_options(export: &Fields<'_>) -> Result<Cash13TaxOptions, String> {
+    Ok(Cash13TaxOptions {
+        bas_cycle: tax_option(export, "bas_cycle")?,
+        lodgment_channel: tax_option(export, "lodgment_channel")?,
+        december_agent_date: tax_option(export, "december_agent_date")?,
+        paygw_accounts: account_names(export, "paygw_accounts", false)?,
+        paygw_withholder: tax_option(export, "paygw_withholder")
+            .map_err(|_| "export.paygw_withholder must be small or medium")?,
+        deferred_bas_payer: tax_option(export, "deferred_bas_payer")?,
+    })
+}
+
+struct ExportPaths {
+    balance_sheet: PathBuf,
+    receivables: Option<PathBuf>,
+    payables: Option<PathBuf>,
+    paid_invoices: Option<PathBuf>,
+    paid_receipts: Option<PathBuf>,
+}
+
+fn export_paths(
+    workspace: &Workspace,
+    export: &Fields<'_>,
+    out: &Path,
+) -> Result<ExportPaths, String> {
+    let input = |key: &str| {
+        export
+            .get(key)
+            .map(|value| workspace.path(Some(value), &format!("export.{key}")))
+            .transpose()
+    };
+    let paths = ExportPaths {
+        balance_sheet: workspace
+            .path(export.get("balance_sheet").copied(), "export.balance_sheet")?,
+        receivables: input("receivables")?,
+        payables: input("payables")?,
+        paid_invoices: input("paid_invoices")?,
+        paid_receipts: input("paid_receipts")?,
+    };
+    if [
+        Some(paths.balance_sheet.as_path()),
+        paths.receivables.as_deref(),
+        paths.payables.as_deref(),
+        paths.paid_invoices.as_deref(),
+        paths.paid_receipts.as_deref(),
+    ]
+    .contains(&Some(out))
+    {
+        return Err("out must not overwrite an export file".into());
+    }
+    Ok(paths)
+}
+
+fn export_window(
+    export: &Fields<'_>,
+) -> Result<(chrono::NaiveDate, Option<chrono::NaiveDate>, usize), String> {
     let date = |key: &str| {
         string(export.get(key).copied())
             .as_deref()
@@ -211,56 +267,47 @@ fn derive(
         Some(value) if integer(value.get()) => value.get().parse().unwrap_or(0),
         _ => return Err("export.weeks must be a whole number".into()),
     };
-    let input = |key: &str| {
-        export
-            .get(key)
-            .map(|value| workspace.path(Some(value), &format!("export.{key}")))
-            .transpose()
-    };
-    let receivables = input("receivables")?;
-    let payables = input("payables")?;
-    let paid_invoices = input("paid_invoices")?;
-    let paid_receipts = input("paid_receipts")?;
-    let balance_sheet =
-        workspace.path(export.get("balance_sheet").copied(), "export.balance_sheet")?;
-    let message = "out must not overwrite an export file";
-    if out == balance_sheet
-        || receivables.as_deref() == Some(out)
-        || payables.as_deref() == Some(out)
-        || paid_invoices.as_deref() == Some(out)
-        || paid_receipts.as_deref() == Some(out)
-    {
-        return Err(message.into());
-    }
+    Ok((window_start, balance_sheet_date, weeks))
+}
+
+fn derive(
+    workspace: &Workspace,
+    config: &Path,
+    out: &Path,
+    export: &RawValue,
+    protected: &mut Protected,
+) -> Result<Cash13TaxExport, String> {
+    let export = object(export).ok_or("export must be an object")?;
+    check_export_keys(&export)?;
+    check_export_config(workspace, config)?;
+    let (window_start, balance_sheet_date, weeks) = export_window(&export)?;
+    let paths = export_paths(workspace, &export, out)?;
     let bank = account_names(&export, "bank_accounts", true)?;
     let bas = account_names(&export, "bas_accounts", false)?;
-    let tax = Cash13TaxOptions {
-        bas_cycle: tax_option(&export, "bas_cycle")?,
-        lodgment_channel: tax_option(&export, "lodgment_channel")?,
-        december_agent_date: tax_option(&export, "december_agent_date")?,
-        paygw_accounts: account_names(&export, "paygw_accounts", false)?,
-        paygw_withholder: tax_option(&export, "paygw_withholder")
-            .map_err(|_| "export.paygw_withholder must be small or medium")?,
-        deferred_bas_payer: tax_option(&export, "deferred_bas_payer")?,
-    };
+    let tax = export_tax_options(&export)?;
     let options = Cash13ExportOptions {
-        balance_sheet: &balance_sheet,
+        balance_sheet: &paths.balance_sheet,
         balance_sheet_date,
         bank_accounts: &bank.iter().map(String::as_str).collect::<Vec<_>>(),
         window_start,
-        receivables: receivables.as_deref(),
-        payables: payables.as_deref(),
+        receivables: paths.receivables.as_deref(),
+        payables: paths.payables.as_deref(),
         bas_accounts: &bas.iter().map(String::as_str).collect::<Vec<_>>(),
         weeks,
     };
     let extra = Supplements {
-        paid_invoices: paid_invoices.as_deref(),
-        paid_receipts: paid_receipts.as_deref(),
+        paid_invoices: paths.paid_invoices.as_deref(),
+        paid_receipts: paths.paid_receipts.as_deref(),
         payroll: schedule_list(&export, "payroll")?,
         loans: schedule_list(&export, "loans")?,
     };
     from_exports(options, &tax, extra, |path| {
-        read(workspace, path, protected, message)
+        read(
+            workspace,
+            path,
+            protected,
+            "out must not overwrite an export file",
+        )
     })
 }
 
@@ -269,7 +316,78 @@ enum Source {
     Derived(Box<Cash13TaxExport>),
 }
 
-fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
+fn write_workbook_outputs(
+    workspace: &Workspace,
+    out: &Path,
+    config_path: &Path,
+    source: Source,
+    forecast: &crate::Forecast,
+    has_scenarios: bool,
+    protected: &Protected,
+) -> Result<(), String> {
+    let mut xlsx = build_workbook(forecast, has_scenarios).map_err(|error| error.to_string())?;
+    let stage = workspace
+        .stage(out)
+        .map_err(|error| file_error(out, error))?;
+    let mut file = stage.open().map_err(|error| file_error(out, error))?;
+    xlsx.save_to_writer(&mut file)
+        .map_err(|error| error.to_string())?;
+    check_archive(&mut file, xlsx.worksheets().len()).map_err(|error| error.to_string())?;
+    drop(file);
+    stage
+        .check_inputs(protected)
+        .map_err(|error| file_error(out, error))?;
+    if let Source::Derived(export) = source {
+        let yaml = export.yaml()?;
+        let config = workspace
+            .stage(config_path)
+            .map_err(|error| file_error(config_path, error))?;
+        config
+            .open()
+            .and_then(|mut file| file.write_all(yaml.as_bytes()))
+            .map_err(|error| file_error(config_path, error))?;
+        config
+            .install_new(|| stage.replace())
+            .map_err(|error| file_error(config_path, error))?;
+    } else {
+        stage.replace().map_err(|error| file_error(out, error))?;
+    }
+    Ok(())
+}
+
+fn workbook_summary(
+    out: &Path,
+    forecast: &crate::Forecast,
+    source: &Source,
+    has_scenarios: bool,
+) -> Result<Value, String> {
+    let base = &forecast.scenarios[0];
+    let workbook_path = out
+        .iter()
+        .map(|part| part.to_str().ok_or("out must be a UTF-8 path"))
+        .collect::<Result<Vec<_>, _>>()?
+        .join("/");
+    let mut result = json!({
+        "workbook": workbook_path,
+        "weeks": forecast.weekly.len(),
+        "closing_cash": base.ending_cash,
+        "runway": Cash13Runway::from(base),
+    });
+    if let Source::Derived(export) = source {
+        result["derived"] =
+            serde_json::to_value(export.full_receipt()).map_err(|error| error.to_string())?;
+    }
+    if has_scenarios {
+        result["scenarios"] =
+            serde_json::to_value(&forecast.scenarios).map_err(|error| error.to_string())?;
+    }
+    Ok(result)
+}
+
+fn workbook_paths(
+    workspace: &Workspace,
+    args: &Fields<'_>,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let config_path = workspace.path(args.get("config").copied(), "config")?;
     let out = workspace.path(args.get("out").copied(), "out")?;
     if !out
@@ -278,19 +396,23 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
     {
         return Err("out must name an .xlsx file".into());
     }
-    let config_message = "out must not overwrite the configuration";
-    let scenarios_message = "out must not overwrite the scenarios file";
     if out == config_path {
-        return Err(config_message.into());
+        return Err("out must not overwrite the configuration".into());
     }
     let scenarios_path = args
         .get("scenarios")
         .map(|value| workspace.path(Some(value), "scenarios"))
         .transpose()?;
     if scenarios_path.as_deref() == Some(&out) {
-        return Err(scenarios_message.into());
+        return Err("out must not overwrite the scenarios file".into());
     }
+    Ok((config_path, out, scenarios_path))
+}
 
+fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
+    let (config_path, out, scenarios_path) = workbook_paths(workspace, args)?;
+    let config_message = "out must not overwrite the configuration";
+    let scenarios_message = "out must not overwrite the scenarios file";
     let mut protected = Vec::new();
     let source = match args.get("export") {
         Some(value) => Source::Derived(Box::new(derive(
@@ -318,54 +440,15 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
         })
         .transpose()?;
     let forecast = cash13_from_config(config, scenarios.as_deref())?;
-    let base = &forecast.scenarios[0];
-    let workbook_path = out
-        .iter()
-        .map(|part| part.to_str().ok_or("out must be a UTF-8 path"))
-        .collect::<Result<Vec<_>, _>>()?
-        .join("/");
-    let mut result = json!({
-        "workbook": workbook_path,
-        "weeks": forecast.weekly.len(),
-        "closing_cash": base.ending_cash,
-        "runway": Cash13Runway::from(base),
-    });
-    if let Source::Derived(export) = &source {
-        result["derived"] =
-            serde_json::to_value(export.full_receipt()).map_err(|error| error.to_string())?;
-    }
-    if scenarios.is_some() {
-        result["scenarios"] =
-            serde_json::to_value(&forecast.scenarios).map_err(|error| error.to_string())?;
-    }
-
-    let mut xlsx =
-        build_workbook(&forecast, scenarios.is_some()).map_err(|error| error.to_string())?;
-    let stage = workspace
-        .stage(&out)
-        .map_err(|error| file_error(&out, error))?;
-    let mut file = stage.open().map_err(|error| file_error(&out, error))?;
-    xlsx.save_to_writer(&mut file)
-        .map_err(|error| error.to_string())?;
-    check_archive(&mut file, xlsx.worksheets().len()).map_err(|error| error.to_string())?;
-    drop(file);
-    stage
-        .check_inputs(&protected)
-        .map_err(|error| file_error(&out, error))?;
-    if let Source::Derived(export) = source {
-        let yaml = export.yaml()?;
-        let config = workspace
-            .stage(&config_path)
-            .map_err(|error| file_error(&config_path, error))?;
-        config
-            .open()
-            .and_then(|mut file| file.write_all(yaml.as_bytes()))
-            .map_err(|error| file_error(&config_path, error))?;
-        config
-            .install_new(|| stage.replace())
-            .map_err(|error| file_error(&config_path, error))?;
-    } else {
-        stage.replace().map_err(|error| file_error(&out, error))?;
-    }
+    let result = workbook_summary(&out, &forecast, &source, scenarios.is_some())?;
+    write_workbook_outputs(
+        workspace,
+        &out,
+        &config_path,
+        source,
+        &forecast,
+        scenarios.is_some(),
+        &protected,
+    )?;
     Ok(result)
 }

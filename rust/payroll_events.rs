@@ -291,21 +291,12 @@ fn decode_paydays<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<NaiveDate>,
         .collect()
 }
 
-/// Generate forecast events using supplied dates and optional due-date rules.
-/// A supplied due date takes precedence for its component and obligation date.
-pub fn settlement_events_from_config(config: &str) -> Result<Vec<PayrollEvent>, String> {
-    let input: Input = parse(config)?;
-    let policies = &input.due_rules;
-    let withholding = match (
-        input.payg_withholding_rate_assumption,
-        input.role_withholding.as_deref(),
-    ) {
-        (Some(rate), None) => Withholding::AverageRate(rate),
-        (None, Some(roles)) => Withholding::Roles(roles),
-        _ => return Err("choose either the average-rate assumption or role_withholding".into()),
-    };
+fn collect_due_dates(
+    due_dates: Vec<DueDate>,
+    policies: &PayrollDueRules,
+) -> Result<BTreeMap<String, BTreeMap<NaiveDate, NaiveDate>>, String> {
     let mut dates: BTreeMap<String, BTreeMap<NaiveDate, NaiveDate>> = BTreeMap::new();
-    for row in input.due_dates {
+    for row in due_dates {
         let component = row.component;
         let previous = dates
             .entry(component.clone())
@@ -321,6 +312,23 @@ pub fn settlement_events_from_config(config: &str) -> Result<Vec<PayrollEvent>, 
     for component in policies.components() {
         dates.entry(component.into()).or_default();
     }
+    Ok(dates)
+}
+
+/// Generate forecast events using supplied dates and optional due-date rules.
+/// A supplied due date takes precedence for its component and obligation date.
+pub fn settlement_events_from_config(config: &str) -> Result<Vec<PayrollEvent>, String> {
+    let input: Input = parse(config)?;
+    let policies = &input.due_rules;
+    let withholding = match (
+        input.payg_withholding_rate_assumption,
+        input.role_withholding.as_deref(),
+    ) {
+        (Some(rate), None) => Withholding::AverageRate(rate),
+        (None, Some(roles)) => Withholding::Roles(roles),
+        _ => return Err("choose either the average-rate assumption or role_withholding".into()),
+    };
+    let dates = collect_due_dates(input.due_dates, policies)?;
     let mut rules = dates
         .iter()
         .map(|(component, days)| {

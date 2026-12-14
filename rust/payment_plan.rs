@@ -233,6 +233,70 @@ pub fn payment_plan_estimate(config: &str) -> Result<PaymentPlanEstimate, String
     plan_rows(&terms, owed, upfront, instalment)
 }
 
+fn apply_payment(
+    balance: &mut BigUint,
+    paid: &mut BigUint,
+    limit: &BigUint,
+) -> Result<(BigUint, bool), String> {
+    let due = cents(balance)?;
+    // A payment equal to the rounded balance clears even at a half cent.
+    let cleared = &due <= limit;
+    let payment = due.min(limit.clone());
+    let ticks = &payment * CENT_TICKS;
+    *paid = rounded(std::mem::take(paid) + &ticks);
+    if !cleared {
+        *balance = rounded(std::mem::take(balance) - ticks);
+    }
+    Ok((payment, cleared))
+}
+
+fn plan_payment_row(
+    number: u32,
+    day: NaiveDate,
+    payment: &BigUint,
+    owed: &BigUint,
+    gic_so_far: &BigUint,
+    shown: &BigUint,
+    paid: &BigUint,
+) -> PlanPayment {
+    PlanPayment {
+        period_label: if number == 0 {
+            "upfront".into()
+        } else {
+            format!("instalment {number}")
+        },
+        due_date: day,
+        amount: dollars(payment, 2),
+        gic_accrued: dollars(&(gic_so_far - shown), 2),
+        closing_balance: displayed_balance(owed, gic_so_far, paid),
+    }
+}
+
+fn accrue_gic(
+    day: NaiveDate,
+    scale: &BigUint,
+    balance: &mut BigUint,
+    gic: &mut BigUint,
+) -> Result<(), String> {
+    let interest = round_decimal(&*balance * GIC.rate(day)?, scale);
+    *balance = rounded(std::mem::take(balance) + &interest);
+    *gic = rounded(std::mem::take(gic) + interest);
+    Ok(())
+}
+
+fn cleared_estimate(
+    schedule: Vec<PlanPayment>,
+    gic_so_far: &BigUint,
+    paid: &BigUint,
+) -> PaymentPlanEstimate {
+    PaymentPlanEstimate {
+        schedule,
+        estimated_gic: dollars(gic_so_far, 2),
+        total_paid: dollars(paid, SCALE),
+        note: ESTIMATE_NOTE,
+    }
+}
+
 fn plan_rows(
     terms: &Terms,
     owed: u128,
@@ -241,57 +305,35 @@ fn plan_rows(
 ) -> Result<PaymentPlanEstimate, String> {
     let scale = BigUint::from(CENT_TICKS) * 100_u8;
     let owed = BigUint::from(owed) * CENT_TICKS;
-    let mut balance = owed.clone();
-    let mut gic = BigUint::ZERO;
-    let mut paid = BigUint::ZERO;
-    let mut shown = BigUint::ZERO;
-    let mut day = terms.due_date;
-    let mut pay_on = terms.upfront_on;
-    let mut number = 0;
-    let upfront = BigUint::from(upfront);
-    let instalment = BigUint::from(instalment);
+    let (mut balance, mut gic, mut paid, mut shown) =
+        (owed.clone(), BigUint::ZERO, BigUint::ZERO, BigUint::ZERO);
+    let (mut day, mut pay_on, mut number) = (terms.due_date, terms.upfront_on, 0);
+    let (upfront, instalment) = (BigUint::from(upfront), BigUint::from(instalment));
     let mut schedule = Vec::new();
     loop {
         let pay_day = day == pay_on;
-        let mut payment = BigUint::ZERO;
-        let mut cleared = false;
-        if pay_day {
-            let due = cents(&balance)?;
+        let (payment, cleared) = if pay_day {
             let limit = if number == 0 { &upfront } else { &instalment };
-            // A payment equal to the rounded balance clears even at a half cent.
-            cleared = &due <= limit;
-            payment = due.min(limit.clone());
-            let ticks = &payment * CENT_TICKS;
-            paid = rounded(paid + &ticks);
-            if !cleared {
-                balance = rounded(balance - ticks);
-            }
-        }
+            apply_payment(&mut balance, &mut paid, limit)?
+        } else {
+            (BigUint::ZERO, false)
+        };
         if !cleared {
-            let interest = round_decimal(&balance * GIC.rate(day)?, &scale);
-            balance = rounded(balance + &interest);
-            gic = rounded(gic + interest);
+            accrue_gic(day, &scale, &mut balance, &mut gic)?;
         }
         if pay_day {
             let gic_so_far = cents(&gic)?;
-            schedule.push(PlanPayment {
-                period_label: if number == 0 {
-                    "upfront".into()
-                } else {
-                    format!("instalment {number}")
-                },
-                due_date: day,
-                amount: dollars(&payment, 2),
-                gic_accrued: dollars(&(&gic_so_far - &shown), 2),
-                closing_balance: displayed_balance(&owed, &gic_so_far, &paid),
-            });
+            schedule.push(plan_payment_row(
+                number,
+                day,
+                &payment,
+                &owed,
+                &gic_so_far,
+                &shown,
+                &paid,
+            ));
             if cleared {
-                return Ok(PaymentPlanEstimate {
-                    schedule,
-                    estimated_gic: dollars(&gic_so_far, 2),
-                    total_paid: dollars(&paid, SCALE),
-                    note: ESTIMATE_NOTE,
-                });
+                return Ok(cleared_estimate(schedule, &gic_so_far, &paid));
             }
             shown = gic_so_far;
             pay_on = terms

@@ -109,6 +109,43 @@ impl Payroll {
     }
 }
 
+fn settle_month(
+    key: &str,
+    group: [Entries; 5],
+    closing: &mut Amounts,
+    residual: &mut Amounts,
+) -> Result<Payroll, String> {
+    let mut pay = Payroll::default();
+    for (k, amounts) in group.into_iter().enumerate() {
+        let context = |e| format!("{key} {}: {e}", COMPONENTS[k]);
+        let (due, due_gap) = total(amounts.obligations, "payroll obligations").map_err(context)?;
+        let (paid, paid_gap) = total(amounts.cash, "payroll payments").map_err(context)?;
+        let end = closing[k] + (due - paid);
+        residual[k] = check_gap(
+            [
+                closing[k],
+                due,
+                -paid,
+                -end,
+                residual[k],
+                due_gap,
+                -paid_gap,
+            ],
+            "closing payroll liability",
+        )
+        .map_err(context)?;
+        closing[k] = end;
+        pay.obligations[k] = due;
+        pay.cash[k] = paid;
+    }
+    pay.closing = *closing;
+    check_gap(
+        pay.cash.into_iter().chain([-pay.paid()]),
+        "total payroll payments",
+    )?;
+    Ok(pay)
+}
+
 pub(crate) fn settle(
     events: &[PayrollEvent],
     months: &[String],
@@ -143,36 +180,7 @@ pub(crate) fn settle(
     let mut closing = opening;
     let mut result = Vec::with_capacity(months.len());
     for (key, group) in months.iter().zip(entries) {
-        let mut pay = Payroll::default();
-        for (k, amounts) in group.into_iter().enumerate() {
-            let context = |e| format!("{key} {}: {e}", COMPONENTS[k]);
-            let (due, due_gap) =
-                total(amounts.obligations, "payroll obligations").map_err(context)?;
-            let (paid, paid_gap) = total(amounts.cash, "payroll payments").map_err(context)?;
-            let end = closing[k] + (due - paid);
-            residual[k] = check_gap(
-                [
-                    closing[k],
-                    due,
-                    -paid,
-                    -end,
-                    residual[k],
-                    due_gap,
-                    -paid_gap,
-                ],
-                "closing payroll liability",
-            )
-            .map_err(context)?;
-            closing[k] = end;
-            pay.obligations[k] = due;
-            pay.cash[k] = paid;
-        }
-        pay.closing = closing;
-        check_gap(
-            pay.cash.into_iter().chain([-pay.paid()]),
-            "total payroll payments",
-        )?;
-        result.push(pay);
+        result.push(settle_month(key, group, &mut closing, &mut residual)?);
     }
     Ok((opening, result))
 }

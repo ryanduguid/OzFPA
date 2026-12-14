@@ -255,87 +255,98 @@ impl Payroll {
     }
 }
 
-pub(super) fn payroll(
-    schedules: &[Payroll],
+struct PayrollState<'a> {
     start: NaiveDate,
+    end: NaiveDate,
     weeks: usize,
-    tax: &Cash13TaxOptions,
-    flows: &mut Vec<Flow>,
-    assumptions: &mut Vec<String>,
-) -> Result<PayrollSummary, String> {
-    let end = end(start, weeks)?;
-    let cal = calendar(None)?;
-    let mut seen = HashSet::new();
-    let mut by_due = BTreeMap::<NaiveDate, BigDecimal>::new();
-    let mut risks = Vec::new();
-    let mut omitted = Vec::new();
-    let mut wages = BigDecimal::zero();
-    let mut super_total = BigDecimal::zero();
-    let mut withheld = BigDecimal::zero();
-    let mut events = 0;
-    for schedule in schedules {
-        let label = &schedule.name;
-        if !seen.insert(label) {
-            return Err(format!("duplicate payroll schedule name {label:?}"));
+    cal: &'a PayrollHolidayCalendar,
+    flows: &'a mut Vec<Flow>,
+    by_due: BTreeMap<NaiveDate, BigDecimal>,
+    risks: Vec<BreachRisk>,
+    omitted: Vec<&'a str>,
+    wages: BigDecimal,
+    super_total: BigDecimal,
+    events: usize,
+}
+
+impl<'a> PayrollState<'a> {
+    fn add_super(&mut self, schedule: &'a Payroll) -> Result<(), String> {
+        let kind = schedule.payday_super_kind;
+        let lower = lookback(
+            self.start,
+            kind == PaydaySuperKind::InitialContribution,
+            self.cal,
+        )?;
+        if lower == self.cal.reviewed_from && schedule.first_payday < lower {
+            self.omitted.push(schedule.name.as_str());
         }
+        for payday in dates(
+            schedule.first_payday,
+            &schedule.cadence,
+            lower,
+            self.end,
+            schedule.end_date,
+        )? {
+            let deadline = Terms::scheduled(payday, kind, schedule.clearing_house_business_days)
+                .deadline(self.cal)?;
+            let Some(week) = window_week(deadline.cash_initiation_date, self.start, self.weeks)
+            else {
+                continue;
+            };
+            let due_date = deadline.due_date;
+            if deadline.statutory_breach_risk {
+                self.risks.push(BreachRisk {
+                    schedule: schedule.name.clone(),
+                    payday,
+                    due_date,
+                    expected_receipt_date: deadline
+                        .expected_receipt_date
+                        .expect("scheduled contribution"),
+                });
+            }
+            self.flows.push(Flow::once(
+                format!(
+                    "{} super guarantee (payday {payday}, due {due_date})",
+                    schedule.name
+                ),
+                schedule.super_guarantee,
+                week,
+            ));
+            self.super_total += decimal(schedule.super_guarantee);
+            self.events += 1;
+        }
+        Ok(())
+    }
+
+    fn add_schedule(
+        &mut self,
+        schedule: &'a Payroll,
+        tax: &Cash13TaxOptions,
+    ) -> Result<(), String> {
+        let label = &schedule.name;
         schedule.validate()?;
         let paydays = dates(
             schedule.first_payday,
             &schedule.cadence,
-            start,
-            end,
+            self.start,
+            self.end,
             schedule.end_date,
         )?;
         if schedule.net_wages > 0.0 {
             for &payday in &paydays {
-                let week = window_week(payday, start, weeks).expect("scheduled in window");
-                flows.push(Flow::once(
+                let week =
+                    window_week(payday, self.start, self.weeks).expect("scheduled in window");
+                self.flows.push(Flow::once(
                     format!("{label} net wages ({payday})"),
                     schedule.net_wages,
                     week,
                 ));
-                wages += decimal(schedule.net_wages);
-                events += 1;
+                self.wages += decimal(schedule.net_wages);
+                self.events += 1;
             }
         }
         if schedule.super_guarantee > 0.0 {
-            let kind = schedule.payday_super_kind;
-            let lower = lookback(start, kind == PaydaySuperKind::InitialContribution, cal)?;
-            if lower == cal.reviewed_from && schedule.first_payday < lower {
-                omitted.push(label.as_str());
-            }
-            for payday in dates(
-                schedule.first_payday,
-                &schedule.cadence,
-                lower,
-                end,
-                schedule.end_date,
-            )? {
-                let deadline =
-                    Terms::scheduled(payday, kind, schedule.clearing_house_business_days)
-                        .deadline(cal)?;
-                let Some(week) = window_week(deadline.cash_initiation_date, start, weeks) else {
-                    continue;
-                };
-                let due_date = deadline.due_date;
-                if deadline.statutory_breach_risk {
-                    risks.push(BreachRisk {
-                        schedule: label.clone(),
-                        payday,
-                        due_date,
-                        expected_receipt_date: deadline
-                            .expected_receipt_date
-                            .expect("scheduled contribution"),
-                    });
-                }
-                flows.push(Flow::once(
-                    format!("{label} super guarantee (payday {payday}, due {due_date})"),
-                    schedule.super_guarantee,
-                    week,
-                ));
-                super_total += decimal(schedule.super_guarantee);
-                events += 1;
-            }
+            self.add_super(schedule)?;
         }
         if schedule.payg_withholding > 0.0 {
             let rule = tax.withholding_rule(
@@ -344,38 +355,32 @@ pub(super) fn payroll(
             rule.validate()?;
             for payday in paydays {
                 let due = rule.due_date(payday)?;
-                if (start..end).contains(&due) {
-                    *by_due.entry(due).or_default() += decimal(schedule.payg_withholding);
-                    events += 1;
+                if (self.start..self.end).contains(&due) {
+                    *self.by_due.entry(due).or_default() += decimal(schedule.payg_withholding);
+                    self.events += 1;
                 }
             }
         }
+        Ok(())
     }
-    for (due, total) in by_due {
-        let week = window_week(due, start, weeks).expect("due in window");
-        flows.push(Flow::once(
-            format!("PAYG withholding (due {due})"),
-            amount(&total, "withholding due")?,
-            week,
-        ));
-        withheld += total;
-    }
-    let summary = PayrollSummary {
-        schedules: schedules.len(),
-        events,
-        net_wages_total: amount(&wages, "net wages")?,
-        super_guarantee_total: amount(&super_total, "super guarantee")?,
-        payg_withholding_total: amount(&withheld, "withholding")?,
-        statutory_breach_risk: !risks.is_empty(),
-        breach_risk_events: risks,
-    };
+}
+
+fn append_payroll_assumptions(
+    summary: &PayrollSummary,
+    wages: BigDecimal,
+    super_total: BigDecimal,
+    withheld: BigDecimal,
+    omitted: &[&str],
+    reviewed_from: NaiveDate,
+    assumptions: &mut Vec<String>,
+) {
     assumptions.push(format!(
         "Scheduled payroll ({} schedule(s)): net wages {}, \
          super guarantee {} (dated by statutory deadline and clearing-house lead days; \
          pre-window scheduled super contributions landing in the forecast window should not also appear in aged \
          payables) and post-opening PAYG withholding {} (grouped by statutory due date; \
          pre-window PAYGW stays in opening liabilities). Paydays are used as supplied without public-holiday shifting.",
-        schedules.len(), two_places(wages), two_places(super_total), two_places(withheld)
+        summary.schedules, two_places(wages), two_places(super_total), two_places(withheld)
     ));
     if summary.statutory_breach_risk {
         let affected = summary
@@ -395,10 +400,82 @@ pub(super) fn payroll(
     }
     if !omitted.is_empty() {
         assumptions.push(format!(
-            "Pre-review super omission: paydays before {} for {} fall outside the public_holidays.yaml review window and are excluded \
+            "Pre-review super omission: paydays before {reviewed_from} for {} fall outside the public_holidays.yaml review window and are excluded \
              even if quarterly super settles inside the forecast.",
-            cal.reviewed_from, omitted.join(", ")
+            omitted.join(", ")
         ));
     }
-    Ok(summary)
+}
+
+impl PayrollState<'_> {
+    fn finish(
+        self,
+        schedule_count: usize,
+        assumptions: &mut Vec<String>,
+    ) -> Result<PayrollSummary, String> {
+        let mut withheld = BigDecimal::zero();
+        for (due, total) in self.by_due {
+            let week = window_week(due, self.start, self.weeks).expect("due in window");
+            self.flows.push(Flow::once(
+                format!("PAYG withholding (due {due})"),
+                amount(&total, "withholding due")?,
+                week,
+            ));
+            withheld += total;
+        }
+        let summary = PayrollSummary {
+            schedules: schedule_count,
+            events: self.events,
+            net_wages_total: amount(&self.wages, "net wages")?,
+            super_guarantee_total: amount(&self.super_total, "super guarantee")?,
+            payg_withholding_total: amount(&withheld, "withholding")?,
+            statutory_breach_risk: !self.risks.is_empty(),
+            breach_risk_events: self.risks,
+        };
+        append_payroll_assumptions(
+            &summary,
+            self.wages,
+            self.super_total,
+            withheld,
+            &self.omitted,
+            self.cal.reviewed_from,
+            assumptions,
+        );
+        Ok(summary)
+    }
+}
+
+pub(super) fn payroll(
+    schedules: &[Payroll],
+    start: NaiveDate,
+    weeks: usize,
+    tax: &Cash13TaxOptions,
+    flows: &mut Vec<Flow>,
+    assumptions: &mut Vec<String>,
+) -> Result<PayrollSummary, String> {
+    let cal = calendar(None)?;
+    let mut state = PayrollState {
+        start,
+        end: end(start, weeks)?,
+        weeks,
+        cal,
+        flows,
+        by_due: BTreeMap::new(),
+        risks: Vec::new(),
+        omitted: Vec::new(),
+        wages: BigDecimal::zero(),
+        super_total: BigDecimal::zero(),
+        events: 0,
+    };
+    let mut seen = HashSet::new();
+    for schedule in schedules {
+        if !seen.insert(&schedule.name) {
+            return Err(format!(
+                "duplicate payroll schedule name {:?}",
+                schedule.name
+            ));
+        }
+        state.add_schedule(schedule, tax)?;
+    }
+    state.finish(schedules.len(), assumptions)
 }

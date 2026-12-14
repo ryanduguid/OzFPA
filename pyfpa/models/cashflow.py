@@ -12,9 +12,6 @@ from pyfpa.models.debt import debt_from_config
 from pyfpa.models.opex import opex_from_config
 from pyfpa.models.revenue import revenue_from_config
 from pyfpa.models.working_capital import _reconcile, _working_capital
-from pyfpa.models.working_capital import (
-    working_capital_from_config as working_capital_from_config,
-)
 
 
 def _tax_series(pretax: pd.Series, opening_nol: float, tax_rate: float) -> pd.Series:

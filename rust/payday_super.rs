@@ -94,10 +94,25 @@ impl Terms {
         }
     }
 
+    fn validate_rejection(&self) -> Result<(), String> {
+        if !self.rejected_payment && (self.returned_on.is_some() || self.resubmitted_on.is_some()) {
+            return Err("returned_on and resubmitted_on require rejected_payment".into());
+        }
+        if self.returned_on.is_some_and(|day| day < self.payday)
+            || self
+                .resubmitted_on
+                .is_some_and(|day| day < self.returned_on.unwrap_or(self.payday))
+        {
+            return Err("payday, return and resubmission must be in order".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn deadline(
         self,
         calendar: &PayrollHolidayCalendar,
     ) -> Result<PaydaySuperDeadline, String> {
+        self.validate_rejection()?;
         let Self {
             payday,
             kind,
@@ -106,29 +121,12 @@ impl Terms {
             returned_on,
             resubmitted_on,
         } = self;
-        if !rejected_payment && (returned_on.is_some() || resubmitted_on.is_some()) {
-            return Err("returned_on and resubmitted_on require rejected_payment".into());
-        }
-        if returned_on.is_some_and(|day| day < payday)
-            || resubmitted_on.is_some_and(|day| day < returned_on.unwrap_or(payday))
-        {
-            return Err("payday, return and resubmission must be in order".into());
-        }
         let (due_date, business_days, as_at) = super_dates(
             payday,
             calendar,
             kind == PaydaySuperKind::InitialContribution,
         )?;
-        let mut cash_initiation_date = due_date;
-        let mut remaining = lag;
-        while remaining > 0 && cash_initiation_date > payday {
-            cash_initiation_date = cash_initiation_date
-                .pred_opt()
-                .ok_or("cash date outside calendar")?;
-            if calendar.is_business_day(cash_initiation_date)? {
-                remaining -= 1;
-            }
-        }
+        let cash_initiation_date = initiation_date(due_date, payday, lag, calendar)?;
         let start = if rejected_payment {
             resubmitted_on
         } else {
@@ -140,17 +138,7 @@ impl Terms {
         if let Some(day) = expected_receipt_date {
             calendar.check_horizon(day)?;
         }
-        let (source_citation, source_url) = if business_days == 0 {
-            (
-                "Superannuation Guarantee (Administration) Act 1992 s 23 & s 46 (quarterly regime)",
-                "https://www.ato.gov.au/businesses-and-organisations/super-for-employers/quarterly-super-to-30-june-2026/paying-super-contributions/super-payment-due-dates",
-            )
-        } else {
-            (
-                "Superannuation Guarantee (Administration) Act 1992 s 6(1) (Payday Super); fund receipt with sufficient allocation information",
-                "https://www.ato.gov.au/businesses-and-organisations/super-for-employers/paying-super-on-payday/payment-deadlines-for-payday-super",
-            )
-        };
+        let (source_citation, source_url) = super_source(business_days);
         Ok(PaydaySuperDeadline {
             payday,
             kind,
@@ -167,6 +155,37 @@ impl Terms {
             source_citation,
             source_url,
         })
+    }
+}
+
+fn initiation_date(
+    due_date: NaiveDate,
+    payday: NaiveDate,
+    lag: u32,
+    calendar: &PayrollHolidayCalendar,
+) -> Result<NaiveDate, String> {
+    let mut day = due_date;
+    let mut remaining = lag;
+    while remaining > 0 && day > payday {
+        day = day.pred_opt().ok_or("cash date outside calendar")?;
+        if calendar.is_business_day(day)? {
+            remaining -= 1;
+        }
+    }
+    Ok(day)
+}
+
+fn super_source(business_days: u32) -> (&'static str, &'static str) {
+    if business_days == 0 {
+        (
+            "Superannuation Guarantee (Administration) Act 1992 s 23 & s 46 (quarterly regime)",
+            "https://www.ato.gov.au/businesses-and-organisations/super-for-employers/quarterly-super-to-30-june-2026/paying-super-contributions/super-payment-due-dates",
+        )
+    } else {
+        (
+            "Superannuation Guarantee (Administration) Act 1992 s 6(1) (Payday Super); fund receipt with sufficient allocation information",
+            "https://www.ato.gov.au/businesses-and-organisations/super-for-employers/paying-super-on-payday/payment-deadlines-for-payday-super",
+        )
     }
 }
 

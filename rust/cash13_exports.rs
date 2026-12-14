@@ -1,25 +1,21 @@
 //! Derive a weekly forecast from a Xero balance sheet and optional aged CSVs.
 
 use std::{
-    collections::{BTreeSet, HashSet},
     fmt::Write as _,
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
-use bigdecimal::{BigDecimal, RoundingMode, Zero};
-use caseless::default_case_fold_str;
+use bigdecimal::BigDecimal;
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
 
 use crate::{
-    Config, Flow, PaygDueRule, PaygWithholder,
-    gst::{Channel, Cycle, activity_statement_nominal},
-    inputs::{horizon, space, window_week},
-    python_text::decimal_digit,
+    Config, Flow, PaygWithholder,
+    gst::{Channel, Cycle},
+    inputs::horizon,
     python_text::{float_text, printable},
-    tax_dates::next_business_day,
-    xero_csv::{self, quoted},
+    xero_csv,
     xero_report::{self, XeroRow},
 };
 
@@ -27,10 +23,17 @@ use crate::{
 #[path = "cash13_exports_tests.rs"]
 mod tests;
 
+#[path = "cash13_exports_aged.rs"]
+mod aged;
 #[path = "cash13_history.rs"]
 mod history;
 #[path = "cash13_schedules.rs"]
 mod schedules;
+#[path = "cash13_exports_tax.rs"]
+mod tax;
+
+use aged::{aged_flows, read_aged};
+use tax::{Accounts, amount, balance, balance_date_origin, decimal, require_disjoint, two_places};
 
 pub use history::ReceivablesPrediction;
 pub use schedules::{BreachRisk, LoanSummary, PayrollSummary};
@@ -387,502 +390,6 @@ fn save_new(path: &Path, text: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-// Keep each shortest decimal spelling exact until opposite balances have cancelled.
-fn decimal(value: f64) -> BigDecimal {
-    float_text(value).parse().expect("finite decimal amount")
-}
-
-fn two_places(value: BigDecimal) -> String {
-    value
-        .with_scale_round(2, RoundingMode::HalfEven)
-        .to_plain_string()
-}
-
-fn amount(total: &BigDecimal, label: &str) -> Result<f64, String> {
-    total
-        .to_string()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("{label} must be finite"))
-}
-
-type Accounts<'a> = BTreeSet<(&'a str, &'a str)>;
-
-fn require_disjoint(left: &Accounts<'_>, right: &Accounts<'_>, names: &str) -> Result<(), String> {
-    let overlap: Vec<_> = left
-        .intersection(right)
-        .map(|(code, name)| format!("({}, {})", quoted(code), quoted(name)))
-        .collect();
-    if !overlap.is_empty() {
-        return Err(format!(
-            "accounts cannot appear in both {names}: [{}]",
-            overlap.join(", ")
-        ));
-    }
-    Ok(())
-}
-
-fn balance<'a>(
-    rows: &'a [XeroRow],
-    keys: &[&str],
-    label: &str,
-) -> Result<(BigDecimal, Accounts<'a>), String> {
-    let mut total = BigDecimal::zero();
-    let mut taken = BTreeSet::new();
-    for key in keys {
-        let hits: Vec<_> = rows
-            .iter()
-            .filter(|row| *key == row.code || *key == row.account)
-            .collect();
-        let identities: BTreeSet<_> = hits
-            .iter()
-            .map(|row| (row.code.as_str(), row.account.as_str()))
-            .collect();
-        let Some(identity) = identities.first() else {
-            return Err(format!(
-                "{label} {} is not an account code or name in the balance sheet export",
-                quoted(key)
-            ));
-        };
-        if identities.len() != 1 {
-            let names: Vec<_> = identities
-                .iter()
-                .map(|(code, name)| format!("({}, {})", quoted(code), quoted(name)))
-                .collect();
-            return Err(format!(
-                "{label} {} names {} accounts: [{}]",
-                quoted(key),
-                identities.len(),
-                names.join(", ")
-            ));
-        }
-        if !taken.insert(*identity) {
-            return Err(format!(
-                "{label} {} names an account already listed",
-                quoted(key)
-            ));
-        }
-        for row in hits {
-            total += decimal(row.amount);
-        }
-    }
-    Ok((total, taken))
-}
-
-const HEADINGS: [(&str, &[&str]); 4] = [
-    ("contact", &["contact", "customer", "supplier"]),
-    (
-        "number",
-        &["invoice number", "invoice", "bill number", "bill"],
-    ),
-    ("due date", &["due date"]),
-    (
-        "amount due",
-        &["amount due", "balance due", "due", "outstanding"],
-    ),
-];
-
-fn normalise_heading(text: &str) -> String {
-    let text = text.replace('_', " ");
-    default_case_fold_str(
-        &text
-            .split(space)
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}
-
-fn aged_columns(
-    name: &str,
-    header: &[String],
-    require_issued: bool,
-) -> Result<([usize; 4], Option<usize>), String> {
-    let headings: Vec<_> = header.iter().map(|cell| normalise_heading(cell)).collect();
-    let mut columns = [0; 4];
-    let mut issued = None;
-    let optional = (
-        "invoice date",
-        &["invoice date", "issue date", "issued on"][..],
-    );
-    for (slot, (field, accepted)) in HEADINGS.into_iter().chain([optional]).enumerate() {
-        let found: Vec<_> = headings
-            .iter()
-            .enumerate()
-            .filter(|(_, heading)| accepted.contains(&heading.as_str()))
-            .collect();
-        match found.as_slice() {
-            [] if slot == columns.len() && !require_issued => (),
-            [] => {
-                return Err(format!(
-                    "{name} has no {} column; accepted headings: {}",
-                    quoted(field),
-                    accepted.join(", ")
-                ));
-            }
-            [(index, _)] if slot == columns.len() => issued = Some(*index),
-            [(index, _)] => columns[slot] = *index,
-            _ => {
-                return Err(format!(
-                    "{name} has {} {} columns: {}; keep one",
-                    found.len(),
-                    quoted(field),
-                    found
-                        .iter()
-                        .map(|(_, heading)| heading.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                ));
-            }
-        }
-    }
-    Ok((columns, issued))
-}
-
-fn due_date(text: &str, location: &str) -> Result<NaiveDate, String> {
-    parse_due_date(text).ok_or_else(|| {
-        format!(
-            "{location}: due date {} is not YYYY-MM-DD or DD/MM/YYYY",
-            quoted(text)
-        )
-    })
-}
-
-fn parse_due_date(text: &str) -> Option<NaiveDate> {
-    let separator = if text.contains('/') { '/' } else { '-' };
-    let (first, rest) = text.split_once(separator)?;
-    let (month, last) = rest.split_once(separator)?;
-    let (year, day) = if separator == '/' {
-        (last, first)
-    } else {
-        (first, last)
-    };
-    if year.chars().count() != 4
-        || !(1..=2).contains(&month.len())
-        || !month.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let year = year.chars().try_fold(0, |number, ch| {
-        Some(number * 10 + decimal_digit(ch).to_digit(10)? as i32)
-    })?;
-    if year == 0 {
-        return None;
-    }
-    let mut digits = day.chars();
-    let first = digits.next()?;
-    let second = digits.next();
-    if digits.next().is_some() {
-        return None;
-    }
-    let day = match (first, second) {
-        (digit @ '1'..='9', None) | (' ', Some(digit @ '1'..='9')) => digit.to_digit(10)?,
-        (first @ ('0' | '3'), Some(last)) => first.to_digit(10)? * 10 + last.to_digit(10)?,
-        (first @ '1'..='2', Some(last)) => {
-            first.to_digit(10)? * 10 + decimal_digit(last).to_digit(10)?
-        }
-        _ => return None,
-    };
-    NaiveDate::from_ymd_opt(year, month.parse().ok()?, day)
-}
-
-fn read_aged(
-    path: &Path,
-    require_issued: bool,
-    read: &mut impl FnMut(&Path) -> io::Result<String>,
-    mut add: impl FnMut(&str, &str, NaiveDate, Option<NaiveDate>, f64),
-) -> Result<usize, String> {
-    let text = read(path).map_err(|error| xero_csv::file_error(path, error))?;
-    let rows = xero_csv::parse(path, &text, true)?;
-    let header = rows
-        .first()
-        .map(|row| row.cells.as_slice())
-        .unwrap_or_default();
-    let name = path
-        .file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy();
-    let (columns, issued_column) = aged_columns(&name, header, require_issued)?;
-    let mut numbers = HashSet::new();
-    for row in rows.iter().skip(1) {
-        if row
-            .cells
-            .iter()
-            .all(|cell| cell.trim_matches(space).is_empty())
-        {
-            continue;
-        }
-        let location = || format!("{name} line {}", row.line);
-        if row.cells.len() != header.len() {
-            return Err(format!(
-                "{}: {} fields under {} headings",
-                location(),
-                row.cells.len(),
-                header.len()
-            ));
-        }
-        let cells = columns.map(|index| row.cells[index].trim_matches(space));
-        let issued = issued_column
-            .map(|i| row.cells[i].trim_matches(space))
-            .filter(|v| !v.is_empty());
-        let missing_issued = require_issued && issued.is_none();
-        if cells.contains(&"") || missing_issued {
-            let missing = cells
-                .iter()
-                .zip(HEADINGS)
-                .filter(|(cell, _)| cell.is_empty())
-                .map(|(_, (field, _))| field)
-                .chain(missing_issued.then_some("invoice date"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "{}: no {missing}; remove title and total rows",
-                location()
-            ));
-        }
-        let [contact, number, due_text, amount_text] = cells;
-        let value = xero_csv::amount(amount_text).ok_or_else(|| {
-            format!(
-                "{}: amount due {} is not a number",
-                location(),
-                quoted(amount_text)
-            )
-        })?;
-        if value <= 0.0 {
-            return Err(format!(
-                "{}: amount due {} is not above 0; apply credit notes to their invoices before exporting",
-                location(),
-                quoted(amount_text)
-            ));
-        }
-        if !numbers.insert((contact, number)) {
-            return Err(format!(
-                "{}: {} from {} appears twice",
-                location(),
-                quoted(number),
-                quoted(contact)
-            ));
-        }
-        let due = due_date(due_text, &location())?;
-        let issued = issued
-            .map(|text| {
-                parse_due_date(text).ok_or_else(|| {
-                    format!(
-                        "{}: invoice date {} is not YYYY-MM-DD or DD/MM/YYYY",
-                        location(),
-                        quoted(text)
-                    )
-                })
-            })
-            .transpose()?;
-        if let Some(date) = issued
-            && due < date
-        {
-            return Err(format!(
-                "{}: due date {due} precedes invoice date {date}",
-                location()
-            ));
-        }
-        add(contact, number, due, issued, value);
-    }
-    Ok(numbers.len())
-}
-
-fn aged_flows(
-    path: Option<&Path>,
-    start: NaiveDate,
-    weeks: usize,
-    kind: &str,
-    verb: &str,
-    read: &mut impl FnMut(&Path) -> io::Result<String>,
-) -> Result<(Vec<Flow>, String), String> {
-    let mut flows = Vec::new();
-    let Some(path) = path else {
-        return Ok((
-            flows,
-            format!("No aged {kind} export was given, so the config holds none."),
-        ));
-    };
-    let (mut overdue_count, mut later_count) = (0, 0);
-    let (mut overdue, mut later) = (BigDecimal::zero(), BigDecimal::zero());
-    let count = read_aged(path, false, read, |contact, number, due, _, value| {
-        let Some(week) = window_week(due.max(start), start, weeks) else {
-            later_count += 1;
-            later += decimal(value);
-            return;
-        };
-        if due < start {
-            overdue_count += 1;
-            overdue += decimal(value);
-        }
-        flows.push(Flow::once(
-            format!("{number} {contact} (due {due})"),
-            value,
-            week,
-        ));
-    })?;
-    let in_week = flows.len() - overdue_count;
-    let overdue = two_places(overdue);
-    let later = two_places(later);
-    Ok((
-        flows,
-        format!(
-            "Of the {count} {kind}: {in_week} {verb} in full in the week due, \
-         {overdue_count} overdue ({overdue}) {verb} in week 1 and \
-         {later_count} due after week {weeks} ({later}) left out."
-        ),
-    ))
-}
-
-impl Cash13ExportTax {
-    fn add_flow(&self, receipts: &mut Vec<Flow>, disbursements: &mut Vec<Flow>) {
-        let Some(week) = self.week else { return };
-        if self.amount == 0.0 {
-            return;
-        }
-        let label = match self.period {
-            Cash13TaxPeriod::QuarterEnd(day) => format!("BAS quarter ending {day}"),
-            Cash13TaxPeriod::PeriodEnd(day) => format!("BAS month ending {day}"),
-            Cash13TaxPeriod::AsAt(day) => format!(
-                "Opening PAYG withholding as at {day} (due {})",
-                self.due_date
-            ),
-        };
-        let flows = if self.amount > 0.0 {
-            disbursements
-        } else {
-            receipts
-        };
-        flows.push(Flow::once(label, self.amount.abs(), week));
-    }
-
-    fn settlement(&self, weeks: usize) -> (&'static str, String) {
-        let action = if self.amount > 0.0 {
-            "paid"
-        } else {
-            "refunded and banked"
-        };
-        let end = if self.week.is_some() {
-            ".".into()
-        } else {
-            format!(", after week {weeks}, so it is left out.")
-        };
-        (action, end)
-    }
-}
-
-impl Cash13TaxOptions {
-    fn withholding_rule(&self, missing: &str) -> Result<PaygDueRule, String> {
-        Ok(PaygDueRule {
-            withholder: self.paygw_withholder.ok_or(missing)?,
-            deferred_bas_payer: self.deferred_bas_payer,
-            channel: self.lodgment_channel,
-            december_agent_date: self.december_agent_date,
-        })
-    }
-
-    fn bas(
-        &self,
-        keys: &[&str],
-        amount: f64,
-        day: NaiveDate,
-        start: NaiveDate,
-        weeks: usize,
-    ) -> Result<(Cash13ExportTax, String), String> {
-        let monthly = self.bas_cycle == Cycle::Monthly;
-        let (period, unit, prefix) = if monthly {
-            (Cash13TaxPeriod::PeriodEnd(day), "month", "monthly ")
-        } else {
-            (Cash13TaxPeriod::QuarterEnd(day), "quarter", "")
-        };
-        if start.day() != 1 || (!monthly && !day.month().is_multiple_of(3)) {
-            return Err(format!(
-                "{prefix}BAS accounts need a balance sheet at a {unit} end; {day} is not one, so its BAS balance would mix 2 {unit}s"
-            ));
-        }
-        let nominal = activity_statement_nominal(
-            day.with_day(1).unwrap(),
-            self.bas_cycle,
-            self.lodgment_channel,
-            self.december_agent_date,
-        )?;
-        let due_date = next_business_day(nominal)?;
-        let tax = Cash13ExportTax {
-            period,
-            due_date,
-            amount,
-            week: window_week(due_date, start, weeks),
-        };
-        let names = keys.join(", ");
-        let sentence = if amount == 0.0 {
-            format!(
-                "The balance of {names} is nil, so no {prefix}BAS is paid or refunded for the {unit} ending {day}."
-            )
-        } else {
-            let (settled, end) = tax.settlement(weeks);
-            let when = match (self.bas_cycle, self.lodgment_channel) {
-                (Cycle::Monthly, _) if self.december_agent_date && day.month() == 12 => {
-                    format!("December agent due date {due_date}")
-                }
-                (Cycle::Monthly, _) => format!("monthly due date {due_date}"),
-                (_, Channel::Original) => {
-                    format!("original due date {due_date}, the earliest the rule allows")
-                }
-                (_, Channel::Online) => format!("online lodgment due date {due_date}"),
-                (_, Channel::Agent) => format!("agent lodgment due date {due_date}"),
-            };
-            format!(
-                "The balance of {names} is the {unit}ly BAS for the {unit} ending {day}, {settled} on its {when}{end}"
-            )
-        };
-        Ok((tax, sentence))
-    }
-
-    fn paygw(
-        &self,
-        rows: &[XeroRow],
-        banks: &Accounts<'_>,
-        bas: &Accounts<'_>,
-        day: NaiveDate,
-        start: NaiveDate,
-        weeks: usize,
-    ) -> Result<(Cash13ExportTax, String), String> {
-        let rule = self
-            .withholding_rule("paygw_accounts requires paygw_withholder ('small' or 'medium')")?;
-        let withholder = rule.withholder;
-        let keys: Vec<_> = self.paygw_accounts.iter().map(String::as_str).collect();
-        let (raw, accounts) = balance(rows, &keys, "PAYGW account")?;
-        require_disjoint(bas, &accounts, "bas_accounts and paygw_accounts")?;
-        require_disjoint(banks, &accounts, "bank_accounts and paygw_accounts")?;
-        let due_date = rule.due_date(day)?;
-        let amount = amount(&-raw, "PAYGW balance")?;
-        let tax = Cash13ExportTax {
-            period: Cash13TaxPeriod::AsAt(day),
-            due_date,
-            amount,
-            week: window_week(due_date, start, weeks),
-        };
-        let names = keys.join(", ");
-        let sentence = if amount == 0.0 {
-            format!(
-                "The balance of {names} is nil, so no opening PAYG withholding is paid or refunded as at {day}."
-            )
-        } else {
-            let (settled, end) = tax.settlement(weeks);
-            let category = if withholder == PaygWithholder::Small {
-                "small"
-            } else {
-                "medium"
-            };
-            format!(
-                "The balance of {names} is opening PAYG withholding as at {day}, {settled} on {due_date} ({category} withholder){end} Assumes the opening balance represents the current withholding period with no prior-period arrears."
-            )
-        };
-        Ok((tax, sentence))
-    }
-}
-
 fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
     let value = flows
         .iter()
@@ -892,50 +399,6 @@ fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
         count: flows.len(),
         total: amount(&value, label)?,
     })
-}
-
-fn balance_date_origin(
-    heading: &str,
-    supplied: Option<NaiveDate>,
-    required: NaiveDate,
-    window_start: NaiveDate,
-) -> Result<&'static str, String> {
-    let (stated, origin) = if heading.is_empty() {
-        let day = supplied.ok_or_else(|| format!(
-            "the balance sheet export prints no date; give balance_sheet_date (--balance-sheet-date), \
-             the day its balances are as at, which must be {required}, the day before window_start"
-        ))?;
-        (
-            day,
-            "supplied as balance_sheet_date; the export prints no date",
-        )
-    } else {
-        let day = xero_report::printed_day(heading).ok_or_else(|| {
-            let reason = if heading.split_whitespace().count() == 3 {
-                "which is not a date".into()
-            } else {
-                format!("a period rather than a day; export it as at {required}")
-            };
-            format!(
-                "the balance sheet export is headed {}, {reason}",
-                quoted(heading)
-            )
-        })?;
-        if let Some(date) = supplied
-            && date != day
-        {
-            return Err(format!(
-                "balance_sheet_date {date} conflicts with the balance sheet export, which is as at {day}"
-            ));
-        }
-        (day, "the date the export prints")
-    };
-    if stated != required {
-        return Err(format!(
-            "the balance sheet is as at {stated}, but a window starting {window_start} needs balances as at {required}"
-        ));
-    }
-    Ok(origin)
 }
 
 /// Derive a forecast from local balance sheet, receivables and payables exports.
@@ -998,26 +461,17 @@ pub fn cash13_config_from_export_files(
     })
 }
 
-pub(crate) fn from_exports(
-    options: Cash13ExportOptions<'_>,
+type HistoryPaths<'a> = (&'a Path, &'a Path, &'a Path);
+
+fn validate_export_inputs<'a>(
+    options: &Cash13ExportOptions<'a>,
     tax: &Cash13TaxOptions,
-    extra: Supplements<'_>,
-    mut read: impl FnMut(&Path) -> io::Result<String>,
-) -> Result<Cash13TaxExport, String> {
-    let Cash13ExportOptions {
-        balance_sheet,
-        balance_sheet_date,
-        bank_accounts,
-        window_start,
-        receivables,
-        payables,
-        bas_accounts,
-        weeks,
-    } = options;
-    if bank_accounts.is_empty() {
+    extra: &Supplements<'a>,
+) -> Result<(NaiveDate, Option<HistoryPaths<'a>>), String> {
+    if options.bank_accounts.is_empty() {
         return Err("name at least one bank account in the balance sheet export".into());
     }
-    if !(1..=52).contains(&weeks) {
+    if !(1..=52).contains(&options.weeks) {
         return Err("weeks must be between 1 and 52".into());
     }
     tax.bas_cycle
@@ -1031,76 +485,44 @@ pub(crate) fn from_exports(
     let history = match (extra.paid_invoices, extra.paid_receipts) {
         (None, None) => None,
         (Some(paid), Some(received)) => Some((
-            receivables.ok_or("paid_invoices and paid_receipts require a receivables export")?,
+            options
+                .receivables
+                .ok_or("paid_invoices and paid_receipts require a receivables export")?,
             paid,
             received,
         )),
         _ => return Err("paid_invoices and paid_receipts must be supplied together".into()),
     };
-    let balance_date = window_start
+    let balance_date = options
+        .window_start
         .pred_opt()
-        .filter(|day| day.year() >= 1 && window_start.year() <= 9999)
+        .filter(|day| day.year() >= 1 && options.window_start.year() <= 9999)
         .ok_or("window_start must have a prior day in years 1 to 9999")?;
-    let report = xero_report::read_report(balance_sheet, false, &mut read)?;
-    let origin = balance_date_origin(
-        &report.period,
-        balance_sheet_date,
-        balance_date,
-        window_start,
-    )?;
-    let (cash, banks) = balance(&report.rows, bank_accounts, "bank account")?;
-    let opening_cash = amount(&cash, "opening cash")?;
-    let bank_names = bank_accounts.join(", ");
-    let mut assumptions = vec![
-        format!(
-            "Opening cash is the balance sheet total of {bank_names} as at {balance_date} ({origin}), the day before window_start."
-        ),
-        format!(
-            "The forecast runs {weeks} weeks from {window_start}, with no facility limit and no \
-                 headroom buffer; set facility_limit and headroom_buffer in the config if the business has them."
-        ),
-        "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).".into(),
-    ];
-    let (mut receipts, receivables_prediction) = if let Some((open, paid, received)) = history {
-        let (flows, summary) = history::predict(
-            open,
-            paid,
-            received,
-            window_start,
-            weeks,
-            &mut read,
-            &mut assumptions,
-        )?;
-        (flows, Some(summary))
-    } else {
-        let (flows, sentence) = aged_flows(
-            receivables,
-            window_start,
-            weeks,
-            "receivables",
-            "received",
-            &mut read,
-        )?;
-        assumptions.push(sentence);
-        (flows, None)
-    };
-    let (mut disbursements, payment_assumption) =
-        aged_flows(payables, window_start, weeks, "payables", "paid", &mut read)?;
-    assumptions.push(payment_assumption);
-    let bas_assumption = assumptions.len();
-    let (bas, accounts) = if bas_accounts.is_empty() {
+    Ok((balance_date, history))
+}
+
+fn add_opening_tax(
+    rows: &[XeroRow],
+    banks: &Accounts<'_>,
+    options: &Cash13ExportOptions<'_>,
+    tax: &Cash13TaxOptions,
+    balance_date: NaiveDate,
+    flows: (&mut Vec<Flow>, &mut Vec<Flow>, &mut Vec<String>),
+) -> Result<(Option<Cash13ExportTax>, Option<Cash13ExportTax>), String> {
+    let (receipts, disbursements, assumptions) = flows;
+    let (bas, accounts) = if options.bas_accounts.is_empty() {
         (None, Accounts::new())
     } else {
-        let (raw, accounts) = balance(&report.rows, bas_accounts, "BAS account")?;
-        require_disjoint(&banks, &accounts, "bank_accounts and bas_accounts")?;
+        let (raw, accounts) = balance(rows, options.bas_accounts, "BAS account")?;
+        require_disjoint(banks, &accounts, "bank_accounts and bas_accounts")?;
         let (bas, sentence) = tax.bas(
-            bas_accounts,
+            options.bas_accounts,
             amount(&-raw, "BAS balance")?,
             balance_date,
-            window_start,
-            weeks,
+            options.window_start,
+            options.weeks,
         )?;
-        bas.add_flow(&mut receipts, &mut disbursements);
+        bas.add_flow(receipts, disbursements);
         assumptions.push(sentence);
         (Some(bas), accounts)
     };
@@ -1108,36 +530,29 @@ pub(crate) fn from_exports(
         None
     } else {
         let (paygw, sentence) = tax.paygw(
-            &report.rows,
-            &banks,
+            rows,
+            banks,
             &accounts,
             balance_date,
-            window_start,
-            weeks,
+            options.window_start,
+            options.weeks,
         )?;
-        paygw.add_flow(&mut receipts, &mut disbursements);
+        paygw.add_flow(receipts, disbursements);
         assumptions.push(sentence);
         Some(paygw)
     };
-    let payroll = extra
-        .payroll
-        .as_deref()
-        .map(|items| {
-            schedules::payroll(
-                items,
-                window_start,
-                weeks,
-                tax,
-                &mut disbursements,
-                &mut assumptions,
-            )
-        })
-        .transpose()?;
-    if bas.is_none() {
-        let has_paygw = paygw.is_some()
-            || payroll
-                .as_ref()
-                .is_some_and(|p| p.payg_withholding_total > 0.0);
+    Ok((bas, paygw))
+}
+
+fn append_unscheduled_assumptions(
+    assumptions: &mut Vec<String>,
+    bas_assumption: usize,
+    has_bas: bool,
+    has_paygw: bool,
+    has_payroll: bool,
+    has_loans: bool,
+) {
+    if !has_bas {
         assumptions.insert(
             bas_assumption,
             if has_paygw {
@@ -1147,20 +562,7 @@ pub(crate) fn from_exports(
             },
         );
     }
-    let loans = extra
-        .loans
-        .as_deref()
-        .map(|items| {
-            schedules::loans(
-                items,
-                window_start,
-                weeks,
-                &mut disbursements,
-                &mut assumptions,
-            )
-        })
-        .transpose()?;
-    let missing = match (payroll.is_some(), loans.is_some()) {
+    let missing = match (has_payroll, has_loans) {
         (false, false) => {
             "Payroll, super guarantee and other recurring costs are not derived: these exports do not date them, so add them"
         }
@@ -1177,13 +579,24 @@ pub(crate) fn from_exports(
     assumptions.push(format!(
         "{missing} to the config before relying on the forecast."
     ));
-    let receipt = Cash13ExportReceipt {
+}
+
+fn build_export_receipt(
+    opening_cash: f64,
+    window_start: NaiveDate,
+    weeks: usize,
+    receipts: &[Flow],
+    disbursements: &[Flow],
+    bas: &Option<Cash13ExportTax>,
+    assumptions: Vec<String>,
+) -> Result<Cash13ExportReceipt, String> {
+    Ok(Cash13ExportReceipt {
         opening_cash,
         window_start,
         weeks,
-        receipts: total(&receipts, "receipts total")?,
-        disbursements: total(&disbursements, "disbursements total")?,
-        bas: match &bas {
+        receipts: total(receipts, "receipts total")?,
+        disbursements: total(disbursements, "disbursements total")?,
+        bas: match bas {
             Some(Cash13ExportTax {
                 period: Cash13TaxPeriod::QuarterEnd(day),
                 due_date,
@@ -1198,15 +611,141 @@ pub(crate) fn from_exports(
             _ => None,
         },
         assumptions,
-    };
+    })
+}
+
+fn load_receivables(
+    options: &Cash13ExportOptions<'_>,
+    history: Option<(&Path, &Path, &Path)>,
+    read: &mut impl FnMut(&Path) -> io::Result<String>,
+    assumptions: &mut Vec<String>,
+) -> Result<(Vec<Flow>, Option<ReceivablesPrediction>), String> {
+    if let Some((open, paid, received)) = history {
+        let (flows, summary) = history::predict(
+            open,
+            paid,
+            received,
+            options.window_start,
+            options.weeks,
+            read,
+            assumptions,
+        )?;
+        Ok((flows, Some(summary)))
+    } else {
+        let (flows, sentence) = aged_flows(
+            options.receivables,
+            options.window_start,
+            options.weeks,
+            "receivables",
+            "received",
+            read,
+        )?;
+        assumptions.push(sentence);
+        Ok((flows, None))
+    }
+}
+
+fn add_supplements(
+    extra: &Supplements<'_>,
+    options: &Cash13ExportOptions<'_>,
+    tax: &Cash13TaxOptions,
+    disbursements: &mut Vec<Flow>,
+    assumptions: &mut Vec<String>,
+) -> Result<(Option<PayrollSummary>, Option<LoanSummary>), String> {
+    let payroll = extra
+        .payroll
+        .as_deref()
+        .map(|items| {
+            schedules::payroll(
+                items,
+                options.window_start,
+                options.weeks,
+                tax,
+                disbursements,
+                assumptions,
+            )
+        })
+        .transpose()?;
+    let loans = extra
+        .loans
+        .as_deref()
+        .map(|items| {
+            schedules::loans(
+                items,
+                options.window_start,
+                options.weeks,
+                disbursements,
+                assumptions,
+            )
+        })
+        .transpose()?;
+    Ok((payroll, loans))
+}
+
+fn opening_assumptions(
+    options: &Cash13ExportOptions<'_>,
+    balance_date: NaiveDate,
+    origin: &str,
+) -> Vec<String> {
+    vec![
+        format!(
+            "Opening cash is the balance sheet total of {} as at {balance_date} ({origin}), the day before window_start.",
+            options.bank_accounts.join(", ")
+        ),
+        format!(
+            "The forecast runs {} weeks from {}, with no facility limit and no \
+             headroom buffer; set facility_limit and headroom_buffer in the config if the business has them.",
+            options.weeks, options.window_start
+        ),
+        "Aged export due dates are read as YYYY-MM-DD or day first (DD/MM/YYYY).".into(),
+    ]
+}
+
+type ExportExtras = (
+    Option<PayrollSummary>,
+    Option<LoanSummary>,
+    Option<ReceivablesPrediction>,
+);
+
+fn finalize_export(
+    opening_cash: f64,
+    options: &Cash13ExportOptions<'_>,
+    bas_assumption: usize,
+    flows: (Vec<Flow>, Vec<Flow>, Vec<String>),
+    taxes: (Option<Cash13ExportTax>, Option<Cash13ExportTax>),
+    extras: ExportExtras,
+) -> Result<Cash13TaxExport, String> {
+    let ((receipts, disbursements, mut assumptions), (bas, paygw)) = (flows, taxes);
+    let (payroll, loans, receivables_prediction) = extras;
+    let has_paygw = paygw.is_some()
+        || payroll
+            .as_ref()
+            .is_some_and(|p| p.payg_withholding_total > 0.0);
+    append_unscheduled_assumptions(
+        &mut assumptions,
+        bas_assumption,
+        bas.is_some(),
+        has_paygw,
+        payroll.is_some(),
+        loans.is_some(),
+    );
+    let receipt = build_export_receipt(
+        opening_cash,
+        options.window_start,
+        options.weeks,
+        &receipts,
+        &disbursements,
+        &bas,
+        assumptions,
+    )?;
     let config = Config {
         opening_cash,
-        weeks,
+        weeks: options.weeks,
         receipts,
         disbursements,
         facility_limit: None,
         headroom_buffer: 0.0,
-        window_start: Some(window_start),
+        window_start: Some(options.window_start),
     };
     Ok(Cash13TaxExport {
         weekly: Cash13Export { config, receipt },
@@ -1216,4 +755,53 @@ pub(crate) fn from_exports(
         loans,
         receivables_prediction,
     })
+}
+
+pub(crate) fn from_exports(
+    options: Cash13ExportOptions<'_>,
+    tax: &Cash13TaxOptions,
+    extra: Supplements<'_>,
+    mut read: impl FnMut(&Path) -> io::Result<String>,
+) -> Result<Cash13TaxExport, String> {
+    let (balance_date, history) = validate_export_inputs(&options, tax, &extra)?;
+    let report = xero_report::read_report(options.balance_sheet, false, &mut read)?;
+    let origin = balance_date_origin(
+        &report.period,
+        options.balance_sheet_date,
+        balance_date,
+        options.window_start,
+    )?;
+    let (cash, banks) = balance(&report.rows, options.bank_accounts, "bank account")?;
+    let opening_cash = amount(&cash, "opening cash")?;
+    let mut assumptions = opening_assumptions(&options, balance_date, origin);
+    let (mut receipts, receivables_prediction) =
+        load_receivables(&options, history, &mut read, &mut assumptions)?;
+    let (mut disbursements, payment_assumption) = aged_flows(
+        options.payables,
+        options.window_start,
+        options.weeks,
+        "payables",
+        "paid",
+        &mut read,
+    )?;
+    assumptions.push(payment_assumption);
+    let bas_assumption = assumptions.len();
+    let (bas, paygw) = add_opening_tax(
+        &report.rows,
+        &banks,
+        &options,
+        tax,
+        balance_date,
+        (&mut receipts, &mut disbursements, &mut assumptions),
+    )?;
+    let (payroll, loans) =
+        add_supplements(&extra, &options, tax, &mut disbursements, &mut assumptions)?;
+    finalize_export(
+        opening_cash,
+        &options,
+        bas_assumption,
+        (receipts, disbursements, assumptions),
+        (bas, paygw),
+        (payroll, loans, receivables_prediction),
+    )
 }

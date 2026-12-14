@@ -241,6 +241,22 @@ impl DivestedForecast<'_> {
         Ok(())
     }
 
+    fn sale_columns(&mut self) -> Result<SaleColumns, String> {
+        Ok(SaleColumns {
+            gp: self.require("gross_profit")?,
+            opex: self.require("opex")?,
+            da: self.require("da")?,
+            capex: self.require("capex")?,
+            interest: self.require("interest")?,
+            wc: self.require("wc_cash_impact")?,
+            principal: self.require("principal")?,
+            revenue: self.require("revenue")?,
+            bad_debts: self.column("bad_debts"),
+            cogs: self.column("cogs"),
+            targets: CASH_COLUMNS.map(|name| self.ensure_column(name)),
+        })
+    }
+
     fn apply_sale(
         &mut self,
         month: usize,
@@ -248,79 +264,91 @@ impl DivestedForecast<'_> {
         saved: f64,
         rate: f64,
     ) -> Result<(), String> {
-        let gp = self.require("gross_profit")?;
-        let opex = self.require("opex")?;
-        let da = self.require("da")?;
-        let capex = self.require("capex")?;
-        let interest = self.require("interest")?;
-        let wc = self.require("wc_cash_impact")?;
-        let principal = self.require("principal")?;
-        let revenue = self.require("revenue")?;
-        let bad_debts = self.column("bad_debts");
-        let cogs = self.column("cogs");
-        let targets = CASH_COLUMNS.map(|name| self.ensure_column(name));
-
-        // Keep positive zero when a tax base or interest expense has no positive remainder.
-        let positive = |value| if value > 0.0 { value } else { 0.0 };
+        let cols = self.sale_columns()?;
         for row in &mut self.rows[month..] {
-            let gross_profit = row[gp].finite("gross_profit")? - unit.gross_profit;
-            let opex = row[opex].finite("opex")? - unit.opex;
-            let da = row[da].finite("da")? - unit.da;
-            let capex = row[capex].finite("capex")? - unit.capex;
-            let bad_debts = bad_debts
-                .map(|index| row[index].finite("bad_debts"))
-                .transpose()?
-                .unwrap_or_default();
-            let ebitda = gross_profit - opex - bad_debts;
-            let interest = positive(row[interest].finite("interest")? - saved);
-            let pretax = ebitda - da - interest;
-            let tax = positive(pretax) * rate;
-            let net_income = pretax - tax;
-            let ocf = net_income + da + row[wc].finite("wc_cash_impact")?;
-            let fcf = ocf - capex;
-            let change = fcf - row[principal].finite("principal")?;
-            let revenue = row[revenue].finite("revenue")? - unit.revenue;
-            let values = [
-                revenue,
-                gross_profit,
-                opex,
-                ebitda,
-                da,
-                interest,
-                pretax,
-                tax,
-                net_income,
-                capex,
-                ocf,
-                fcf,
-                change,
-            ];
-            for (target, value) in targets.into_iter().zip(values) {
-                row[target] = ForecastCell::Amount(value);
-            }
-            if let Some(index) = cogs {
-                let amount = row[index].finite("cogs")? - (unit.revenue - unit.gross_profit);
-                row[index] = ForecastCell::Amount(amount);
-            }
+            divest_row(row, &cols, &unit, saved, rate)?;
         }
         Ok(())
     }
 }
 
-/// Remove a business unit after the chosen number of retained months.
-/// Input is JSON with the ordered table used by the forecast review command.
-pub fn divest(config: &str) -> Result<DivestedForecast<'_>, String> {
-    let input: DivestmentInput<'_> = serde_json::from_str(config).map_err(|e| e.to_string())?;
-    if input.forecast.columns.iter().any(|name| name == "tax_paid") {
+fn divest_row(
+    row: &mut [ForecastCell<'_>],
+    cols: &SaleColumns,
+    unit: &Carveout,
+    saved: f64,
+    rate: f64,
+) -> Result<(), String> {
+    // Keep positive zero when a tax base or interest expense has no positive remainder.
+    let positive = |value| if value > 0.0 { value } else { 0.0 };
+    let gross_profit = row[cols.gp].finite("gross_profit")? - unit.gross_profit;
+    let opex = row[cols.opex].finite("opex")? - unit.opex;
+    let da = row[cols.da].finite("da")? - unit.da;
+    let capex = row[cols.capex].finite("capex")? - unit.capex;
+    let bad_debts = cols
+        .bad_debts
+        .map(|index| row[index].finite("bad_debts"))
+        .transpose()?
+        .unwrap_or_default();
+    let ebitda = gross_profit - opex - bad_debts;
+    let interest = positive(row[cols.interest].finite("interest")? - saved);
+    let pretax = ebitda - da - interest;
+    let tax = positive(pretax) * rate;
+    let net_income = pretax - tax;
+    let ocf = net_income + da + row[cols.wc].finite("wc_cash_impact")?;
+    let fcf = ocf - capex;
+    let change = fcf - row[cols.principal].finite("principal")?;
+    let revenue = row[cols.revenue].finite("revenue")? - unit.revenue;
+    let values = [
+        revenue,
+        gross_profit,
+        opex,
+        ebitda,
+        da,
+        interest,
+        pretax,
+        tax,
+        net_income,
+        capex,
+        ocf,
+        fcf,
+        change,
+    ];
+    for (target, value) in cols.targets.into_iter().zip(values) {
+        row[target] = ForecastCell::Amount(value);
+    }
+    if let Some(index) = cols.cogs {
+        let amount = row[index].finite("cogs")? - (unit.revenue - unit.gross_profit);
+        row[index] = ForecastCell::Amount(amount);
+    }
+    Ok(())
+}
+
+struct SaleColumns {
+    gp: usize,
+    opex: usize,
+    da: usize,
+    capex: usize,
+    interest: usize,
+    wc: usize,
+    principal: usize,
+    revenue: usize,
+    bad_debts: Option<usize>,
+    cogs: Option<usize>,
+    targets: [usize; 13],
+}
+
+fn prepare_divestment(frame: Frame<'_>) -> Result<DivestedForecast<'_>, String> {
+    if frame.columns.iter().any(|name| name == "tax_paid") {
         return Err("divest recomputes tax month by month and cannot follow an income-year tax provision (income_tax); run the divestiture on a forecast without income_tax".into());
     }
-    check_shape(&input.forecast)?;
+    check_shape(&frame)?;
     let Frame {
         monthly_index,
         index,
         columns,
         rows,
-    } = input.forecast;
+    } = frame;
     let rows = rows
         .into_iter()
         .map(|row| row.into_iter().map(ForecastCell::Raw).collect())
@@ -332,6 +360,14 @@ pub fn divest(config: &str) -> Result<DivestedForecast<'_>, String> {
         rows,
     };
     result.finite_columns(CASH_COLUMNS.into_iter().chain(OTHER_AMOUNTS))?;
+    Ok(result)
+}
+
+/// Remove a business unit after the chosen number of retained months.
+/// Input is JSON with the ordered table used by the forecast review command.
+pub fn divest(config: &str) -> Result<DivestedForecast<'_>, String> {
+    let input: DivestmentInput<'_> = serde_json::from_str(config).map_err(|e| e.to_string())?;
+    let mut result = prepare_divestment(input.forecast)?;
     let unit = input.carve_out.checked()?;
     let tax = read_number(input.tax_rate, "tax_rate")?;
     let count = result.rows.len();

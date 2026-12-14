@@ -10,6 +10,8 @@ mod capital;
 mod cash13_exports;
 mod cash13_workbook;
 mod collections;
+#[cfg(test)]
+mod coverage_tests;
 mod dated;
 mod depreciation;
 mod depreciation_amount;

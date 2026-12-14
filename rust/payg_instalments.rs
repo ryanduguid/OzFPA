@@ -77,10 +77,41 @@ pub(crate) fn instalment_cycle(
     })
 }
 
-pub(crate) fn schedule(
-    input: Input,
-    default_deferred: Option<bool>,
-) -> Result<Vec<(NaiveDate, PaygInstalment)>, String> {
+fn quarter_instalment(
+    key: &str,
+    month: NaiveDate,
+    income: [f64; 3],
+    cycle: Cycle,
+    input: &Input,
+    notices: &mut BTreeMap<String, Notice>,
+) -> Result<(NaiveDate, PaygInstalment), String> {
+    let mut nominal =
+        activity_statement_nominal(month, cycle, input.channel, input.december_agent_date)?;
+    let mut due_date = next_business_day(nominal)?;
+    let amount = if let Some(rate) = input.rate {
+        rate * precise_sum(income, "quarterly instalment income")?
+    } else {
+        let notice = notices.remove(key).ok_or_else(|| {
+            format!("notified_amounts has no amount for the quarter ending {key}")
+        })?;
+        if notice.notified_on > month + Months::new(1) - Days::new(1) {
+            nominal = notice.notified_on + Days::new(21);
+            due_date = next_business_day(nominal)?;
+        }
+        notice.amount
+    };
+    magnitude(amount, "PAYG instalment")?;
+    Ok((
+        nominal,
+        PaygInstalment {
+            quarter: quarter_label(month),
+            due_date,
+            amount,
+        },
+    ))
+}
+
+fn validate_input(input: &Input, default_deferred: Option<bool>) -> Result<Cycle, String> {
     if input.rate.is_some() == input.notified_amounts.is_some() {
         return Err("give either rate or notified_amounts".into());
     }
@@ -101,41 +132,33 @@ pub(crate) fn schedule(
         return Err("instalment_income must start at the beginning of a quarter".into());
     }
     months(&input.instalment_income, true)?;
+    Ok(cycle)
+}
+
+pub(crate) fn schedule(
+    mut input: Input,
+    default_deferred: Option<bool>,
+) -> Result<Vec<(NaiveDate, PaygInstalment)>, String> {
+    let cycle = validate_input(&input, default_deferred)?;
     let mut income = [0.0; 3];
-    let mut notices = input.notified_amounts.unwrap_or_default();
+    let mut notices = input.notified_amounts.take().unwrap_or_default();
     let mut result = Vec::new();
-    for (key, value) in input.instalment_income {
+    for (key, &value) in &input.instalment_income {
         magnitude(value, "instalment income")?;
-        let month = month_start(&key)?;
+        let month = month_start(key)?;
         let index = (month.month0() % 3) as usize;
         income[index] = value;
         if index != 2 {
             continue;
         }
-        let mut nominal =
-            activity_statement_nominal(month, cycle, input.channel, input.december_agent_date)?;
-        let mut due_date = next_business_day(nominal)?;
-        let amount = if let Some(rate) = input.rate {
-            rate * precise_sum(income, "quarterly instalment income")?
-        } else {
-            let notice = notices.remove(&key).ok_or_else(|| {
-                format!("notified_amounts has no amount for the quarter ending {key}")
-            })?;
-            if notice.notified_on > month + Months::new(1) - Days::new(1) {
-                nominal = notice.notified_on + Days::new(21);
-                due_date = next_business_day(nominal)?;
-            }
-            notice.amount
-        };
-        magnitude(amount, "PAYG instalment")?;
-        result.push((
-            nominal,
-            PaygInstalment {
-                quarter: quarter_label(month),
-                due_date,
-                amount,
-            },
-        ));
+        result.push(quarter_instalment(
+            key,
+            month,
+            income,
+            cycle,
+            &input,
+            &mut notices,
+        )?);
     }
     if !notices.is_empty() {
         return Err(format!(

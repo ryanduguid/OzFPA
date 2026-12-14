@@ -85,6 +85,25 @@ pub(super) fn truthy(value: Option<&RawValue>) -> bool {
     }
 }
 
+fn match_legacy_token(source: &str, bytes: &[u8], index: usize) -> Option<(usize, &'static str)> {
+    let suffix = &source[index..];
+    for (token, replacement) in [
+        ("NaN", "1e9999"),
+        ("Infinity", "1e9999"),
+        ("-Infinity", "-1e9999"),
+    ] {
+        let end = index + token.len();
+        if suffix.starts_with(token)
+            && bytes.get(end).is_none_or(|byte| {
+                matches!(byte, b']' | b'}' | b',' | b' ' | b'\t' | b'\r' | b'\n')
+            })
+        {
+            return Some((end, replacement));
+        }
+    }
+    None
+}
+
 // Python's decoder accepts these legacy literals, but its canonical hash
 // rejects all non-finite numbers. Substitute overflow literals outside strings
 // so the same refusal applies only when a value survives in the sealed block.
@@ -108,30 +127,13 @@ pub(super) fn legacy_constants(source: &str) -> Cow<'_, str> {
                     bytes[index - 1],
                     b'[' | b',' | b':' | b' ' | b'\t' | b'\r' | b'\n'
                 ))
+            && let Some((end, replacement)) = match_legacy_token(source, bytes, index)
         {
-            let suffix = &source[index..];
-            let start = index;
-            for (token, replacement) in [
-                ("NaN", "1e9999"),
-                ("Infinity", "1e9999"),
-                ("-Infinity", "-1e9999"),
-            ] {
-                let end = index + token.len();
-                if suffix.starts_with(token)
-                    && bytes.get(end).is_none_or(|byte| {
-                        matches!(byte, b']' | b'}' | b',' | b' ' | b'\t' | b'\r' | b'\n')
-                    })
-                {
-                    changed.push_str(&source[last..index]);
-                    changed.push_str(replacement);
-                    last = end;
-                    index = end;
-                    break;
-                }
-            }
-            if index != start {
-                continue;
-            }
+            changed.push_str(&source[last..index]);
+            changed.push_str(replacement);
+            last = end;
+            index = end;
+            continue;
         }
         index += 1;
     }
@@ -163,6 +165,85 @@ enum RenderToken<'a> {
     Punctuation(&'static str),
 }
 
+fn render_scalar(
+    kind: &str,
+    value: &RawValue,
+    output: &mut String,
+    python: bool,
+) -> Result<(), String> {
+    match kind {
+        _ if python => output.push_str(&describe(Some(value), true)),
+        "str" => {
+            let decoded: String =
+                serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
+            output.push_str(&serde_json::to_string(&decoded).expect("serialize JSON string"));
+        }
+        "float" => {
+            let number = value
+                .get()
+                .parse::<f64>()
+                .map_err(|error| error.to_string())?;
+            if !number.is_finite() {
+                return Err("Out of range float values are not JSON compliant".into());
+            }
+            output.push_str(&float_text(number));
+        }
+        "int" if value.get() == "-0" => output.push('0'),
+        _ => output.push_str(value.get()),
+    }
+    Ok(())
+}
+
+fn render_value<'a>(
+    value: &'a RawValue,
+    output: &mut String,
+    python: bool,
+    comma: &'static str,
+    depth: &mut usize,
+    pending: &mut Vec<RenderToken<'a>>,
+) -> Result<(), String> {
+    use RenderToken::{Key, Punctuation, Value};
+    let kind = kind(Some(value));
+    if matches!(kind, "dict" | "list") {
+        *depth += 1;
+        if *depth > 1000 {
+            return Err("JSON nesting exceeds 1000 levels".into());
+        }
+    }
+    match kind {
+        "dict" => {
+            let mut entries: Object<'_> =
+                serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
+            if !python {
+                entries.sort_unstable_keys();
+            }
+            output.push('{');
+            pending.push(Punctuation("}"));
+            for (index, (key, value)) in entries.into_iter().enumerate().rev() {
+                pending.push(Value(value));
+                pending.push(Key(key));
+                if index != 0 {
+                    pending.push(Punctuation(comma));
+                }
+            }
+        }
+        "list" => {
+            let items: Vec<&RawValue> =
+                serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
+            output.push('[');
+            pending.push(Punctuation("]"));
+            for (index, value) in items.into_iter().enumerate().rev() {
+                pending.push(Value(value));
+                if index != 0 {
+                    pending.push(Punctuation(comma));
+                }
+            }
+        }
+        _ => render_scalar(kind, value, output, python)?,
+    }
+    Ok(())
+}
+
 // Keep JSON integers intact and interpret only floating literals as binary64.
 // An explicit stack also handles nested evidence without growing the call stack.
 fn render(value: &RawValue, output: &mut String, python: bool) -> Result<(), String> {
@@ -187,65 +268,7 @@ fn render(value: &RawValue, output: &mut String, python: bool) -> Result<(), Str
                     output.push(':');
                 }
             }
-            Value(value) => {
-                let kind = kind(Some(value));
-                if matches!(kind, "dict" | "list") {
-                    depth += 1;
-                    if depth > 1000 {
-                        return Err("JSON nesting exceeds 1000 levels".into());
-                    }
-                }
-                match kind {
-                    "dict" => {
-                        let mut entries: Object<'_> =
-                            serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
-                        if !python {
-                            entries.sort_unstable_keys();
-                        }
-                        output.push('{');
-                        pending.push(Punctuation("}"));
-                        for (index, (key, value)) in entries.into_iter().enumerate().rev() {
-                            pending.push(Value(value));
-                            pending.push(Key(key));
-                            if index != 0 {
-                                pending.push(Punctuation(comma));
-                            }
-                        }
-                    }
-                    "list" => {
-                        let items: Vec<&RawValue> =
-                            serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
-                        output.push('[');
-                        pending.push(Punctuation("]"));
-                        for (index, value) in items.into_iter().enumerate().rev() {
-                            pending.push(Value(value));
-                            if index != 0 {
-                                pending.push(Punctuation(comma));
-                            }
-                        }
-                    }
-                    _ if python => output.push_str(&describe(Some(value), true)),
-                    "str" => {
-                        let decoded: String =
-                            serde_json::from_str(value.get()).map_err(|error| error.to_string())?;
-                        output.push_str(
-                            &serde_json::to_string(&decoded).expect("serialize JSON string"),
-                        );
-                    }
-                    "float" => {
-                        let number = value
-                            .get()
-                            .parse::<f64>()
-                            .map_err(|error| error.to_string())?;
-                        if !number.is_finite() {
-                            return Err("Out of range float values are not JSON compliant".into());
-                        }
-                        output.push_str(&float_text(number));
-                    }
-                    "int" if value.get() == "-0" => output.push('0'),
-                    _ => output.push_str(value.get()),
-                }
-            }
+            Value(value) => render_value(value, output, python, comma, &mut depth, &mut pending)?,
         }
     }
     Ok(())

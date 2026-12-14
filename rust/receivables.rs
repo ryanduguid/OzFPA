@@ -1,11 +1,10 @@
 //! Measure collection timing and predict outstanding receipts from settled invoices.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use caseless::default_case_fold_str;
 use chrono::{Datelike, Days, NaiveDate};
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize};
 use yaml_serde::Value;
 
 use crate::capital::{PreciseSum, precise_sum};
@@ -14,82 +13,14 @@ use crate::inputs::{
 };
 use crate::monthly::ordinal;
 
+#[path = "receivables_id.rs"]
+mod id;
+
+pub use id::Id;
+use id::positive;
+
 pub(crate) const MIN_SAMPLE: usize = 6;
 pub(crate) const FALLBACK: &str = "insufficient_conditional_history";
-
-/// Preserve the original invoice label in reports, including leading zeroes in text.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Id {
-    Text(String),
-    Integer(i64),
-    Unsigned(u64),
-}
-
-impl Serialize for Id {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Text(s) => serializer.serialize_str(s),
-            Self::Integer(n) => serializer.serialize_i64(*n),
-            Self::Unsigned(n) => serializer.serialize_u64(*n),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Id {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct IdVisitor;
-
-        impl serde::de::Visitor<'_> for IdVisitor {
-            type Value = Id;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a string or integer invoice id")
-            }
-
-            fn visit_str<E: Error>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(Id::Text(v.to_owned()))
-            }
-
-            fn visit_string<E: Error>(self, v: String) -> Result<Self::Value, E> {
-                Ok(Id::Text(v))
-            }
-
-            fn visit_i64<E: Error>(self, v: i64) -> Result<Self::Value, E> {
-                Ok(Id::Integer(v))
-            }
-
-            fn visit_u64<E: Error>(self, v: u64) -> Result<Self::Value, E> {
-                match i64::try_from(v) {
-                    Ok(n) => Ok(Id::Integer(n)),
-                    Err(_) => Ok(Id::Unsigned(v)),
-                }
-            }
-        }
-
-        deserializer.deserialize_any(IdVisitor)
-    }
-}
-
-impl fmt::Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Text(s) => f.write_str(s),
-            Self::Integer(n) => n.fmt(f),
-            Self::Unsigned(n) => n.fmt(f),
-        }
-    }
-}
-
-fn positive<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
-    let number = match Value::deserialize(input)? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    };
-    number
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .ok_or_else(|| D::Error::custom("amount must be finite and positive"))
-}
 
 /// An invoice and its original extra columns. Open amounts are the balances still owed.
 #[derive(Debug, Deserialize, Serialize)]
@@ -414,31 +345,7 @@ impl Ledger {
         let mut seen = BTreeSet::new();
         let mut rows = Vec::with_capacity(self.open_invoices.len());
         for invoice in self.open_invoices {
-            let id = invoice.invoice.to_string();
-            name(&id)?;
-            if history.paid.contains(&id) || !seen.insert(id.clone()) {
-                return Err(format!("duplicate or already paid open invoice {id}"));
-            }
-            for (key, value) in &invoice.extra {
-                if matches!(
-                    key.as_str(),
-                    "age_days"
-                        | "basis"
-                        | "sample_size"
-                        | "percentile"
-                        | "days_to_pay"
-                        | "days_overdue"
-                        | "days_late"
-                        | "fallback_reason"
-                        | "expected_on"
-                        | "week"
-                ) {
-                    return Err(format!("open invoice already has {key}"));
-                }
-                if !json_value(value) {
-                    return Err(format!("cannot preserve invoice column {key} in JSON"));
-                }
-            }
+            validate_open_invoice(&invoice, &history.paid, &mut seen)?;
             rows.push(history.place(invoice, start, weeks)?);
         }
         let receipts = rows.iter().filter_map(Prediction::flow).collect();
@@ -451,6 +358,39 @@ impl Ledger {
             history.paid,
         ))
     }
+}
+
+fn validate_open_invoice(
+    invoice: &Invoice,
+    paid: &BTreeSet<String>,
+    seen: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let id = invoice.invoice.to_string();
+    name(&id)?;
+    if paid.contains(&id) || !seen.insert(id.clone()) {
+        return Err(format!("duplicate or already paid open invoice {id}"));
+    }
+    for (key, value) in &invoice.extra {
+        if matches!(
+            key.as_str(),
+            "age_days"
+                | "basis"
+                | "sample_size"
+                | "percentile"
+                | "days_to_pay"
+                | "days_overdue"
+                | "days_late"
+                | "fallback_reason"
+                | "expected_on"
+                | "week"
+        ) {
+            return Err(format!("open invoice already has {key}"));
+        }
+        if !json_value(value) {
+            return Err(format!("cannot preserve invoice column {key} in JSON"));
+        }
+    }
+    Ok(())
 }
 
 fn json_value(value: &Value) -> bool {

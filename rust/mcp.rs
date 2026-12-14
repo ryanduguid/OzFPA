@@ -189,7 +189,10 @@ impl McpServer {
         Some(self.answer(id, &method, &params))
     }
 
-    fn answer<'a>(&self, id: &'a RawValue, method: &str, params: &Fields<'_>) -> Reply<'a> {
+    fn requested_version<'a>(
+        id: &'a RawValue,
+        params: &Fields<'_>,
+    ) -> Result<Option<String>, Reply<'a>> {
         let meta = params.get("_meta").and_then(|value| object(value));
         let asked = meta
             .as_ref()
@@ -202,15 +205,23 @@ impl McpServer {
                 .as_deref()
                 .is_some_and(|given| SUPPORTED.contains(&given))
         {
-            return Reply::new(
+            return Err(Reply::new(
                 Some(id),
                 json!({"error": {
                     "code": -32022,
                     "message": "Unsupported protocol version",
                     "data": {"supported": SUPPORTED, "requested": version.unwrap_or_else(|| repr(asked))}
                 }}),
-            );
+            ));
         }
+        Ok(version)
+    }
+
+    fn answer<'a>(&self, id: &'a RawValue, method: &str, params: &Fields<'_>) -> Reply<'a> {
+        let version = match Self::requested_version(id, params) {
+            Ok(version) => version,
+            Err(reply) => return reply,
+        };
         let server_info = || json!({"name": "openfpa", "version": env!("CARGO_PKG_VERSION")});
         let mut result = match method {
             "initialize" => {

@@ -47,30 +47,9 @@ pub struct TaxRow {
     pub nominal_due_date: Option<NaiveDate>,
 }
 
-/// List the supplied tax schedules and group payroll taxes and super by
-/// component and due date. The report retains any supplied nominal dates.
-pub fn tax_report(config: &str) -> Result<Vec<TaxRow>, String> {
-    let input: ReportInput = parse(config)?;
-    let mut report = Vec::new();
-    for (obligation, rows) in [
-        ("GST (BAS)", input.bas),
-        ("PAYG instalment", input.payg_instalments),
-        ("FBT", input.fbt),
-        ("Company income tax", input.company_tax),
-    ] {
-        for row in rows {
-            finite(row.amount, obligation)?;
-            report.push(TaxRow {
-                due_date: row.due_date,
-                obligation,
-                period: row.period_label,
-                amount: row.amount,
-                nominal_due_date: row.nominal_due_date,
-            });
-        }
-    }
+fn add_payroll_tax_rows(events: &[PayrollEvent], report: &mut Vec<TaxRow>) -> Result<(), String> {
     let mut payroll = BTreeMap::new();
-    for event in &input.payroll {
+    for event in events {
         event.validate()?;
         let obligation = match event.component.as_str() {
             "payg_withholding" => "PAYG withholding",
@@ -101,6 +80,32 @@ pub fn tax_report(config: &str) -> Result<Vec<TaxRow>, String> {
             nominal_due_date: None,
         });
     }
+    Ok(())
+}
+
+/// List the supplied tax schedules and group payroll taxes and super by
+/// component and due date. The report retains any supplied nominal dates.
+pub fn tax_report(config: &str) -> Result<Vec<TaxRow>, String> {
+    let input: ReportInput = parse(config)?;
+    let mut report = Vec::new();
+    for (obligation, rows) in [
+        ("GST (BAS)", input.bas),
+        ("PAYG instalment", input.payg_instalments),
+        ("FBT", input.fbt),
+        ("Company income tax", input.company_tax),
+    ] {
+        for row in rows {
+            finite(row.amount, obligation)?;
+            report.push(TaxRow {
+                due_date: row.due_date,
+                obligation,
+                period: row.period_label,
+                amount: row.amount,
+                nominal_due_date: row.nominal_due_date,
+            });
+        }
+    }
+    add_payroll_tax_rows(&input.payroll, &mut report)?;
     report.sort_by(|a, b| {
         (a.due_date, a.obligation, &a.period).cmp(&(b.due_date, b.obligation, &b.period))
     });

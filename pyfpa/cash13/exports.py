@@ -509,12 +509,12 @@ def _opening_paygw(
     paygw_withholder: Literal["small", "medium"] | None,
     deferred_bas_payer: bool,
     gst_assumptions: GstAssumptions,
-    bas_identities: set[tuple[str, str]],
-    bank_identities: set[tuple[str, str]],
+    existing_identities: tuple[set[tuple[str, str]], set[tuple[str, str]]],
 ) -> tuple[dict[str, Any], WeeklyFlow | None, str]:
     """Opening PAYG withholding balance settled via statutory PAYGW due-date rules."""
     if paygw_withholder is None:
         raise ValueError("paygw_accounts requires paygw_withholder ('small' or 'medium')")
+    bas_identities, bank_identities = existing_identities
     raw_total, identities = _balance_with_identities(report, accounts, "PAYGW account")
     _require_disjoint(bas_identities, identities, "bas_accounts and paygw_accounts")
     _require_disjoint(bank_identities, identities, "bank_accounts and paygw_accounts")
@@ -657,8 +657,7 @@ def cash13_config_from_exports(
             paygw_withholder,
             deferred_bas_payer,
             gst_assumptions,
-            bas_identities,
-            bank_identities,
+            (bas_identities, bank_identities),
         )
         if paygw_flow is not None:
             (disbursements if paygw["amount"] > 0 else receipts).append(paygw_flow)

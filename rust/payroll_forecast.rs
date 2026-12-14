@@ -245,6 +245,38 @@ fn payroll_tax(
     Ok((wages - deduction / MONTHS).max(0.0) * rate)
 }
 
+fn accumulate_roles<'a>(
+    day: NaiveDate,
+    roles: &'a [MonthlyRole],
+    sg_rate: f64,
+    payroll_tax_registered: bool,
+    payroll: &mut PayrollMonth,
+) -> (f64, BTreeMap<&'a str, f64>, Vec<&'a str>) {
+    let mut leave_provisions = 0.0;
+    let mut taxable = BTreeMap::new();
+    let mut jurisdiction_order = Vec::new();
+    for role in roles.iter().filter(|role| role.active(day)) {
+        let sg = if role.sg_eligible {
+            (role.salary + role.bonus) * sg_rate
+        } else {
+            0.0
+        };
+        payroll.gross_wages += role.salary;
+        payroll.bonuses += role.bonus;
+        payroll.super_guarantee += sg;
+        leave_provisions += role.leave;
+        if payroll_tax_registered {
+            let jurisdiction = role.jurisdiction.as_str();
+            let total = taxable.entry(jurisdiction).or_insert_with(|| {
+                jurisdiction_order.push(jurisdiction);
+                0.0
+            });
+            *total = *total + role.salary + role.bonus + sg;
+        }
+    }
+    (leave_provisions, taxable, jurisdiction_order)
+}
+
 fn forecast_month<'a>(
     day: NaiveDate,
     period: &str,
@@ -262,28 +294,13 @@ fn forecast_month<'a>(
         payroll_tax: 0.0,
         workers_comp: 0.0,
     };
-    let mut leave_provisions = 0.0;
-    let mut taxable = BTreeMap::new();
-    let mut jurisdiction_order = Vec::new();
-    for role in roles.iter().filter(|role| role.active(day)) {
-        let sg = if role.sg_eligible {
-            (role.salary + role.bonus) * sg_rate
-        } else {
-            0.0
-        };
-        payroll.gross_wages += role.salary;
-        payroll.bonuses += role.bonus;
-        payroll.super_guarantee += sg;
-        leave_provisions += role.leave;
-        if assumptions.payroll_tax_registered {
-            let jurisdiction = role.jurisdiction.as_str();
-            let total = taxable.entry(jurisdiction).or_insert_with(|| {
-                jurisdiction_order.push(jurisdiction);
-                0.0
-            });
-            *total = *total + role.salary + role.bonus + sg;
-        }
-    }
+    let (leave_provisions, taxable, jurisdiction_order) = accumulate_roles(
+        day,
+        roles,
+        sg_rate,
+        assumptions.payroll_tax_registered,
+        &mut payroll,
+    );
     taxable_jurisdictions.extend(
         taxable
             .iter()
@@ -311,20 +328,15 @@ fn forecast_month<'a>(
     })
 }
 
-/// Forecast payroll in the supplied month order. Both embedded schedules use the first day
-/// of each month. Missing rates, expired schedules and mixed SA/interstate taxable wages
-/// return errors. The resulting payroll costs can be passed to [crate::settlement_events].
-pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {
-    let assumptions = input.assumptions.unwrap_or_default();
-    fraction(assumptions.workers_comp_rate, "workers_comp_rate")?;
-    magnitude(assumptions.annual_leave_weeks, "annual_leave_weeks")?;
-    fraction(assumptions.lsl_accrual_pct, "lsl_accrual_pct")?;
-    let leave_rate = assumptions.annual_leave_weeks / 52.0 + assumptions.lsl_accrual_pct;
-    let roles = input
-        .roles
-        .iter()
-        .map(|role| MonthlyRole::prepare(role, leave_rate))
-        .collect::<Result<Vec<_>, _>>()?;
+fn resolve_rate_tables(
+    input: &PayrollForecast,
+) -> Result<
+    (
+        &PayrollRateTable<SuperGuaranteeRate>,
+        &PayrollRateTable<PayrollTaxRate>,
+    ),
+    String,
+> {
     let super_rates = input
         .sg_table
         .as_ref()
@@ -341,6 +353,24 @@ pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRo
     for entry in &tax.entries {
         entry.validate()?;
     }
+    Ok((super_rates, tax))
+}
+
+/// Forecast payroll in the supplied month order. Both embedded schedules use the first day
+/// of each month. Missing rates, expired schedules and mixed SA/interstate taxable wages
+/// return errors. The resulting payroll costs can be passed to [crate::settlement_events].
+pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {
+    let assumptions = input.assumptions.unwrap_or_default();
+    fraction(assumptions.workers_comp_rate, "workers_comp_rate")?;
+    magnitude(assumptions.annual_leave_weeks, "annual_leave_weeks")?;
+    fraction(assumptions.lsl_accrual_pct, "lsl_accrual_pct")?;
+    let leave_rate = assumptions.annual_leave_weeks / 52.0 + assumptions.lsl_accrual_pct;
+    let roles = input
+        .roles
+        .iter()
+        .map(|role| MonthlyRole::prepare(role, leave_rate))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (super_rates, tax) = resolve_rate_tables(input)?;
     let mut seen = BTreeSet::new();
     let mut taxable_jurisdictions = BTreeSet::new();
     input

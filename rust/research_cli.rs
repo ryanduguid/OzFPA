@@ -29,6 +29,22 @@ fn document<T: DeserializeOwned>(file: &OsStr) -> Result<T, Box<dyn Error>> {
     saved_record(&contents).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
+fn record_epoch(
+    workspace: &CompanyWorkspace,
+    file: &OsString,
+    rest: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Result<String, Box<dyn Error>> {
+    let overwrite = match rest {
+        [] => false,
+        [flag] if flag == "--overwrite" => true,
+        _ => return Err(usage().into()),
+    };
+    let epoch = document(file)?;
+    workspace.record_research_epoch(&epoch, overwrite)?;
+    Ok(serde_json::to_string(&epoch)?)
+}
+
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Error>> {
     let &(_, syntax) = COMMANDS
         .iter()
@@ -60,14 +76,7 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
         )?)?,
         ("research-epoch-list", []) => serde_json::to_string(&workspace.research_epochs()?)?,
         ("research-epoch-record", [file, rest @ ..]) => {
-            let overwrite = match rest {
-                [] => false,
-                [flag] if flag == "--overwrite" => true,
-                _ => return Err(usage().into()),
-            };
-            let epoch = document(file)?;
-            workspace.record_research_epoch(&epoch, overwrite)?;
-            serde_json::to_string(&epoch)?
+            record_epoch(&workspace, file, rest, &usage)?
         }
         ("model-registry", []) => serde_json::to_string(&workspace.model_registry()?)?,
         ("model-register", [file]) => {

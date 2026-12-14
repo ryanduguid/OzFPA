@@ -217,23 +217,7 @@ def load_connector_manifests(company_root: str | Path) -> list[ConnectorManifest
     return manifests
 
 
-def _connector_module(
-    *,
-    account_column: str,
-    amount_column: str,
-) -> str:
-    return f'''from __future__ import annotations
-
-import csv
-from math import isfinite
-from pathlib import Path
-
-
-SOURCE_ACCOUNT_COLUMN = {account_column!r}
-SOURCE_AMOUNT_COLUMN = {amount_column!r}
-
-
-def _parse_amount(raw: str | None) -> float:
+_CONNECTOR_BODY = '''def _parse_amount(raw: str | None) -> float:
     if raw is None:
         raise ValueError("missing amount field")
     value = raw.strip().replace("$", "").replace(",", "")
@@ -250,14 +234,14 @@ def _parse_amount(raw: str | None) -> float:
 
 def normalize_fixture(path: str | Path) -> dict[str, float]:
     path = Path(path)
-    result: dict[str, float] = {{}}
+    result: dict[str, float] = {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         fields = reader.fieldnames or []
-        required = {{SOURCE_ACCOUNT_COLUMN, SOURCE_AMOUNT_COLUMN}}
+        required = {SOURCE_ACCOUNT_COLUMN, SOURCE_AMOUNT_COLUMN}
         if not required.issubset(fields):
             raise ValueError(
-                f"expected columns {{sorted(required)}}, got {{fields}}"
+                f"expected columns {sorted(required)}, got {fields}"
             )
         if any(not name.strip() for name in fields):
             raise ValueError("unnamed source CSV columns")
@@ -265,14 +249,14 @@ def normalize_fixture(path: str | Path) -> dict[str, float]:
             raise ValueError("duplicate source CSV columns")
         for row in reader:
             if None in row:
-                raise ValueError(f"extra fields in source CSV row {{reader.line_num}}")
+                raise ValueError(f"extra fields in source CSV row {reader.line_num}")
             account = (row.get(SOURCE_ACCOUNT_COLUMN) or "").strip()
             if not account:
                 if any((value or "").strip() for value in row.values()):
-                    raise ValueError(f"missing account in source CSV row {{reader.line_num}}")
+                    raise ValueError(f"missing account in source CSV row {reader.line_num}")
                 continue
             if account in result:
-                raise ValueError(f"duplicate account: {{account}}")
+                raise ValueError(f"duplicate account: {account}")
             result[account] = _parse_amount(row.get(SOURCE_AMOUNT_COLUMN))
     return result
 
@@ -291,6 +275,22 @@ def write_normalized(values: dict[str, float], path: str | Path) -> None:
         writer.writerow(["Account", "Amount"])
         writer.writerows(sorted(values.items()))
 '''
+
+
+def _connector_module(
+    *,
+    account_column: str,
+    amount_column: str,
+) -> str:
+    header = (
+        "from __future__ import annotations\n\n"
+        "import csv\n"
+        "from math import isfinite\n"
+        "from pathlib import Path\n\n\n"
+        f"SOURCE_ACCOUNT_COLUMN = {account_column!r}\n"
+        f"SOURCE_AMOUNT_COLUMN = {amount_column!r}\n\n\n"
+    )
+    return header + _CONNECTOR_BODY
 
 
 def _runner_module() -> str:

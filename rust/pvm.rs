@@ -175,6 +175,39 @@ fn rounded_revenue(units: &Amount, price: &Amount) -> BigInt {
 }
 
 /// Split the change in revenue from the `lines` in the supplied YAML or JSON.
+fn build_pvm_line(
+    row: Line<'_>,
+    prior_units: &BigUint,
+    current_units: &BigUint,
+    totals: &mut [BigInt; 4],
+) -> PriceVolumeMixLine {
+    let (prior_revenue, scale) = revenue_in_cents(&row.prior_units, &row.prior_price);
+    let at_volume = rounded_cents(&prior_revenue * current_units, &(&scale * prior_units));
+    let prior_cents = rounded_cents(prior_revenue, &scale);
+    let at_units = rounded_revenue(&row.current_units, &row.prior_price);
+    let current_cents = rounded_revenue(&row.current_units, &row.current_price);
+    let volume_cents = &at_volume - &prior_cents;
+    let mix_cents = &at_units - &at_volume;
+    let price_cents = &current_cents - &at_units;
+    let total_cents = &current_cents - &prior_cents;
+    for (total, effect) in
+        totals
+            .iter_mut()
+            .zip([&total_cents, &volume_cents, &mix_cents, &price_cents])
+    {
+        *total += effect;
+    }
+    PriceVolumeMixLine {
+        line: row.name.into(),
+        prior_cents,
+        current_cents,
+        volume_cents,
+        mix_cents,
+        price_cents,
+        total_cents,
+    }
+}
+
 ///
 /// Use comparable units, unique line names, and non-negative integer or
 /// plain decimal amounts. Prior units must total more than zero.
@@ -210,34 +243,10 @@ pub fn price_volume_mix(config: &str) -> Result<PriceVolumeMix, String> {
     }
 
     let mut totals: [BigInt; 4] = Default::default();
-    let mut output = Vec::with_capacity(lines.len());
-    for row in lines {
-        let (prior_revenue, scale) = revenue_in_cents(&row.prior_units, &row.prior_price);
-        let at_volume = rounded_cents(&prior_revenue * &current_units, &(&scale * &prior_units));
-        let prior_cents = rounded_cents(prior_revenue, &scale);
-        let at_units = rounded_revenue(&row.current_units, &row.prior_price);
-        let current_cents = rounded_revenue(&row.current_units, &row.current_price);
-        let volume_cents = &at_volume - &prior_cents;
-        let mix_cents = &at_units - &at_volume;
-        let price_cents = &current_cents - &at_units;
-        let total_cents = &current_cents - &prior_cents;
-        for (total, effect) in
-            totals
-                .iter_mut()
-                .zip([&total_cents, &volume_cents, &mix_cents, &price_cents])
-        {
-            *total += effect;
-        }
-        output.push(PriceVolumeMixLine {
-            line: row.name.into(),
-            prior_cents,
-            current_cents,
-            volume_cents,
-            mix_cents,
-            price_cents,
-            total_cents,
-        });
-    }
+    let output = lines
+        .into_iter()
+        .map(|row| build_pvm_line(row, &prior_units, &current_units, &mut totals))
+        .collect();
     let [total_cents, volume_cents, mix_cents, price_cents] = totals;
     Ok(PriceVolumeMix {
         total_cents,

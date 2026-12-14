@@ -266,18 +266,14 @@ impl Balances {
         (gross_ar - self.allowance, Some(collections))
     }
 
-    pub fn advance(
-        &mut self,
+    fn advance_inventory(
+        &self,
         wc: &WorkingCapital,
-        sales: &[f64],
         cost: f64,
-    ) -> Result<Movement, String> {
-        let (ar, collections) = self.receivables(wc, sales);
-        let scheduled = collections.as_ref().map(|c| c.receipts);
-        let ap = cost * (wc.dpo_days / 30.0);
+    ) -> Result<(f64, Option<f64>), String> {
         let target = cost * (wc.dio_days / 30.0);
-        let (stock, replenishment) = match wc.inventory_basis {
-            Inventory::Days => (target, None),
+        match wc.inventory_basis {
+            Inventory::Days => Ok((target, None)),
             Inventory::Replenishment => {
                 let bought = (target - self.stock + cost).max(0.0);
                 let gap = cash_sum([target, -self.stock, cost, -bought], "purchases")?;
@@ -287,9 +283,21 @@ impl Balances {
                         return Err("purchases miss the inventory target".into());
                     }
                 }
-                (closing, Some(bought))
+                Ok((closing, Some(bought)))
             }
-        };
+        }
+    }
+
+    pub fn advance(
+        &mut self,
+        wc: &WorkingCapital,
+        sales: &[f64],
+        cost: f64,
+    ) -> Result<Movement, String> {
+        let (ar, collections) = self.receivables(wc, sales);
+        let scheduled = collections.as_ref().map(|c| c.receipts);
+        let ap = cost * (wc.dpo_days / 30.0);
+        let (stock, replenishment) = self.advance_inventory(wc, cost)?;
         let (da, dp, di) = (ar - self.ar, ap - self.ap, stock - self.stock);
         let revenue = sales[sales.len() - 1];
         let mut receipts = revenue - da;
@@ -308,18 +316,7 @@ impl Balances {
         } else {
             ([-cost, -di], purchases - dp)
         };
-        for (label, value) in [
-            ("customer receipts", receipts),
-            ("purchases", purchases),
-            ("supplier payments", payments),
-        ] {
-            finite(value, label)?;
-            if value < -FLOW_TOLERANCE {
-                return Err(format!(
-                    "working capital implies negative {label} of {value}"
-                ));
-            }
-        }
+        check_non_negative_flows(receipts, purchases, payments)?;
         (self.ar, self.ap, self.stock) = (ar, ap, stock);
         Ok(Movement {
             ar,
@@ -333,4 +330,20 @@ impl Balances {
             scheduled: scheduled.map(|cash| [cash, purchase, stock_change, dp]),
         })
     }
+}
+
+fn check_non_negative_flows(receipts: f64, purchases: f64, payments: f64) -> Result<(), String> {
+    for (label, value) in [
+        ("customer receipts", receipts),
+        ("purchases", purchases),
+        ("supplier payments", payments),
+    ] {
+        finite(value, label)?;
+        if value < -FLOW_TOLERANCE {
+            return Err(format!(
+                "working capital implies negative {label} of {value}"
+            ));
+        }
+    }
+    Ok(())
 }

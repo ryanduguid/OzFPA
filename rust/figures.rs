@@ -92,6 +92,70 @@ fn same(found: &str, source: &RawValue) -> bool {
     Decimal::parse(&found.replace(',', "")).is_ok_and(|actual| actual.same_value(&expected))
 }
 
+fn find_unique_match<'a>(
+    regex: &regex::Regex,
+    text: &'a str,
+    name: &str,
+) -> Result<Result<regex::Match<'a>, usize>, String> {
+    let mut first = None;
+    let mut offset = 0;
+    let mut count = 0;
+    // find_iter skips empty matches immediately after a non-empty match.
+    while let Some(found) = regex.find_at(text, offset) {
+        if found.is_empty() {
+            return Err(format!("{name}: pattern matched an empty span"));
+        }
+        first.get_or_insert(found);
+        offset = found.end();
+        count += 1;
+    }
+    Ok(first.filter(|_| count == 1).ok_or(count))
+}
+
+fn check_tie(
+    text: &str,
+    tie: &FigureTie<'_>,
+    problems: &mut Vec<String>,
+    covered: &mut Vec<(usize, usize)>,
+) -> Result<(), String> {
+    let regex = compile(&tie.pattern, text)
+        .map_err(|error| format!("{}: invalid pattern: {error}", tie.name))?;
+    let first = match find_unique_match(&regex, text, &tie.name)? {
+        Ok(found) => found,
+        Err(count) => {
+            problems.push(format!("{}: pattern matched {count} times", tie.name));
+            return Ok(());
+        }
+    };
+    let captures = regex
+        .captures_at(text, first.start())
+        .expect("the pattern already matched at this offset");
+    covered.extend(
+        captures
+            .iter()
+            .skip(1)
+            .flatten()
+            .map(|m| (m.start(), m.end())),
+    );
+    let count = captures.len() - 1;
+    if count != tie.sources.len() {
+        problems.push(format!(
+            "{}: {count} figures, {} sources",
+            tie.name,
+            tie.sources.len()
+        ));
+        return Ok(());
+    }
+    for (found, source) in captures.iter().skip(1).zip(&tie.sources) {
+        if !found.is_some_and(|m| same(m.as_str(), source)) {
+            let displayed = found.map_or("None", |m| m.as_str());
+            let expected = json::describe(Some(source), false);
+            problems.push(format!("{}: text {displayed}, source {expected}", tie.name));
+        }
+    }
+    Ok(())
+}
+
 /// Compare statements to their source values and report each untied numeric token.
 ///
 /// Patterns use multiline Rust regex syntax. A full match must span text.
@@ -99,50 +163,7 @@ pub fn figure_problems(text: &str, ties: &[FigureTie<'_>]) -> Result<Vec<String>
     let mut problems = Vec::new();
     let mut covered = Vec::new();
     for tie in ties {
-        let regex = compile(&tie.pattern, text)
-            .map_err(|error| format!("{}: invalid pattern: {error}", tie.name))?;
-        let mut first = None;
-        let mut offset = 0;
-        let mut count = 0;
-        // find_iter skips empty matches immediately after a non-empty match.
-        while let Some(found) = regex.find_at(text, offset) {
-            if found.is_empty() {
-                return Err(format!("{}: pattern matched an empty span", tie.name));
-            }
-            first.get_or_insert(found);
-            offset = found.end();
-            count += 1;
-        }
-        let Some(first) = first.filter(|_| count == 1) else {
-            problems.push(format!("{}: pattern matched {count} times", tie.name));
-            continue;
-        };
-        let captures = regex
-            .captures_at(text, first.start())
-            .expect("the pattern already matched at this offset");
-        covered.extend(
-            captures
-                .iter()
-                .skip(1)
-                .flatten()
-                .map(|m| (m.start(), m.end())),
-        );
-        let count = captures.len() - 1;
-        if count != tie.sources.len() {
-            problems.push(format!(
-                "{}: {count} figures, {} sources",
-                tie.name,
-                tie.sources.len()
-            ));
-            continue;
-        }
-        for (found, source) in captures.iter().skip(1).zip(&tie.sources) {
-            if !found.is_some_and(|m| same(m.as_str(), source)) {
-                let displayed = found.map_or("None", |m| m.as_str());
-                let expected = json::describe(Some(source), false);
-                problems.push(format!("{}: text {displayed}, source {expected}", tie.name));
-            }
-        }
+        check_tie(text, tie, &mut problems, &mut covered)?;
     }
 
     covered.sort_unstable();

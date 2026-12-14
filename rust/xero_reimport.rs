@@ -97,19 +97,11 @@ fn metadata(source: SourceRecord) -> [(&'static str, XeroSourceValue); 6] {
 /// comparison covers the supplied files and makes no change to mappings.
 ///
 /// # Errors
-///
-/// Returns an error for invalid records or differences in source ID, entity
-/// or currency.
-pub fn compare_xero_reimport(
-    previous: &[XeroAccountIdentity],
-    current: &[XeroAccountIdentity],
-    previous_source: &SourceRecord,
-    current_source: &SourceRecord,
-    mappings: &[MappingRule],
-    previous_mappings: Option<&[MappingRule]>,
-) -> Result<XeroReimportComparison, String> {
-    let (mut previous_source, mut current_source) =
-        (previous_source.clone(), current_source.clone());
+fn validate_reimport_sources(
+    previous: &SourceRecord,
+    current: &SourceRecord,
+) -> Result<(SourceRecord, SourceRecord), String> {
+    let (mut previous_source, mut current_source) = (previous.clone(), current.clone());
     previous_source.validate()?;
     current_source.validate()?;
     for (field, before, after) in [
@@ -129,6 +121,92 @@ pub fn compare_xero_reimport(
             return Err(format!("re-import {field} differs"));
         }
     }
+    Ok((previous_source, current_source))
+}
+
+fn record_account_change(
+    code: &str,
+    previous: Option<&XeroAccountIdentity>,
+    current: Option<&XeroAccountIdentity>,
+    comparison: &mut XeroReimportComparison,
+) {
+    match (previous, current) {
+        (Some(previous), Some(current)) => {
+            if previous.name != current.name {
+                comparison
+                    .renamed
+                    .push((code.into(), previous.name.clone(), current.name.clone()));
+            }
+            if previous.tracking_options != current.tracking_options {
+                comparison.tracking_changed.push((
+                    code.into(),
+                    previous.tracking_options.clone(),
+                    current.tracking_options.clone(),
+                ));
+            }
+        }
+        (Some(previous), None) => comparison.removed.push(previous.clone()),
+        (None, Some(current)) => comparison.added.push(current.clone()),
+        (None, None) => unreachable!("the code appears in at least one export"),
+    }
+}
+
+fn diff_reimport_accounts(
+    source_id: String,
+    before: &BTreeMap<&str, XeroAccountIdentity>,
+    after: &BTreeMap<&str, XeroAccountIdentity>,
+    old_rules: &BTreeMap<String, MappingValue>,
+    new_rules: &BTreeMap<String, MappingValue>,
+    source_changed: Vec<(&'static str, XeroSourceValue, XeroSourceValue)>,
+) -> XeroReimportComparison {
+    let mut comparison = XeroReimportComparison {
+        source_id,
+        added: Vec::new(),
+        removed: Vec::new(),
+        renamed: Vec::new(),
+        tracking_changed: Vec::new(),
+        mapping_changed: Vec::new(),
+        unmapped: Vec::new(),
+        ignored: Vec::new(),
+        source_changed,
+    };
+    for code in before
+        .keys()
+        .chain(after.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+    {
+        record_account_change(code, before.get(code), after.get(code), &mut comparison);
+        let (old_rule, new_rule) = (old_rules.get(code), new_rules.get(code));
+        if old_rule != new_rule {
+            comparison
+                .mapping_changed
+                .push((code.into(), old_rule.cloned(), new_rule.cloned()));
+        }
+        if after.contains_key(code) {
+            match new_rule {
+                None => comparison.unmapped.push(code.into()),
+                Some((status, ..)) if status == "ignored" => comparison.ignored.push(code.into()),
+                Some(_) => {}
+            }
+        }
+    }
+    comparison
+}
+
+///
+/// Returns an error for invalid records or differences in source ID, entity
+/// or currency.
+pub fn compare_xero_reimport(
+    previous: &[XeroAccountIdentity],
+    current: &[XeroAccountIdentity],
+    previous_source: &SourceRecord,
+    current_source: &SourceRecord,
+    mappings: &[MappingRule],
+    previous_mappings: Option<&[MappingRule]>,
+) -> Result<XeroReimportComparison, String> {
+    let (previous_source, current_source) =
+        validate_reimport_sources(previous_source, current_source)?;
     let before = index(previous)?;
     let after = index(current)?;
     let source_id = current_source.source_id.clone();
@@ -144,50 +222,6 @@ pub fn compare_xero_reimport(
         None => None,
     };
     let old_rules = old_rules.as_ref().unwrap_or(&new_rules);
-
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    let mut renamed = Vec::new();
-    let mut tracking_changed = Vec::new();
-    let mut mapping_changed = Vec::new();
-    let mut unmapped = Vec::new();
-    let mut ignored = Vec::new();
-    for code in before
-        .keys()
-        .chain(after.keys())
-        .copied()
-        .collect::<BTreeSet<_>>()
-    {
-        match (before.get(code), after.get(code)) {
-            (Some(previous), Some(current)) => {
-                if previous.name != current.name {
-                    renamed.push((code.into(), previous.name.clone(), current.name.clone()));
-                }
-                if previous.tracking_options != current.tracking_options {
-                    tracking_changed.push((
-                        code.into(),
-                        previous.tracking_options.clone(),
-                        current.tracking_options.clone(),
-                    ));
-                }
-            }
-            (Some(previous), None) => removed.push(previous.clone()),
-            (None, Some(current)) => added.push(current.clone()),
-            (None, None) => unreachable!("the code appears in at least one export"),
-        }
-        let old_rule = old_rules.get(code);
-        let new_rule = new_rules.get(code);
-        if old_rule != new_rule {
-            mapping_changed.push((code.into(), old_rule.cloned(), new_rule.cloned()));
-        }
-        if after.contains_key(code) {
-            match new_rule {
-                None => unmapped.push(code.into()),
-                Some((status, ..)) if status == "ignored" => ignored.push(code.into()),
-                Some(_) => {}
-            }
-        }
-    }
     let source_changed = metadata(previous_source)
         .into_iter()
         .zip(metadata(current_source))
@@ -195,17 +229,14 @@ pub fn compare_xero_reimport(
             (before != after).then_some((name, before, after))
         })
         .collect();
-    Ok(XeroReimportComparison {
+    Ok(diff_reimport_accounts(
         source_id,
-        added,
-        removed,
-        renamed,
-        tracking_changed,
-        mapping_changed,
-        unmapped,
-        ignored,
+        &before,
+        &after,
+        old_rules,
+        &new_rules,
         source_changed,
-    })
+    ))
 }
 
 #[derive(Deserialize)]

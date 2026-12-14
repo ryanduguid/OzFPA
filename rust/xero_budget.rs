@@ -241,6 +241,25 @@ struct BudgetAccount {
     sign: f64,
 }
 
+fn account_sign(account_type: Option<&RawValue>, name: &str) -> Result<f64, String> {
+    match string(account_type).as_deref() {
+        Some("REVENUE" | "SALES" | "OTHERINCOME") => Ok(1.0),
+        Some("EXPENSE" | "DIRECTCOSTS" | "OVERHEADS" | "DEPRECIATN") => Ok(-1.0),
+        Some(
+            kind @ ("BANK" | "CURRENT" | "CURRLIAB" | "EQUITY" | "FIXED" | "INVENTORY"
+            | "LIABILITY" | "NONCURRENT" | "PREPAYMENT" | "TERMLIAB"),
+        ) => Err(format!(
+            "budget line on balance-sheet account {} ({kind}); this reader takes profit and loss budgets only",
+            quoted(name),
+        )),
+        _ => Err(format!(
+            "unknown account type {} for {}",
+            describe(account_type, true),
+            quoted(name)
+        )),
+    }
+}
+
 fn account(
     line: &Object<'_>,
     chart: &HashMap<String, Object<'_>>,
@@ -270,27 +289,7 @@ fn account(
     }
     let name =
         text(field(account, "Name")).ok_or_else(|| format!("chart account {id} has no name"))?;
-    let account_type = field(account, "Type");
-    let sign = match string(account_type).as_deref() {
-        Some("REVENUE" | "SALES" | "OTHERINCOME") => 1.0,
-        Some("EXPENSE" | "DIRECTCOSTS" | "OVERHEADS" | "DEPRECIATN") => -1.0,
-        Some(
-            kind @ ("BANK" | "CURRENT" | "CURRLIAB" | "EQUITY" | "FIXED" | "INVENTORY"
-            | "LIABILITY" | "NONCURRENT" | "PREPAYMENT" | "TERMLIAB"),
-        ) => {
-            return Err(format!(
-                "budget line on balance-sheet account {} ({kind}); this reader takes profit and loss budgets only",
-                quoted(&name),
-            ));
-        }
-        _ => {
-            return Err(format!(
-                "unknown account type {} for {}",
-                describe(account_type, true),
-                quoted(&name)
-            ));
-        }
-    };
+    let sign = account_sign(field(account, "Type"), &name)?;
     Ok(BudgetAccount {
         id,
         code,
@@ -397,38 +396,17 @@ pub fn read_xero_budget_controls(path: &Path) -> Result<BTreeMap<String, f64>, S
         .collect()
 }
 
-/// Read a saved single-budget response and chart of accounts into monthly reports.
-///
-/// # Errors
-///
-/// Returns an error for unreadable or ambiguous responses, invalid accounts
-/// or amounts and missing, inconsistent or repeated budget periods.
-pub fn read_xero_budget(budget_path: &Path, accounts_path: &Path) -> Result<XeroBudget, String> {
-    let budget_source = read(budget_path)?;
-    let budget_wire = legacy_constants(&budget_source);
-    let budget = saved_budget(response(&budget_wire, "Budgets", budget_path)?)?;
-    let budget_id = field(&budget, "BudgetID");
-    let budget_id = text(budget_id)
-        .ok_or_else(|| format!("budget without a BudgetID: {}", describe(budget_id, true)))?;
-    let budget_type = field(&budget, "Type");
-    let budget_type = string(budget_type)
-        .filter(|value| matches!(value.as_str(), "OVERALL" | "TRACKING"))
-        .ok_or_else(|| format!("unknown budget type {}", describe(budget_type, true)))?;
-    let tracking = tracking_label(&budget, &budget_type)?;
-
-    let accounts_source = read(accounts_path)?;
-    let accounts_wire = legacy_constants(&accounts_source);
-    let chart = chart(response(&accounts_wire, "Accounts", accounts_path)?)?;
-    let lines = objects(field(&budget, "BudgetLines"), "BudgetLines")?;
-    if lines.is_empty() {
-        return Err("no budget lines; request a single budget with GET /Budgets/{BudgetID}".into());
-    }
+fn collect_budget_reports(
+    lines: Vec<Object<'_>>,
+    chart: &HashMap<String, Object<'_>>,
+    tracking: &str,
+) -> Result<BTreeMap<String, XeroReport>, String> {
     let mut reports = BTreeMap::<String, XeroReport>::new();
     let mut names = HashMap::<String, String>::new();
     let mut ids = HashSet::new();
     let mut expected = BTreeSet::new();
     for line in lines {
-        let entry = account(&line, &chart)?;
+        let entry = account(&line, chart)?;
         if !ids.insert(entry.id.clone()) {
             return Err(format!("budget lists account {} more than once", entry.id));
         }
@@ -455,10 +433,40 @@ pub fn read_xero_budget(budget_path: &Path, accounts_path: &Path) -> Result<Xero
                 code: entry.code.clone(),
                 account: entry.name.clone(),
                 amount: entry.sign * amount,
-                tracking_option: tracking.clone(),
+                tracking_option: tracking.to_string(),
             });
         }
     }
+    Ok(reports)
+}
+
+/// Read a saved single-budget response and chart of accounts into monthly reports.
+///
+/// # Errors
+///
+/// Returns an error for unreadable or ambiguous responses, invalid accounts
+/// or amounts and missing, inconsistent or repeated budget periods.
+pub fn read_xero_budget(budget_path: &Path, accounts_path: &Path) -> Result<XeroBudget, String> {
+    let budget_source = read(budget_path)?;
+    let budget_wire = legacy_constants(&budget_source);
+    let budget = saved_budget(response(&budget_wire, "Budgets", budget_path)?)?;
+    let budget_id = field(&budget, "BudgetID");
+    let budget_id = text(budget_id)
+        .ok_or_else(|| format!("budget without a BudgetID: {}", describe(budget_id, true)))?;
+    let budget_type = field(&budget, "Type");
+    let budget_type = string(budget_type)
+        .filter(|value| matches!(value.as_str(), "OVERALL" | "TRACKING"))
+        .ok_or_else(|| format!("unknown budget type {}", describe(budget_type, true)))?;
+    let tracking = tracking_label(&budget, &budget_type)?;
+
+    let accounts_source = read(accounts_path)?;
+    let accounts_wire = legacy_constants(&accounts_source);
+    let chart = chart(response(&accounts_wire, "Accounts", accounts_path)?)?;
+    let lines = objects(field(&budget, "BudgetLines"), "BudgetLines")?;
+    if lines.is_empty() {
+        return Err("no budget lines; request a single budget with GET /Budgets/{BudgetID}".into());
+    }
+    let reports = collect_budget_reports(lines, &chart, &tracking)?;
     let periods: Vec<_> = reports.keys().cloned().collect();
     let first = periods.first().expect("budget lines have balances");
     let last = periods.last().expect("budget lines have balances");

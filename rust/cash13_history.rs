@@ -27,6 +27,28 @@ pub struct ReceivablesPrediction {
     pub fallback_reason: Option<&'static str>,
 }
 
+fn find_columns<const N: usize>(
+    header: &[String],
+    fields: [&str; N],
+    name: &str,
+) -> Result<[usize; N], String> {
+    let mut columns = [0; N];
+    for (index, field) in fields.iter().enumerate() {
+        let mut matches = header
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| value.trim_matches(space) == *field);
+        columns[index] = matches
+            .next()
+            .ok_or_else(|| format!("{name} needs a {field} column"))?
+            .0;
+        if matches.next().is_some() {
+            return Err(format!("{name} has multiple {field} columns"));
+        }
+    }
+    Ok(columns)
+}
+
 fn history_rows<const N: usize, T>(
     path: &Path,
     fields: [&str; N],
@@ -42,21 +64,7 @@ fn history_rows<const N: usize, T>(
     let (header, body) = rows
         .split_first()
         .ok_or_else(|| format!("{name} is empty"))?;
-    let mut columns = [0; N];
-    for (index, field) in fields.iter().enumerate() {
-        let mut matches = header
-            .cells
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| value.trim_matches(space) == *field);
-        columns[index] = matches
-            .next()
-            .ok_or_else(|| format!("{name} needs a {field} column"))?
-            .0;
-        if matches.next().is_some() {
-            return Err(format!("{name} has multiple {field} columns"));
-        }
-    }
+    let columns = find_columns(&header.cells, fields, &name)?;
     let mut parsed = Vec::with_capacity(body.len());
     for row in body {
         if row
@@ -98,25 +106,11 @@ fn invoice(id: &str, customer: &str, issued_on: NaiveDate, due: NaiveDate, amoun
     }
 }
 
-pub(super) fn predict(
-    open: &Path,
+fn load_paid_history(
     paid: &Path,
     received: &Path,
-    start: NaiveDate,
-    weeks: usize,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
-    assumptions: &mut Vec<String>,
-) -> Result<(Vec<Flow>, ReceivablesPrediction), String> {
-    let mut open_invoices = Vec::new();
-    let count = read_aged(open, true, read, |customer, id, due, issued, value| {
-        open_invoices.push(invoice(
-            id,
-            customer,
-            issued.expect("required invoice date"),
-            due,
-            value,
-        ));
-    })?;
+) -> Result<(Vec<Invoice>, Vec<Receipt>), String> {
     let invoices = history_rows(
         paid,
         ["invoice", "customer", "issued_on", "due_on", "amount"],
@@ -143,39 +137,53 @@ pub(super) fn predict(
             })
         },
     )?;
-    let (prediction, _) = Ledger {
-        invoices,
-        receipts,
-        open_invoices,
-    }
-    .predict(start, weeks)?;
-    let mut customer = 0;
-    let mut pooled = 0;
-    let mut fallback = 0;
-    let mut after = 0;
-    let mut total = BigDecimal::zero();
-    for row in &prediction.receivables {
-        if row.week.is_none() {
-            after += 1;
-        }
-        if row.fallback_reason.is_some() {
-            fallback += 1;
-            total += decimal(row.invoice.amount);
-        } else if row.basis == "customer" {
-            customer += 1;
-        } else {
-            pooled += 1;
-        }
-    }
-    let fallback_amount = amount(&total, "fallback receipts total")?;
-    let cutoff = prediction.history.paid_history_cutoff;
-    let excluded = prediction.history.excluded_future_clearances;
+    Ok((invoices, receipts))
+}
+
+fn load_ledger(
+    open: &Path,
+    paid: &Path,
+    received: &Path,
+    read: &mut impl FnMut(&Path) -> io::Result<String>,
+) -> Result<(usize, Ledger), String> {
+    let mut open_invoices = Vec::new();
+    let count = read_aged(open, true, read, |customer, id, due, issued, value| {
+        open_invoices.push(invoice(
+            id,
+            customer,
+            issued.expect("required invoice date"),
+            due,
+            value,
+        ));
+    })?;
+    let (invoices, receipts) = load_paid_history(paid, received, read)?;
+    Ok((
+        count,
+        Ledger {
+            invoices,
+            receipts,
+            open_invoices,
+        },
+    ))
+}
+
+fn record_prediction_assumptions(
+    count: usize,
+    weeks: usize,
+    summary: &ReceivablesPrediction,
+    assumptions: &mut Vec<String>,
+) {
+    let cutoff = summary.history.paid_history_cutoff;
+    let excluded = summary.history.excluded_future_clearances;
+    let fallback = summary.fallback_receipt_count;
+    let fallback_amount = summary.fallback_receipt_amount;
     assumptions.push(format!(
         "Of the {count} receivables (predicted from completed-payment history by conditional days-late \
-         median; excludes unpaid/censored historical invoices): {customer} from \
-         customer history, {pooled} from pooled history, \
+         median; excludes unpaid/censored historical invoices): {} from \
+         customer history, {} from pooled history, \
          {fallback} due-date fallback ({fallback_amount:.2}) and \
-         {after} expected after week {weeks} left out."
+         {} expected after week {weeks} left out.",
+        summary.customer_predicted_count, summary.pooled_predicted_count, summary.after_window_count
     ));
     if fallback > 0 {
         assumptions.push(format!(
@@ -191,17 +199,44 @@ pub(super) fn predict(
              {cutoff} were excluded from training history."
         ));
     }
-    Ok((
-        prediction.receipts,
-        ReceivablesPrediction {
-            mode: "days_late",
-            history: prediction.history,
-            customer_predicted_count: customer,
-            pooled_predicted_count: pooled,
-            after_window_count: after,
-            fallback_receipt_count: fallback,
-            fallback_receipt_amount: fallback_amount,
-            fallback_reason: (fallback > 0).then_some(FALLBACK),
-        },
-    ))
+}
+
+pub(super) fn predict(
+    open: &Path,
+    paid: &Path,
+    received: &Path,
+    start: NaiveDate,
+    weeks: usize,
+    read: &mut impl FnMut(&Path) -> io::Result<String>,
+    assumptions: &mut Vec<String>,
+) -> Result<(Vec<Flow>, ReceivablesPrediction), String> {
+    let (count, ledger) = load_ledger(open, paid, received, read)?;
+    let (prediction, _) = ledger.predict(start, weeks)?;
+    let (mut customer, mut pooled, mut fallback, mut after) = (0, 0, 0, 0);
+    let mut total = BigDecimal::zero();
+    for row in &prediction.receivables {
+        if row.week.is_none() {
+            after += 1;
+        }
+        if row.fallback_reason.is_some() {
+            fallback += 1;
+            total += decimal(row.invoice.amount);
+        } else if row.basis == "customer" {
+            customer += 1;
+        } else {
+            pooled += 1;
+        }
+    }
+    let summary = ReceivablesPrediction {
+        mode: "days_late",
+        history: prediction.history,
+        customer_predicted_count: customer,
+        pooled_predicted_count: pooled,
+        after_window_count: after,
+        fallback_receipt_count: fallback,
+        fallback_receipt_amount: amount(&total, "fallback receipts total")?,
+        fallback_reason: (fallback > 0).then_some(FALLBACK),
+    };
+    record_prediction_assumptions(count, weeks, &summary, assumptions);
+    Ok((prediction.receipts, summary))
 }

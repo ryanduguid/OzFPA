@@ -105,29 +105,7 @@ fn bullets(out: &mut String, lines: impl IntoIterator<Item = impl AsRef<str>>, i
     out.push('\n');
 }
 
-fn render_proposal(facts: &[IntakeFact], proposal: &ArchitectureProposal) -> String {
-    let mut out = format!(
-        "# Initial Model Architecture Proposal\n\n**Status:** Proposed. Human approval required before scaffolding.\n\n## Objective\n\n{}\n\n",
-        proposal.summary.trim_matches(space)
-    );
-    for (heading, known, if_empty) in [
-        ("Known Facts", true, "No confirmed facts recorded."),
-        (
-            "Remaining Unknowns",
-            false,
-            "No architecture-critical unknowns remain.",
-        ),
-    ] {
-        writeln!(out, "## {heading}\n").expect("write to String");
-        bullets(
-            &mut out,
-            facts
-                .iter()
-                .filter(|fact| fact.known() == known)
-                .map(|fact| format!("{}: {}", fact.question, fact.answer)),
-            if_empty,
-        );
-    }
+fn render_proposal_sections(out: &mut String, proposal: &ArchitectureProposal) {
     for (heading, items, if_empty) in [
         (
             "Proposed Connectors",
@@ -156,10 +134,61 @@ fn render_proposal(facts: &[IntakeFact], proposal: &ArchitectureProposal) -> Str
         ),
     ] {
         writeln!(out, "## {heading}\n").expect("write to String");
-        bullets(&mut out, items, if_empty);
+        bullets(out, items, if_empty);
     }
+}
+
+fn render_proposal(facts: &[IntakeFact], proposal: &ArchitectureProposal) -> String {
+    let mut out = format!(
+        "# Initial Model Architecture Proposal\n\n**Status:** Proposed. Human approval required before scaffolding.\n\n## Objective\n\n{}\n\n",
+        proposal.summary.trim_matches(space)
+    );
+    for (heading, known, if_empty) in [
+        ("Known Facts", true, "No confirmed facts recorded."),
+        (
+            "Remaining Unknowns",
+            false,
+            "No architecture-critical unknowns remain.",
+        ),
+    ] {
+        writeln!(out, "## {heading}\n").expect("write to String");
+        bullets(
+            &mut out,
+            facts
+                .iter()
+                .filter(|fact| fact.known() == known)
+                .map(|fact| format!("{}: {}", fact.question, fact.answer)),
+            if_empty,
+        );
+    }
+    render_proposal_sections(&mut out, proposal);
     out.push_str("## Decision\n\n- [ ] Approved to scaffold\n- [ ] Revise proposal\n- [ ] Stop after business profile\n");
     out
+}
+
+fn check_onboarding_targets(
+    memory: &cap_std::fs::Dir,
+    outputs: &OnboardingOutputs,
+    overwrite: bool,
+) -> Result<(cap_std::fs::Dir, bool, bool), String> {
+    let has_proposal = storage::has_file(memory, &["decisions"], PROPOSAL).map_err(print_error)?;
+    let has_profile = storage::has_file(memory, &[], PROFILE).map_err(print_error)?;
+    if !overwrite {
+        if has_proposal {
+            return Err(already_exists(&outputs.proposal_path));
+        }
+        if has_profile && !can_replace_seed(memory)? {
+            return Err(already_exists(&outputs.profile_path));
+        }
+    }
+    let decisions = storage::folder(memory, &["decisions"], true).map_err(print_error)?;
+    if has_profile {
+        storage::require_writable(memory, PROFILE).map_err(print_error)?;
+    }
+    if has_proposal {
+        storage::require_writable(&decisions, PROPOSAL).map_err(print_error)?;
+    }
+    Ok((decisions, has_profile, has_proposal))
 }
 
 impl CompanyWorkspace {
@@ -185,43 +214,16 @@ impl CompanyWorkspace {
             profile_path: path.join(PROFILE),
             proposal_path: path.join("decisions").join(PROPOSAL),
         };
-        let has_proposal =
-            storage::has_file(memory, &["decisions"], PROPOSAL).map_err(print_error)?;
-        let has_profile = storage::has_file(memory, &[], PROFILE).map_err(print_error)?;
-        if !overwrite {
-            if has_proposal {
-                return Err(already_exists(&outputs.proposal_path));
-            }
-            if has_profile && !can_replace_seed(memory)? {
-                return Err(already_exists(&outputs.profile_path));
-            }
-        }
-        let decisions = storage::folder(memory, &["decisions"], true).map_err(print_error)?;
-        if has_profile {
-            storage::require_writable(memory, PROFILE).map_err(print_error)?;
-        }
-        if has_proposal {
-            storage::require_writable(&decisions, PROPOSAL).map_err(print_error)?;
-        }
+        let (decisions, has_profile, has_proposal) =
+            check_onboarding_targets(memory, &outputs, overwrite)?;
         let profile = render_profile(&intake.business_name, &intake.facts);
         let proposal = render_proposal(&intake.facts, proposal);
         let profile =
             storage::stage_text(memory.try_clone().map_err(print_error)?, PROFILE, &profile)
                 .map_err(print_error)?;
         let proposal = storage::stage_text(decisions, PROPOSAL, &proposal).map_err(print_error)?;
-        let previous = if has_profile {
-            profile.check_inputs(&[]).map_err(print_error)?;
-            #[cfg(unix)]
-            profile.keep_ordinary_permissions().map_err(print_error)?;
-            Some(storage::stage_previous(memory, PROFILE).map_err(print_error)?)
-        } else {
-            None
-        };
-        if has_proposal {
-            proposal.check_inputs(&[]).map_err(print_error)?;
-            #[cfg(unix)]
-            proposal.keep_ordinary_permissions().map_err(print_error)?;
-        }
+        let previous = prepare_staged_file(&profile, has_profile, Some(memory))?;
+        prepare_staged_file(&proposal, has_proposal, None)?;
         if has_profile && !overwrite && !can_replace_seed(memory)? {
             return Err(already_exists(&outputs.profile_path));
         }
@@ -236,6 +238,22 @@ impl CompanyWorkspace {
             .map_err(print_error)?;
         Ok(outputs)
     }
+}
+
+fn prepare_staged_file(
+    staged: &crate::mcp_workspace::Staged,
+    exists: bool,
+    backup_dir: Option<&cap_std::fs::Dir>,
+) -> Result<Option<crate::mcp_workspace::Staged>, String> {
+    if !exists {
+        return Ok(None);
+    }
+    staged.check_inputs(&[]).map_err(print_error)?;
+    #[cfg(unix)]
+    staged.keep_ordinary_permissions().map_err(print_error)?;
+    backup_dir
+        .map(|dir| storage::stage_previous(dir, PROFILE).map_err(print_error))
+        .transpose()
 }
 
 fn can_replace_seed(memory: &cap_std::fs::Dir) -> Result<bool, String> {

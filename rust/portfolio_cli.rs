@@ -27,6 +27,104 @@ pub(crate) fn supports(command: &str) -> bool {
     COMMANDS.iter().any(|&(name, _)| name == command)
 }
 
+fn run_snapshot(
+    command: &str,
+    root: &OsString,
+    slug: &OsString,
+    file: &OsString,
+    flags: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Result<String, Box<dyn Error>> {
+    let overwrite = match flags {
+        [] => false,
+        [flag] if flag == "--overwrite" => true,
+        _ => return Err(usage().into()),
+    };
+    let slug = slug.to_str().ok_or("snapshot slug must be UTF-8")?;
+    let workspace = CompanyWorkspace::open(Path::new(root))?.ok_or("workspace not initialised")?;
+    let input = crate::read(Path::new(file))?;
+    if command == "snapshot-capture" {
+        Ok(serde_json::to_string(
+            &workspace.capture_snapshot(slug, &input, overwrite)?,
+        )?)
+    } else {
+        Ok(serde_json::to_string(
+            &workspace.score_snapshot(slug, &input, overwrite)?,
+        )?)
+    }
+}
+
+fn run_validate(
+    manifest: &OsString,
+    kind: &OsString,
+    driver: &OsString,
+    rest: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Result<String, Box<dyn Error>> {
+    let kind = kind.to_str().ok_or("business type must be UTF-8")?;
+    let driver = driver.to_str().ok_or("driver must be UTF-8")?;
+    let tolerance = match rest {
+        [] => 0.0,
+        [flag, value] if flag == "--tolerance" => value
+            .to_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .ok_or("tolerance must be a number")?,
+        _ => return Err(usage().into()),
+    };
+    let portfolio = load_portfolio(Path::new(manifest))?;
+    Ok(serde_json::to_string(
+        &portfolio.validate_prior(kind, driver, tolerance)?,
+    )?)
+}
+
+fn run_mine_or_skills(
+    command: &str,
+    manifest: &OsString,
+    kind: &OsString,
+    flags: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Result<String, Box<dyn Error>> {
+    let kind = kind.to_str().ok_or("business type must be UTF-8")?;
+    let mut min_support = None;
+    let mut dispersion = None;
+    for pair in flags.chunks(2) {
+        let [name, value] = pair else {
+            return Err(usage().into());
+        };
+        let value = value.to_str().ok_or("option value must be UTF-8")?;
+        match name.to_str() {
+            Some("--min-support") if min_support.is_none() => {
+                min_support = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| "min-support must be a positive integer")?,
+                );
+            }
+            Some("--dispersion-max") if command == "portfolio-mine" && dispersion.is_none() => {
+                dispersion = Some(
+                    value
+                        .parse::<f64>()
+                        .map_err(|_| "dispersion-max must be a number")?,
+                );
+            }
+            _ => return Err(usage().into()),
+        }
+    }
+    let portfolio = load_portfolio(Path::new(manifest))?;
+    let min_support = min_support.unwrap_or(3);
+    if command == "portfolio-mine" {
+        Ok(serde_json::to_string(&portfolio.mine_priors(
+            kind,
+            min_support,
+            dispersion.unwrap_or(0.15),
+        )?)?)
+    } else {
+        Ok(serde_json::to_string(
+            &portfolio.find_recurring_skills(kind, min_support)?,
+        )?)
+    }
+}
+
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Error>> {
     let syntax = COMMANDS
         .iter()
@@ -39,24 +137,7 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
     }
     match (command, args) {
         ("snapshot-capture" | "snapshot-score", [root, slug, file, flags @ ..]) => {
-            let overwrite = match flags {
-                [] => false,
-                [flag] if flag == "--overwrite" => true,
-                _ => return Err(usage().into()),
-            };
-            let slug = slug.to_str().ok_or("snapshot slug must be UTF-8")?;
-            let workspace =
-                CompanyWorkspace::open(Path::new(root))?.ok_or("workspace not initialised")?;
-            let input = crate::read(Path::new(file))?;
-            if command == "snapshot-capture" {
-                Ok(serde_json::to_string(
-                    &workspace.capture_snapshot(slug, &input, overwrite)?,
-                )?)
-            } else {
-                Ok(serde_json::to_string(
-                    &workspace.score_snapshot(slug, &input, overwrite)?,
-                )?)
-            }
+            run_snapshot(command, root, slug, file, flags, &usage)
         }
         ("snapshot-recover", [file]) => Ok(serde_json::to_string(&recover_snapshot_actuals(
             &crate::read(Path::new(file))?,
@@ -65,63 +146,10 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
             Path::new(root),
         )?)?),
         ("portfolio-validate", [manifest, kind, driver, rest @ ..]) => {
-            let kind = kind.to_str().ok_or("business type must be UTF-8")?;
-            let driver = driver.to_str().ok_or("driver must be UTF-8")?;
-            let tolerance = match rest {
-                [] => 0.0,
-                [flag, value] if flag == "--tolerance" => value
-                    .to_str()
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .ok_or("tolerance must be a number")?,
-                _ => return Err(usage().into()),
-            };
-            let portfolio = load_portfolio(Path::new(manifest))?;
-            Ok(serde_json::to_string(
-                &portfolio.validate_prior(kind, driver, tolerance)?,
-            )?)
+            run_validate(manifest, kind, driver, rest, &usage)
         }
         ("portfolio-mine" | "portfolio-skills", [manifest, kind, flags @ ..]) => {
-            let kind = kind.to_str().ok_or("business type must be UTF-8")?;
-            let mut min_support = None;
-            let mut dispersion = None;
-            for pair in flags.chunks(2) {
-                let [name, value] = pair else {
-                    return Err(usage().into());
-                };
-                let value = value.to_str().ok_or("option value must be UTF-8")?;
-                match name.to_str() {
-                    Some("--min-support") if min_support.is_none() => {
-                        min_support = Some(
-                            value
-                                .parse::<usize>()
-                                .map_err(|_| "min-support must be a positive integer")?,
-                        );
-                    }
-                    Some("--dispersion-max")
-                        if command == "portfolio-mine" && dispersion.is_none() =>
-                    {
-                        dispersion = Some(
-                            value
-                                .parse::<f64>()
-                                .map_err(|_| "dispersion-max must be a number")?,
-                        );
-                    }
-                    _ => return Err(usage().into()),
-                }
-            }
-            let portfolio = load_portfolio(Path::new(manifest))?;
-            let min_support = min_support.unwrap_or(3);
-            if command == "portfolio-mine" {
-                Ok(serde_json::to_string(&portfolio.mine_priors(
-                    kind,
-                    min_support,
-                    dispersion.unwrap_or(0.15),
-                )?)?)
-            } else {
-                Ok(serde_json::to_string(
-                    &portfolio.find_recurring_skills(kind, min_support)?,
-                )?)
-            }
+            run_mine_or_skills(command, manifest, kind, flags, &usage)
         }
         _ => Err(usage().into()),
     }

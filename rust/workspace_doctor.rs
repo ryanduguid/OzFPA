@@ -75,6 +75,51 @@ fn registry_check(
     Ok(format!("{} registered {name}s", count()?))
 }
 
+fn check_registries(report: &mut WorkspaceReport, workspace: &CompanyWorkspace, path: &Path) {
+    let memory = &workspace.storage().memory;
+    report.check("model_registry", || {
+        let models = read_registry(memory)?;
+        let champion = models
+            .champion
+            .as_ref()
+            .map_or("none", |model| model.model_id.as_str());
+        Ok(format!(
+            "champion={champion}; challengers={}",
+            models.challengers.len()
+        ))
+    });
+    report.check("entrypoint_registry", || {
+        registry_check(
+            memory,
+            path,
+            "models",
+            "entrypoints.yaml",
+            "entrypoint",
+            || Ok(workspace.entrypoints()?.len()),
+        )
+    });
+    report.check("source_registry", || {
+        registry_check(memory, path, "sources", "registry.yaml", "source", || {
+            Ok(workspace.sources()?.len())
+        })
+    });
+    report.check("mapping_registry", || {
+        registry_check(memory, path, "mappings", "registry.yaml", "mapping", || {
+            Ok(workspace.mappings()?.len())
+        })
+    });
+    report.check("generated_connector_contracts", || {
+        Ok(format!(
+            "{} generated connector manifests",
+            workspace.connectors()?.len()
+        ))
+    });
+    report.check("corrections", || {
+        Ok(format!("{} corrections", workspace.corrections()?.len()))
+    });
+    report.check("snapshots", || snapshot_check(memory));
+}
+
 /// Inspect a company workspace, collecting every reachable check without writing files.
 pub fn diagnose_workspace(root: &Path) -> WorkspaceReport {
     let mut report = WorkspaceReport {
@@ -117,51 +162,6 @@ pub fn diagnose_workspace(root: &Path) -> WorkspaceReport {
         ))
     });
     report.check("research_objective", || objective_check(memory, &path));
-    report.check("model_registry", || {
-        let models = read_registry(memory)?;
-        let champion = models
-            .champion
-            .as_ref()
-            .map_or("none", |model| model.model_id.as_str());
-        Ok(format!(
-            "champion={champion}; challengers={}",
-            models.challengers.len()
-        ))
-    });
-    report.check("entrypoint_registry", || {
-        registry_check(
-            memory,
-            &path,
-            "models",
-            "entrypoints.yaml",
-            "entrypoint",
-            || Ok(workspace.entrypoints()?.len()),
-        )
-    });
-    report.check("source_registry", || {
-        registry_check(memory, &path, "sources", "registry.yaml", "source", || {
-            Ok(workspace.sources()?.len())
-        })
-    });
-    report.check("mapping_registry", || {
-        registry_check(
-            memory,
-            &path,
-            "mappings",
-            "registry.yaml",
-            "mapping",
-            || Ok(workspace.mappings()?.len()),
-        )
-    });
-    report.check("generated_connector_contracts", || {
-        Ok(format!(
-            "{} generated connector manifests",
-            workspace.connectors()?.len()
-        ))
-    });
-    report.check("corrections", || {
-        Ok(format!("{} corrections", workspace.corrections()?.len()))
-    });
-    report.check("snapshots", || snapshot_check(memory));
+    check_registries(&mut report, &workspace, &path);
     report
 }

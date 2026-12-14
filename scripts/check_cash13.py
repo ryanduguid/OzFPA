@@ -415,105 +415,96 @@ def payroll_forecast_reference(config):
     return [{"source_period": str(month), **row} for month, row in zip(months, records(frame), strict=True)]
 
 
-def compare(command, config, changes):
-    if command == "fy-summary":
-        from pyfpa.au import fy_summary
+def _compare_fy_summary(command, config, _changes):
+    from pyfpa.au import fy_summary
 
-        frame = pd.DataFrame.from_dict(config, orient="index")
-        frame.index = pd.PeriodIndex(frame.index, freq="M")
-        return {"command": command, "config": json.dumps(config), "expected": fy_summary(frame).to_dict("index")}
-    if command == "pl-csv":
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
+    frame = pd.DataFrame.from_dict(config, orient="index")
+    frame.index = pd.PeriodIndex(frame.index, freq="M")
+    return {"command": command, "config": json.dumps(config), "expected": fy_summary(frame).to_dict("index")}
 
-        from pyfpa.io.pl_csv import read_pl_csv
 
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / "amounts.csv"
-            path.write_text(config, encoding="utf-8", newline="")
-            return {"command": command, "config": config, "expected": read_pl_csv(path)}
-    if command in ("payroll-forecast", "settlement-events"):
-        if isinstance(config, str):
-            source, settings = config, yaml.safe_load(config)
-        else:
-            source, settings = json.dumps(config, allow_nan=False), config
-        payroll_reference = payroll_forecast_reference if command == "payroll-forecast" else settlement_reference
-        return {"command": command, "config": source, "expected": payroll_reference(settings)}
-    if command == "collection-profile":
-        from pyfpa.models.working_capital import collection_profile_from_history
+def _compare_pl_csv(command, config, _changes):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
 
-        source = as_yaml(config)
-        case = yaml.safe_load(source)
-        profile = collection_profile_from_history(pd.DataFrame(case["invoices"]), pd.DataFrame(case["receipts"]))
-        return {"command": command, "config": source, "expected": profile}
-    if command in ("three-way", "bas-schedule", "monthly-settlement",
-                   "monthly-gst", "gst-weekly-flows", "weekly-settlement"):
-        source = as_yaml(config)
-        expected = statement_reference(command, yaml.safe_load(source))
-        return {"command": command, "config": source, "expected": expected}
-    if command in ("payday-super-deadline", "tax-cashflow-overlay"):
-        source = as_yaml(config)
-        result = tax_cashflow_reference(command, yaml.safe_load(source))
-        return {"command": command, "config": source, "expected": json.loads(json.dumps(result, default=str))}
-    if command in TAX_SCHEDULES:
-        source = as_yaml(config)
-        return {"command": command, "config": source, "expected": tax_reference(command, yaml.safe_load(source))}
-    if command == "price-volume-mix":
-        from pyfpa.analysis.pvm import price_volume_mix
+    from pyfpa.io.pl_csv import read_pl_csv
 
-        source = config if isinstance(config, str) else as_yaml(config)
-        bridge = price_volume_mix(yaml.safe_load(source)["lines"])
-        expected = json.loads(json.dumps(asdict(bridge), default=str))
-        return {"command": command, "config": source, "expected": expected}
-    if command in ("payment-plan-estimate", "payment-plan-weekly-flows"):
-        source = as_yaml(config)
-        return {"command": command, "config": source, "expected": payment_plan_reference(command, yaml.safe_load(source))}
-    if command == "schedules":
-        source = as_yaml(config)
-        return {"command": command, "config": source, "expected": schedules_reference(yaml.safe_load(source))}
-    if command == "cashflow":
-        from pyfpa.config.schemas import EntityConfig
-        from pyfpa.models.cashflow import apply_receipt_delay, cashflow_from_config
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "amounts.csv"
+        path.write_text(config, encoding="utf-8", newline="")
+        return {"command": command, "config": config, "expected": read_pl_csv(path)}
 
-        source = as_yaml(config)
-        table = cashflow_from_config(EntityConfig.model_validate(yaml.safe_load(source)))
-        if changes is not None:
-            table = apply_receipt_delay(table, *changes)
-        expected = by_month(table)
-        delay = [str(value) for value in changes] if changes is not None else None
-        return {"command": command, "config": source, "expected": expected, "delay": delay}
-    if command == "score-forecast":
-        from pyfpa.backtest.score import score_forecast
 
-        source = as_yaml(config)
-        result = score_forecast(**yaml.safe_load(source))
-        return {"command": command, "config": source, "expected": result.model_dump(mode="json")}
-    if command == "monthly-actuals-score":
-        source = as_yaml(config)
-        return {"command": command, "config": source, "expected": month_reference(yaml.safe_load(source))}
-    if command == "weekly-actuals-score":
-        from pyfpa.backtest.weekly import weekly_actuals_score
+def _compare_payroll(command, config, _changes):
+    if isinstance(config, str):
+        source, settings = config, yaml.safe_load(config)
+    else:
+        source, settings = json.dumps(config, allow_nan=False), config
+    payroll_reference = payroll_forecast_reference if command == "payroll-forecast" else settlement_reference
+    return {"command": command, "config": source, "expected": payroll_reference(settings)}
 
-        forecast = Cash13Config.model_validate(config["forecast"])
-        args = {k: v for k, v in config.items() if k != "forecast"}
-        expected = weekly_actuals_score(forecast, **args).model_dump(mode="json")
-        return {"command": command, "config": as_yaml(config), "expected": expected}
-    if command in {"predicted-receipts", "reforecast"}:
-        source, expected = receipt_reference(config, changes)
-        return {"command": command, "config": as_yaml(source), "expected": expected}
-    if command == "risk-week-actions":
-        return {"command": command, "config": as_yaml(config), "expected": action_reference(config)}
-    if command == "cash13":
-        # JSON object keys are strings. Weekly overrides use integer keys in YAML.
-        if isinstance(changes, dict):
-            for scenario in changes["scenarios"]:
-                for key in ("extra_receipts", "extra_payments"):
-                    if key in scenario:
-                        scenario[key] = {int(k): v for k, v in scenario[key].items()}
-        config, changes = as_yaml(config), as_yaml(changes)
-        expected = reference(config, changes)
-        return {"command": command, "config": config, "scenarios": changes, "expected": expected}
 
+def _compare_collection_profile(command, config, _changes):
+    from pyfpa.models.working_capital import collection_profile_from_history
+
+    source = as_yaml(config)
+    case = yaml.safe_load(source)
+    profile = collection_profile_from_history(pd.DataFrame(case["invoices"]), pd.DataFrame(case["receipts"]))
+    return {"command": command, "config": source, "expected": profile}
+
+
+def _compare_pvm(command, config, _changes):
+    from pyfpa.analysis.pvm import price_volume_mix
+
+    source = config if isinstance(config, str) else as_yaml(config)
+    bridge = price_volume_mix(yaml.safe_load(source)["lines"])
+    expected = json.loads(json.dumps(asdict(bridge), default=str))
+    return {"command": command, "config": source, "expected": expected}
+
+
+def _compare_cashflow(command, config, changes):
+    from pyfpa.config.schemas import EntityConfig
+    from pyfpa.models.cashflow import apply_receipt_delay, cashflow_from_config
+
+    source = as_yaml(config)
+    table = cashflow_from_config(EntityConfig.model_validate(yaml.safe_load(source)))
+    if changes is not None:
+        table = apply_receipt_delay(table, *changes)
+    expected = by_month(table)
+    delay = [str(value) for value in changes] if changes is not None else None
+    return {"command": command, "config": source, "expected": expected, "delay": delay}
+
+
+def _compare_score_forecast(command, config, _changes):
+    from pyfpa.backtest.score import score_forecast
+
+    source = as_yaml(config)
+    result = score_forecast(**yaml.safe_load(source))
+    return {"command": command, "config": source, "expected": result.model_dump(mode="json")}
+
+
+def _compare_weekly_score(command, config, _changes):
+    from pyfpa.backtest.weekly import weekly_actuals_score
+
+    forecast = Cash13Config.model_validate(config["forecast"])
+    args = {k: v for k, v in config.items() if k != "forecast"}
+    expected = weekly_actuals_score(forecast, **args).model_dump(mode="json")
+    return {"command": command, "config": as_yaml(config), "expected": expected}
+
+
+def _compare_cash13(command, config, changes):
+    # JSON object keys are strings. Weekly overrides use integer keys in YAML.
+    if isinstance(changes, dict):
+        for scenario in changes["scenarios"]:
+            for key in ("extra_receipts", "extra_payments"):
+                if key in scenario:
+                    scenario[key] = {int(k): v for k, v in scenario[key].items()}
+    config, changes = as_yaml(config), as_yaml(changes)
+    expected = reference(config, changes)
+    return {"command": command, "config": config, "scenarios": changes, "expected": expected}
+
+
+def _compare_window_events(command, config, _changes):
     # Omitted fixture dates refer to the same first day. Reuse the object
     # so the YAML writer retains the original aliases.
     start = config["window_start"] = date.fromisoformat(config["window_start"])
@@ -523,8 +514,46 @@ def compare(command, config, changes):
     for invoice in config.get("receivables", []):
         invoice["due_date"] = date.fromisoformat(invoice["due_date"])
     expected = {"cash-floor-bands": band_reference, "collections": collection_reference}[command](config)
-    config = as_yaml(config)
-    return {"command": command, "config": config, "expected": expected}
+    return {"command": command, "config": as_yaml(config), "expected": expected}
+
+
+def _compare_yaml(fn):
+    def _run(command, config, _changes):
+        source = as_yaml(config)
+        return {"command": command, "config": source, "expected": fn(command, yaml.safe_load(source))}
+    return _run
+
+
+_COMPARE_HANDLERS = {
+    "fy-summary": _compare_fy_summary,
+    "pl-csv": _compare_pl_csv,
+    "payroll-forecast": _compare_payroll,
+    "settlement-events": _compare_payroll,
+    "collection-profile": _compare_collection_profile,
+    "price-volume-mix": _compare_pvm,
+    "schedules": _compare_yaml(lambda _c, d: schedules_reference(d)),
+    "cashflow": _compare_cashflow,
+    "score-forecast": _compare_score_forecast,
+    "monthly-actuals-score": _compare_yaml(lambda _c, d: month_reference(d)),
+    "weekly-actuals-score": _compare_weekly_score,
+    "predicted-receipts": lambda c, cfg, ch: (lambda s, e: {"command": c, "config": as_yaml(s), "expected": e})(*receipt_reference(cfg, ch)),
+    "reforecast": lambda c, cfg, ch: (lambda s, e: {"command": c, "config": as_yaml(s), "expected": e})(*receipt_reference(cfg, ch)),
+    "risk-week-actions": lambda c, cfg, _ch: {"command": c, "config": as_yaml(cfg), "expected": action_reference(cfg)},
+    "cash13": _compare_cash13,
+    "payday-super-deadline": _compare_yaml(lambda c, d: json.loads(json.dumps(tax_cashflow_reference(c, d), default=str))),
+    "tax-cashflow-overlay": _compare_yaml(lambda c, d: json.loads(json.dumps(tax_cashflow_reference(c, d), default=str))),
+    "payment-plan-estimate": _compare_yaml(payment_plan_reference),
+    "payment-plan-weekly-flows": _compare_yaml(payment_plan_reference),
+}
+for _cmd in ("three-way", "bas-schedule", "monthly-settlement", "monthly-gst", "gst-weekly-flows", "weekly-settlement"):
+    _COMPARE_HANDLERS[_cmd] = _compare_yaml(statement_reference)
+for _cmd in TAX_SCHEDULES:
+    _COMPARE_HANDLERS[_cmd] = _compare_yaml(tax_reference)
+
+
+def compare(command, config, changes):
+    handler = _COMPARE_HANDLERS.get(command, _compare_window_events)
+    return handler(command, config, changes)
 
 
 if __name__ == "__main__":

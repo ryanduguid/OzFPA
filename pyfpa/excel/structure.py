@@ -107,6 +107,38 @@ def _formula_parts(formula: str, check_rows: set[int]) -> tuple[list[str], bool]
     return functions, outside
 
 
+def _check_named_target(
+    assumptions: Worksheet,
+    name: str,
+    sheet: str,
+    ref: str,
+    covered: set[tuple[int, int]],
+) -> tuple[list[str], int]:
+    failures: list[str] = []
+    checks = 0
+    targets = assumptions[ref.replace("$", "")]
+    if not isinstance(targets, tuple):
+        targets = ((targets,),)
+    shown = f"{sheet}!{ref}"
+    for row_cells in targets:
+        for cell in row_cells:
+            checks += 1
+            covered.add((cell.row, cell.column))
+            value = cell.value
+            if cell.data_type == "f":
+                failures.append(
+                    f"input {name} ({shown}): contains a formula; drivers hold values"
+                )
+            elif isinstance(value, bool) or not isinstance(value, (int, float)):
+                failures.append(f"input {name} ({shown}): is not a number")
+            elif not _is_input_styled(cell):
+                failures.append(
+                    f"input {name} ({shown}): is not styled as an input "
+                    f"(font colour {INPUT_FONT_COLOR})"
+                )
+    return failures, checks
+
+
 def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
     """Every defined name is an editable driver, and every driver is covered by one."""
     failures: list[str] = []
@@ -127,26 +159,11 @@ def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
             )
             continue
         for sheet, ref in destinations:
-            targets = assumptions[ref.replace("$", "")]
-            if not isinstance(targets, tuple):
-                targets = ((targets,),)
-            for row_cells in targets:
-                for cell in row_cells:
-                    checks += 1
-                    covered.add((cell.row, cell.column))
-                    value = cell.value
-                    shown = f"{sheet}!{ref}"
-                    if cell.data_type == "f":
-                        failures.append(
-                            f"input {name} ({shown}): contains a formula; drivers hold values"
-                        )
-                    elif isinstance(value, bool) or not isinstance(value, (int, float)):
-                        failures.append(f"input {name} ({shown}): is not a number")
-                    elif not _is_input_styled(cell):
-                        failures.append(
-                            f"input {name} ({shown}): is not styled as an input "
-                            f"(font colour {INPUT_FONT_COLOR})"
-                        )
+            target_failures, target_checks = _check_named_target(
+                assumptions, name, sheet, ref, covered
+            )
+            failures.extend(target_failures)
+            checks += target_checks
     last_row, last_col = _content_bounds(assumptions)
     for row in range(1, last_row + 1):
         for col in range(1, last_col + 1):

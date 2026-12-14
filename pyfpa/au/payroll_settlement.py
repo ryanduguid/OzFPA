@@ -254,14 +254,18 @@ def monthly_settlement(events: Sequence[SettlementEvent], months: pd.PeriodIndex
     return _settlement(events, months)[0]
 
 
-def _settlement(
-    events: Sequence[SettlementEvent], months: pd.PeriodIndex
-) -> tuple[pd.DataFrame, dict[str, float]]:
-    """Keep the opening balances for the balance sheet, before the first month's movements."""
+def _validate_months(months: pd.PeriodIndex) -> None:
     if not isinstance(months, pd.PeriodIndex) or months.freqstr != "M" or not (
             len(months) and months.is_unique and months.is_monotonic_increasing
             and len(months) == months[-1].ordinal - months[0].ordinal + 1):
         raise ValueError("months must be a monthly PeriodIndex running consecutively, without gaps or repeats")
+
+
+def _settlement(
+    events: Sequence[SettlementEvent], months: pd.PeriodIndex
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Keep the opening balances for the balance sheet, before the first month's movements."""
+    _validate_months(months)
     first = months[0]
     outstanding: dict[str, list[float]] = defaultdict(list)
     accrued: dict[tuple[str, pd.Period], list[float]] = defaultdict(list)

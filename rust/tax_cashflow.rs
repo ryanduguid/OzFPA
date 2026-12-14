@@ -313,10 +313,9 @@ impl TaxObligation {
     }
 }
 
-fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
-    let mut rows = Vec::new();
-    if let Some(net) = input.bas_net_gst {
-        let assumptions = input.gst_assumptions.unwrap_or_default();
+fn add_bas_and_payg(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Result<(), String> {
+    if let Some(net) = input.bas_net_gst.take() {
+        let assumptions = input.gst_assumptions.take().unwrap_or_default();
         for row in gst::schedule(net, assumptions)? {
             rows.push(TaxObligation::new(
                 BAS,
@@ -330,7 +329,7 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
     } else if input.gst_assumptions.is_some() {
         return Err("gst_assumptions requires bas_net_gst".into());
     }
-    for entry in input.payg_withholding {
+    for entry in std::mem::take(&mut input.payg_withholding) {
         let rule = PaygDueRule {
             withholder: entry.withholder,
             deferred_bas_payer: entry.deferred_bas_payer,
@@ -347,7 +346,7 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
             gst::reviewed_until(),
         ));
     }
-    if let Some(spec) = input.payg_instalments {
+    if let Some(spec) = input.payg_instalments.take() {
         for (nominal, row) in payg_instalments::schedule(spec, Some(true))? {
             rows.push(TaxObligation::new(
                 INSTALMENT,
@@ -359,8 +358,12 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
             ));
         }
     }
+    Ok(())
+}
+
+fn add_super_and_payroll(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Result<(), String> {
     let calendar = payday_super::calendar(input.calendar.as_ref())?;
-    for entry in input.payday_super {
+    for entry in std::mem::take(&mut input.payday_super) {
         let d = entry.terms.deadline(calendar)?;
         let mut row = TaxObligation::new(
             ("payday_super", d.source_citation, d.source_url),
@@ -383,7 +386,7 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
         }
         rows.push(row);
     }
-    for entry in input.payroll_tax {
+    for entry in std::mem::take(&mut input.payroll_tax) {
         let state = entry.jurisdiction.trim().to_uppercase();
         let citation = payroll_citation(&state)?;
         let (nominal, due, reviewed, url) = payroll_dates(&state, month_start(&entry.month)?)?;
@@ -398,7 +401,11 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
         row.jurisdiction = state;
         rows.push(row);
     }
-    for entry in input.company_tax {
+    Ok(())
+}
+
+fn add_company_tax(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Result<(), String> {
+    for entry in std::mem::take(&mut input.company_tax) {
         let year = entry.income_year;
         let (nominal, reviewed) = crate::income_tax::company_date(year, &entry.category)?;
         let label = format!("{}-{:02}", year - 1, year % 100);
@@ -411,7 +418,11 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
             reviewed,
         ));
     }
-    for entry in input.fbt_returns {
+    Ok(())
+}
+
+fn add_fbt(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Result<(), String> {
+    for entry in std::mem::take(&mut input.fbt_returns) {
         let (nominal, reviewed) = crate::fbt::return_date(entry.fbt_year, entry.channel)?;
         rows.push(TaxObligation::new(
             FBT_RETURN,
@@ -422,7 +433,7 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
             reviewed,
         ));
     }
-    for entry in input.fbt_instalments {
+    for entry in std::mem::take(&mut input.fbt_instalments) {
         let month = month_start(&entry.quarter_end)?;
         if !month.month().is_multiple_of(3) {
             return Err("fbt_instalment quarter_end must end a quarter".into());
@@ -447,6 +458,15 @@ fn obligations(input: Input) -> Result<Vec<TaxObligation>, String> {
             gst::reviewed_until(),
         ));
     }
+    Ok(())
+}
+
+fn obligations(mut input: Input) -> Result<Vec<TaxObligation>, String> {
+    let mut rows = Vec::new();
+    add_bas_and_payg(&mut input, &mut rows)?;
+    add_super_and_payroll(&mut input, &mut rows)?;
+    add_company_tax(&mut input, &mut rows)?;
+    add_fbt(&mut input, &mut rows)?;
     rows.sort_by(|left, right| left.order().cmp(&right.order()));
     Ok(rows)
 }
@@ -472,6 +492,30 @@ pub struct TaxCashflowOverlay {
     pub unmapped_obligations: Vec<TaxObligation>,
 }
 
+type TaxBuckets = BTreeMap<String, BTreeMap<&'static str, TaxCash>>;
+
+fn bucket_obligations(
+    operating: &BTreeMap<String, TaxCash>,
+    obligations: &[TaxObligation],
+) -> Result<(TaxBuckets, Vec<TaxObligation>), String> {
+    let mut unmapped = Vec::new();
+    let mut buckets = TaxBuckets::new();
+    for item in obligations {
+        let month = item.cash_date.format("%Y-%m").to_string();
+        if operating.contains_key(&month) {
+            let amount = buckets
+                .entry(month)
+                .or_default()
+                .entry(item.obligation_type)
+                .or_default();
+            *amount = amount.plus(item.amount)?;
+        } else {
+            unmapped.push(item.clone());
+        }
+    }
+    Ok((buckets, unmapped))
+}
+
 /// Apply dated tax payments to consecutive months of operating cash flow.
 /// Quote fractional cash inputs. BAS and PAYG instalments use the existing
 /// numeric schedules and are rounded once per resulting obligation.
@@ -484,21 +528,7 @@ pub fn build_tax_cashflow_overlay(config: &str) -> Result<TaxCashflowOverlay, St
     months(&operating, true)?;
     let mut running = input.opening_cash;
     let obligations = obligations(input)?;
-    let mut unmapped_obligations = Vec::new();
-    let mut buckets = BTreeMap::<String, BTreeMap<&str, TaxCash>>::new();
-    for item in &obligations {
-        let month = item.cash_date.format("%Y-%m").to_string();
-        if operating.contains_key(&month) {
-            let amount = buckets
-                .entry(month)
-                .or_default()
-                .entry(item.obligation_type)
-                .or_default();
-            *amount = amount.plus(item.amount)?;
-        } else {
-            unmapped_obligations.push(item.clone());
-        }
-    }
+    let (mut buckets, unmapped_obligations) = bucket_obligations(&operating, &obligations)?;
     let mut periods = BTreeMap::new();
     for (month, operating_cashflow) in operating {
         let day = month_start(&month)?;
