@@ -139,6 +139,13 @@ fn windows_absolute_aliases_match_the_open_directory() {
         workspace.absolute_within(&alternate.join("forecast.yaml")),
         expected
     );
+    let escaped_prefix = root
+        .path()
+        .join("..")
+        .join(root.path().file_name().unwrap())
+        .join("FINANCEWORKSPACE")
+        .join("forecast.yaml");
+    assert_eq!(workspace.absolute_within(&escaped_prefix), None);
 }
 
 fn payload(workspace: &Workspace, name: &str, text: &[u8]) -> Staged {

@@ -179,7 +179,7 @@ impl Workspace {
 
     #[cfg(windows)]
     fn absolute_within(&self, target: &Path) -> Option<PathBuf> {
-        use caseless::default_case_fold_str;
+        use std::path::Prefix;
 
         let target = ordinary_windows_path(target);
         let root = ordinary_windows_path(&self.root);
@@ -190,15 +190,24 @@ impl Workspace {
         let mut spelling = PathBuf::new();
         for segment in root.components() {
             let actual = parts.next()?;
-            if default_case_fold_str(segment.as_os_str().to_str()?)
-                != default_case_fold_str(actual.as_os_str().to_str()?)
-            {
-                return None;
+            match (segment, actual) {
+                (Component::Prefix(expected), Component::Prefix(found))
+                    if expected == found
+                        || matches!(
+                            (expected.kind(), found.kind()),
+                            (Prefix::Disk(x), Prefix::Disk(y))
+                                | (Prefix::VerbatimDisk(x), Prefix::VerbatimDisk(y))
+                                if x.eq_ignore_ascii_case(&y)
+                        ) => {}
+                (Component::RootDir, Component::RootDir)
+                | (Component::Normal(_), Component::Normal(_)) => {}
+                _ => return None,
             }
             spelling.push(actual.as_os_str());
         }
-        // Compare directory identity for Windows case variants. File access
-        // stays relative to the root capability opened at server startup.
+        // Compare directory identity for Windows case and 8.3 short-name
+        // aliases. File access stays relative to the root capability opened
+        // at server startup.
         let alias = Handle::from_path(spelling).ok()?;
         let actual = Handle::from_file(self.dir.try_clone().ok()?.into_std_file()).ok()?;
         (alias == actual).then(|| parts.as_path().to_owned())
