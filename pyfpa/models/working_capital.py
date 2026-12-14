@@ -150,8 +150,11 @@ def _paid_to_cent(terms: list[float]) -> bool:
     if len(terms) == 1:
         return False
     balance = math.fsum(terms)
-    if abs(balance) != 0.005:
-        return abs(balance) < 0.005
+    magnitude = abs(balance)
+    if magnitude < 0.005:
+        return True
+    if magnitude > 0.005:
+        return False
     # On the boundary the residual decides whether the balance is strictly inside.
     return math.fsum([*terms, -balance]) * math.copysign(1.0, balance) < 0.0
 

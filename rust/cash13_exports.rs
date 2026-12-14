@@ -376,7 +376,7 @@ fn save_new(path: &Path, text: &[u8]) -> io::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         directory.permissions(std::fs::Permissions::from_mode(0o700));
-        file.permissions(std::fs::Permissions::from_mode(0o666));
+        file.permissions(std::fs::Permissions::from_mode(0o600));
     }
     let staging = directory.tempdir_in(parent)?;
     let mut staged = file.tempfile_in(staging.path())?;
