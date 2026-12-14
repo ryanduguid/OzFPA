@@ -305,8 +305,6 @@ def _read_report_layout(
             continue
         if not cells[name_idx] and not blank_amounts:
             raise ValueError(f"missing account in Xero report row {line} in {path}")
-        if not label:
-            continue
         # Some layouts head a deduction section "Less Operating Expenses".
         section = label.casefold().removeprefix("less ")
         if blank_amounts:

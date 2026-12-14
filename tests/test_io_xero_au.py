@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from pyfpa.io.xero_au import (
+    XeroReport,
+    XeroRow,
     detect_gst_inclusive,
     read_xero_report,
 )
@@ -52,7 +54,8 @@ def test_totals_retain_small_postings_and_refuse_overflow(tmp_path):
     assert report.by_tracking() == {"East": {"Sales": 9.99}}
     path.write_text("Account,Amount\nSales,1e308\nSales,1e308\n")
     report = read_xero_report(path)
-    for totals in (report.by_account, report.by_tracking):
+    built = XeroReport(rows=[XeroRow(account="Sales", amount=float("inf"))])
+    for totals in (report.by_account, report.by_tracking, built.by_account):
         with pytest.raises(ValueError, match="non-finite total for 'Sales'"):
             totals()
 
