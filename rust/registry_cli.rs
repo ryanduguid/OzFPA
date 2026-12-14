@@ -18,9 +18,12 @@ use crate::{
 mod args;
 #[path = "registry_cli_ops.rs"]
 mod ops;
+#[path = "registry_cli_reconcile.rs"]
+mod reconcile;
 
 use args::{is_switch, options, parse, tolerances};
-use ops::{reconcile_source, transact, validate_connector};
+use ops::transact;
+use reconcile::{reconcile_source, validate_connector};
 
 const SOURCE_REQUIRED: &[&str] = &[
     "--source-id",

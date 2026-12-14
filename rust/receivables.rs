@@ -7,17 +7,15 @@ use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize};
 use yaml_serde::Value;
 
-use crate::capital::{PreciseSum, precise_sum};
 use crate::inputs::{
     Flow, Recurrence, date, horizon, iso_date, name, non_null, parse, parse_date, space,
 };
-use crate::monthly::ordinal;
 
 #[path = "receivables_id.rs"]
 mod id;
 
-pub use id::Id;
-use id::positive;
+pub use id::{Id, collection_profile_from_history};
+use id::{paid_invoices, positive};
 
 pub(crate) const MIN_SAMPLE: usize = 6;
 pub(crate) const FALLBACK: &str = "insufficient_conditional_history";
@@ -153,97 +151,6 @@ pub struct Predictions {
     pub history: PaidHistory,
     pub receivables: Vec<Prediction>,
     pub receipts: Vec<Flow>,
-}
-
-struct Payments {
-    issued: NaiveDate,
-    last: Option<NaiveDate>,
-    balance: PreciseSum,
-}
-
-fn paid_invoices<'a>(
-    invoices: impl Iterator<Item = (&'a Id, NaiveDate, f64)>,
-    receipts: &[Receipt],
-    mut record: impl FnMut(NaiveDate, &Receipt) -> Result<(), String>,
-) -> Result<BTreeMap<&'a Id, Payments>, String> {
-    let mut payments = BTreeMap::new();
-    for (id, issued, amount) in invoices {
-        if let Id::Text(label) = id {
-            name(label)?;
-        }
-        // Include the invoice in the sum. Rounding receipts first can hide an overpayment.
-        let mut balance = PreciseSum::default();
-        balance.add(-amount, "invoice balance")?;
-        let entry = Payments {
-            issued,
-            last: None,
-            balance,
-        };
-        if payments.insert(id, entry).is_some() {
-            return Err(format!("duplicate paid invoice {id}"));
-        }
-    }
-    if payments.is_empty() || receipts.is_empty() {
-        return Err("supply paid invoices and their receipts".into());
-    }
-    for receipt in receipts {
-        let payment = payments
-            .get_mut(&receipt.invoice)
-            .ok_or_else(|| format!("unknown invoice {}", receipt.invoice))?;
-        if receipt.received_on < payment.issued {
-            return Err(format!("receipt predates invoice {}", receipt.invoice));
-        }
-        payment.balance.add(receipt.amount, "invoice balance")?;
-        payment.last = payment.last.max(Some(receipt.received_on));
-        record(payment.issued, receipt)?;
-    }
-    for (id, payment) in &payments {
-        if payment.last.is_none() {
-            return Err(format!("no payment for invoice {id}"));
-        }
-        if !payment.balance.abs_below(0.005, "invoice balance")? {
-            return Err(format!("invoice {id} was not paid to the cent"));
-        }
-    }
-    Ok(payments)
-}
-
-/// Measure the share collected in each calendar month after issue.
-/// Supply fully paid invoices and their individual receipts, including instalments.
-pub fn collection_profile_from_history(config: &str) -> Result<Vec<f64>, String> {
-    #[derive(Deserialize)]
-    struct Sale {
-        invoice: Id,
-        #[serde(deserialize_with = "date")]
-        issued_on: NaiveDate,
-        #[serde(deserialize_with = "positive")]
-        amount: f64,
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Input {
-        invoices: Vec<Sale>,
-        receipts: Vec<Receipt>,
-    }
-    let input: Input = parse(config)?;
-    let mut months = Vec::<PreciseSum>::new();
-    let invoices = input
-        .invoices
-        .iter()
-        .map(|i| (&i.invoice, i.issued_on, i.amount));
-    paid_invoices(invoices, &input.receipts, |issued, receipt| {
-        let lag = (ordinal(receipt.received_on) - ordinal(issued)) as usize;
-        if lag >= months.len() {
-            months.resize_with(lag + 1, PreciseSum::default);
-        }
-        months[lag].add(receipt.amount, "monthly receipts")
-    })?;
-    let mut shares: Vec<_> = months.iter().map(PreciseSum::total).collect();
-    let total = precise_sum(shares.iter().copied(), "total receipts")?;
-    for share in &mut shares {
-        *share /= total;
-    }
-    Ok(shares)
 }
 
 #[derive(Default)]
