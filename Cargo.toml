@@ -32,7 +32,7 @@ path = "rust/tests.rs"
 
 [dependencies]
 bigdecimal = "0.4"
-calamine = { version = "0.39", features = ["chrono"] }
+calamine = { version = "0.40", features = ["chrono"] }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 caseless = "0.2.2"
@@ -46,7 +46,7 @@ regex = "1.13.2"
 rust_decimal = { version = "1.43", default-features = false }
 # Use scientific notation for large values so Excel readers see the same
 # numeric value instead of treating the expanded decimal as an exact integer.
-rust_xlsxwriter = { version = "0.105", default-features = false, features = ["ryu"] }
+rust_xlsxwriter = { version = "0.106", default-features = false, features = ["ryu"] }
 ryu = "1"
 same-file = "1.0.6"
 saphyr-parser = "0.4.1"
