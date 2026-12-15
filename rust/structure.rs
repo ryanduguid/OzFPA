@@ -352,6 +352,11 @@ fn formula_parts<'a>(formula: &'a str, checks: &HashSet<u32>) -> (Vec<&'a str>, 
     for found in crate::hardcodes::TOKEN.find_iter(formula) {
         let token = found.as_str();
         let after = &formula[found.end()..];
+        if token.starts_with('#') || formula[..found.start()].ends_with('#') {
+            other_sheet = false;
+            range_start = None;
+            continue;
+        }
         if token.ends_with('!') || after.starts_with('!') {
             other_sheet = !token
                 .trim_end_matches('!')

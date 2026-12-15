@@ -81,6 +81,10 @@ def _formula_parts(formula: str, check_rows: set[int]) -> tuple[list[str], bool]
     range_start: int | None = None
     for match in _TOKEN.finditer(formula):
         token = match.group()
+        if token.startswith("#") or formula[:match.start()].endswith("#"):
+            other_sheet = False
+            range_start = None
+            continue
         if token.endswith("!") or formula.startswith("!", match.end()):
             other_sheet = token.removesuffix("!").strip("'").lower() != "model"
             continue

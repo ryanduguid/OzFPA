@@ -381,6 +381,47 @@ fn check_ranges_include_intermediate_rows() {
 }
 
 #[test]
+fn error_tokens_do_not_count_as_other_sheet_references() {
+    let checks = HashSet::from([2, 4]);
+    for formula in [
+        "=IF(1,0,#DIV/0!+B3)",
+        "=IF(1,0,#VALUE!+B3)",
+        "=IF(1,0,#REF!+B3)",
+        "=IF(1,0,Summary!#REF!+B3)",
+        "=SUM(B3:#DIV/0!,B5)",
+    ] {
+        assert!(!formula_parts(formula, &checks).1, "{formula}");
+    }
+    for formula in ["=IF(1,0,Summary!B3)", "=IF(1,0,'#DIV/0'!B3)"] {
+        assert!(formula_parts(formula, &checks).1, "{formula}");
+    }
+    let mut book = model();
+    book.worksheet_from_name("Model")
+        .unwrap()
+        .write_formula(2, 1, "=IF(1,0,#DIV/0!+B3)")
+        .unwrap();
+    let checked = report(book);
+    assert_eq!(
+        checked.failures,
+        ["Model check_sales month 1: check does not reference the model (=IF(1,0,#DIV/0!+B3))"]
+    );
+    let mut with_summary = model();
+    with_summary
+        .add_worksheet()
+        .set_name("Summary")
+        .unwrap()
+        .write_number(2, 1, 0)
+        .unwrap();
+    with_summary
+        .worksheet_from_name("Model")
+        .unwrap()
+        .write_formula(2, 1, "=IF(1,0,Summary!B3)")
+        .unwrap();
+    let passed = report(with_summary);
+    assert!(passed.passed, "{passed:?}");
+}
+
+#[test]
 fn text_cannot_impersonate_a_formula_or_a_reference() {
     let mut book = model();
     let sheet = book.worksheet_from_name("Model").unwrap();

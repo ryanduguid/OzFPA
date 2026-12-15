@@ -93,6 +93,34 @@ def test_check_ranges_include_intermediate_rows(tmp_path, expression, valid):
     assert report.passed is valid, report.failures
 
 
+@pytest.mark.parametrize(("formula", "valid"), [
+    ("=IF(1,0,#DIV/0!+B3)", False),
+    ("=IF(1,0,#VALUE!+B3)", False),
+    ("=IF(1,0,#REF!+B3)", False),
+    ("=IF(1,0,Summary!#REF!+B3)", False),
+    ("=SUM(B3:#DIV/0!,B5)", False),
+    ("=IF(1,0,Summary!B3)", True),
+    ("=IF(1,0,'#DIV/0'!B3)", True),
+])
+def test_error_tokens_do_not_count_as_other_sheet_references(tmp_path, formula, valid):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Assumptions"
+    sheet = book.create_sheet("Model")
+    sheet["B1"] = "2026-07"
+    for row, (label, expr) in enumerate(
+        (("sales", "=1"), ("check_sales", formula), ("cost", "=1"), ("check_cost", "=B2")),
+        start=2,
+    ):
+        sheet.cell(row, 1, label)
+        sheet.cell(row, 2, expr)
+    path = tmp_path / "errors.xlsx"
+    book.save(path)
+    report = verify_structure(path)
+    assert report.passed is valid, report.failures
+
+
 def test_missing_model_sheet_fails(tmp_path):
     from openpyxl import load_workbook
     path = _build(tmp_path)
