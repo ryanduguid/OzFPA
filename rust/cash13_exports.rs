@@ -296,7 +296,7 @@ impl Cash13Export {
             for flow in flows {
                 if flow.name.is_ascii() {
                     let label = yaml_serde::to_string(&[Label { name: &flow.name }])
-                        .map_err(|error| error.to_string())?;
+                        .expect("serialize YAML label");
                     append_label(&mut yaml, &label);
                 } else {
                     writeln!(yaml, "- name: {}", yaml_label(&flow.name))
@@ -374,7 +374,7 @@ pub(crate) fn yaml_float(value: f64) -> String {
     text
 }
 
-fn save_new(path: &Path, text: &[u8]) -> io::Result<()> {
+pub(crate) fn save_new(path: &Path, text: &[u8]) -> io::Result<()> {
     let parent = path.parent().expect("resolved output has a parent");
     let mut directory = tempfile::Builder::new();
     directory.prefix(".fpa-export-");

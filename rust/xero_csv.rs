@@ -242,18 +242,17 @@ impl Record {
     }
 
     fn step(&mut self, ch: Option<char>, strict: bool) -> Result<(), &'static str> {
-        if self.state == State::StartRecord {
-            match ch {
-                None => return Ok(()),
-                Some('\n' | '\r') => {
-                    self.state = State::EatCrnl;
-                    return Ok(());
-                }
-                Some(_) => self.state = State::StartField,
-            }
-        }
         match self.state {
-            State::StartRecord => unreachable!("handled before reading a field"),
+            State::StartRecord => match ch {
+                Some(ch) if !matches!(ch, '\n' | '\r') => {
+                    self.state = State::StartField;
+                    self.unquoted(Some(ch))
+                }
+                _ => {
+                    self.state = State::EatCrnl;
+                    Ok(())
+                }
+            },
             State::StartField | State::InField => self.unquoted(ch),
             State::InQuotedField => match ch {
                 None => Ok(()),
@@ -266,11 +265,10 @@ impl Record {
             State::AfterQuote => self.after_quote(ch, strict),
             State::EatCrnl => match ch {
                 Some('\r' | '\n') => Ok(()),
-                None => {
+                _ => {
                     self.state = State::StartRecord;
                     Ok(())
                 }
-                Some(_) => unreachable!("the reader supplies one physical line at a time"),
             },
         }
     }

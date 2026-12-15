@@ -280,9 +280,12 @@ pub(crate) fn record_names(directory: &Dir, suffix: &str) -> Result<Vec<String>,
         if bytes
             .get(bytes.len().saturating_sub(suffix.len())..)
             .is_some_and(|end| {
-                if cfg!(windows) {
+                #[cfg(windows)]
+                {
                     end.eq_ignore_ascii_case(suffix)
-                } else {
+                }
+                #[cfg(not(windows))]
+                {
                     end == suffix
                 }
             })
@@ -293,11 +296,10 @@ pub(crate) fn record_names(directory: &Dir, suffix: &str) -> Result<Vec<String>,
             );
         }
     }
-    if cfg!(windows) {
-        names.sort_by_cached_key(|name| name.to_lowercase());
-    } else {
-        names.sort();
-    }
+    #[cfg(windows)]
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    #[cfg(not(windows))]
+    names.sort();
     Ok(names)
 }
 
@@ -334,7 +336,7 @@ pub(crate) fn write_new(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WriteMode {
+pub(crate) enum WriteMode {
     Seed,
     New,
     Replace,
@@ -380,11 +382,10 @@ fn write_file(
 pub(crate) fn stage_text(parent: Dir, name: &str, text: &str) -> io::Result<Staged> {
     let staged = Staged::new(parent, name.into())?;
     let mut output = staged.open()?;
-    if cfg!(windows) {
-        output.write_all(text.replace("\n", "\r\n").as_bytes())?;
-    } else {
-        output.write_all(text.as_bytes())?;
-    }
+    #[cfg(windows)]
+    output.write_all(text.replace("\n", "\r\n").as_bytes())?;
+    #[cfg(not(windows))]
+    output.write_all(text.as_bytes())?;
     output.sync_all()?;
     Ok(staged)
 }
@@ -399,7 +400,7 @@ pub(crate) fn stage_previous(parent: &Dir, name: &str) -> io::Result<Staged> {
     Ok(staged)
 }
 
-fn publication_result(result: io::Result<()>, mode: WriteMode) -> io::Result<()> {
+pub(crate) fn publication_result(result: io::Result<()>, mode: WriteMode) -> io::Result<()> {
     match result {
         Err(error) if mode == WriteMode::Seed && error.kind() == io::ErrorKind::AlreadyExists => {
             Ok(())

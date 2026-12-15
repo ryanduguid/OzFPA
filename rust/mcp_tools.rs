@@ -67,8 +67,8 @@ fn variance(args: &Fields<'_>) -> Result<Value, String> {
     }
     let model = amounts(args, "model")?;
     let actual = amounts(args, "actual")?;
-    serde_json::to_value(variance_summary(&model, &actual, tolerance)?)
-        .map_err(|error| error.to_string())
+    let summary = variance_summary(&model, &actual, tolerance)?;
+    serde_json::to_value(summary).map_err(|error| error.to_string())
 }
 
 type Protected = Vec<(Handle, &'static str)>;
@@ -173,7 +173,7 @@ fn check_export_keys(export: &Fields<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn check_export_config(workspace: &Workspace, config: &Path) -> Result<(), String> {
+pub(crate) fn check_export_config(workspace: &Workspace, config: &Path) -> Result<(), String> {
     if workspace
         .exists(config)
         .map_err(|error| file_error(config, error))?
@@ -311,7 +311,7 @@ fn derive(
     })
 }
 
-enum Source {
+pub(crate) enum Source {
     Saved(Config),
     Derived(Box<Cash13TaxExport>),
 }
@@ -330,8 +330,7 @@ fn write_workbook_outputs(
         .stage(out)
         .map_err(|error| file_error(out, error))?;
     let mut file = stage.open().map_err(|error| file_error(out, error))?;
-    xlsx.save_to_writer(&mut file)
-        .map_err(|error| error.to_string())?;
+    xlsx.save_to_writer(&mut file).map_err(|e| e.to_string())?;
     check_archive(&mut file, xlsx.worksheets().len()).map_err(|error| error.to_string())?;
     drop(file);
     stage
@@ -339,23 +338,18 @@ fn write_workbook_outputs(
         .map_err(|error| file_error(out, error))?;
     if let Source::Derived(export) = source {
         let yaml = export.yaml()?;
-        let config = workspace
-            .stage(config_path)
-            .map_err(|error| file_error(config_path, error))?;
-        config
-            .open()
-            .and_then(|mut file| file.write_all(yaml.as_bytes()))
-            .map_err(|error| file_error(config_path, error))?;
-        config
-            .install_new(|| stage.replace())
-            .map_err(|error| file_error(config_path, error))?;
+        let err = |e| file_error(config_path, e);
+        let config = workspace.stage(config_path).map_err(err)?;
+        let mut out_cfg = config.open().map_err(err)?;
+        out_cfg.write_all(yaml.as_bytes()).map_err(err)?;
+        config.install_new(|| stage.replace()).map_err(err)?;
     } else {
         stage.replace().map_err(|error| file_error(out, error))?;
     }
     Ok(())
 }
 
-fn workbook_summary(
+pub(crate) fn workbook_summary(
     out: &Path,
     forecast: &crate::Forecast,
     source: &Source,

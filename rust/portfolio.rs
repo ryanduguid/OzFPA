@@ -166,14 +166,14 @@ pub struct Portfolio {
     clients: Vec<Client>,
 }
 
-fn expand_home(path: &Path) -> PathBuf {
+pub(crate) fn expand_home(path: &Path) -> PathBuf {
     path.strip_prefix("~")
         .ok()
         .and_then(|rest| env::home_dir().map(|home| home.join(rest)))
         .unwrap_or_else(|| path.to_owned())
 }
 
-fn client_root(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn client_root(path: &Path) -> io::Result<PathBuf> {
     let path = expand_home(path);
     match path.canonicalize() {
         Ok(path) => return Ok(path),
@@ -293,7 +293,7 @@ pub struct PriorCandidate {
     pub dispersion: f64,
 }
 
-fn prior_estimate(
+pub(crate) fn prior_estimate(
     driver: &str,
     observations: &[(&str, f64)],
     dispersion_max: f64,
@@ -303,9 +303,6 @@ fn prior_estimate(
         return Err(format!("{driver}: observed values must be finite"));
     }
     let total = precise_sum(values.iter().copied(), "portfolio driver total")?;
-    if !total.is_finite() {
-        return Err("portfolio driver total must be finite".into());
-    }
     let mean = total / values.len() as f64;
     let spread = population_deviation(&values);
     let dispersion = if spread == 0.0 {

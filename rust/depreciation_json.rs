@@ -41,16 +41,14 @@ pub(super) fn describe(value: Option<&RawValue>, quoted: bool) -> String {
                 let text = string(value).unwrap_or_else(|| source.into());
                 if quoted { quote(&text) } else { text }
             }
-            "float" => source.parse::<f64>().map_or_else(
-                |_| source.into(),
-                |number| {
-                    if number.is_finite() {
-                        float_text(number)
-                    } else {
-                        number.to_string()
-                    }
-                },
-            ),
+            "float" => {
+                let number = source.parse::<f64>().expect("valid JSON float");
+                if number.is_finite() {
+                    float_text(number)
+                } else {
+                    number.to_string()
+                }
+            }
             "list" | "dict" => {
                 let mut rendered = String::new();
                 render(value.expect("container value"), &mut rendered, true)
@@ -179,10 +177,7 @@ fn render_scalar(
             output.push_str(&serde_json::to_string(&decoded).expect("serialize JSON string"));
         }
         "float" => {
-            let number = value
-                .get()
-                .parse::<f64>()
-                .map_err(|error| error.to_string())?;
+            let number = value.get().parse::<f64>().expect("valid JSON float");
             if !number.is_finite() {
                 return Err("Out of range float values are not JSON compliant".into());
             }

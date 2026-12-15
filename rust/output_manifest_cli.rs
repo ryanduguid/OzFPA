@@ -50,10 +50,7 @@ pub(crate) fn run(write: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn Er
         ExitCode::FAILURE
     };
     let report = json!({"folder": folder, "problems": problems});
-    writeln!(
-        io::stdout().lock(),
-        "{}",
-        serde_json::to_string_pretty(&report)?
-    )?;
+    let text = serde_json::to_string_pretty(&report)?;
+    writeln!(io::stdout().lock(), "{text}")?;
     Ok(status)
 }

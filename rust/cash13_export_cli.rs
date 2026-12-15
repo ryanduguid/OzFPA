@@ -129,14 +129,14 @@ impl<'a> Forecast<'a> {
                     }
                 }
             }
-            "--paygw-withholder" => {
+            _ => {
+                debug_assert_eq!(flag, "--paygw-withholder");
                 self.tax.paygw_withholder = Some(match value {
                     "small" => PaygWithholder::Small,
                     "medium" => PaygWithholder::Medium,
                     _ => return Err("argument --paygw-withholder must be small or medium".into()),
-                })
+                });
             }
-            _ => unreachable!("checked option name"),
         }
         Ok(())
     }

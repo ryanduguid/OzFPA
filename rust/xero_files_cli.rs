@@ -68,11 +68,10 @@ pub(crate) fn budget(args: &[OsString]) -> Result<String, Box<dyn std::error::Er
     } else {
         None
     };
-    let reports = budget
-        .reports
-        .iter()
-        .map(|(period, report)| Ok((period.as_str(), ReportData::new(report)?)))
-        .collect::<Result<_, String>>()?;
+    let mut reports = BTreeMap::new();
+    for (period, report) in &budget.reports {
+        reports.insert(period.as_str(), ReportData::new(report)?);
+    }
     Ok(serde_json::to_string(&BudgetData {
         budget_id: &budget.budget_id,
         description: &budget.description,

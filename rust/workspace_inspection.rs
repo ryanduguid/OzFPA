@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cap_std::fs::DirEntry;
+use cap_std::fs::{DirEntry, FileType};
 use caseless::default_case_fold_str;
 use serde::Serialize;
 
@@ -126,10 +126,7 @@ pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<Da
     let mut truncated = false;
     'walk: while let Some((folder, prefix)) = pending.pop() {
         let mut children = Vec::new();
-        for (name, entry) in visible_entries(&workspace, &folder) {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
+        for (name, entry, kind) in visible_entries(&workspace, &folder) {
             if kind.is_dir() {
                 if visit_directory(&name, &entry) {
                     children.push((folder.join(&name), format!("{prefix}{name}/")));
@@ -169,7 +166,7 @@ pub fn inspect_data_files(root: &Path, max_files: NonZeroUsize) -> io::Result<Da
     })
 }
 
-fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntry)> {
+fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntry, FileType)> {
     let Ok(entries) = workspace.directory().read_dir(folder) else {
         return Vec::new();
     };
@@ -177,10 +174,12 @@ fn visible_entries(workspace: &Workspace, folder: &Path) -> Vec<(String, DirEntr
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let name = crate::workspace_storage::entry_name(&entry)?;
-            (!name.starts_with('.')).then_some((name, entry))
+            (!name.starts_with('.')).then_some(())?;
+            let kind = entry.file_type().ok()?;
+            Some((name, entry, kind))
         })
         .collect();
-    entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    entries.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
     entries
 }
 

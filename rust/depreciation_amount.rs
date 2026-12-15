@@ -292,9 +292,6 @@ fn decimal_point(output: &mut impl Write, digits: &str, position: i64) -> fmt::R
             let position = position as usize;
             let (left, right) = digits.split_at(position.min(digits.len()));
             output.write_str(left)?;
-            for _ in digits.len()..position {
-                output.write_char('0')?;
-            }
             if !right.is_empty() {
                 output.write_char('.')?;
                 output.write_str(right)?;

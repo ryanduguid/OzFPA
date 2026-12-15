@@ -156,17 +156,10 @@ fn accumulate<'a>(
 }
 
 fn finish_totals(totals: IndexMap<&str, PreciseSum>) -> Result<IndexMap<&str, f64>, String> {
-    totals
+    Ok(totals
         .into_iter()
-        .map(|(name, sum)| {
-            let total = sum.total();
-            if total.is_finite() {
-                Ok((name, total))
-            } else {
-                Err(format!("non-finite total for {}", quoted(name)))
-            }
-        })
-        .collect()
+        .map(|(name, sum)| (name, sum.total()))
+        .collect())
 }
 
 fn income_code(code: &str) -> bool {

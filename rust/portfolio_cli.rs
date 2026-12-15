@@ -44,13 +44,11 @@ fn run_snapshot(
     let workspace = CompanyWorkspace::open(Path::new(root))?.ok_or("workspace not initialised")?;
     let input = crate::read(Path::new(file))?;
     if command == "snapshot-capture" {
-        Ok(serde_json::to_string(
-            &workspace.capture_snapshot(slug, &input, overwrite)?,
-        )?)
+        let captured = workspace.capture_snapshot(slug, &input, overwrite)?;
+        Ok(serde_json::to_string(&captured)?)
     } else {
-        Ok(serde_json::to_string(
-            &workspace.score_snapshot(slug, &input, overwrite)?,
-        )?)
+        let scored = workspace.score_snapshot(slug, &input, overwrite)?;
+        Ok(serde_json::to_string(&scored)?)
     }
 }
 
@@ -72,9 +70,8 @@ fn run_validate(
         _ => return Err(usage().into()),
     };
     let portfolio = load_portfolio(Path::new(manifest))?;
-    Ok(serde_json::to_string(
-        &portfolio.validate_prior(kind, driver, tolerance)?,
-    )?)
+    let validated = portfolio.validate_prior(kind, driver, tolerance)?;
+    Ok(serde_json::to_string(&validated)?)
 }
 
 fn run_mine_or_skills(
@@ -113,15 +110,11 @@ fn run_mine_or_skills(
     let portfolio = load_portfolio(Path::new(manifest))?;
     let min_support = min_support.unwrap_or(3);
     if command == "portfolio-mine" {
-        Ok(serde_json::to_string(&portfolio.mine_priors(
-            kind,
-            min_support,
-            dispersion.unwrap_or(0.15),
-        )?)?)
+        let mined = portfolio.mine_priors(kind, min_support, dispersion.unwrap_or(0.15))?;
+        Ok(serde_json::to_string(&mined)?)
     } else {
-        Ok(serde_json::to_string(
-            &portfolio.find_recurring_skills(kind, min_support)?,
-        )?)
+        let skills = portfolio.find_recurring_skills(kind, min_support)?;
+        Ok(serde_json::to_string(&skills)?)
     }
 }
 
@@ -139,12 +132,14 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
         ("snapshot-capture" | "snapshot-score", [root, slug, file, flags @ ..]) => {
             run_snapshot(command, root, slug, file, flags, &usage)
         }
-        ("snapshot-recover", [file]) => Ok(serde_json::to_string(&recover_snapshot_actuals(
-            &crate::read(Path::new(file))?,
-        )?)?),
-        ("snapshot-best", [root]) => Ok(serde_json::to_string(&best_portfolio_snapshot(
-            Path::new(root),
-        )?)?),
+        ("snapshot-recover", [file]) => {
+            let recovered = recover_snapshot_actuals(&crate::read(Path::new(file))?)?;
+            Ok(serde_json::to_string(&recovered)?)
+        }
+        ("snapshot-best", [root]) => {
+            let best = best_portfolio_snapshot(Path::new(root))?;
+            Ok(serde_json::to_string(&best)?)
+        }
         ("portfolio-validate", [manifest, kind, driver, rest @ ..]) => {
             run_validate(manifest, kind, driver, rest, &usage)
         }

@@ -11,7 +11,21 @@ mod cash13_exports;
 mod cash13_workbook;
 mod collections;
 #[cfg(test)]
+mod coverage_core_tests;
+#[cfg(test)]
+mod coverage_mcp_tests;
+#[cfg(test)]
+mod coverage_portfolio_tests;
+#[cfg(test)]
+mod coverage_registry_tests;
+#[cfg(test)]
 mod coverage_tests;
+#[cfg(all(test, unix))]
+mod coverage_unix_edges_tests;
+#[cfg(test)]
+mod coverage_workspace_tests;
+#[cfg(test)]
+mod coverage_xero_tests;
 mod dated;
 mod depreciation;
 mod depreciation_amount;

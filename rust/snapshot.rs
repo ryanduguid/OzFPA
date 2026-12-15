@@ -242,13 +242,18 @@ fn yaml_value(record: &impl serde::Serialize) -> Result<Value, String> {
     yaml_serde::to_value(record).map_err(|error| error.to_string())
 }
 
-fn snapshot_text(record: &Value) -> Result<String, String> {
+pub(crate) fn verify_preserved(output: &str, record: &Value) -> Result<(), String> {
+    if snapshot_value(output)? != *record {
+        return Err("could not preserve snapshot values in YAML".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn snapshot_text(record: &Value) -> Result<String, String> {
     let mut output = String::new();
     write_yaml(&mut output, record, 0)?;
     output.push('\n');
-    if snapshot_value(&output)? != *record {
-        return Err("could not preserve snapshot values in YAML".into());
-    }
+    verify_preserved(&output, record)?;
     Ok(output)
 }
 

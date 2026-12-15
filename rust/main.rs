@@ -235,11 +235,8 @@ fn mcp_serve(args: &[OsString]) -> Result<ExitCode, Box<dyn std::error::Error>> 
                 "ok": false,
                 "error": {"type": "invalid_folder", "message": format!("server folder does not exist: {root}")},
             });
-            writeln!(
-                io::stdout().lock(),
-                "{}",
-                serde_json::to_string_pretty(&reply)?
-            )?;
+            let text = serde_json::to_string_pretty(&reply)?;
+            writeln!(io::stdout().lock(), "{text}")?;
             Ok(ExitCode::FAILURE)
         }
     }

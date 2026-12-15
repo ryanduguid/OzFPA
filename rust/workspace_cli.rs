@@ -178,20 +178,27 @@ pub(super) fn run(inspect: bool, args: &[OsString]) -> Result<ExitCode, Box<dyn 
     profile_file(command, &root_text, value.expect("--file was checked"))
 }
 
+fn inspect_result(
+    root: &Path,
+    outcome: io::Result<au_fpa_pack::DataInspection>,
+) -> Result<Result<Value, (&'static str, String)>, serde_json::Error> {
+    match outcome {
+        Ok(value) => Ok(Ok(serde_json::to_value(value)?)),
+        Err(_) if !root.is_dir() => Ok(Err((
+            "path_not_found",
+            "inspection path is not a directory".into(),
+        ))),
+        Err(error) => Ok(Err(("unexpected_error", error.to_string()))),
+    }
+}
+
 fn inspect_folder(
     command: &str,
     root: &Path,
     root_text: &str,
     limit: NonZeroUsize,
 ) -> Result<ExitCode, Box<dyn Error>> {
-    let result = match inspect_data_files(root, limit) {
-        Ok(value) => Ok(serde_json::to_value(value)?),
-        Err(_) if !root.is_dir() => Err((
-            "path_not_found",
-            "inspection path is not a directory".into(),
-        )),
-        Err(error) => Err(("unexpected_error", error.to_string())),
-    };
+    let result = inspect_result(root, inspect_data_files(root, limit))?;
     reply(command, root_text, result.map(read_result))
 }
 
@@ -217,4 +224,19 @@ fn profile_file(
 fn read_result(mut data: Value) -> Value {
     data["writes_performed"] = json!(false);
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_result_maps_directory_io_error_to_unexpected_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = inspect_result(dir.path(), Err(io::Error::other("boom")))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.0, "unexpected_error");
+        assert_eq!(err.1, "boom");
+    }
 }

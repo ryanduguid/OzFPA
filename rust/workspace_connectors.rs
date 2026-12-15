@@ -26,7 +26,7 @@ use crate::{
 };
 
 #[path = "workspace_connector_install.rs"]
-mod install;
+pub(crate) mod install;
 use install::{install_bundle, write_new, write_text};
 
 const GENERATED: &[&str] = &["connectors", "generated"];
@@ -184,7 +184,7 @@ pub struct ConnectorScaffold<'a> {
     pub overwrite: bool,
 }
 
-fn read_fixture(fixture: &Path) -> Result<String, String> {
+pub(crate) fn read_fixture(fixture: &Path) -> Result<String, String> {
     let metadata = fs::metadata(fixture).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             format!("connector fixture not found: {}", fixture.display())

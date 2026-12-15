@@ -63,8 +63,10 @@ pub(super) fn options(command: &str) -> (&'static [&'static str], &'static [&'st
         "source-list" => (&[], &["--kind"]),
         "mapping-register" => (MAPPING_REQUIRED, MAPPING_EXTRA),
         "mapping-list" => (&[], &["--source-id", "--status"]),
-        RECONCILE => (&["--source-id"], RECONCILE_EXTRA),
-        _ => unreachable!("validated workspace command"),
+        _ => {
+            debug_assert_eq!(command, RECONCILE);
+            (&["--source-id"], RECONCILE_EXTRA)
+        }
     }
 }
 
@@ -98,13 +100,13 @@ fn resolve_flag(
     required: &[&'static str],
     extra: &[&'static str],
 ) -> Result<&'static str, String> {
-    if required.contains(&key) || extra.contains(&key) {
-        return required
-            .iter()
-            .chain(extra)
-            .copied()
-            .find(|name| *name == key)
-            .ok_or_else(|| format!("unrecognized arguments: {text}"));
+    if let Some(exact) = required
+        .iter()
+        .chain(extra)
+        .copied()
+        .find(|name| *name == key)
+    {
+        return Ok(exact);
     }
     let mut known = required
         .iter()

@@ -138,9 +138,8 @@ fn segment(name: &str) -> String {
 fn named_rows(items: Vec<Value>, raw: Option<&Yaml>, path: &str, rows: &mut Inputs) -> Value {
     let mut names = Vec::with_capacity(items.len());
     for (index, item) in items.into_iter().enumerate() {
-        let Value::Object(fields) = item else {
-            unreachable!("validated named line serialises as an object");
-        };
+        let fields: Map<String, Value> =
+            serde_json::from_value(item).expect("validated named line serialises as an object");
         let name = fields["name"].as_str().expect("validated line name");
         let child = format!("{path}/{}", segment(name));
         names.push(Value::String(name.into()));
@@ -205,11 +204,9 @@ fn parse(config: &str) -> Result<(Inputs, Methods), String> {
     let supplied = model_yaml(config)?;
     let mut model = Entity::deserialize(&supplied).map_err(|error| error.to_string())?;
     model.check_assumptions()?;
-    let Value::Object(effective) =
-        serde_json::to_value(model).map_err(|error| error.to_string())?
-    else {
-        unreachable!("entity config serialises as an object");
-    };
+    let raw = serde_json::to_value(model).map_err(|error| error.to_string())?;
+    let effective: Map<String, Value> =
+        serde_json::from_value(raw).expect("entity config serialises as an object");
     let capital = &effective["working_capital"];
     let receipts = if capital["collection_profile"].is_null() {
         "DSO days"

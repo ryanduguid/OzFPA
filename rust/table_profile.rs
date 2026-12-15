@@ -256,5 +256,8 @@ fn summarize<'a>(
 }
 
 #[cfg(test)]
+#[path = "coverage_table_tests.rs"]
+mod coverage_table_tests;
+#[cfg(test)]
 #[path = "table_profile_tests.rs"]
 mod tests;

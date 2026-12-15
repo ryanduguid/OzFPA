@@ -218,18 +218,6 @@ pub enum EpochStatus {
     Promoted,
 }
 
-impl EpochStatus {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Generated => "generated",
-            Self::Evaluated => "evaluated",
-            Self::Discarded => "discarded",
-            Self::Proposed => "proposed",
-            Self::Promoted => "promoted",
-        }
-    }
-}
-
 /// A saved hypothesis, its checks and optional evaluation.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ResearchEpoch {
@@ -275,13 +263,17 @@ impl ResearchEpoch {
         if let Some(evaluation) = &self.evaluation {
             evaluation.validate()?;
         }
-        if self.status == EpochStatus::Generated {
-            return Ok(());
-        }
+        let status_label = match self.status {
+            EpochStatus::Generated => return Ok(()),
+            EpochStatus::Evaluated => "evaluated",
+            EpochStatus::Discarded => "discarded",
+            EpochStatus::Proposed => "proposed",
+            EpochStatus::Promoted => "promoted",
+        };
         let evaluation = self
             .evaluation
             .as_ref()
-            .ok_or_else(|| format!("{} epochs require an evaluation", self.status.label()))?;
+            .ok_or_else(|| format!("{status_label} epochs require an evaluation"))?;
         if matches!(self.status, EpochStatus::Proposed | EpochStatus::Promoted) {
             if !evaluation.promotion_eligible {
                 return Err("only promotion-eligible epochs may be proposed or promoted".into());

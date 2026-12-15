@@ -70,10 +70,10 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
             workspace.replace_research_objective(&objective)?;
             serde_json::to_string(&objective)?
         }
-        ("research-evaluate", [file]) => serde_json::to_string(&evaluate_challenger(
-            &workspace.research_objective()?,
-            document(file)?,
-        )?)?,
+        ("research-evaluate", [file]) => {
+            let evaluated = evaluate_challenger(&workspace.research_objective()?, document(file)?)?;
+            serde_json::to_string(&evaluated)?
+        }
         ("research-epoch-list", []) => serde_json::to_string(&workspace.research_epochs()?)?,
         ("research-epoch-record", [file, rest @ ..]) => {
             record_epoch(&workspace, file, rest, &usage)?

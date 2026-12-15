@@ -137,11 +137,7 @@ impl Portfolio {
         }
         let refused_folds = n_folds - deltas.len();
         let mean_delta = if refused_folds == 0 {
-            let mean = precise_sum(deltas, "validation mean delta")? / n_folds as f64;
-            if !mean.is_finite() {
-                return Err("validation mean delta must be finite".into());
-            }
-            Some(mean)
+            Some(precise_sum(deltas, "validation mean delta")? / n_folds as f64)
         } else {
             None
         };

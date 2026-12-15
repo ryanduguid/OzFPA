@@ -101,22 +101,20 @@ fn next_command(command: &str, root: &str) -> String {
 
 fn print_help(command: &str) -> Result<ExitCode, Box<dyn Error>> {
     let (required, extra) = options(command);
-    writeln!(
-        io::stdout().lock(),
-        "Usage: au-fpa-pack {command} [ROOT] {}",
-        required
-            .iter()
-            .map(|flag| format!("{flag} VALUE"))
-            .chain(extra.iter().map(|flag| {
-                if is_switch(flag) {
-                    format!("[{flag}]")
-                } else {
-                    format!("[{flag} VALUE]")
-                }
-            }))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )?;
+    let flags = required
+        .iter()
+        .map(|flag| format!("{flag} VALUE"))
+        .chain(extra.iter().map(|flag| {
+            if is_switch(flag) {
+                format!("[{flag}]")
+            } else {
+                format!("[{flag} VALUE]")
+            }
+        }))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = io::stdout().lock();
+    writeln!(out, "Usage: au-fpa-pack {command} [ROOT] {flags}")?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -183,8 +181,10 @@ fn uninitialized_activity(command: &str) -> &'static str {
         CONNECTOR_SCAFFOLD => "scaffolding connectors",
         CONNECTOR_VALIDATE => "validating connectors",
         "onboarding-render" => "rendering onboarding outputs",
-        RECONCILE => "reconciling sources",
-        _ => unreachable!("validated workspace command"),
+        _ => {
+            debug_assert_eq!(command, RECONCILE);
+            "reconciling sources"
+        }
     }
 }
 

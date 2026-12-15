@@ -166,6 +166,18 @@ fn render_proposal(facts: &[IntakeFact], proposal: &ArchitectureProposal) -> Str
     out
 }
 
+fn ensure_replaceable(
+    memory: &cap_std::fs::Dir,
+    outputs: &OnboardingOutputs,
+    has_profile: bool,
+    overwrite: bool,
+) -> Result<(), String> {
+    if has_profile && !overwrite && !can_replace_seed(memory)? {
+        return Err(already_exists(&outputs.profile_path));
+    }
+    Ok(())
+}
+
 fn check_onboarding_targets(
     memory: &cap_std::fs::Dir,
     outputs: &OnboardingOutputs,
@@ -173,14 +185,10 @@ fn check_onboarding_targets(
 ) -> Result<(cap_std::fs::Dir, bool, bool), String> {
     let has_proposal = storage::has_file(memory, &["decisions"], PROPOSAL).map_err(print_error)?;
     let has_profile = storage::has_file(memory, &[], PROFILE).map_err(print_error)?;
-    if !overwrite {
-        if has_proposal {
-            return Err(already_exists(&outputs.proposal_path));
-        }
-        if has_profile && !can_replace_seed(memory)? {
-            return Err(already_exists(&outputs.profile_path));
-        }
+    if !overwrite && has_proposal {
+        return Err(already_exists(&outputs.proposal_path));
     }
+    ensure_replaceable(memory, outputs, has_profile, overwrite)?;
     let decisions = storage::folder(memory, &["decisions"], true).map_err(print_error)?;
     if has_profile {
         storage::require_writable(memory, PROFILE).map_err(print_error)?;
@@ -224,9 +232,7 @@ impl CompanyWorkspace {
         let proposal = storage::stage_text(decisions, PROPOSAL, &proposal).map_err(print_error)?;
         let previous = prepare_staged_file(&profile, has_profile, Some(memory))?;
         prepare_staged_file(&proposal, has_proposal, None)?;
-        if has_profile && !overwrite && !can_replace_seed(memory)? {
-            return Err(already_exists(&outputs.profile_path));
-        }
+        ensure_replaceable(memory, &outputs, has_profile, overwrite)?;
         profile
             .publish_pair(
                 previous,
@@ -256,7 +262,7 @@ fn prepare_staged_file(
         .transpose()
 }
 
-fn can_replace_seed(memory: &cap_std::fs::Dir) -> Result<bool, String> {
+pub(crate) fn can_replace_seed(memory: &cap_std::fs::Dir) -> Result<bool, String> {
     match storage::read(memory, &[], PROFILE) {
         Ok(text) => Ok(text.is_some_and(|text| seeded_profile(&text))),
         Err(error) if error.kind() == io::ErrorKind::InvalidData => Ok(false),

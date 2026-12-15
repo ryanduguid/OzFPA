@@ -40,9 +40,9 @@ fn number(raw: &RawValue, label: &str) -> Result<Number, String> {
 }
 
 fn read_number(raw: &RawValue, label: &str) -> Result<f64, String> {
-    number(raw, label)?
+    Ok(number(raw, label)?
         .finite()
-        .ok_or_else(|| unsupported(label))
+        .expect("parsed number is finite"))
 }
 
 // A supplied null is evidence to validate, while an omitted amount can default to zero.
@@ -285,11 +285,10 @@ fn divest_row(
     let opex = row[cols.opex].finite("opex")? - unit.opex;
     let da = row[cols.da].finite("da")? - unit.da;
     let capex = row[cols.capex].finite("capex")? - unit.capex;
-    let bad_debts = cols
-        .bad_debts
-        .map(|index| row[index].finite("bad_debts"))
-        .transpose()?
-        .unwrap_or_default();
+    let bad_debts = match cols.bad_debts {
+        Some(index) => row[index].finite("bad_debts")?,
+        None => 0.0,
+    };
     let ebitda = gross_profit - opex - bad_debts;
     let interest = positive(row[cols.interest].finite("interest")? - saved);
     let pretax = ebitda - da - interest;

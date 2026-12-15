@@ -124,14 +124,13 @@ fn validate_reimport_sources(
     Ok((previous_source, current_source))
 }
 
-fn record_account_change(
-    code: &str,
-    previous: Option<&XeroAccountIdentity>,
-    current: Option<&XeroAccountIdentity>,
+fn record_account_changes(
+    before: &BTreeMap<&str, XeroAccountIdentity>,
+    after: &BTreeMap<&str, XeroAccountIdentity>,
     comparison: &mut XeroReimportComparison,
 ) {
-    match (previous, current) {
-        (Some(previous), Some(current)) => {
+    for (&code, previous) in before {
+        if let Some(current) = after.get(code) {
             if previous.name != current.name {
                 comparison
                     .renamed
@@ -144,10 +143,14 @@ fn record_account_change(
                     current.tracking_options.clone(),
                 ));
             }
+        } else {
+            comparison.removed.push(previous.clone());
         }
-        (Some(previous), None) => comparison.removed.push(previous.clone()),
-        (None, Some(current)) => comparison.added.push(current.clone()),
-        (None, None) => unreachable!("the code appears in at least one export"),
+    }
+    for (&code, current) in after {
+        if !before.contains_key(code) {
+            comparison.added.push(current.clone());
+        }
     }
 }
 
@@ -170,13 +173,13 @@ fn diff_reimport_accounts(
         ignored: Vec::new(),
         source_changed,
     };
+    record_account_changes(before, after, &mut comparison);
     for code in before
         .keys()
         .chain(after.keys())
         .copied()
         .collect::<BTreeSet<_>>()
     {
-        record_account_change(code, before.get(code), after.get(code), &mut comparison);
         let (old_rule, new_rule) = (old_rules.get(code), new_rules.get(code));
         if old_rule != new_rule {
             comparison

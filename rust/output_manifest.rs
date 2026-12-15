@@ -1,7 +1,6 @@
 //! Reproducible SHA-256 evidence for a folder of generated outputs.
 
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{self, Read},
@@ -106,11 +105,15 @@ fn hash_file(directory: &Dir, name: &str) -> io::Result<String> {
             .any(|suffix| extension.eq_ignore_ascii_case(suffix))
     });
     let mut file = storage::open_regular(directory, name, false)?;
+    hash_reader(&mut file, text)
+}
+
+pub(crate) fn hash_reader(reader: &mut impl Read, text: bool) -> io::Result<String> {
     let mut digest = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut pending_cr = false;
     loop {
-        let count = match file.read(&mut buffer) {
+        let count = match reader.read(&mut buffer) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             result => result?,
         };
@@ -168,43 +171,50 @@ fn manifest_text(manifest: &OutputManifest) -> Result<String, serde_json::Error>
     Ok(output)
 }
 
+pub(crate) fn require_exact_entry(root: &Dir, target: &str) -> io::Result<()> {
+    for entry in root.entries()? {
+        if entry?.file_name() == target {
+            return Ok(());
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("existing manifest filename must be spelled {target}"),
+    ))
+}
+
 fn exact_manifest_name(root: &Dir) -> io::Result<bool> {
     match root.symlink_metadata(NAME) {
         Ok(metadata) => storage::check_plain(&metadata, NAME)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     }
-    for entry in root.entries()? {
-        if entry?.file_name() == NAME {
-            return Ok(true);
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "existing manifest filename must be spelled manifest.json",
-    ))
+    require_exact_entry(root, NAME)?;
+    Ok(true)
 }
 
-fn manifest_matches(root: &Dir, text: &str) -> io::Result<bool> {
-    let file = storage::open_regular(root, NAME, false)?;
-    let expected = if cfg!(windows) {
-        Cow::Owned(text.replace('\n', "\r\n"))
-    } else {
-        Cow::Borrowed(text)
-    };
-    if file.metadata()?.len() != expected.len() as u64 {
-        return Ok(false);
-    }
-    let mut reader = &file;
+pub(crate) fn stream_matches(reader: &mut impl Read, expected: &[u8]) -> io::Result<bool> {
     let mut buffer = [0; 8192];
-    for chunk in expected.as_bytes().chunks(buffer.len()) {
+    for chunk in expected.chunks(buffer.len()) {
         let current = &mut buffer[..chunk.len()];
         reader.read_exact(current)?;
         if current != chunk {
             return Ok(false);
         }
     }
-    if reader.read(&mut buffer[..1])? != 0 {
+    Ok(reader.read(&mut buffer[..1])? == 0)
+}
+
+fn manifest_matches(root: &Dir, text: &str) -> io::Result<bool> {
+    let file = storage::open_regular(root, NAME, false)?;
+    #[cfg(windows)]
+    let expected = text.replace('\n', "\r\n");
+    #[cfg(not(windows))]
+    let expected = text;
+    if file.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    if !stream_matches(&mut &file, expected.as_bytes())? {
         return Ok(false);
     }
     let original = Handle::from_file(file)?;
@@ -249,6 +259,13 @@ pub fn write_output_manifest(path: &Path, unhashed: &[String]) -> Result<OutputM
     Ok(manifest)
 }
 
+fn read_exact_manifest(root: &Dir) -> Result<Option<String>, String> {
+    if !exact_manifest_name(root).map_err(|error| error.to_string())? {
+        return Ok(None);
+    }
+    storage::read(root, &[], NAME).map_err(|error| format!("{NAME}: {error}"))
+}
+
 /// Report missing, changed and extra files in those three groups.
 ///
 /// Missing and malformed manifests appear in the report alongside file issues.
@@ -263,11 +280,7 @@ pub fn verify_output_manifest(path: &Path) -> Result<Vec<String>, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(missing_manifest()),
         Err(error) => return Err(error.to_string()),
     };
-    if !exact_manifest_name(&root).map_err(|error| error.to_string())? {
-        return Ok(missing_manifest());
-    }
-    let Some(text) = storage::read(&root, &[], NAME).map_err(|error| format!("{NAME}: {error}"))?
-    else {
+    let Some(text) = read_exact_manifest(&root)? else {
         return Ok(missing_manifest());
     };
     let manifest: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

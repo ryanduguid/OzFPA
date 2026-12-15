@@ -332,7 +332,7 @@ fn workspace_and_registry_cover_validation_branches() {
         periods: vec![],
     };
     assert!(src.validate().is_err());
-    src.kind = "xero_csv".into();
+    src.kind = "local_file".into();
     src.currency = "AU".into();
     assert!(src.validate().is_err());
     src.currency = "AUD".into();

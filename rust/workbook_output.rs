@@ -88,6 +88,13 @@ fn from_file(config: &Path, path: &Path) -> ExportResult<ModelExport> {
     })
 }
 
+pub(crate) fn date_with_offset(utc: DateTime<Utc>, offset_seconds: i64) -> ExportResult<NaiveDate> {
+    utc.naive_utc()
+        .checked_add_signed(TimeDelta::seconds(offset_seconds))
+        .map(|local| local.date())
+        .ok_or_else(|| "local input file modification date is out of range".into())
+}
+
 fn local_date(time: SystemTime) -> ExportResult<NaiveDate> {
     let signed = match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(after) => TimeDelta::from_std(after)?,
@@ -97,15 +104,16 @@ fn local_date(time: SystemTime) -> ExportResult<NaiveDate> {
         .checked_add_signed(signed)
         .ok_or("input file modification date is out of range")?;
     let offset = utc.with_timezone(&Local).offset().local_minus_utc();
-    utc.naive_utc()
-        .checked_add_signed(TimeDelta::seconds(offset.into()))
-        .map(|local| local.date())
-        .ok_or_else(|| "local input file modification date is out of range".into())
+    date_with_offset(utc, offset.into())
 }
 
 fn destination(path: &Path) -> io::Result<PathBuf> {
+    destination_with_limit(path, SYMLINK_LIMIT)
+}
+
+pub(crate) fn destination_with_limit(path: &Path, limit: usize) -> io::Result<PathBuf> {
     let mut path = std::path::absolute(path)?;
-    for _ in 0..SYMLINK_LIMIT {
+    for _ in 0..limit {
         match fs::canonicalize(&path) {
             Ok(resolved) => return Ok(resolved),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -116,12 +124,11 @@ fn destination(path: &Path) -> io::Result<PathBuf> {
         })?;
         let parent = fs::canonicalize(path.parent().expect("absolute file has a parent"))?;
         let candidate = parent.join(name);
-        match fs::symlink_metadata(&candidate) {
+        if fs::symlink_metadata(&candidate).is_ok_and(|metadata| metadata.is_symlink()) {
             // A dangling final link can name a new destination.
-            Ok(metadata) if metadata.is_symlink() => path = parent.join(fs::read_link(candidate)?),
-            Ok(_) => return Ok(candidate),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(candidate),
-            Err(error) => return Err(error),
+            path = parent.join(fs::read_link(candidate)?);
+        } else {
+            return Ok(candidate);
         }
     }
     Err(io::Error::new(
@@ -142,7 +149,7 @@ pub(crate) fn destination_with_missing_parents(path: &Path) -> io::Result<PathBu
     }
 }
 
-fn resolve_components(
+pub(crate) fn resolve_components(
     mut resolved: PathBuf,
     path: &Path,
     links: &mut usize,
@@ -172,17 +179,14 @@ fn resolve_child(
         Err(error) => return Err(error),
     }
     // An unresolved component may be a dangling link to a new directory.
-    match fs::symlink_metadata(&candidate) {
-        Ok(meta) if meta.is_symlink() => {
-            *links = links.checked_sub(1).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "too many output symlinks")
-            })?;
-            let target = fs::read_link(candidate)?;
-            resolve_components(parent, &target, links)
-        }
-        Ok(_) => Ok(candidate),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(candidate),
-        Err(error) => Err(error),
+    if fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.is_symlink()) {
+        *links = links.checked_sub(1).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "too many output symlinks")
+        })?;
+        let target = fs::read_link(candidate)?;
+        resolve_components(parent, &target, links)
+    } else {
+        Ok(candidate)
     }
 }
 

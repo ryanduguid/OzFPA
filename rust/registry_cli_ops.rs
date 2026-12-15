@@ -75,7 +75,8 @@ fn transact_intake(
             })
             .map_err(|error| ("invalid_intake", error)),
         "intake-record" => record_intake(workspace, memory, args),
-        "onboarding-render" => {
+        _ => {
+            debug_assert_eq!(command, "onboarding-render");
             let proposal = ArchitectureProposal {
                 summary: args.take("--proposal-summary"),
                 connectors: args.take_many("--connector"),
@@ -94,7 +95,6 @@ fn transact_intake(
                 })
                 .map_err(|error| ("onboarding_render_failed", error))
         }
-        _ => unreachable!("validated intake transaction"),
     }
 }
 
@@ -155,20 +155,17 @@ fn transact_records(
             .map_err(|error| ("invalid_correction", error)),
         "correction-list" => workspace
             .corrections()
-            .map(|corrections| {
+            .map(|items| {
                 let status = args.flags.get("--status");
-                let corrections: Vec<_> = corrections
+                let corrections: Vec<_> = items
                     .into_iter()
-                    .filter(|c| status.is_none_or(|status| c.status == *status))
-                    .map(|c| {
-                        json!({"slug": c.slug, "type": c.kind, "target": c.target, "status": c.status})
-                    })
+                    .filter(|c| status.is_none_or(|s| c.status == *s))
+                    .map(|c| json!({"slug": c.slug, "type": c.kind, "target": c.target, "status": c.status}))
                     .collect();
                 json!({"corrections": corrections, "correction_count": corrections.len(), "writes_performed": false})
             })
             .map_err(|error| ("invalid_correction", error)),
-        "experiment-list" => list_experiments(workspace, &args),
-        _ => unreachable!("validated records transaction"),
+        _ => list_experiments(workspace, &args),
     }
 }
 
@@ -251,8 +248,10 @@ fn transact_registry(
             })
             .map_err(|error| ("invalid_mapping_registry", error)),
         "source-register" => register_source(workspace, memory, args),
-        "mapping-register" => register_mapping(workspace, memory, args),
-        _ => unreachable!("validated registry transaction"),
+        _ => {
+            debug_assert_eq!(command, "mapping-register");
+            register_mapping(workspace, memory, args)
+        }
     }
 }
 
@@ -296,9 +295,11 @@ pub(super) fn transact(
                 json!({"connectors": connectors, "connector_count": connectors.len(), "writes_performed": false})
             })
             .map_err(|error| ("invalid_connector_manifest", error)),
-        CONNECTOR_SCAFFOLD => scaffold_connector(workspace, memory, &args)
-            .map_err(|error| ("connector_scaffold_failed", error)),
-        _ => unreachable!("validated workspace transaction"),
+        _ => {
+            debug_assert_eq!(command, CONNECTOR_SCAFFOLD);
+            scaffold_connector(workspace, memory, &args)
+                .map_err(|error| ("connector_scaffold_failed", error))
+        }
     }
 }
 

@@ -67,7 +67,7 @@ impl Workspace {
         Ok(resolved)
     }
 
-    fn resolve_parent(&self, resolved: &mut PathBuf) -> io::Result<()> {
+    pub(crate) fn resolve_parent(&self, resolved: &mut PathBuf) -> io::Result<()> {
         if resolved.as_os_str().is_empty() {
             return Err(outside());
         }
@@ -135,13 +135,9 @@ impl Workspace {
     }
 
     pub(crate) fn read(&self, path: &Path) -> io::Result<(String, Handle)> {
-        if !self.dir.symlink_metadata(path)?.is_file() {
-            return Err(regular_file());
-        }
+        require_regular_file(self.dir.symlink_metadata(path)?.is_file())?;
         let mut file = self.dir.open(path)?.into_std();
-        if !file.metadata()?.is_file() {
-            return Err(regular_file());
-        }
+        require_regular_file(file.metadata()?.is_file())?;
         let mut text = String::new();
         file.read_to_string(&mut text)?;
         Ok((text, Handle::from_file(file)?))
@@ -246,13 +242,25 @@ pub(crate) fn staging_directory(parent: &Dir) -> io::Result<(String, Dir)> {
         builder
     };
     parent.create_dir_with(&name, &builder)?;
-    match parent.open_dir_nofollow(&name) {
-        Ok(dir) => Ok((name, dir)),
+    let dir = open_staged_dir(parent, &name)?;
+    Ok((name, dir))
+}
+
+pub(crate) fn open_staged_dir(parent: &Dir, name: &str) -> io::Result<Dir> {
+    match parent.open_dir_nofollow(name) {
+        Ok(dir) => Ok(dir),
         Err(error) => {
-            let _ = parent.remove_dir(&name);
+            let _ = parent.remove_dir(name);
             Err(error)
         }
     }
+}
+
+fn require_regular_file(is_file: bool) -> io::Result<()> {
+    if !is_file {
+        return Err(regular_file());
+    }
+    Ok(())
 }
 
 fn outside() -> io::Error {
@@ -374,27 +382,36 @@ impl Staged {
     ) -> io::Result<()> {
         let ours = self.publish_at(directory, previous.is_some())?;
         if let Err(error) = next.publish_at(next_directory, replace_next) {
-            if let Some(mut backup) = previous {
-                if let Err(rollback) = self
-                    .check_installed(&ours)
-                    .and_then(|()| backup.publish(true))
-                {
-                    drop(backup.temporary.take());
-                    return Err(io::Error::other(format!(
-                        "{error}. Could not restore {}: {rollback}. The previous file remains in {}/{PAYLOAD}",
-                        self.name.to_string_lossy(),
-                        backup.directory_name
-                    )));
-                }
-            } else if let Err(rollback) = self.remove_own_file(&ours) {
-                return Err(io::Error::other(format!(
-                    "{error}. Could not remove the newly published {}: {rollback}",
-                    self.name.to_string_lossy()
-                )));
-            }
-            return Err(error);
+            return Err(self.rollback_pair(previous, &ours, error));
         }
         Ok(())
+    }
+
+    pub(crate) fn rollback_pair(
+        &self,
+        previous: Option<Self>,
+        ours: &Handle,
+        error: io::Error,
+    ) -> io::Error {
+        if let Some(mut backup) = previous {
+            if let Err(rollback) = self
+                .check_installed(ours)
+                .and_then(|()| backup.publish(true))
+            {
+                drop(backup.temporary.take());
+                return io::Error::other(format!(
+                    "{error}. Could not restore {}: {rollback}. The previous file remains in {}/{PAYLOAD}",
+                    self.name.to_string_lossy(),
+                    backup.directory_name
+                ));
+            }
+        } else if let Err(rollback) = self.remove_own_file(ours) {
+            return io::Error::other(format!(
+                "{error}. Could not remove the newly published {}: {rollback}",
+                self.name.to_string_lossy()
+            ));
+        }
+        error
     }
 
     fn publish_at(&self, _directory: &Path, replace: bool) -> io::Result<Handle> {

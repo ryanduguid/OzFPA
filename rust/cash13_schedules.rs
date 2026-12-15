@@ -212,12 +212,13 @@ fn lookback(
         && start
             <= super_guarantee_due_date(transition.pred_opt().expect("reviewed transition"), cal)?
     {
-        for date in calendar_dates(cal.reviewed_from, cal.reviewed_from, 3) {
+        let mut dates = calendar_dates(cal.reviewed_from, cal.reviewed_from, 3);
+        loop {
+            let date = dates.next().ok_or("super deadline outside the calendar")?;
             if super_guarantee_due_date(date, cal)? >= start {
                 return Ok(date);
             }
         }
-        return Err("super deadline outside the calendar".into());
     }
     let mut date = start;
     while days > 0 && date > transition {

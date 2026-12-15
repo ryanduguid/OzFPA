@@ -216,7 +216,7 @@ fn parse_registry(text: &str) -> Result<ModelRegistry, String> {
 
 // A broken link can also report NotFound. Only a genuinely missing
 // registry, possibly below missing directories, denotes an empty ledger.
-fn absent(path: &Path) -> bool {
+pub(crate) fn absent(path: &Path) -> bool {
     for entry in path.ancestors() {
         match entry.symlink_metadata() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
