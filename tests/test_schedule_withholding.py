@@ -251,6 +251,14 @@ def test_schedule_arithmetic_ignores_a_callers_low_decimal_precision():
     }
 
 
+def test_full_withholding_uses_exact_role_wages_even_if_month_gross_rounded_down():
+    payment = replace(PAY, earnings=Decimal("0.01"))
+    events = _settle([RoleWithholding(payment, Decimal("0.01"), "{}")], gross=0.005)
+    assert [(event.component, event.amount) for event in events] == [
+        ("payg_withholding", 0.01), ("super_guarantee", 44.4),
+    ]
+
+
 def test_role_pays_too_large_to_add_exactly_are_refused():
     huge = replace(PAY, earnings=Decimal("1E+30"))
     small = replace(PAY, role_name="Role B", earnings=Decimal("0.01"))

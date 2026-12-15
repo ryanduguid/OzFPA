@@ -1,0 +1,6 @@
+window_start: 2027-05-17
+weeks: 2
+schedule:
+  - {period_label: "2027", nominal_due_date: 2027-05-21, due_date: 2027-05-21, amount: 500}
+  - {period_label: "2027", nominal_due_date: 2027-05-21, due_date: 2027-05-21, amount: -85}
+expected_receipt_on: 2027-05-25

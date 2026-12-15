@@ -178,7 +178,8 @@ def cash_floor_bands(
     starts = [window_start + timedelta(days=offset) for offset in range(0, days, 7)]
     paths = pd.DataFrame(
         {"week_start": [day.isoformat() for day in starts],
-         "week_end": [min(day + timedelta(days=6), window_end).isoformat() for day in starts],
+         "week_end": [(day + min(timedelta(days=6), window_end - day)).isoformat()
+                      for day in starts],
          **{p: [cents / 100 for cents in lows[run]] for p, run in chosen.items()}},
         index=pd.RangeIndex(1, len(starts) + 1, name="week"))
     summary: dict[str, Any] = {

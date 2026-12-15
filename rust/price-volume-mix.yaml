@@ -1,0 +1,11 @@
+lines:
+  - line: Assembly
+    prior_units: 100
+    current_units: 120
+    prior_price: '10.00'
+    current_price: '11.00'
+  - line: Repairs
+    prior_units: 100
+    current_units: 60
+    prior_price: '20.00'
+    current_price: '20.00'

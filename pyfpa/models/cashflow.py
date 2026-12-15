@@ -11,7 +11,7 @@ from pyfpa.models.cogs import cogs_from_config
 from pyfpa.models.debt import debt_from_config
 from pyfpa.models.opex import opex_from_config
 from pyfpa.models.revenue import revenue_from_config
-from pyfpa.models.working_capital import working_capital_from_config
+from pyfpa.models.working_capital import _reconcile, _working_capital
 
 
 def _tax_series(pretax: pd.Series, opening_nol: float, tax_rate: float) -> pd.Series:
@@ -53,8 +53,12 @@ def _income_year_tax(pretax: pd.Series, opening_loss: float, tax_rate: float,
                 available += -to_date
             elif forecast_losses_deductible is None:
                 unknown += -to_date
+            if not math.isfinite(available) or not math.isfinite(unknown):
+                raise ValueError(f"non-finite loss balance in {period}")
             to_date = provided = 0.0
         to_date += value
+        if not math.isfinite(to_date):
+            raise ValueError(f"non-finite income to date in {period}")
         # At a nil rate the loss cannot change any tax, so its deductibility is moot.
         if unknown and tax_rate and to_date > available:
             raise ValueError(
@@ -109,7 +113,7 @@ def _compose(
         raise ValueError("revenue exceeds the supported numeric range") from exc
     cogs = cogs_from_config(cfg, revenue)
     opex = opex_from_config(cfg, revenue)
-    wc = working_capital_from_config(cfg, revenue, cogs)
+    wc, receipts = _working_capital(cfg, revenue, cogs)
     debt = debt_from_config(cfg)
 
     da = pd.Series(cfg.da_monthly, index=revenue.index, dtype=float)
@@ -155,7 +159,30 @@ def _compose(
         "payroll_paid": ("wc_cash_impact", 1, None if payroll is None else payroll["paid"]),
     })
     _require_finite_columns(forecast, forecast.columns)
+    if receipts is not None:
+        _check_scheduled_cash(forecast, wc, receipts, cfg.opening_balances.cash)
     return forecast, wc, debt
+
+
+def _check_scheduled_cash(
+    forecast: pd.DataFrame, wc: pd.DataFrame, receipts: pd.Series, opening: float
+) -> None:
+    """Cross-check the indirect forecast against collections and cash payments."""
+    carry = 0.0
+    for i, (period, row) in enumerate(forecast.iterrows()):
+        # A small replenishment can round away when added to opening stock.
+        purchases = (-wc["purchases"].iat[i],) if "purchases" in wc else (-row["cogs"], -wc["d_inventory"].iat[i])
+        cash = (
+            receipts.iat[i], *purchases, wc["d_ap"].iat[i],
+            -row["opex"], -row["interest"], -row.get("tax_paid", row["tax"]), -row.get("payroll_paid", 0.0),
+        )
+        _reconcile((*cash, -row["operating_cash_flow"]), "operating cash", period)
+        # Carry any sub-tolerance difference into the next month's check.
+        carry = _reconcile(
+            (*cash, opening, -row["capex"], -row["principal"], -row["ending_cash"], carry),
+            "closing cash", period,
+        )
+        opening = row["ending_cash"]
 
 
 def apply_receipt_delay(

@@ -233,6 +233,17 @@ def test_divest_refuses_transformed_cumulative_cash_overflow():
     pd.testing.assert_frame_equal(base, before)
 
 
+@pytest.mark.parametrize(("movements", "closings"), [
+    ([1e16, 1.0, -1e16], [1e16, 1e16, 1.0]),
+    ([1e308, 1e308], [0.0, 1e308]),
+    ([1e16], [1.0]),
+])
+def test_divest_keeps_representable_closing_cash(movements, closings):
+    frame = pd.DataFrame({"change_in_cash": movements, "ending_cash": closings})
+    out = divest(frame, _carveout(), sale_month=len(frame), proceeds=0, annual_rate=0, tax_rate=0)
+    assert out["ending_cash"].tolist() == closings
+
+
 def test_divest_preserves_representable_monthly_interest_savings():
     base = _base_forecast().iloc[:1].copy()
     base["interest"] = 1e308

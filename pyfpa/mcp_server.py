@@ -358,8 +358,12 @@ def _call_tool(root: Path, message_id: object, params: Mapping[str, Any]) -> dic
     arguments = params.get("arguments", {})
     if not isinstance(arguments, dict):
         return _error(message_id, _INVALID_PARAMS, "arguments must be an object")
+    spec, tool = TOOLS[name]
     try:
-        result = TOOLS[name][1](root, arguments)
+        unknown = sorted(arguments.keys() - spec["inputSchema"]["properties"].keys())
+        if unknown:
+            raise ToolError(f"arguments have unknown keys: {unknown}")
+        result = tool(root, arguments)
         # A result JSON cannot carry (a total that overflowed to infinity) is a tool failure too.
         text = json.dumps(result, allow_nan=False)
     except (ValueError, OverflowError, OSError, RecursionError, yaml.YAMLError) as exc:

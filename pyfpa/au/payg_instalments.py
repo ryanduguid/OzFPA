@@ -117,7 +117,7 @@ def payg_instalment_schedule(
         due = quarterly_bas_due_date(quarter_end, channel) if deferred_bas_payer else (
             monthly_activity_statement_due_date(quarter_end, december_agent_date=december_agent_date))
         if rate is not None:
-            amount = rate * float(income.sum())
+            amount = rate * math.fsum(income)
         else:
             if str(quarter_end) not in notices:
                 raise ValueError(f"notified_amounts has no amount for the quarter ending {quarter_end}")
@@ -139,9 +139,24 @@ def payg_instalment_schedule(
     return pd.DataFrame(rows, columns=["quarter", "due_date", "amount"])
 
 
+def _payment_total(amounts: list[float]) -> float:
+    try:
+        total = math.fsum(amounts)
+    except OverflowError:
+        # Use exact power-of-two scaling to give the intermediate sums room.
+        scale = 1 << (len(amounts) - 1).bit_length()
+        parts = [amount / scale for amount in amounts]
+        if any(part * scale != amount for part, amount in zip(parts, amounts, strict=True)):
+            raise OverflowError("monthly tax payments cannot be scaled without losing precision") from None
+        total = math.fsum(parts) * scale
+    if not math.isfinite(total):
+        raise ValueError("monthly tax payments must be finite")
+    return total
+
+
 def payments_by_month(schedule: pd.DataFrame) -> dict[str, float]:
     """Total instalments by the month they fall due, keyed "YYYY-MM", as income_tax.payments takes them."""
-    totals: dict[str, float] = defaultdict(float)
+    totals: dict[str, list[float]] = defaultdict(list)
     for due, amount in zip(schedule["due_date"], schedule["amount"], strict=True):
-        totals[str(pd.Period(due, freq="M"))] += float(amount)
-    return dict(totals)
+        totals[str(pd.Period(due, freq="M"))].append(float(amount))
+    return {month: _payment_total(amounts) for month, amounts in totals.items()}

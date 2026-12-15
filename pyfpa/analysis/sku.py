@@ -44,7 +44,7 @@ def sku_profitability(skus: list[Sku]) -> pd.DataFrame:
     for column in df:
         if any(not isfinite(value) for value in df[column]):
             raise ValueError(f"{column} must be finite")
-    df = df.sort_values("revenue", ascending=False)
+    df = df.sort_values("revenue", ascending=False, kind="stable")
     total_revenue = df["revenue"].sum()
     if not isfinite(total_revenue):
         raise ValueError("total revenue must be finite")

@@ -131,6 +131,49 @@ def test_receipt_amounts_given_as_text_are_added_as_numbers():
     assert collection_profile_from_history(invoices, paid) == pytest.approx([5000 / 5050, 50 / 5050])
 
 
+@pytest.mark.parametrize("amounts", [[1e16, 1.0], [1.0, 1e16]])
+def test_rounding_the_receipt_total_cannot_hide_an_overpayment(amounts):
+    invoices = pd.DataFrame({"invoice": ["A"], "issued_on": ["2026-01-01"], "amount": [1e16]})
+    receipts = pd.DataFrame({"invoice": ["A", "A"], "received_on": "2026-01-02", "amount": amounts})
+    with pytest.raises(ValueError, match="not paid to the cent"):
+        collection_profile_from_history(invoices, receipts)
+
+
+def test_a_payment_just_inside_half_a_cent_counts_but_the_boundary_does_not():
+    invoices = pd.DataFrame({"invoice": ["A"], "issued_on": ["2026-01-01"], "amount": [0.01]})
+    receipts = pd.DataFrame({"invoice": ["A", "A"], "received_on": "2026-01-02", "amount": [0.005, 2e-19]})
+    assert collection_profile_from_history(invoices, receipts) == [1.0]
+    with pytest.raises(ValueError, match="not paid to the cent"):
+        collection_profile_from_history(invoices, receipts.iloc[:1])
+
+
+def test_monthly_shares_are_independent_of_receipt_order():
+    invoices = pd.DataFrame({"invoice": list("ABCD"), "issued_on": "2026-01-01", "amount": [1e16, 1, 1, 1e16]})
+    receipts = invoices.drop(columns="issued_on").assign(received_on=["2026-01-01"] * 3 + ["2026-02-01"])
+    for rows in (receipts, receipts.iloc[[1, 0, 2, 3]], receipts.iloc[::-1]):
+        assert collection_profile_from_history(invoices, rows) == [(1e16 + 2) / 2e16, 0.5]
+
+
+def test_even_a_small_invoice_needs_a_payment_and_an_id():
+    invoices, receipts = _history()
+    invoices.loc[3] = {"invoice": "D", "amount": 0.001, "issued_on": "2026-09-01"}
+    with pytest.raises(ValueError, match="not paid to the cent"):
+        collection_profile_from_history(invoices, receipts)
+    invoices.loc[3, "invoice"] = None
+    with pytest.raises(ValueError, match="invoice ID"):
+        collection_profile_from_history(invoices, receipts)
+
+
+@pytest.mark.parametrize("date", ["2026-01-01", "2026-02-01"])
+def test_a_profile_cannot_use_an_overflowed_total(date):
+    invoices = pd.DataFrame({"invoice": ["A", "B"], "issued_on": "2026-01-01", "amount": 1e308})
+    receipts = pd.DataFrame({"invoice": ["A", "B"], "received_on": ["2026-01-01", date], "amount": 1e308})
+    with pytest.raises(ValueError, match="total receipts must be finite"):
+        collection_profile_from_history(invoices, receipts)
+    with pytest.raises(ValueError, match="invoice balance must be finite"):
+        collection_profile_from_history(invoices, pd.concat([receipts] * 3))
+
+
 def test_a_day_first_text_date_is_refused():
     # pandas reads '05/08/2026' month first, as 8 May rather than 5 August.
     invoices, receipts = _history()

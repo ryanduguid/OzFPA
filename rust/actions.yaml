@@ -1,0 +1,12 @@
+forecast:
+  window_start: 2026-03-02
+  opening_cash: 50
+  weeks: 3
+  receipts:
+    - {name: Sale, amount: 200, start_week: 3}
+  disbursements:
+    - {name: Supply, amount: 100, start_week: 1}
+receivables:
+  - {invoice: A, customer: East, amount: 200, due_on: 2026-02-27, week: 3}
+payables:
+  - {bill: B, payee: West, amount: 100, due_on: 2026-03-09, week: 1}

@@ -385,16 +385,19 @@ def test_fifo_profile_is_rejected_without_blocking(tmp_path, overwrite):
         pytest.skip("POSIX FIFO and permission bits")
     fifo = tmp_path / "business-profile.md"
     os.mkfifo(fifo)
+    # Cold imports can take longer than the operation's time limit. Start
+    # the five-second alarm in the child once the imports have finished.
     code = (
-        "import sys; from pathlib import Path; "
+        "import signal, sys; from pathlib import Path; "
         "from pyfpa.memory.intake import Intake; "
         "from pyfpa.memory.onboarding import ArchitectureProposal, write_onboarding_outputs; "
+        "signal.alarm(5); "
         "write_onboarding_outputs(Intake.model_validate_json(sys.argv[1]), Path(sys.argv[2]), "
         "ArchitectureProposal(summary='fixture'), overwrite=sys.argv[3]=='True')"
     )
     result = subprocess.run(
         [sys.executable, "-c", code, _ready_intake().model_dump_json(), str(tmp_path), str(overwrite)],
-        capture_output=True, text=True, timeout=5, check=False,
+        capture_output=True, text=True, timeout=60, check=False,
     )
     assert result.returncode != 0
     assert "not a regular file" in result.stderr

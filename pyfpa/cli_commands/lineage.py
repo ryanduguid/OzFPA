@@ -6,7 +6,15 @@ import math
 from pathlib import Path
 from typing import Any
 
-from pyfpa.cli_helpers import _failure, _require_initialized, _success
+import yaml
+
+from pyfpa.cli_helpers import (
+    _failure,
+    _parse_registry,
+    _read_registry,
+    _require_initialized,
+    _success,
+)
 from pyfpa.memory.connectors import (
     connector_bundle_path,
     load_connector_manifests,
@@ -14,8 +22,11 @@ from pyfpa.memory.connectors import (
     validate_connector_bundle,
 )
 from pyfpa.memory.lineage import (
+    MappingRegistry,
     MappingRule,
     SourceRecord,
+    SourceRegistry,
+    _validate_reconciliation_tolerances,
     flat_actuals_table,
     load_mapping_registry,
     load_source_registry,
@@ -23,8 +34,6 @@ from pyfpa.memory.lineage import (
     reconcile_account_table,
     register_mapping,
     register_source,
-    save_mapping_registry,
-    save_source_registry,
 )
 from pyfpa.memory.workspace import Workspace
 
@@ -76,12 +85,13 @@ def command_source_register(args: argparse.Namespace) -> int:
             refreshed_at=args.refreshed_at,
             notes=args.notes,
         )
-        registry = register_source(
-            load_source_registry(registry_path),
-            source,
-            overwrite=args.overwrite,
-        )
-        save_source_registry(registry, registry_path)
+        with workspace.registry_transaction() as memory, memory.directory(registry_path.parent.name, create=True) as parent:
+            registry = register_source(
+                _parse_registry(parent.read(registry_path.name), SourceRegistry),
+                source,
+                overwrite=args.overwrite,
+            )
+            parent.write(registry_path.name, yaml.safe_dump(registry.model_dump(), sort_keys=False), replace=True)
     except Exception as exc:
         return _failure("source-register", root, "invalid_source", str(exc))
     return _success(
@@ -102,7 +112,8 @@ def command_source_list(args: argparse.Namespace) -> int:
     if (failure := _require_initialized("source-list", args, "listing sources")) is not None:
         return failure
     try:
-        registry = load_source_registry(registry_path)
+        with workspace.open_memory() as memory:
+            registry = _read_registry(memory, registry_path, SourceRegistry)
     except Exception as exc:
         return _failure("source-list", root, "invalid_source_registry", str(exc))
     sources = [
@@ -142,22 +153,24 @@ def command_mapping_register(args: argparse.Namespace) -> int:
     if (failure := _require_initialized("mapping-register", args, "registering mappings")) is not None:
         return failure
     try:
-        sources = load_source_registry(workspace.source_registry_path)
-        if not any(source.source_id == args.source_id for source in sources.sources):
-            raise ValueError(f"source is not registered: {args.source_id}")
-        mapping = MappingRule(
-            source_id=args.source_id,
-            source_value=args.source_value,
-            target=args.target,
-            status=args.status,
-            rationale=args.rationale,
-        )
-        registry = register_mapping(
-            load_mapping_registry(registry_path),
-            mapping,
-            overwrite=args.overwrite,
-        )
-        save_mapping_registry(registry, registry_path)
+        with workspace.registry_transaction() as memory:
+            sources = _read_registry(memory, workspace.source_registry_path, SourceRegistry)
+            if not any(source.source_id == args.source_id for source in sources.sources):
+                raise ValueError(f"source is not registered: {args.source_id}")
+            mapping = MappingRule(
+                source_id=args.source_id,
+                source_value=args.source_value,
+                target=args.target,
+                status=args.status,
+                rationale=args.rationale,
+            )
+            with memory.directory(registry_path.parent.name, create=True) as parent:
+                registry = register_mapping(
+                    _parse_registry(parent.read(registry_path.name), MappingRegistry),
+                    mapping,
+                    overwrite=args.overwrite,
+                )
+                parent.write(registry_path.name, yaml.safe_dump(registry.model_dump(), sort_keys=False), replace=True)
     except Exception as exc:
         return _failure("mapping-register", root, "invalid_mapping", str(exc))
     return _success(
@@ -178,7 +191,8 @@ def command_mapping_list(args: argparse.Namespace) -> int:
     if (failure := _require_initialized("mapping-list", args, "listing mappings")) is not None:
         return failure
     try:
-        registry = load_mapping_registry(registry_path)
+        with workspace.open_memory() as memory:
+            registry = _read_registry(memory, registry_path, MappingRegistry)
     except Exception as exc:
         return _failure("mapping-list", root, "invalid_mapping_registry", str(exc))
     mappings = [
@@ -201,6 +215,7 @@ def command_mapping_list(args: argparse.Namespace) -> int:
 def _reconcile_flat(args: argparse.Namespace, root: Path, file_path: Path, workspace: Workspace) -> int:
     if args.expected_json is not None:
         raise ValueError("--period-column takes no --expected-json; reconcile one month's table against its totals")
+    _validate_reconciliation_tolerances(args.tolerance, args.abs_tolerance)
     result = flat_actuals_table(
         file_path,
         source_id=args.source_id,

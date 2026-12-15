@@ -5,26 +5,31 @@ import math
 import numpy as np
 import pandas as pd
 
+from pyfpa._totals import FLOW_TOLERANCE, cash_sum
 from pyfpa.au.calendar import require_iso
 from pyfpa.config._snapshot import _validated_snapshot
 from pyfpa.config.schemas import EntityConfig, WorkingCapitalConfig
 
 _DAYS_PER_MONTH = 30.0
-# Dollars. A derived flow this close below zero is floating-point noise from the
-# balance arithmetic, not a real negative receipt or payment.
-_NEGATIVE_FLOW_TOLERANCE = 1e-6
+
+
+def _reconcile(terms: tuple[float, ...], flow: str, period: pd.Period) -> float:
+    """Keep small cash differences when large accruals cancel."""
+    gap = cash_sum(terms)
+    if not math.isfinite(gap) or abs(gap) > FLOW_TOLERANCE:
+        raise ValueError(f"{flow} mismatch with scheduled cash in {period}")
+    return gap
 
 
 def _refuse_impossible_flows(
-    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame
+    revenue: pd.Series, cogs: pd.Series, balances: pd.DataFrame, profile: pd.DataFrame | None
 ) -> None:
     """Raise if the balances imply a negative receipt, purchase or payment.
 
     A days-based balance tracks the month's own flow, so above 30 days a sharp
     rise in revenue or cost of sales, or a sharp fall in cost of sales against
-    inventory days, moves the balance by more than the month's flow. Revenue and
-    cost of sales are never negative in this kernel, so a negative derived flow
-    can only mean the days assumption cannot follow that month.
+    inventory days, moves the balance by more than the month's flow. A collection
+    profile can also imply a negative receipt from opening receivables.
     """
     flows = pd.DataFrame(
         {
@@ -34,12 +39,30 @@ def _refuse_impossible_flows(
         index=balances.index,
     )
     flows["supplier payments"] = flows["purchases"] - balances["d_ap"]
-    for period, row in flows.iterrows():
+    if "purchases" in balances:
+        flows["supplier payments"] = np.minimum(
+            flows["supplier payments"], balances["purchases"] - balances["d_ap"]
+        )
+    for i, (period, row) in enumerate(flows.iterrows()):
         for flow, amount in row.items():
-            if amount < -_NEGATIVE_FLOW_TOLERANCE:
+            reason = "the days-based balance moved by more than the month's flow"
+            if flow == "customer receipts" and profile is not None:
+                scheduled = profile["receipts"].iat[i]
+                # Net receivables fall for bad debts as well as collections.
+                gap = _reconcile(
+                    (revenue.iat[i], -profile["bad_debts"].iat[i], -balances["d_ar"].iat[i], -scheduled),
+                    "customer receipts", period,
+                )
+                amount = min(scheduled, scheduled + gap)
+                reason = "check the opening receivables and their collection profile"
+            if flow == "purchases" and "purchases" in balances:
+                _reconcile(
+                    (cogs.iat[i], balances["d_inventory"].iat[i], -balances["purchases"].iat[i]),
+                    "purchases", period,
+                )
+            if amount < -FLOW_TOLERANCE:
                 raise ValueError(
-                    f"working capital implies negative {flow} of {amount:,.2f} in {period}: "
-                    "the days-based balance moved by more than the month's flow"
+                    f"working capital implies negative {flow} of {amount:,.2f} in {period}: {reason}"
                 )
 
 
@@ -78,9 +101,14 @@ def _replenished_inventory(cogs: pd.Series, target: pd.Series, opening: float) -
     """Purchases and closing stock when purchases top stock up to the target but never fall below nil."""
     purchases, closing = [], []
     stock = opening
-    for used, wanted in zip(cogs, target, strict=True):
+    for period, used, wanted in zip(cogs.index, cogs, target, strict=True):
         bought = max(0.0, wanted - stock + used)
+        gap = cash_sum((wanted, -stock, used, -bought))
         stock = stock + bought - used
+        # Surplus stock can carry forward only when nothing was bought.
+        for delta in (gap, wanted - stock):
+            if delta > FLOW_TOLERANCE or (bought > 0 and delta < -FLOW_TOLERANCE):
+                raise ValueError(f"purchases miss the inventory target in {period}")
         purchases.append(bought)
         closing.append(stock)
     return pd.Series(purchases, index=cogs.index), pd.Series(closing, index=cogs.index)
@@ -108,11 +136,27 @@ def collection_profile_from_history(invoices: pd.DataFrame, receipts: pd.DataFra
     (YYYY-MM-DD), because pandas reads '01/08/2026' as 8 January.
     """
     paid = _paid_history(invoices, receipts)
-    lags = (paid["received"].dt.to_period("M") - paid["issued"].dt.to_period("M")).map(lambda offset: offset.n)
-    by_lag = paid["amount"].groupby(lags.to_numpy()).sum()
+    lags = paid["received"].dt.to_period("M").astype("int64") - paid["issued"].dt.to_period("M").astype("int64")
     # Over the money received, which matches the invoices to the cent, so the shares add up to 1.
-    total = math.fsum(by_lag)
+    try:
+        by_lag = paid["amount"].groupby(lags).agg(math.fsum)
+        total = math.fsum(by_lag)
+    except OverflowError as exc:
+        raise ValueError("total receipts must be finite") from exc
     return [float(by_lag.get(lag, 0.0)) / total for lag in range(int(by_lag.index.max()) + 1)]
+
+
+def _paid_to_cent(terms: list[float]) -> bool:
+    if len(terms) == 1:
+        return False
+    balance = math.fsum(terms)
+    magnitude = abs(balance)
+    if magnitude < 0.005:
+        return True
+    if magnitude > 0.005:
+        return False
+    # On the boundary the residual decides whether the balance is strictly inside.
+    return math.fsum([*terms, -balance]) * math.copysign(1.0, balance) < 0.0
 
 
 def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFrame:
@@ -123,6 +167,8 @@ def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFram
         missing = {"invoice", date_column, "amount"} - set(frame.columns)
         if missing:
             raise ValueError(f"{name} needs columns invoice, {date_column} and amount; missing {sorted(missing)}")
+        if frame["invoice"].isna().any():
+            raise ValueError(f"every {name} row needs an invoice ID")
         amounts = pd.to_numeric(frame["amount"], errors="coerce")
         if frame.empty or amounts.isna().any() or not (np.isfinite(amounts) & (amounts > 0)).all():
             raise ValueError(f"{name} must have rows, and each amount must be a finite number above 0")
@@ -139,10 +185,14 @@ def _paid_history(invoices: pd.DataFrame, receipts: pd.DataFrame) -> pd.DataFram
     issued_for_receipt = issued.loc[receipts["invoice"]].to_numpy()
     if (received.to_numpy() < issued_for_receipt).any():
         raise ValueError("a receipt is dated before its invoice was issued")
-    # The converted numbers: summing text amounts would join '50' and '50' into '5050'.
-    paid = amount_of["receipts"].groupby(receipts["invoice"]).sum().reindex(invoices["invoice"], fill_value=0.0)
-    unpaid = [invoice for invoice, owed, got in zip(invoices["invoice"], amount_of["invoices"], paid, strict=True)
-              if abs(owed - got) >= 0.005]
+    # Include the invoice in the sum. Rounding receipts first can hide an overpayment.
+    balances = {key: [-amount] for key, amount in zip(invoices["invoice"], amount_of["invoices"], strict=True)}
+    for key, amount in zip(receipts["invoice"], amount_of["receipts"], strict=True):
+        balances[key].append(amount)
+    try:
+        unpaid = [key for key, terms in balances.items() if not _paid_to_cent(terms)]
+    except OverflowError as exc:
+        raise ValueError("invoice balance must be finite") from exc
     if unpaid:
         raise ValueError(f"invoices not paid to the cent: {unpaid}; leave out invoices still open")
     return pd.DataFrame({"invoice": receipts["invoice"].to_numpy(), "issued": issued_for_receipt,
@@ -166,11 +216,18 @@ def working_capital_from_config(
     top stock up to the days target but never below nil, excess stock carries
     forward and the frame adds purchases.
 
-    Raises ValueError when the balances imply negative customer receipts,
+    Raises ValueError when scheduled receipts fail to reconcile with the
+    movement in net receivables or the balances imply negative customer receipts,
     purchases or supplier payments in any month, naming the first such month
     and flow.
     """
-    cfg = _validated_snapshot(cfg)
+    return _working_capital(_validated_snapshot(cfg), revenue_df, cogs_df)[0]
+
+
+def _working_capital(
+    cfg: EntityConfig, revenue_df: pd.DataFrame, cogs_df: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.Series | None]:
+    """Keep scheduled collections for the cash check without adding public columns."""
     idx = revenue_df.index
     wc = cfg.working_capital
     opening = cfg.opening_balances
@@ -194,7 +251,6 @@ def working_capital_from_config(
         d_ap=df["ap"].diff().fillna(df["ap"] - opening.ap),
         d_inventory=df["inventory"].diff().fillna(df["inventory"] - opening.inventory),
     )
-    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df)
     df = df.assign(
         wc_cash_impact=(-df["d_ar"] + df["d_ap"] - df["d_inventory"])
     )
@@ -202,4 +258,5 @@ def working_capital_from_config(
         df = df.join(receivables.drop(columns="ar"))
     if purchases is not None:
         df = df.assign(purchases=purchases)
-    return df
+    _refuse_impossible_flows(revenue_df["total"], cogs_df["total"], df, receivables)
+    return df, None if receivables is None else receivables["receipts"]

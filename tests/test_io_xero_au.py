@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from pyfpa.io.xero_au import (
+    XeroReport,
+    XeroRow,
     detect_gst_inclusive,
     read_xero_report,
 )
@@ -42,6 +44,32 @@ def test_blank_account_amount_does_not_reset_cost_section_sign(tmp_path):
     source = tmp_path / "report.csv"
     source.write_text("Account,Jul 2026\nIncome,\nSales,100\nOperating Expenses,\nEmpty Account,\nRent,20\n", encoding="utf-8")
     assert read_xero_report(source).by_account() == {"Sales": 100, "Rent": -20}
+
+
+def test_totals_retain_small_postings_and_refuse_overflow(tmp_path):
+    path = tmp_path / "sales.csv"
+    path.write_text("Account,Amount,Tracking Option\nSales,1e16,East\nSales,9.99,East\nSales,-1e16,East\n")
+    report = read_xero_report(path)
+    assert report.by_account() == {"Sales": 9.99}
+    assert report.by_tracking() == {"East": {"Sales": 9.99}}
+    path.write_text("Account,Amount\nSales,1e308\nSales,1e308\n")
+    report = read_xero_report(path)
+    built = XeroReport(rows=[XeroRow(account="Sales", amount=float("inf"))])
+    for totals in (report.by_account, report.by_tracking, built.by_account):
+        with pytest.raises(ValueError, match="non-finite total for 'Sales'"):
+            totals()
+
+
+@pytest.mark.parametrize(("row", "reason"), [
+    (",,12", "missing account"),
+    ("Current Assets,,12", "missing account"),
+    (",Bank,1,000", "extra fields"),
+])
+def test_report_refuses_postings_that_would_lose_amounts(tmp_path, row, reason):
+    path = tmp_path / "balance.csv"
+    path.write_text(f"Balance Sheet\n,Account,30 Jun 2026\nCurrent Assets,,\n,Cash,40\n{row}\n")
+    with pytest.raises(ValueError, match=rf"{reason} in Xero report row 5"):
+        read_xero_report(path)
 
 
 def test_by_account_sums_tracking_splits():

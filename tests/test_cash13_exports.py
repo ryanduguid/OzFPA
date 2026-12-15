@@ -24,6 +24,32 @@ DATA = Path(__file__).resolve().parents[1] / "examples/lumbridge-services/data"
 START = date(2026, 10, 1)
 
 
+@pytest.mark.parametrize("tax", ["bas", "paygw"])
+@pytest.mark.parametrize("weeks", [1, 13])
+def test_opening_tax_balances_keep_residuals_and_reject_bank_aliases(tmp_path, tax, weeks):
+    sheet = tmp_path / "balance.csv"
+    sheet.write_text("Code,Account,Amount\n090,Bank,1e30\n090,Bank,50\n090,Bank,-1e30\n"
+                     "820,A,-1e30\n821,B,-12.50\n822,C,1e30\n")
+    args: dict[str, Any] = dict(balance_sheet=sheet, bank_accounts=["090"], window_start=START, weeks=weeks,
+                                balance_sheet_date=date(2026, 9, 30), bas_cycle="monthly")
+    if tax == "paygw":
+        args["paygw_withholder"] = "medium"
+    for keys in (["820", "821", "822"], ["822", "821", "820"]):
+        args[f"{tax}_accounts"] = keys
+        _, summary = cash13_config_from_exports(**args)
+        assert summary["opening_cash"] == 50
+        assert summary[tax]["amount"] == 12.5
+        assert (summary[tax]["week"] is None) == (weeks == 1)
+        assert summary["disbursements"]["total"] == (12.5 if weeks == 13 else 0)
+    # A large bank and overdraft cancel. The alias must be rejected before
+    # converting the selected bank alone to an overflowing tax amount.
+    sheet.write_text("Code,Account,Amount\n090,Bank,1e308\n090,Bank,1e308\n091,OD,-1e308\n091,OD,-1e308\n")
+    args["bank_accounts"] = ["090", "091"]
+    args[f"{tax}_accounts"] = ["Bank"]
+    with pytest.raises(ValueError, match=f"both bank_accounts and {tax}_accounts"):
+        cash13_config_from_exports(**args)
+
+
 def _lumbridge(**overrides):
     arguments: dict[str, Any] = {
         "balance_sheet": DATA / "xero_bs.csv", "bank_accounts": ["090"], "window_start": START,
@@ -253,6 +279,23 @@ def test_every_total_is_the_exact_sum_of_its_cent_amounts(tmp_path):
         for name, total in actual.items():
             assert Decimal(repr(total)) * 100 == expected[name], (trial, name, total)
         assert config.opening_cash == summary["opening_cash"]
+
+
+@pytest.mark.parametrize("side,label", [("receivables", "receipts"), ("payables", "disbursements")])
+def test_aged_totals_must_be_finite(tmp_path, side, label):
+    aged = _csv(tmp_path, "Contact,Invoice,Due Date,Due\nA,1,2026-10-02,1e308\nB,2,2026-10-03,1e308\n")
+    with pytest.raises(ValueError, match=f"{label} total must be finite"):
+        _lumbridge(**{side: aged})
+
+
+def test_tax_totals_must_be_finite_outside_the_forecast(tmp_path):
+    balance = _csv(tmp_path, "Code,Account,Amount\n090,Bank,10\n820,GST,-1e308\n826,PAYGW,-1e308\n", "bs.csv")
+    for cycle in ("quarterly", "monthly"):
+        with pytest.raises(ValueError, match="BAS balance must be finite"):
+            _lumbridge(balance_sheet=balance, bas_accounts=["820", "826"], bas_cycle=cycle, weeks=1)
+    with pytest.raises(ValueError, match="PAYGW balance must be finite"):
+        _lumbridge(balance_sheet=balance, bas_accounts=None, paygw_accounts=["820", "826"],
+                   paygw_withholder="small", weeks=1)
 
 
 def test_2_suppliers_may_share_a_bill_number(tmp_path):
@@ -758,6 +801,14 @@ def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_
     inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
     rec_path.write_text("\n".join(rec_rows) + "\n", encoding="utf-8")
     return inv_path, rec_path
+
+
+def test_fallback_total_must_be_finite(tmp_path):
+    paid_inv, paid_rec = _write_paid_history(tmp_path)
+    aged = _csv(tmp_path, "Contact,Invoice Number,Invoice Date,Due Date,Amount Due\n"
+                "A,1,2026-08-01,2026-09-01,1e308\nB,2,2026-08-01,2026-09-01,1e308\n")
+    with pytest.raises(ValueError, match="fallback receipts total must be finite"):
+        _lumbridge(receivables=aged, paid_invoices=paid_inv, paid_receipts=paid_rec)
 
 
 def test_paid_history_receivables_prediction_and_validation(tmp_path):

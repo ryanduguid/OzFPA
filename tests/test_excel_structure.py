@@ -43,6 +43,84 @@ def test_faithful_export_passes_structure(tmp_path):
     assert report.checks_run > 0
 
 
+def test_formula_text_is_not_a_calculation_or_a_tie(tmp_path):
+    from openpyxl import load_workbook
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    sheet = wb["Model"]
+    sheet["B2"] = "=1"
+    sheet["B2"].data_type = "s"
+    row = next(cell.row for cell in sheet["A"] if str(cell.value).startswith("check_"))
+    for column, text in enumerate(('=IF("B2"="B2",0,0)', "=name_B2", "=1E3", "=XFE1", "=B0"), start=2):
+        sheet.cell(row=row, column=column, value=text)
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any("value is not a formula ('=1')" in item for item in report.failures)
+    assert sum("does not reference the model" in item for item in report.failures) == 5
+
+
+def test_function_names_in_strings_do_not_count_as_calls(tmp_path):
+    from openpyxl import load_workbook
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Model"]["B2"] = '=IF(1,"LOG10(","a ""quoted"" SUM(")'
+    wb.save(path)
+    report = verify_structure(path)
+    assert report.passed, report.failures
+
+
+@pytest.mark.parametrize(("expression", "valid"), [
+    ("B3:B5", True), ("'Model'!$B$5:$B$3", True), ("$3:$5", True), ("2:2", True),
+    ("B3:B3", False), ("3:3", False), ("B3,B5", False), ("B3+C5", False),
+])
+def test_check_ranges_include_intermediate_rows(tmp_path, expression, valid):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Assumptions"
+    sheet = book.create_sheet("Model")
+    sheet["B1"] = "2026-07"
+    for row, label in enumerate(("sales", "check_sales", "cost", "check_cost", "check_total"), 2):
+        sheet.cell(row, 1, label)
+        sheet.cell(row, 2, "=B2" if row > 2 else "=1")
+    sheet["B6"] = f"=SUM({expression})"
+    path = tmp_path / "weekly.xlsx"
+    book.save(path)
+    report = verify_structure(path)
+    assert report.passed is valid, report.failures
+
+
+@pytest.mark.parametrize(("formula", "valid"), [
+    ("=IF(1,0,#DIV/0!+B3)", False),
+    ("=IF(1,0,#VALUE!+B3)", False),
+    ("=IF(1,0,#REF!+B3)", False),
+    ("=IF(1,0,Summary!#REF!+B3)", False),
+    ("=SUM(B3:#DIV/0!,B5)", False),
+    ("=IF(1,0,Summary!B3)", True),
+    ("=IF(1,0,'#DIV/0'!B3)", True),
+])
+def test_error_tokens_do_not_count_as_other_sheet_references(tmp_path, formula, valid):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Assumptions"
+    sheet = book.create_sheet("Model")
+    sheet["B1"] = "2026-07"
+    for row, (label, expr) in enumerate(
+        (("sales", "=1"), ("check_sales", formula), ("cost", "=1"), ("check_cost", "=B2")),
+        start=2,
+    ):
+        sheet.cell(row, 1, label)
+        sheet.cell(row, 2, expr)
+    path = tmp_path / "errors.xlsx"
+    book.save(path)
+    report = verify_structure(path)
+    assert report.passed is valid, report.failures
+
+
 def test_missing_model_sheet_fails(tmp_path):
     from openpyxl import load_workbook
     path = _build(tmp_path)
@@ -124,6 +202,20 @@ def test_unlabelled_model_row_fails(tmp_path):
     report = verify_structure(path)
     assert not report.passed
     assert any("label" in f.lower() for f in report.failures)
+
+
+@pytest.mark.parametrize("expression", ["42", "SUM(1)", "Assumptions!B2+Assumptions!B3"])
+def test_defined_input_cannot_be_a_constant_or_calculation(tmp_path, expression):
+    from openpyxl import load_workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    path = _build(tmp_path)
+    book = load_workbook(path)
+    book.defined_names.add(DefinedName("frozen", attr_text=expression))
+    book.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert "input frozen: expected a cell or range on the Assumptions sheet" in report.failures
 
 
 def test_defined_name_on_the_model_sheet_fails(tmp_path):
@@ -387,6 +479,19 @@ def test_unexpected_sheet_scoped_defined_name_fails(tmp_path):
     )
 
 
+def test_array_formula_cannot_stand_in_for_a_monthly_calculation(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Model"]["C2"] = ArrayFormula(ref="C2", text="=SUM(C3:C4)")
+    wb.save(path)
+    report = verify_structure(path)
+    assert not report.passed
+    assert any("month 2: value is not a formula ('array formula')" in f for f in report.failures)
+
+
 def test_data_table_formula_fails(tmp_path):
     from openpyxl import load_workbook
     from openpyxl.worksheet.formula import DataTableFormula
@@ -404,3 +509,4 @@ def test_data_table_formula_fails(tmp_path):
     assert any("Assumptions!E2" in f and "Data Table" in f for f in report.failures)
     assert any("Model!C2" in f and "Data Table" in f for f in report.failures)
     assert any("HiddenCalc!B4" in f and "Data Table" in f for f in report.failures)
+    assert any("value is not a formula ('what-if Data Table')" in f for f in report.failures)

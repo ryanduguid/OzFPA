@@ -1,0 +1,268 @@
+[
+  {
+    "name": "cash13_workbook",
+    "title": "13-week cash flow workbook",
+    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 3 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions. The balance sheet must be as at the day before window_start: the date it prints, or balance_sheet_date for a flat file, which prints none.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        },
+        "out": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        },
+        "export": {
+          "type": "object",
+          "description": "Derive the config from accounting exports before building the workbook.",
+          "properties": {
+            "balance_sheet": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "bank_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "description": "Bank account codes or names to sum."
+            },
+            "window_start": {
+              "type": "string",
+              "format": "date",
+              "description": "First day of week 1; the balance sheet is as at the day before."
+            },
+            "balance_sheet_date": {
+              "type": "string",
+              "format": "date",
+              "description": "The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own."
+            },
+            "receivables": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "payables": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "paid_invoices": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "paid_receipts": {
+              "type": "string",
+              "description": "Path relative to the server folder."
+            },
+            "bas_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "GST and PAYG liability account codes or names."
+            },
+            "bas_cycle": {
+              "type": "string",
+              "enum": [
+                "quarterly",
+                "monthly"
+              ],
+              "default": "quarterly"
+            },
+            "lodgment_channel": {
+              "type": "string",
+              "enum": [
+                "original",
+                "online",
+                "agent"
+              ],
+              "default": "original"
+            },
+            "december_agent_date": {
+              "type": "boolean",
+              "default": false
+            },
+            "paygw_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Opening PAYG withholding account codes or names, disjoint from bas_accounts."
+            },
+            "paygw_withholder": {
+              "type": "string",
+              "enum": [
+                "small",
+                "medium"
+              ]
+            },
+            "deferred_bas_payer": {
+              "type": "boolean",
+              "default": false
+            },
+            "payroll": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "net_wages": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "super_guarantee": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "payg_withholding": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "weekly",
+                      "biweekly",
+                      "monthly"
+                    ]
+                  },
+                  "first_payday": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "clearing_house_business_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "payday_super_kind": {
+                    "type": "string",
+                    "enum": [
+                      "usual",
+                      "initial_contribution"
+                    ],
+                    "default": "usual"
+                  }
+                },
+                "required": [
+                  "name",
+                  "net_wages",
+                  "super_guarantee",
+                  "cadence",
+                  "first_payday"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "loans": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "amount": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "recurrence": {
+                    "type": "string",
+                    "enum": [
+                      "weekly",
+                      "biweekly",
+                      "monthly",
+                      "quarterly"
+                    ]
+                  },
+                  "first_payment_date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "required": [
+                  "name",
+                  "amount",
+                  "recurrence",
+                  "first_payment_date"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "weeks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52,
+              "default": 13
+            }
+          },
+          "required": [
+            "balance_sheet",
+            "bank_accounts",
+            "window_start"
+          ],
+          "additionalProperties": false
+        },
+        "scenarios": {
+          "type": "string",
+          "description": "Path relative to the server folder."
+        }
+      },
+      "required": [
+        "config",
+        "out"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "variance_summary",
+    "title": "Variance summary",
+    "description": "Compare modelled and actual amounts line by line: variance is model less actual, its percentage is of the absolute actual, and each line is within tolerance or not. Both objects must name the same lines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "actual": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.01
+        }
+      },
+      "required": [
+        "model",
+        "actual"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

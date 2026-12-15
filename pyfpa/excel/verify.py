@@ -34,17 +34,20 @@ class HardcodeReport(BaseModel):
 # The kernel's own constants: zero and one, months per year, its 30-day month
 # and the direct-cash rounding factor. Anything else in a formula is reported.
 KERNEL_LITERALS = frozenset({0.0, 1.0, 12.0, 30.0, 4e-15})
-_STRING = re.compile(r'"(?:[^"]|"")*"')
-_SHEET_PREFIX = re.compile(r"(?:'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_.]*)!")
+# Consume quoted text and references in order. A sheet name may itself
+# contain a double quote, and a table column can be entirely numeric.
 _TOKEN = re.compile(
-    r"(?P<rows>\$?\d+\s*:\s*\$?\d+)"
-    r"|(?P<ref>\$?[A-Za-z]{1,3}\$?\d+(?![A-Za-z0-9_.(]))"
-    r"|(?P<name>[A-Za-z_\\][A-Za-z0-9_.]*)"
+    r'"(?:[^"]|"")*"'
+    r"|'(?:[^']|'')*'!"
+    r"|(?i:#DIV/0!)"
+    r"|\[(?:'[\[\]#'@]|[^'\]])*\]"
+    r"|\$?\d+\s*:\s*\$?\d+"
+    r"|\$?(?:[^\W\d]|\\)[\w.]*(?:\$\d+)?"
     r"|(?P<num>(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?)"
 )
 
 
-_OPERAND_START = "(,=<>+-*/^&"
+_OPERAND_START = "(,{;=<>+-*/^&"
 
 
 def formula_literals(formula: str) -> list[float]:
@@ -53,23 +56,24 @@ def formula_literals(formula: str) -> list[float]:
     Cell references, whole-row ranges, names, text and whole-number powers
     (the kernel's growth exponent is the year index) are not numbers.
     """
-    body = _SHEET_PREFIX.sub("", _STRING.sub('""', formula.lstrip("=")))
+    body = formula.lstrip("=")
     found: list[float] = []
     for token in _TOKEN.finditer(body):
         number = token.group("num")
         if number is None:
             continue
+        percent = body[token.end():].lstrip().startswith("%")
         value = float(number)
         before = body[:token.start()].rstrip()
         # A sign is unary at the start or after an operator or open bracket.
         while before[-1:] in ("+", "-") and before[:-1].rstrip()[-1:] in ("", *_OPERAND_START):
             value = -value if before[-1] == "-" else value
             before = before[:-1].rstrip()
-        if before.endswith("^") and number.isdigit():
+        if not percent and before.endswith("^") and number.isdigit():
             continue
-        if body[token.end():].lstrip().startswith("%"):
-            value /= 100
-        found.append(value)
+        if not math.isfinite(value):
+            raise ValueError(f"formula literal {number} is not a finite number")
+        found.append(value / 100 if percent else value)
     return found
 
 
@@ -88,6 +92,9 @@ def hardcode_report(
     occurrence. No formula is
     evaluated, so ``formulas`` is not needed.
     """
+    magnitudes = {abs(number) for number in allowed}
+    if not all(math.isfinite(value) for value in magnitudes):
+        raise ValueError("allowed formula constants must be finite")
     wb = load_workbook(Path(path))
     if sheet not in wb.sheetnames:
         raise ValueError(f"{sheet} sheet is missing")
@@ -113,7 +120,7 @@ def hardcode_report(
                 found.extend(
                     Hardcode(cell=cell.coordinate, line=str(label), value=number, in_formula=True)
                     for number in formula_literals(value)
-                    if abs(number) not in allowed
+                    if abs(number) not in magnitudes
                 )
     return HardcodeReport(passed=not found, hardcodes=found, cells_checked=checked)
 

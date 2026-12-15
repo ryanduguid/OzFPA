@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from math import isfinite
+from math import fsum, isfinite
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,16 +51,18 @@ def roll_up_segments(segments: list[Segment]) -> pd.Series:
     averaged across segments.
     """
     df = segment_pnl(segments)
-    if df.empty:
-        return pd.Series({c: 0.0 for c in _COLUMNS})
-    total = df[["net_sales", "adjusted_ebitda"]].sum()
+    total: dict[str, float] = {}
+    for column in _COLUMNS[:2]:
+        try:
+            total[column] = fsum(df[column])
+        except OverflowError as exc:
+            raise ValueError(f"{column} must be finite") from exc
     total["ebitda_margin"] = (
         total["adjusted_ebitda"] / total["net_sales"] if total["net_sales"] else 0.0
     )
-    for column, value in total.items():
-        if not isfinite(value):
-            raise ValueError(f"{column} must be finite")
-    return total[_COLUMNS]
+    if not isfinite(total["ebitda_margin"]):
+        raise ValueError("ebitda_margin must be finite")
+    return pd.Series(total)
 
 
 def segments_to_channels(segments: list[Segment], *, cogs_pct: float) -> list[Channel]:

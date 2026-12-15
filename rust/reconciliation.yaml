@@ -1,0 +1,9 @@
+model:
+  Launch: 2
+  Service margin: -25
+  Revenue: 105
+actual:
+  Revenue: 100
+  Service margin: -20
+  Launch: 0
+tolerance: 0.05

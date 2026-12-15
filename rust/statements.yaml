@@ -1,0 +1,37 @@
+entity:
+  name: Varrock Books
+  start_month: 2026-07
+  horizon_months: 5
+  tax_rate: 0.25
+  channels:
+    - name: Shop
+      annual_revenue: 14400
+      seasonality: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+      cogs_pct: 0.4
+  working_capital: {dso_days: 15, dpo_days: 15, dio_days: 0}
+  opening_balances: {cash: 1000, gst_payable: 50, fixed_assets: 100}
+  income_tax:
+    forecast_losses_deductible: false
+    payments: {2026-09: 100}
+  da_monthly: 10
+  capex_monthly: 20
+gst: {bas_cycle: quarterly}
+payroll:
+  - component: payg_withholding
+    source_period: 2026-06
+    obligation_date: 2026-06-30
+    due_date: 2026-07-21
+    cash_date: 2026-07-20
+    amount: 30
+  - component: net_wages
+    source_period: 2026-07
+    obligation_date: 2026-07-31
+    due_date: 2026-07-31
+    cash_date: 2026-07-31
+    amount: 180
+  - component: super_guarantee
+    source_period: 2026-07
+    obligation_date: 2026-07-31
+    due_date: 2026-08-10
+    cash_date: 2026-08-07
+    amount: 20

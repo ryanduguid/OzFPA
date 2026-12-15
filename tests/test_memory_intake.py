@@ -177,3 +177,12 @@ def test_a_frontmatter_block_without_a_closing_line_is_rejected(tmp_path):
     path.write_text("---\nbusiness_name: Acme\n", encoding="utf-8")
     with pytest.raises(ValueError, match="missing closing frontmatter delimiter"):
         load_intake(path)
+
+
+def test_invalid_intake_encoding_identifies_the_file(tmp_path):
+    path = tmp_path / "intake.md"
+    path.write_bytes(b"---\nbusiness_name: \xff\n---\n")
+    with pytest.raises(ValueError) as error:
+        load_intake(path)
+    assert str(path) in str(error.value)
+    assert isinstance(error.value.__cause__, UnicodeDecodeError)

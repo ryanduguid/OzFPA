@@ -29,6 +29,18 @@ def test_entrypoint_registry_round_trip(tmp_path):
     assert load_entrypoint_registry(path) == registry
 
 
+def test_legacy_null_working_directory_defaults_to_the_workspace(tmp_path):
+    path = tmp_path / "entrypoints.yaml"
+    path.write_text(
+        "schema_version: '1.0'\nentrypoints:\n"
+        "- {name: saved, kind: report, description: Saved report, command: [python], working_directory: null}\n",
+        encoding="utf-8",
+    )
+    registry = load_entrypoint_registry(path)
+    assert registry.schema_version == 1
+    assert registry.entrypoints[0].working_directory == "."
+
+
 def test_entrypoint_registration_requires_explicit_overwrite():
     registry = register_entrypoint(EntrypointRegistry(), entrypoint())
 

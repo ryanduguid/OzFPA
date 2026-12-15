@@ -70,7 +70,8 @@ include = ["pyfpa*"]
 
 [tool.coverage.report]
 # The module entry guard only hands over to main(), which the CLI tests call.
-exclude_also = ['if __name__ == "__main__":']
+# Coverage is measured on Linux; the Windows test jobs run the win32 branches.
+exclude_also = ['if __name__ == "__main__":', 'if sys\.platform == "win32":']
 
 [tool.ruff]
 target-version = "py314"

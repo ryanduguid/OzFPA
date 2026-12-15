@@ -26,7 +26,8 @@ from __future__ import annotations
 import csv
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
+from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
 
@@ -77,7 +78,17 @@ _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not deri
 
 def _exact_sum(amounts: Iterable[float]) -> Decimal:
     """The sum of amounts as written (``Decimal(str(x))``), so cent amounts stay on the cent."""
-    return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
+    # Float spellings span 309 integer and 324 fractional places. Even a full
+    # 64-bit sequence can add at most 19 digits before cancellation.
+    with localcontext(Context(prec=309 + 324 + 19)):
+        return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
+
+
+def _finite_float(value: Decimal, label: str) -> float:
+    number = float(value)
+    if not isfinite(number):
+        raise ValueError(f"{label} must be finite")
+    return number
 
 
 def _heading(text: str) -> str:
@@ -210,11 +221,9 @@ def _balance_with_identities(
     report: XeroReport, keys: list[str], label: str
 ) -> tuple[Decimal, set[tuple[str, str]]]:
     """The sum and resolved (code, account) identities of the balance sheet rows each key names."""
-    total = Decimal(0)
     taken: set[tuple[str, str]] = set()
     for key in keys:
-        rows = [row for row in report.rows if key in (row.code, row.account)]
-        identities = {(row.code, row.account) for row in rows}
+        identities = {(row.code, row.account) for row in report.rows if key in (row.code, row.account)}
         if not identities:
             raise ValueError(f"{label} {key!r} is not an account code or name in the balance sheet export")
         if len(identities) > 1:
@@ -222,14 +231,12 @@ def _balance_with_identities(
         if identities & taken:
             raise ValueError(f"{label} {key!r} names an account already listed")
         taken |= identities
-        total += _exact_sum(row.amount for row in rows)
-    return total, taken
+    return _exact_sum(row.amount for row in report.rows if (row.code, row.account) in taken), taken
 
 
-def _balance(report: XeroReport, keys: list[str], label: str) -> Decimal:
-    """The sum of the balance sheet rows each key names by account code or name."""
-    total, _ = _balance_with_identities(report, keys, label)
-    return total
+def _require_disjoint(left: set[tuple[str, str]], right: set[tuple[str, str]], names: str) -> None:
+    if overlap := left & right:
+        raise ValueError(f"accounts cannot appear in both {names}: {sorted(overlap)}")
 
 
 def _balance_date(report: XeroReport, window_start: date, supplied: date | None) -> str:
@@ -353,7 +360,7 @@ def _predicted_receivables_flows(
         "pooled_predicted_count": int((predicted["basis"] == "all customers").sum()),
         "after_window_count": int(predicted["week"].isna().sum()),
         "fallback_receipt_count": fallback_count,
-        "fallback_receipt_amount": float(_exact_sum(fallbacks["amount"].tolist())),
+        "fallback_receipt_amount": _finite_float(_exact_sum(fallbacks["amount"]), "fallback receipts total"),
         "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY if fallback_count > 0 else None,
     }
     return flows, summary, _prediction_assumptions(len(lines), summary, weeks)
@@ -375,14 +382,15 @@ def _bas_monthly(
     due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "BAS balance")
     bas: dict[str, Any] = {
         "period_end": balance_date.isoformat(),
         "due_date": due.isoformat(),
-        "amount": float(payable),
+        "amount": amount,
         "week": week if inside else None,
     }
     flow = (
-        WeeklyFlow(name=f"BAS month ending {balance_date.isoformat()}", amount=float(abs(payable)), start_week=week)
+        WeeklyFlow(name=f"BAS month ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
         if payable and inside
         else None
     )
@@ -421,14 +429,15 @@ def _bas_quarterly(
     due = quarterly_bas_due_date(quarter_end, gst_assumptions.lodgment_channel)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "BAS balance")
     bas: dict[str, Any] = {
         "quarter_end": balance_date.isoformat(),
         "due_date": due.isoformat(),
-        "amount": float(payable),
+        "amount": amount,
         "week": week if inside else None,
     }
     flow = (
-        WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=float(abs(payable)), start_week=week)
+        WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
         if payable and inside
         else None
     )
@@ -457,12 +466,13 @@ def _bas(
     window_start: date,
     weeks: int,
     gst_assumptions: GstAssumptions,
+    bank_identities: set[tuple[str, str]],
 ) -> tuple[dict[str, Any], WeeklyFlow | None, str, set[tuple[str, str]]]:
     """The BAS owed on the balance sheet date, its flow when the window holds one, and the sentence saying so."""
     balance_date = window_start - timedelta(days=1)
-    # Exact, so accounts that net to nil give nil; Decimal 0 less, so nil is 0.0 rather than -0.0.
     raw_total, identities = _balance_with_identities(report, accounts, "BAS account")
-    payable = Decimal(0) - raw_total
+    _require_disjoint(bank_identities, identities, "bank_accounts and bas_accounts")
+    payable = raw_total.copy_negate() if raw_total else Decimal(0)
     builder = _bas_monthly if gst_assumptions.bas_cycle is BasCycle.MONTHLY else _bas_quarterly
     bas, flow, sentence = builder(accounts, balance_date, payable, window_start, weeks, gst_assumptions)
     return bas, flow, sentence, identities
@@ -499,17 +509,17 @@ def _opening_paygw(
     paygw_withholder: Literal["small", "medium"] | None,
     deferred_bas_payer: bool,
     gst_assumptions: GstAssumptions,
-    bas_identities: set[tuple[str, str]],
+    existing_identities: tuple[set[tuple[str, str]], set[tuple[str, str]]],
 ) -> tuple[dict[str, Any], WeeklyFlow | None, str]:
     """Opening PAYG withholding balance settled via statutory PAYGW due-date rules."""
     if paygw_withholder is None:
         raise ValueError("paygw_accounts requires paygw_withholder ('small' or 'medium')")
+    bas_identities, bank_identities = existing_identities
     raw_total, identities = _balance_with_identities(report, accounts, "PAYGW account")
-    overlap = bas_identities & identities
-    if overlap:
-        raise ValueError(f"accounts cannot appear in both bas_accounts and paygw_accounts: {sorted(overlap)}")
+    _require_disjoint(bas_identities, identities, "bas_accounts and paygw_accounts")
+    _require_disjoint(bank_identities, identities, "bank_accounts and paygw_accounts")
     balance_date = window_start - timedelta(days=1)
-    payable = Decimal(0) - raw_total
+    payable = raw_total.copy_negate() if raw_total else Decimal(0)
     due = paygw_due_rule(
         paygw_withholder,
         deferred_bas_payer=deferred_bas_payer,
@@ -518,16 +528,17 @@ def _opening_paygw(
     )(balance_date)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
+    amount = _finite_float(payable, "PAYGW balance")
     paygw: dict[str, Any] = {
         "as_at": balance_date.isoformat(),
         "due_date": due.isoformat(),
-        "amount": float(payable),
+        "amount": amount,
         "week": week if inside else None,
     }
     flow = (
         WeeklyFlow(
             name=f"Opening PAYG withholding as at {balance_date.isoformat()} (due {due.isoformat()})",
-            amount=float(abs(payable)),
+            amount=abs(amount),
             start_week=week,
         )
         if payable and inside
@@ -596,7 +607,8 @@ def cash13_config_from_exports(
 
     report = read_xero_report(balance_sheet)
     as_at = _balance_date(report, window_start, balance_sheet_date)
-    opening_cash = float(_balance(report, bank_accounts, "bank account"))
+    bank_total, bank_identities = _balance_with_identities(report, bank_accounts, "bank account")
+    opening_cash = _finite_float(bank_total, "opening cash")
     assumptions = [
         f"Opening cash is the balance sheet total of {', '.join(bank_accounts)} {as_at}.",
         f"The forecast runs {weeks} weeks from {window_start.isoformat()}, with no facility limit and no "
@@ -625,7 +637,9 @@ def cash13_config_from_exports(
     bas_identities: set[tuple[str, str]] = set()
     no_bas_index: int | None = None
     if bas_accounts:
-        bas, flow, sentence, bas_identities = _bas(report, bas_accounts, window_start, weeks, gst_assumptions)
+        bas, flow, sentence, bas_identities = _bas(
+            report, bas_accounts, window_start, weeks, gst_assumptions, bank_identities,
+        )
         if flow is not None:
             (disbursements if bas["amount"] > 0 else receipts).append(flow)
         assumptions.append(sentence)
@@ -643,7 +657,7 @@ def cash13_config_from_exports(
             paygw_withholder,
             deferred_bas_payer,
             gst_assumptions,
-            bas_identities,
+            (bas_identities, bank_identities),
         )
         if paygw_flow is not None:
             (disbursements if paygw["amount"] > 0 else receipts).append(paygw_flow)
@@ -694,8 +708,14 @@ def cash13_config_from_exports(
         "opening_cash": opening_cash,
         "window_start": window_start.isoformat(),
         "weeks": weeks,
-        "receipts": {"count": len(receipts), "total": float(_exact_sum(flow.amount for flow in receipts))},
-        "disbursements": {"count": len(disbursements), "total": float(_exact_sum(flow.amount for flow in disbursements))},
+        "receipts": {
+            "count": len(receipts),
+            "total": _finite_float(_exact_sum(flow.amount for flow in receipts), "receipts total"),
+        },
+        "disbursements": {
+            "count": len(disbursements),
+            "total": _finite_float(_exact_sum(flow.amount for flow in disbursements), "disbursements total"),
+        },
         "bas": bas,
         "assumptions": assumptions,
     }

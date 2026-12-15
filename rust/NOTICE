@@ -1,0 +1,10 @@
+Xero CSV reader
+
+This product includes work by Ryan Duguid, copyright 2026 Ryan Duguid.
+The reader adapts the Apache-2.0 release of xero-trial-balance-export at
+https://github.com/ryanduguid/accounting-review-pipeline/blob/2390e70b7d03453a82f6e1fc2bf98eb3ff169a6e/packages/xero-trial-balance-export/src/pycsv.rs.
+
+The upstream reader translates CPython's CSV parser to Rust. This
+adaptation adds strict quote validation and physical line numbers for
+the aged-invoice exports and retains permissive parsing for balance sheets.
+The CPython copyright and licence are in Python-LICENSE.txt.

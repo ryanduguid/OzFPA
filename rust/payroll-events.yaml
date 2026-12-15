@@ -1,0 +1,30 @@
+payroll:
+  - source_period: 2026-07
+    gross_wages: 800.015
+    bonuses: 0
+    super_guarantee: 96
+    payroll_tax: 12
+    workers_comp: 8
+    leave_provisions: 16
+paydays: [2026-07-10, 2026-07-03]
+role_withholding:
+  - role_name: Lumbridge clerk
+    payday: 2026-07-03
+    earnings: "300.00"
+    withholding: "40.00"
+  - role_name: Carpenter
+    payday: 2026-07-03
+    earnings: "100.00"
+    withholding: "0.00"
+  - role_name: Lumbridge clerk
+    payday: 2026-07-10
+    earnings: "400.00"
+    withholding: "60.00"
+due_dates:
+  - {component: payg_withholding, obligation_date: 2026-07-03, due_date: 2026-08-21}
+  - {component: payg_withholding, obligation_date: 2026-07-10, due_date: 2026-08-21}
+  - {component: super_guarantee, obligation_date: 2026-07-03, due_date: 2026-07-10}
+  - {component: super_guarantee, obligation_date: 2026-07-10, due_date: 2026-07-17}
+  - {component: payroll_tax, obligation_date: 2026-07-31, due_date: 2026-08-07}
+  - {component: workers_comp, obligation_date: 2026-07-31, due_date: 2026-08-14}
+pay_days_before_due: {payg_withholding: 2}

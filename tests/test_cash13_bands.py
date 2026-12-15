@@ -76,6 +76,12 @@ def test_flows_with_no_range_stay_on_their_dates_and_late_ones_can_leave_the_win
     assert moved.paths["p50"].tolist() == [-20.5, -20.5]
 
 
+def test_last_week_can_end_on_the_last_calendar_date():
+    bands = cash_floor_bands(0.0, EVENTS.iloc[:0], date.max, date.max, [], seed=0, runs=1)
+    assert bands.paths["week_end"].tolist() == ["9999-12-31"]
+    assert bands.summary["floor"]["p50"] == 0.0
+
+
 def test_a_buffer_counts_runs_whose_floor_is_below_it():
     bands = cash_floor_bands(100.0, EVENTS, START, END, LATE, seed=7, runs=200, buffer=60.0)
     assert bands.summary["runs_below_buffer"] == 200

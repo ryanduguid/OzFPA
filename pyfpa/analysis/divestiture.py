@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from fractions import Fraction
 from numbers import Integral
 
@@ -31,8 +32,11 @@ def _exact(value: float | Fraction, name: str) -> Fraction:
     return Fraction(int(value)) if isinstance(value, Integral) else Fraction(value)
 
 
-def _finite_columns(frame: pd.DataFrame) -> None:
-    for column in (*_CASH_COLUMNS, "wc_cash_impact", "principal", "ending_cash", "bad_debts", "cogs"):
+def _finite_columns(
+    frame: pd.DataFrame,
+    columns: Sequence[str] = (*_CASH_COLUMNS, "wc_cash_impact", "principal", "ending_cash", "bad_debts", "cogs"),
+) -> None:
+    for column in columns:
         if column in frame.columns:
             frame[column] = [_finite(value, column) for value in frame[column]]
 
@@ -98,11 +102,11 @@ def divest(
         _exact(proceeds, "proceeds") * _exact(annual_rate, "annual_rate") / 12,
         "monthly interest saved",
     )
-    opening_cash = _finite(
-        float(forecast["ending_cash"].iloc[0])
-        - float(forecast["change_in_cash"].iloc[0]),
-        "opening cash",
+    opening_cash = (
+        Fraction(float(forecast["ending_cash"].iloc[0]))
+        - Fraction(float(forecast["change_in_cash"].iloc[0]))
     )
+    _finite(opening_cash, "opening cash")
 
     for i in range(sale_month, n):
         label = out.index[i]
@@ -138,8 +142,14 @@ def divest(
                 row["cogs"] - (carve_out.revenue - carve_out.gross_profit)
             )
 
-    out["ending_cash"] = out["change_in_cash"].cumsum() + opening_cash
-    _finite_columns(out)
+    _finite_columns(out, _CASH_COLUMNS)
+    closing = opening_cash
+    balances = []
+    for movement in out["change_in_cash"]:
+        closing += Fraction(movement)
+        balances.append(_finite(closing, "ending_cash"))
+    out["ending_cash"] = balances
+    _finite_columns(out, ("cogs",))
     return out
 
 

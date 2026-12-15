@@ -1,0 +1,9 @@
+window_start: 2027-02-22
+weeks: 4
+schedule:
+  - period_label: 2027Q2
+    nominal_due_date: 2027-02-28
+    due_date: 2027-03-02
+    amount: -10
+expected_receipt_on:
+  2027Q2: 2027-03-08

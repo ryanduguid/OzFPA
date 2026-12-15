@@ -1,0 +1,13 @@
+months: ["2026-07", "2026-08", "2026-09"]
+roles:
+  - name: Engineer
+    annual_salary: 144000
+    bonus_pct: 0.05
+    jurisdiction: VIC
+  - name: Project adviser
+    annual_salary: 96000
+    fte: 0.5
+    start_month: "2026-08"
+    end_month: "2026-09"
+    contractor: true
+    sg_eligible: true

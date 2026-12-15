@@ -1,0 +1,4 @@
+scenarios:
+  - name: Late payment
+    receipts:
+      - {name: Sales, delay_weeks: 2}

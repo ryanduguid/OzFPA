@@ -77,7 +77,7 @@ def _require_distinct_customers(names: set[str]) -> None:
 
 def _validated_open(
     open_invoices: pd.DataFrame,
-    paid: set[object],
+    paid: set[str],
     window_start: date,
     *,
     forecast_columns: Sequence[str] | None = None,
@@ -106,7 +106,7 @@ def _validated_open(
     keys = open_invoices["invoice"].map(str)
     if keys.duplicated().any():
         raise ValueError("each invoice must appear once in open_invoices")
-    both = sorted(set(keys) & {str(invoice) for invoice in paid})
+    both = sorted(set(keys) & paid)
     if both:
         raise ValueError(f"invoices are both paid in the history and open: {both}")
     if open_invoices["issued_on"].isna().any():
@@ -219,6 +219,7 @@ def _attach_cutoff_attrs(
 def _predict_days_late(
     invoices: pd.DataFrame,
     cleared: pd.DataFrame,
+    paid: set[str],
     customer_of: dict[object, str],
     open_invoices: pd.DataFrame,
     window_start: date,
@@ -227,7 +228,7 @@ def _predict_days_late(
     history = _days_late_history(invoices, cleared, customer_of)
     amounts, issued = _validated_open(
         open_invoices,
-        set(cleared.index),
+        paid,
         window_start,
         forecast_columns=DAYS_LATE_FORECAST_COLUMNS,
         require_due_on=True,
@@ -266,19 +267,31 @@ def predicted_receipts(
     due date (or week 1 when already overdue) when fewer than `MIN_SAMPLE`
     comparable paid invoices exist.
     """
+    return _predict_with_paid(invoices, receipts, open_invoices, window_start, weeks)[0]
+
+
+def _predict_with_paid(
+    invoices: pd.DataFrame,
+    receipts: pd.DataFrame,
+    open_invoices: pd.DataFrame,
+    window_start: date,
+    weeks: int,
+) -> tuple[pd.DataFrame, set[str]]:
+    """Use the same clearance cut-off for predictions and for invoices leaving the forecast."""
     if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
         raise ValueError("weeks must be a whole number of at least 1")
     if isinstance(window_start, datetime):
         window_start = window_start.date()
     _require_customers(invoices, "invoices")
     cleared, excluded = _cleared_history(invoices, receipts, window_start)
+    paid = set(cleared.index.map(str))
     customer_of = dict(zip(invoices["invoice"], invoices["customer"], strict=True))
     if "due_on" in invoices.columns:
-        result = _predict_days_late(invoices, cleared, customer_of, open_invoices, window_start, weeks)
-        return _attach_cutoff_attrs(result, window_start, len(cleared), excluded)
+        result = _predict_days_late(invoices, cleared, paid, customer_of, open_invoices, window_start, weeks)
+        return _attach_cutoff_attrs(result, window_start, len(cleared), excluded), paid
     history = pd.DataFrame({"customer": [customer_of[invoice] for invoice in cleared.index],
                             "days": (cleared["cleared"] - cleared["issued"]).dt.days.to_numpy()})
-    amounts, issued = _validated_open(open_invoices, set(cleared.index), window_start)
+    amounts, issued = _validated_open(open_invoices, paid, window_start)
     _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
 
     rows: list[dict[str, object]] = []
@@ -300,7 +313,7 @@ def predicted_receipts(
     forecast = pd.DataFrame(rows, index=open_invoices.index, columns=FORECAST_COLUMNS)
     integers = {"percentile": "Int64", "days_to_pay": "Int64", "week": "Int64"}
     result = open_invoices.assign(amount=amounts).join(forecast.astype(integers))
-    return _attach_cutoff_attrs(result, window_start, len(cleared), excluded)
+    return _attach_cutoff_attrs(result, window_start, len(cleared), excluded), paid
 
 
 def predicted_receipt_flows(predicted: pd.DataFrame) -> list[WeeklyFlow]:

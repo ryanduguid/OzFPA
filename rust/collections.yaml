@@ -1,0 +1,11 @@
+opening_cash: 50
+window_start: 2026-10-01
+window_end: 2026-10-14
+events:
+  - {id: invoice-a, date: 2026-10-10, receipts: 100, payments: 0}
+  - {id: invoice-b, date: 2026-10-05, receipts: 50, payments: 0}
+  - {id: rent, date: 2026-10-03, receipts: 0, payments: 120}
+receivables:
+  - {id: invoice-a, debtor: A, due_date: 2026-10-01}
+  - {id: invoice-b, debtor: B, due_date: 2026-10-05}
+days_sooner: [7, 14]

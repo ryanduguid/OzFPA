@@ -1,0 +1,407 @@
+//! Estimate payroll expense and cash from monthly employment and effective-dated rates.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+use crate::inputs::{date, magnitude, name, parse};
+use crate::monthly::month_start;
+use crate::payroll_events::PayrollMonth;
+
+const MONTHS: f64 = 12.0;
+
+/// An employee or contractor with an inclusive employment window.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PayrollRole {
+    pub name: String,
+    pub annual_salary: f64,
+    #[serde(default = "full_time")]
+    pub fte: f64,
+    #[serde(default = "nsw")]
+    pub jurisdiction: String,
+    pub start_month: Option<String>,
+    pub end_month: Option<String>,
+    #[serde(default)]
+    pub bonus_pct: f64,
+    #[serde(default)]
+    pub contractor: bool,
+    pub sg_eligible: Option<bool>,
+}
+
+fn full_time() -> f64 {
+    1.0
+}
+
+fn nsw() -> String {
+    String::from("NSW")
+}
+
+/// Employer-level rates and payroll tax registration.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PayrollAssumptions {
+    pub workers_comp_rate: f64,
+    pub annual_leave_weeks: f64,
+    pub lsl_accrual_pct: f64,
+    pub payroll_tax_registered: bool,
+}
+
+impl Default for PayrollAssumptions {
+    fn default() -> Self {
+        Self {
+            workers_comp_rate: 0.02,
+            annual_leave_weeks: 4.0,
+            lsl_accrual_pct: 0.017,
+            payroll_tax_registered: true,
+        }
+    }
+}
+
+/// A table with an optional last reviewed date. A missing or empty override uses the packaged table.
+#[derive(Debug, Deserialize)]
+pub struct PayrollRateTable<T> {
+    pub reviewed_until: Option<NaiveDate>,
+    #[serde(alias = "schedule", alias = "jurisdictions")]
+    pub entries: Vec<T>,
+}
+
+/// A super guarantee rate applying from an inclusive date.
+#[derive(Debug, Deserialize)]
+pub struct SuperGuaranteeRate {
+    #[serde(alias = "from", deserialize_with = "date")]
+    pub effective_from: NaiveDate,
+    pub rate: f64,
+}
+
+/// A jurisdiction's forecast threshold, deduction and rate from an inclusive date.
+#[derive(Debug, Deserialize)]
+pub struct PayrollTaxRate {
+    pub jurisdiction: String,
+    #[serde(alias = "from", deserialize_with = "date")]
+    pub effective_from: NaiveDate,
+    pub rate: f64,
+    pub annual_threshold: f64,
+    pub annual_deduction: Option<f64>,
+    #[serde(default)]
+    pub annual_rate_ramp_width: f64,
+}
+
+/// The requested months, roles and optional overrides for a payroll forecast.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PayrollForecast {
+    pub months: Vec<String>,
+    pub roles: Vec<PayrollRole>,
+    pub assumptions: Option<PayrollAssumptions>,
+    pub sg_table: Option<PayrollRateTable<SuperGuaranteeRate>>,
+    pub payroll_tax_table: Option<PayrollRateTable<PayrollTaxRate>>,
+}
+
+/// A monthly payroll forecast. Cash excludes the leave accrual.
+#[derive(Debug, Serialize)]
+pub struct PayrollForecastRow {
+    #[serde(flatten)]
+    pub payroll: PayrollMonth,
+    pub leave_provisions: f64,
+    pub total_cost: f64,
+    pub total_cash: f64,
+}
+
+static SUPER: LazyLock<PayrollRateTable<SuperGuaranteeRate>> = LazyLock::new(|| {
+    parse(include_str!("../pyfpa/au/data/super_guarantee.yaml")).expect("packaged super rates")
+});
+static TAX: LazyLock<PayrollRateTable<PayrollTaxRate>> = LazyLock::new(|| {
+    parse(include_str!("../pyfpa/au/data/payroll_tax.yaml")).expect("packaged payroll tax rates")
+});
+
+fn fraction(value: f64, field: &str) -> Result<(), String> {
+    magnitude(value, field)?;
+    if value > 1.0 {
+        return Err(format!("{field} must be between 0 and 1"));
+    }
+    Ok(())
+}
+
+struct MonthlyRole {
+    start: Option<NaiveDate>,
+    end: Option<NaiveDate>,
+    salary: f64,
+    bonus: f64,
+    leave: f64,
+    sg_eligible: bool,
+    jurisdiction: String,
+}
+
+impl MonthlyRole {
+    fn prepare(role: &PayrollRole, leave_rate: f64) -> Result<Self, String> {
+        name(&role.name)?;
+        magnitude(role.annual_salary, "annual_salary")?;
+        fraction(role.fte, "fte")?;
+        magnitude(role.bonus_pct, "bonus_pct")?;
+        let start = role.start_month.as_deref().map(month_start).transpose()?;
+        let end = role.end_month.as_deref().map(month_start).transpose()?;
+        if start.zip(end).is_some_and(|(start, end)| start > end) {
+            return Err("start_month must not follow end_month".into());
+        }
+        if role.contractor && role.sg_eligible.is_none() {
+            return Err("set sg_eligible after assessing the contractor's SG eligibility".into());
+        }
+        let salary = role.annual_salary * role.fte / MONTHS;
+        Ok(Self {
+            start,
+            end,
+            salary,
+            bonus: salary * role.bonus_pct,
+            leave: if role.contractor {
+                0.0
+            } else {
+                salary * leave_rate
+            },
+            sg_eligible: role.sg_eligible != Some(false),
+            jurisdiction: role.jurisdiction.trim().to_uppercase(),
+        })
+    }
+
+    fn active(&self, month: NaiveDate) -> bool {
+        self.start.is_none_or(|start| month >= start) && self.end.is_none_or(|end| month <= end)
+    }
+}
+
+fn effective<T>(
+    table: &PayrollRateTable<T>,
+    day: NaiveDate,
+    from: impl Fn(&T) -> Option<NaiveDate>,
+    missing: impl FnOnce() -> String,
+) -> Result<&T, String> {
+    if let Some(until) = table.reviewed_until.filter(|until| day > *until) {
+        return Err(format!(
+            "the schedule was verified only to {until}; re-verify it against its sources and extend reviewed_until before forecasting {day}"
+        ));
+    }
+    // For equal dates the Python lookup keeps the first supplied row.
+    table
+        .entries
+        .iter()
+        .rev()
+        .filter_map(|entry| Some((from(entry)?, entry)))
+        .filter(|(start, _)| *start <= day)
+        .max_by_key(|(start, _)| *start)
+        .map(|(_, entry)| entry)
+        .ok_or_else(missing)
+}
+
+impl PayrollTaxRate {
+    fn validate(&self) -> Result<(), String> {
+        fraction(self.rate, "payroll tax rate")?;
+        magnitude(self.annual_threshold, "annual_threshold")?;
+        if let Some(deduction) = self.annual_deduction {
+            magnitude(deduction, "annual_deduction")?;
+        }
+        magnitude(self.annual_rate_ramp_width, "annual_rate_ramp_width")
+    }
+}
+
+fn payroll_tax(
+    table: &PayrollRateTable<PayrollTaxRate>,
+    jurisdiction: &str,
+    day: NaiveDate,
+    wages: f64,
+) -> Result<f64, String> {
+    if !matches!(
+        jurisdiction,
+        "NSW" | "VIC" | "QLD" | "WA" | "SA" | "TAS" | "ACT" | "NT"
+    ) {
+        return Err(format!("unknown jurisdiction {jurisdiction:?}"));
+    }
+    let entry = effective(
+        table,
+        day,
+        |entry| {
+            (entry.jurisdiction.trim().to_uppercase() == jurisdiction)
+                .then_some(entry.effective_from)
+        },
+        || format!("no {jurisdiction} payroll tax entry effective on {day}"),
+    )?;
+    magnitude(wages, "monthly payroll tax wages")?;
+    let annualised = wages * MONTHS;
+    if annualised <= entry.annual_threshold {
+        return Ok(0.0);
+    }
+    let mut rate = entry.rate;
+    if entry.annual_rate_ramp_width > 0.0 {
+        let width = entry.annual_rate_ramp_width;
+        let excess = if annualised.is_finite() {
+            annualised - entry.annual_threshold
+        } else {
+            // Fuse the product and subtraction when the excess could still fit.
+            wages.mul_add(MONTHS, -entry.annual_threshold)
+        };
+        rate *= (excess / width).min(1.0);
+    }
+    let deduction = entry.annual_deduction.unwrap_or(entry.annual_threshold);
+    Ok((wages - deduction / MONTHS).max(0.0) * rate)
+}
+
+fn accumulate_roles<'a>(
+    day: NaiveDate,
+    roles: &'a [MonthlyRole],
+    sg_rate: f64,
+    payroll_tax_registered: bool,
+    payroll: &mut PayrollMonth,
+) -> (f64, BTreeMap<&'a str, f64>, Vec<&'a str>) {
+    let mut leave_provisions = 0.0;
+    let mut taxable = BTreeMap::new();
+    let mut jurisdiction_order = Vec::new();
+    for role in roles.iter().filter(|role| role.active(day)) {
+        let sg = if role.sg_eligible {
+            (role.salary + role.bonus) * sg_rate
+        } else {
+            0.0
+        };
+        payroll.gross_wages += role.salary;
+        payroll.bonuses += role.bonus;
+        payroll.super_guarantee += sg;
+        leave_provisions += role.leave;
+        if payroll_tax_registered {
+            let jurisdiction = role.jurisdiction.as_str();
+            let total = taxable.entry(jurisdiction).or_insert_with(|| {
+                jurisdiction_order.push(jurisdiction);
+                0.0
+            });
+            *total = *total + role.salary + role.bonus + sg;
+        }
+    }
+    (leave_provisions, taxable, jurisdiction_order)
+}
+
+fn forecast_month<'a>(
+    day: NaiveDate,
+    period: &str,
+    roles: &'a [MonthlyRole],
+    assumptions: PayrollAssumptions,
+    sg_rate: f64,
+    tax: &PayrollRateTable<PayrollTaxRate>,
+    taxable_jurisdictions: &mut BTreeSet<&'a str>,
+) -> Result<PayrollForecastRow, String> {
+    let mut payroll = PayrollMonth {
+        source_period: period.into(),
+        gross_wages: 0.0,
+        bonuses: 0.0,
+        super_guarantee: 0.0,
+        payroll_tax: 0.0,
+        workers_comp: 0.0,
+    };
+    let (leave_provisions, taxable, jurisdiction_order) = accumulate_roles(
+        day,
+        roles,
+        sg_rate,
+        assumptions.payroll_tax_registered,
+        &mut payroll,
+    );
+    taxable_jurisdictions.extend(
+        taxable
+            .iter()
+            .filter_map(|(key, wages)| (*wages > 0.0).then_some(*key)),
+    );
+    if taxable_jurisdictions.len() > 1 && taxable_jurisdictions.contains("SA") {
+        return Err("SA interstate payroll tax requires deduction apportionment; use an entity-specific calculator".into());
+    }
+    for jurisdiction in jurisdiction_order {
+        payroll.payroll_tax += payroll_tax(tax, jurisdiction, day, taxable[jurisdiction])?;
+    }
+    payroll.workers_comp = (payroll.gross_wages + payroll.bonuses) * assumptions.workers_comp_rate;
+    let total_cash = payroll.gross_wages
+        + payroll.bonuses
+        + payroll.super_guarantee
+        + payroll.payroll_tax
+        + payroll.workers_comp;
+    let total_cost = total_cash + leave_provisions;
+    magnitude(total_cost, "total payroll cost")?;
+    Ok(PayrollForecastRow {
+        payroll,
+        leave_provisions,
+        total_cost,
+        total_cash,
+    })
+}
+
+fn resolve_rate_tables(
+    input: &PayrollForecast,
+) -> Result<
+    (
+        &PayrollRateTable<SuperGuaranteeRate>,
+        &PayrollRateTable<PayrollTaxRate>,
+    ),
+    String,
+> {
+    let super_rates = input
+        .sg_table
+        .as_ref()
+        .filter(|t| !t.entries.is_empty())
+        .unwrap_or(&SUPER);
+    let tax = input
+        .payroll_tax_table
+        .as_ref()
+        .filter(|t| !t.entries.is_empty())
+        .unwrap_or(&TAX);
+    for entry in &super_rates.entries {
+        magnitude(entry.rate, "super guarantee rate")?;
+    }
+    for entry in &tax.entries {
+        entry.validate()?;
+    }
+    Ok((super_rates, tax))
+}
+
+/// Forecast payroll in the supplied month order. Both embedded schedules use the first day
+/// of each month. Missing rates, expired schedules and mixed SA/interstate taxable wages
+/// return errors. The resulting payroll costs can be passed to [crate::settlement_events].
+pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {
+    let assumptions = input.assumptions.unwrap_or_default();
+    fraction(assumptions.workers_comp_rate, "workers_comp_rate")?;
+    magnitude(assumptions.annual_leave_weeks, "annual_leave_weeks")?;
+    fraction(assumptions.lsl_accrual_pct, "lsl_accrual_pct")?;
+    let leave_rate = assumptions.annual_leave_weeks / 52.0 + assumptions.lsl_accrual_pct;
+    let roles = input
+        .roles
+        .iter()
+        .map(|role| MonthlyRole::prepare(role, leave_rate))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (super_rates, tax) = resolve_rate_tables(input)?;
+    let mut seen = BTreeSet::new();
+    let mut taxable_jurisdictions = BTreeSet::new();
+    input
+        .months
+        .iter()
+        .map(|period| {
+            let day = month_start(period)?;
+            if !seen.insert(day) {
+                return Err(format!("duplicate payroll month {period}"));
+            }
+            let rate = effective(
+                super_rates,
+                day,
+                |entry| Some(entry.effective_from),
+                || format!("no rate effective on {day}"),
+            )?
+            .rate;
+            forecast_month(
+                day,
+                period,
+                &roles,
+                assumptions,
+                rate,
+                tax,
+                &mut taxable_jurisdictions,
+            )
+        })
+        .collect()
+}
+
+/// Forecast monthly payroll from YAML or JSON options.
+pub fn payroll_forecast_from_config(config: &str) -> Result<Vec<PayrollForecastRow>, String> {
+    payroll_forecast(&parse(config)?)
+}

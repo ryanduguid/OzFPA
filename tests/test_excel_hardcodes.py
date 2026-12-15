@@ -60,6 +60,7 @@ def test_an_allowed_constant_is_allowed_with_either_sign(tmp_path):
     model.cell(row=rows["opex"], column=2, value=f"=-1*B{rows['opex_1']}-B{rows['opex_2']}")
     wb.save(path)
     assert hardcode_report(path).passed
+    assert hardcode_report(path, allowed=frozenset({0.0, -1.0, -12.0, -30.0, -4e-15})).passed
 
 
 def test_allowed_literals_can_be_narrowed(tmp_path):
@@ -76,6 +77,7 @@ def test_allowed_literals_can_be_narrowed(tmp_path):
     ("=$B$12+AB12+.5", [0.5]),
     ("=4E-15*MAX(B2,-B2)", [4e-15]),
     ("=LOG10(B2)", []),
+    ("=IFERROR(A1,#DIV/0!)+5", [5.0]),
     ("=-5", [-5.0]),
     ("=B2*-5", [-5.0]),
     ("=B2-5", [5.0]),
@@ -85,9 +87,20 @@ def test_allowed_literals_can_be_narrowed(tmp_path):
     ("=B2^-2", []),
     ("=SUM(1:10)+SUM($2:$20)", []),
     ("=SUM(Sheet2!3:4)", []),
+    ("=SUM(Table1[[#Data],[2026]])+[2]Sheet1!A1+5", [5.0]),
+    ("=売上2026+日本2026!A1+5", [5.0]),
+    ("""='FY "2026'!A1+5+IF(A2="x",3,4)""", [5.0, 3.0, 4.0]),
+    ("=SUM({-5;-6})+A1^5%", [-5.0, -6.0, 0.05]),
 ])
 def test_formula_literals(formula, numbers):
     assert formula_literals(formula) == numbers
+
+
+def test_nonfinite_formula_values_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="not a finite number"):
+        formula_literals("=B2*1e999")
+    with pytest.raises(ValueError, match="constants must be finite"):
+        hardcode_report(_model(tmp_path), allowed=frozenset({float("inf")}))
 
 
 def test_unlabelled_rows_booleans_and_text_are_skipped_and_a_missing_sheet_is_refused(tmp_path):

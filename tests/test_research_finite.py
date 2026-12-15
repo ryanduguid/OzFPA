@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 
 import pytest
 import yaml
@@ -179,6 +180,37 @@ def test_weight_scale_cannot_hide_twenty_percent_change(weight, challenger, expe
     assert result.weighted_improvement == pytest.approx(expected)
     assert result.objective_gain == pytest.approx(expected)
     assert result.promotion_eligible is eligible
+
+
+@pytest.mark.parametrize(("direction", "baseline"), [("lower", -1e308), ("higher", 1e308)])
+def test_opposite_extremes_preserve_raw_regression_before_clamping(direction, baseline, tmp_path):
+    objective = ResearchObjective(
+        metrics=[
+            MetricObjective(name="error", weight=1, direction=direction),
+            MetricObjective(name="loss", weight=3),
+        ],
+        max_metric_regression=math.nextafter(2.0, 0.0),
+    )
+    before, after = {"error": baseline, "loss": 1}, {"error": -baseline, "loss": 0}
+    refused = evaluate_challenger(objective, before, after, [])
+    assert refused.objective_gain == 0.5
+    assert not refused.regression_guard_passed
+    assert not refused.promotion_eligible
+    objective.max_metric_regression = 2
+    eligible = evaluate_challenger(objective, before, after, [])
+    assert eligible.per_metric_improvement == {"error": -1, "loss": 1}
+    assert eligible.objective_gain == 0.5
+    assert eligible.regression_guard_passed and eligible.promotion_eligible
+    epoch = _epoch()
+    epoch.evaluation = eligible
+    saved = load_epoch(save_epoch(epoch, tmp_path))
+    assert saved.evaluation == eligible
+    saved.evaluation.challenger_metrics["error"] = -math.copysign(1.7e308, baseline)
+    with pytest.raises(ValueError, match="does not reproduce"):
+        promote_challenger(
+            ModelRegistry(), challenger_id="new", epoch=saved, objective=objective,
+            approved_by="Synthetic reviewer", approved_at="2026-12-13",
+        )
 
 
 def test_large_unequal_weights_preserve_ratios_checks_and_complexity():

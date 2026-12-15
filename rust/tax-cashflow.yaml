@@ -1,0 +1,30 @@
+opening_cash: '10000.00'
+operating_cashflow:
+  2027-02: 5000
+  2027-03: 6000
+  2027-04: 7000
+  2027-05: 8000
+  2027-06: 9000
+bas_net_gst: {2027-01: 100, 2027-02: -125, 2027-03: -25}
+payg_withholding:
+  - {payday: 2027-02-12, amount: '315.125'}
+payg_instalments:
+  instalment_income: {2027-01: 5000, 2027-02: 4000, 2027-03: 3000}
+  rate: 0.05
+payday_super:
+  - {payday: 2027-02-23, amount: '200.10', clearing_house_business_days: 6}
+  - {payday: 2027-03-01, amount: '100.20', kind: initial_contribution}
+  - payday: 2027-03-19
+    amount: 70
+    rejected_payment: true
+    returned_on: 2027-03-23
+    resubmitted_on: 2027-04-12
+payroll_tax:
+  - {month: 2027-05, jurisdiction: WA, amount: 150}
+  - {month: 2027-05, jurisdiction: QLD, amount: 250}
+company_tax:
+  - {income_year: 2026, category: self_preparing_other, amount: 1200}
+fbt_returns:
+  - {fbt_year: 2027, amount: '-50.005'}
+fbt_instalments:
+  - {quarter_end: 2027-06, amount: 85}

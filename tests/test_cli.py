@@ -157,7 +157,7 @@ def test_intake_record_persists_provenance_and_advances_questions(tmp_path, run_
     assert all(question["key"] != "business_model" for question in questions)
 
 
-def test_entrypoint_register_list_and_overwrite(tmp_path, run_cli):
+def test_entrypoint_register_list_and_overwrite(tmp_path, run_cli, monkeypatch):
     assert run_cli("init", str(tmp_path)).returncode == 0
     args = (
         "entrypoint-register",
@@ -178,6 +178,19 @@ def test_entrypoint_register_list_and_overwrite(tmp_path, run_cli):
 
     registered = run_cli(*args)
     duplicate = run_cli(*args)
+    registry = tmp_path / ".fpa" / "models" / "entrypoints.yaml"
+    before = registry.read_bytes()
+
+    def refuse_publication(*args, **kwargs):
+        raise OSError("fixture publication failure")
+
+    with monkeypatch.context() as publishing:
+        publishing.setattr("pyfpa.memory.workspace_writes.os.replace", refuse_publication)
+        refused = run_cli(*args, "--overwrite")
+    assert refused.returncode == 1
+    assert output_json(refused)["error"]["type"] == "invalid_entrypoint"
+    assert registry.read_bytes() == before
+
     overwritten = run_cli(*args, "--overwrite")
     listed = run_cli("entrypoint-list", str(tmp_path), "--kind", "forecast")
 

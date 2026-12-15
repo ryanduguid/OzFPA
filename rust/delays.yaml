@@ -1,0 +1,10 @@
+opening_cash: 100
+window_start: 2026-10-01
+window_end: 2026-10-10
+seed: 7
+runs: 200
+events:
+  - {id: invoice, date: 2026-10-01, receipts: 100, payments: 0}
+  - {id: bill, date: 2026-10-04, receipts: 0, payments: 150}
+delays:
+  - {ids: [invoice], low_days: 0, high_days: 9, basis: Example payment window}

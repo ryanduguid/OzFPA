@@ -117,6 +117,17 @@ def test_reconcile_source_maps_a_flat_table_by_month(tmp_path, run_cli):
     assert payload["data"]["actuals"] == {"revenue": {"2026-07": 10.0, "2026-08": 12.0}}
 
 
+@pytest.mark.parametrize(("option", "value", "name"), [
+    ("--tolerance", "NaN", "tolerance"),
+    ("--abs-tolerance", "inf", "abs_tolerance"),
+])
+def test_reconcile_source_refuses_non_finite_flat_tolerances(tmp_path, run_cli, option, value, name):
+    _workspace(tmp_path, run_cli, "4000,2026-07,10\n")
+    code, payload = _flat(tmp_path, run_cli, option, value)
+    assert code == 1
+    assert payload["error"] == {"type": "reconciliation_failed", "message": f"{name} must be finite"}
+
+
 def test_reconcile_source_flat_failures(tmp_path, run_cli):
     _workspace(tmp_path, run_cli, "4000,2026-07,10\n5000,2026-07,1\n")
     code, payload = _flat(tmp_path, run_cli)

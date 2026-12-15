@@ -1,0 +1,6 @@
+forecast_by_month:
+  2026-06: {revenue: 100, gross_profit: 50, ebitda: -5}
+  2026-07: {revenue: 200, gross_profit: 70, ebitda: 25, ending_cash: 90}
+actuals_by_month:
+  2026-06: {revenue: 80, gross_profit: 40, ebitda: -20}
+  2026-07: {revenue: 160, gross_profit: 40, ebitda: 10, ending_cash: 100}

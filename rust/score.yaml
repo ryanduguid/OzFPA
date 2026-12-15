@@ -1,0 +1,10 @@
+forecast:
+  window_start: 2026-11-02
+  opening_cash: 10000
+  receipts:
+    - {name: Sales, amount: 4000, start_week: 1, recurrence: weekly}
+  disbursements:
+    - {name: Costs, amount: 3000, start_week: 1, recurrence: weekly}
+actuals_by_week:
+  2026-11-02: {receipts: 3000, disbursements: 3000, ending_cash: 10000}
+  2026-11-09: {receipts: 5000, disbursements: 2500, ending_cash: 12500}

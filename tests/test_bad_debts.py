@@ -45,6 +45,106 @@ def _rounded(series: pd.Series) -> list[float]:
     return [round(value, 6) for value in series]
 
 
+def test_bad_debt_allowance_cannot_hide_a_negative_collection():
+    cfg = _config({**BAD_DEBTS, "opening_ar_collection_profile": [1.0]}, months=1)
+    # Current receipts are 50 and opening debtors contribute -53. The allowance
+    # of 5 makes revenue less the change in net receivables look positive.
+    cfg.opening_balances.ar = -53.0
+    with pytest.raises(ValueError, match=r"negative customer receipts of -3\.00 in 2026-07"):
+        cashflow_from_config(cfg)
+    cfg.opening_balances.ar = -50.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == pytest.approx(0.0)
+
+
+def test_rounded_debtors_cannot_create_cash_before_collection():
+    profile = [0.0, 0.0, 1.0]
+    cfg = _config({"collection_profile": profile, "opening_ar_collection_profile": profile}, months=2)
+    cfg.channels[0].annual_revenue = 12.0
+    cfg.opening_balances.cash = -0.5
+    cfg.opening_balances.ar = 100.0
+    assert cashflow_from_config(cfg)["ending_cash"].tolist() == [-0.5, -0.5]
+    # At 2**53, adding one dollar rounds away. Reject the first false inflow
+    # even if the forecast stops before the compensating outflow.
+    cfg.opening_balances.ar = float(2**53)
+    for months in (2, 1):
+        cfg.horizon_months = months
+        with pytest.raises(ValueError, match="receipts.*2026-07"):
+            cashflow_from_config(cfg)
+
+
+@pytest.mark.parametrize(("sales", "opening"), [(2**32, -1.1e-6), (2**33, -0.98e-6)])
+def test_check_both_receipts_even_when_they_reconcile(sales, opening):
+    # Only the schedule is below tolerance in the first case. Only the
+    # rounded balance movement implies a receipt below tolerance in the second.
+    cfg = _config({"collection_profile": [0.0, 1.0], "opening_ar_collection_profile": [1.0]}, months=1)
+    cfg.channels[0].annual_revenue = 12.0 * sales
+    cfg.opening_balances.ar = opening
+    with pytest.raises(ValueError, match="negative customer receipts"):
+        cashflow_from_config(cfg)
+
+
+def test_bad_debt_expense_cannot_round_away_a_receipts_difference():
+    cfg = _config({
+        "collection_profile": [0.0, 0.25], "opening_ar_collection_profile": [0.0, 1.0],
+        "bad_debt_share": 0.75, "write_off_after_months": 1,
+    }, months=1)
+    cfg.channels[0].annual_revenue = 12.0 * 2**53
+    cfg.opening_balances.cash = -0.125
+    cfg.opening_balances.ar = 100.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == -0.125
+    cfg.opening_balances.ar = 100.25
+    with pytest.raises(ValueError, match="customer receipts.*2026-07"):
+        cashflow_from_config(cfg)
+
+
+def test_reconciled_debtors_still_require_the_fee_to_reach_operating_cash():
+    data = _config({"collection_profile": [0.0, 1.0]}, months=1).model_dump()
+    data["channels"][0]["annual_revenue"] = 12.0 * 2**53
+    data["opening_balances"]["cash"] = 0.125
+    data["opex"] = [{"name": "Fee", "kind": "fixed", "monthly_amount": 0.25}]
+    with pytest.raises(ValueError, match="operating cash.*2026-07"):
+        cashflow_from_config(EntityConfig.model_validate(data))
+
+
+def test_small_closing_differences_accumulate_across_months():
+    cfg = _config({"collection_profile": [1.0]}, months=2)
+    cfg.channels[0].annual_revenue = 12.0 * 0.0000006
+    cfg.opening_balances.cash = float(2**40)
+    with pytest.raises(ValueError, match="closing cash.*2026-08"):
+        cashflow_from_config(cfg)
+
+
+def test_a_replenishment_cannot_disappear_into_opening_stock():
+    cfg = _config({"collection_profile": [0.0, 1.0], "inventory_basis": "replenishment", "dio_days": 15}, months=1)
+    cfg.channels[0].cogs_pct = 1.0
+    cfg.channels[0].annual_revenue = 120.0
+    cfg.opening_balances.cash = 0.5
+    cfg.opening_balances.inventory = 14.0
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == -0.5
+    # Both cases buy one dollar of stock. Only the large opening loses it.
+    cfg.channels[0].annual_revenue = float(2**56 + 16)
+    cfg.opening_balances.inventory = float(2**53)
+    with pytest.raises(ValueError, match="purchases.*2026-07"):
+        cashflow_from_config(cfg)
+
+    # The smaller purchase and a fee each fit the tolerance. Together they exceed it.
+    data = cfg.model_dump()
+    unit = 2.0**-20
+    data["channels"][0]["annual_revenue"] *= unit
+    data["opening_balances"].update(cash=2**34, inventory=2**33)
+    data["opex"] = [{"name": "Fee", "kind": "fixed", "monthly_amount": unit}]
+    with pytest.raises(ValueError, match="closing cash.*2026-07"):
+        cashflow_from_config(EntityConfig.model_validate(data))
+
+
+def test_receipts_funding_capex_can_exceed_float_range_when_added_to_opening_cash():
+    cfg = _config({"collection_profile": [1.0], "opening_ar_collection_profile": [1.0]}, months=1)
+    cfg.channels[0].annual_revenue = 0.0
+    big = float(2**1023)
+    cfg.opening_balances.cash = cfg.opening_balances.ar = cfg.capex_monthly = big
+    assert cashflow_from_config(cfg)["ending_cash"].iloc[0] == big
+
+
 def test_one_sale_is_collected_or_written_off_once():
     revenue, cogs = _frames([100, 0, 0, 0, 0])
     df = working_capital_from_config(_config(BAD_DEBTS), revenue, cogs)

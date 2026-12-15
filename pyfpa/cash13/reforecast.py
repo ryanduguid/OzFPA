@@ -22,7 +22,7 @@ from datetime import timedelta
 import pandas as pd
 
 from pyfpa.backtest.weekly import _closed_weeks
-from pyfpa.cash13.receivables import predicted_receipt_flows, predicted_receipts
+from pyfpa.cash13.receivables import _predict_with_paid, predicted_receipt_flows
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 
 CHANGE_COLUMNS = ["invoice", "customer", "amount_before", "amount_after", "expected_before", "expected_after",
@@ -110,9 +110,9 @@ def reforecast_from_actuals(
                              f"{flow.start_week}; pass the predicted_receipts result its receipts came from")
         scheduled.remove(flow)
     start = window_start + timedelta(weeks=closed)
-    placed = predicted_receipts(invoices, receipts, open_invoices, start, cfg.weeks)
+    placed, paid = _predict_with_paid(invoices, receipts, open_invoices, start, cfg.weeks)
     rolled = Cash13Config.model_validate(cfg.model_dump() | {
         "opening_cash": actuals[-1]["ending_cash"], "window_start": start,
         "receipts": [*_rolled(scheduled, closed), *predicted_receipt_flows(placed)],
         "disbursements": _rolled(cfg.disbursements, closed)})
-    return Reforecast(rolled, placed, _changes(predicted, placed, set(invoices["invoice"].map(str))))
+    return Reforecast(rolled, placed, _changes(predicted, placed, paid))

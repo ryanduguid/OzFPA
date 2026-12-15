@@ -1,0 +1,10 @@
+{
+  "forecast": {
+    "monthly_index": true,
+    "index": ["2035-01", "2035-02", "2035-03"],
+    "columns": ["ebitda"],
+    "rows": [[20], [22], [18]]
+  },
+  "debt_balance": 90,
+  "cash": 6
+}

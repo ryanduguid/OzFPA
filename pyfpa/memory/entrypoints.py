@@ -51,6 +51,11 @@ class CompanyEntrypoint(BaseModel):
             raise ValueError("command arguments must not be empty")
         return command
 
+    @field_validator("working_directory", mode="before")
+    @classmethod
+    def default_working_directory(cls, value: object) -> object:
+        return "." if value is None else value
+
     @field_validator("working_directory")
     @classmethod
     def validate_working_directory(cls, value: str) -> str:

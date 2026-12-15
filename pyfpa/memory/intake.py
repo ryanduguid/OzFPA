@@ -123,16 +123,20 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return data, "\n".join(lines[close + 1:]).strip()
 
 
-def save_intake(intake: Intake, path: str | Path) -> None:
-    """Save intake as YAML frontmatter plus human-readable markdown notes."""
+def _intake_text(intake: Intake) -> str:
     data = Intake.model_validate(intake.model_dump()).model_dump()
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     notes = data.pop("notes", "")
     text = "---\n" + yaml.safe_dump(data, sort_keys=False) + "---\n"
     if notes:
         text += notes.rstrip() + "\n"
-    path.write_text(text, encoding="utf-8")
+    return text
+
+
+def save_intake(intake: Intake, path: str | Path) -> None:
+    """Save intake as YAML frontmatter plus human-readable markdown notes."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_intake_text(intake), encoding="utf-8")
 
 
 def load_intake(path: str | Path) -> Intake:
@@ -141,7 +145,15 @@ def load_intake(path: str | Path) -> Intake:
     if not path.exists():
         raise FileNotFoundError(f"intake not found: {path}")
     try:
-        frontmatter, notes = _split_frontmatter(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"invalid intake {path}: {exc}") from exc
+    return _parse_intake(text, path)
+
+
+def _parse_intake(text: str, path: Path) -> Intake:
+    try:
+        frontmatter, notes = _split_frontmatter(text.replace("\r\n", "\n").replace("\r", "\n"))
     except (ValueError, yaml.YAMLError) as exc:
         raise ValueError(f"invalid intake {path}: {exc}") from exc
     return Intake.model_validate({**frontmatter, "notes": notes})

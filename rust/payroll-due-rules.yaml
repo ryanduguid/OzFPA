@@ -1,0 +1,15 @@
+payroll:
+  - {source_period: "2026-06", gross_wages: 6000, bonuses: 0, super_guarantee: 720, payroll_tax: 120, workers_comp: 50}
+  - {source_period: "2026-07", gross_wages: 6000, bonuses: 200, super_guarantee: 744, payroll_tax: 128, workers_comp: 0}
+paydays: [2026-06-30, 2026-07-01]
+payg_withholding_rate_assumption: 0.18
+due_rules:
+  payg_withholding: {withholder: medium, deferred_bas_payer: false}
+  super_guarantee:
+    reviewed_from: 2026-06-01
+    reviewed_until: 2026-08-31
+    holidays: []
+  payroll_tax: TAS
+due_dates:
+  - {component: workers_comp, obligation_date: 2026-06-30, due_date: 2026-07-15}
+pay_days_before_due: {super_guarantee: 2}

@@ -1,0 +1,10 @@
+{
+  "text": "Croft Survey booked 12 visits and kept $1,200.50 in cash.\n",
+  "ties": [
+    {
+      "name": "Visits and cash",
+      "pattern": "booked (\\d+) visits and kept (\\$[\\d,.]+) in cash",
+      "sources": [12, 1200.5]
+    }
+  ]
+}

@@ -1,24 +1,40 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Iterator
+from contextlib import contextmanager
 from math import isfinite
 from pathlib import Path
 
 
-def _parse_amount(raw: str | None) -> float:
-    """Parse an accounting-style amount: $, thousands commas, (parens)=negative."""
+def _posting(raw: str | None) -> tuple[float, str, bool]:
+    """Keep the validated decimal text for controls that need the original amount."""
     if raw is None:
         raise ValueError("missing amount field")
     s = raw.strip().replace("$", "").replace(",", "")
     if s in ("", "-"):
-        return 0.0
+        return 0.0, "0", False
     negative = s.startswith("(") and s.endswith(")")
     if negative:
         s = s[1:-1]
     value = float(s)
     if not isfinite(value):
         raise ValueError("amount must be finite")
-    return -value if negative else value
+    return (-value if negative else value), s, negative
+
+
+def _parse_amount(raw: str | None) -> float:
+    return _posting(raw)[0]
+
+
+@contextmanager
+def _account_csv(path: Path) -> Iterator[csv.DictReader[str]]:
+    """Refuse broken quotes in headers and rows before returning any totals."""
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        try:
+            yield csv.DictReader(handle, strict=True)
+        except csv.Error as error:
+            raise ValueError(f"malformed CSV in {path}: {error}") from error
 
 
 def read_pl_csv(path: str | Path) -> dict[str, float]:
@@ -27,8 +43,7 @@ def read_pl_csv(path: str | Path) -> dict[str, float]:
     if not p.exists():
         raise FileNotFoundError(f"P&L CSV not found: {p}")
     result: dict[str, float] = {}
-    with p.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
+    with _account_csv(p) as reader:
         fields = reader.fieldnames or []
         if "Account" not in fields or "Amount" not in fields:
             raise ValueError(

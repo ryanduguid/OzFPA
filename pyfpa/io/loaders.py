@@ -40,9 +40,13 @@ def read_optional_yaml(path: str | Path) -> Any:
     return read_yaml(path)
 
 
+def dump_yaml(data: Any) -> str:
+    return yaml.safe_dump(data, sort_keys=False)
+
+
 def write_yaml(path: str | Path, data: Any) -> None:
     """Write `data` as UTF-8 YAML, preserving key order."""
-    Path(path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    Path(path).write_text(dump_yaml(data), encoding="utf-8")
 
 
 def create_yaml(path: str | Path, data: Any) -> None:
@@ -53,7 +57,7 @@ def create_yaml(path: str | Path, data: Any) -> None:
     first one just made. Raises `FileExistsError` instead.
     """
     with Path(path).open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write(yaml.safe_dump(data, sort_keys=False))
+        handle.write(dump_yaml(data))
 
 
 def load_cash13_config(path: str | Path) -> Cash13Config:

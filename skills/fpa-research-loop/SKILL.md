@@ -23,6 +23,13 @@ the active champion requires human approval.
 - `.fpa/context-pack.md`: temporary task-specific retrieval output, never
   canonical memory.
 
+When `au-fpa-pack` is installed, use `research-objective`, `research-epoch-list`
+and `model-registry` to read these files. Use `research-evaluate` with the
+metrics and check results, then `research-epoch-record` and `model-register`
+to save the candidate and evidence. After explicit human acceptance,
+`model-promote` records the approval and updates both saved records. See
+the [Rust command guide](../../rust/README.md#evaluate-research-epochs-and-record-model-promotions).
+
 ## Workflow
 
 1. **Discover the company command.** Run
