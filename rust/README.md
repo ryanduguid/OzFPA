@@ -777,6 +777,14 @@ field for settlement.
 
 ### Payroll payments
 
+Use `au-fpa-pack role-withholding PAYS.json --calculator FILE --engine-version VERSION`
+to prepare regular pays for `settlement-events`. Pass the absolute path of
+a verified Australian Tax Calculators executable. The default limit is
+10 seconds per payment. Set `--timeout SECONDS` to change it. A refusal
+stops the batch. Keep the complete report for its sources and warnings.
+The [worked example](https://github.com/ryanduguid/OzFPA/blob/main/docs/recipes/schedule-withholding.md)
+shows the input, the `role_withholding` rows and the resulting cash dates.
+
 Supply dated events. Each needs a component, a source month, the obligation,
 due and cash dates and a non-negative amount. Use `net_wages`,
 `payg_withholding`, `super_guarantee`, `payroll_tax` or `workers_comp`.

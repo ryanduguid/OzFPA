@@ -11,6 +11,8 @@ use std::{
 
 #[path = "python_tables/cases.rs"]
 mod cases;
+#[path = "../rust/withholding_fixture.rs"]
+mod withholding_fixture;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -145,14 +147,17 @@ actuals_by_week:
     fs::remove_dir(dir).unwrap();
 }
 
-fn python_cases(wheel: bool) -> Vec<Case> {
+fn python() -> Command {
     let venv = env::var_os("VIRTUAL_ENV").expect("activate the Python environment first");
-    let python = Path::new(&venv).join(if cfg!(windows) {
+    Command::new(Path::new(&venv).join(if cfg!(windows) {
         "Scripts/python.exe"
     } else {
         "bin/python"
-    });
-    let mut cmd = Command::new(python);
+    }))
+}
+
+fn python_cases(wheel: bool) -> Vec<Case> {
+    let mut cmd = python();
     if wheel {
         cmd.arg("-I");
     }
@@ -256,6 +261,103 @@ fn check(wheel: bool, label: &str) {
 fn checkout() {
     check(false, "checkout");
 }
+
+#[test]
+#[ignore = "requires the checkout's Python environment"]
+fn checkout_role_withholding() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let exe = withholding_fixture::calculator(dir);
+    let input = dir.join("cases.json");
+    let cases = withholding_cases();
+    fs::write(&input, serde_json::to_vec(&cases).unwrap()).unwrap();
+    let reference = run(
+        python()
+            .arg("-c")
+            .arg(PYTHON_WITHHOLDING)
+            .arg(&exe)
+            .arg(input),
+        0,
+    );
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let expected: Vec<Value> = serde_json::from_slice(&reference.stdout).unwrap();
+    assert_eq!(expected.len(), cases.len());
+    assert_eq!(expected.iter().filter(|r| !r.is_null()).count(), 30);
+    for ((pay, reply), result) in cases.into_iter().zip(expected) {
+        fs::write(dir.join("reply"), reply).unwrap();
+        let native = au_fpa_pack::calculate_role_withholding(
+            &serde_json::json!([pay]).to_string(),
+            &exe,
+            "fixture",
+            Duration::from_secs(10),
+        );
+        if result.is_null() {
+            native.unwrap_err();
+        } else {
+            assert_eq!(serde_json::to_value(native.unwrap()).unwrap(), result);
+        }
+    }
+}
+
+fn withholding_cases() -> Vec<(Value, String)> {
+    use withholding_fixture::{pay, reply};
+    let mut cases = Vec::new();
+    for (day, year) in [("2026-06-30", "2025-26"), ("2026-07-01", "2026-27")] {
+        for period in ["weekly", "fortnightly", "monthly"] {
+            for scale in [1, 2, 3, 5, 6] {
+                let mut row = pay();
+                row["payday"] = day.into();
+                row["pay_period"] = period.into();
+                row["scale"] = scale.into();
+                let mut evidence = reply();
+                evidence["period"] = format!("{year} {period}").into();
+                evidence["rates"]["scale"] = scale.to_string().into();
+                cases.push((row, evidence.to_string()));
+            }
+        }
+    }
+    for key in [
+        "engine_version",
+        "period",
+        "sources",
+        "scope",
+        "amounts",
+        "warnings",
+    ] {
+        let mut invalid = reply();
+        invalid[key] = Value::Null;
+        cases.push((pay(), invalid.to_string()));
+    }
+    cases.push((pay(), r#"{"ok":false,"code":"period.unsupported"}"#.into()));
+    cases
+}
+
+// Only the reference call needs Python. Both adapters run the same local fixture.
+const PYTHON_WITHHOLDING: &str = r#"
+import json, sys
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from pyfpa.au.payg_withholding import RolePay
+from pyfpa.io.native_tax import calculate_role_withholding
+exe = Path(sys.argv[1])
+results = []
+for row, reply in json.loads(Path(sys.argv[2]).read_bytes()):
+    exe.with_name("reply").write_bytes(reply.encode())
+    pay = RolePay(**{**row, "payday": date.fromisoformat(row["payday"]), "earnings": Decimal(row["earnings"])})
+    try:
+        result, = calculate_role_withholding([pay], executable=exe, engine_version="fixture")
+        item = dict(role_name=pay.role_name, payday=str(pay.payday), earnings=str(pay.earnings),
+                    withholding=str(result.withholding))
+        results.append(dict(role_withholding=[item], evidence_json=[result.evidence_json]))
+    except ValueError:
+        results.append(None)
+print(json.dumps(results))
+"#;
 
 #[test]
 #[ignore = "requires a separate Python environment with au-fpa-pack 0.12.1"]

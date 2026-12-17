@@ -1,25 +1,58 @@
 # Schedule withholding for payroll cash forecasts
 
-`settlement_events` can take each role's Schedule 1 withholding, worked out by
-the Australian Tax Calculators executable, instead of the average-rate
-assumption, which remains available. No tax formula or rate table is duplicated
-in this pack.
+Use `au-fpa-pack role-withholding` to calculate regular pays for a cash
+forecast in Rust. Both the Rust and Python adapters call Australian Tax
+Calculators. The calculator supplies the Schedule 1 amounts and evidence.
+You can still use an average rate when modelling a separate scenario.
 
 ## Install the calculator
 
-The calculator has no tagged release yet. Install it with
-[Rust](https://rustup.rs/) 1.99 or later from the commit this recipe was checked
-against:
+Use the [Australian Tax Calculators 2.1.3 release](https://github.com/ryanduguid/australian-accounting/releases/tag/australian-tax-calculators%2Fv2.1.3)
+or install its source with [Rust](https://rustup.rs/) 1.99 or later.
 
 ```bash
-cargo install --locked --git https://github.com/ryanduguid/australian-accounting --rev b07de6fd0a34fe69a5999dcf45753c1a22a6e3c3 australian-tax-calculators
+cargo install --locked --git https://github.com/ryanduguid/australian-accounting --rev cff57f2b0649fc5cbc4796c73fe9390fdc88182e australian-tax-calculators
 ```
 
-That commit's executable reports `engine_version` 1.0.0. The adapter never
-installs or downloads a calculator: you choose the executable and pin the
-version it must report.
+Verify the executable's origin before running it. Both adapters require
+its absolute path and the version you expect it to report.
 
-## Settle one month
+## Settle one month in Rust
+
+Save this fictional payment as `pays.json`.
+
+```json
+[{"role_name":"Example role","payday":"2026-07-31","earnings":"5000.00",
+  "pay_period":"monthly","scale":2,"scope_confirmed":true}]
+```
+
+Run the following in PowerShell after checking the calculator on your path.
+
+```powershell
+$calculator = (Get-Command australian-tax-calculators -CommandType Application).Source
+au-fpa-pack role-withholding pays.json --calculator $calculator --engine-version 2.1.3
+```
+
+Keep the full JSON report with the forecast. Each entry in `evidence_json`
+holds the calculator's reply for the matching row in `role_withholding`.
+Copy only the `role_withholding` array into the payroll configuration.
+For the payment above, save the resulting file as `payroll.yaml`.
+
+```yaml
+payroll:
+  - {source_period: 2026-07, gross_wages: 5000, bonuses: 0, super_guarantee: 0, payroll_tax: 0, workers_comp: 0, leave_provisions: 0}
+paydays: [2026-07-31]
+role_withholding:
+  - {role_name: Example role, payday: 2026-07-31, earnings: "5000.00", withholding: "810.00"}
+due_rules:
+  payg_withholding: {withholder: medium, deferred_bas_payer: false}
+```
+
+Run `au-fpa-pack settlement-events payroll.yaml`. This example covers
+wages and withholding only. The forecast shows $4,190 on 31 July and
+$810 on 21 August. Use the calculator's actual output for your own inputs.
+
+## Settle the same month in Python
 
 ```python
 import shutil
@@ -47,7 +80,7 @@ payments = [RolePay("Example role", payday, Decimal("5000.00"), "monthly", 2,
                     scope_confirmed=True)]
 executable = Path(shutil.which("australian-tax-calculators") or "")
 withholding = calculate_role_withholding(payments, executable=executable,
-                                         engine_version="1.0.0")
+                                         engine_version="2.1.3")
 events = settlement_events(
     payroll, [payday], role_withholding=withholding,
     due_rules={"payg_withholding": paygw_due_rule("medium", deferred_bas_payer=False)},
