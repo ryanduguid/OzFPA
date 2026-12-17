@@ -38,10 +38,28 @@ fn withholding_requires_explicit_scope_and_validates_the_batch_first() {
         assert!(check(invalid).is_err());
     }
     assert!(calculate_role_withholding("[]", Path::new("x.exe"), "a", WAIT).is_err());
+    assert!(
+        calculate_role_withholding(
+            "[]",
+            &exe.with_file_name("missing-calculator.exe"),
+            "a",
+            WAIT
+        )
+        .is_err()
+    );
     assert!(calculate_role_withholding("[]", &exe, " ", WAIT).is_err());
     assert!(calculate_role_withholding("[]", &exe, "a", Duration::ZERO).is_err());
     #[cfg(windows)]
     assert!(calculate_role_withholding("[]", &exe.with_extension("cmd"), "a", WAIT).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn withholding_refuses_network_paths_before_accessing_a_share() {
+    for path in [r"\\server\share\app.exe", r"\\?\UNC\server\share\app.exe"] {
+        let error = calculate_role_withholding("[]", Path::new(path), "fixture", WAIT).unwrap_err();
+        assert!(error.contains("local Windows drive"), "{error}");
+    }
 }
 
 fn refuses_bad_evidence(exe: &Path, file: &Path) {

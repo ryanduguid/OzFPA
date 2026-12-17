@@ -1,9 +1,9 @@
 //! Regular pay forecasts using a caller-selected Australian Tax Calculators binary.
 use std::{
-    io::{self, Read, Write},
+    fs::File,
+    io::{self, Read, Seek, Write},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc::{Receiver, channel},
     thread,
     time::{Duration, Instant},
 };
@@ -188,29 +188,30 @@ impl Reply {
     }
 }
 
-// Drain both pipes while the child runs. A descendant retaining a handle
-// must not leave the caller waiting for EOF past the deadline.
-fn capture(pipe: impl Read + Send + 'static) -> io::Result<Receiver<io::Result<String>>> {
-    let (tx, rx) = channel();
-    thread::Builder::new().spawn(move || {
-        let _ = tx.send(read_pipe(pipe));
-    })?;
-    Ok(rx)
-}
+const STREAM_LIMIT: u64 = 1024 * 1024;
 
-fn read_pipe(pipe: impl Read) -> io::Result<String> {
-    const LIMIT: u64 = 1024 * 1024;
-    let mut text = String::new();
-    if pipe.take(LIMIT + 1).read_to_string(&mut text)? as u64 > LIMIT {
+fn check_size(bytes: u64) -> io::Result<()> {
+    if bytes > STREAM_LIMIT {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    Ok(())
+}
+
+fn read_stream(mut stream: File) -> io::Result<String> {
+    stream.rewind()?;
+    let mut text = String::new();
+    check_size(stream.take(STREAM_LIMIT + 1).read_to_string(&mut text)? as u64)?;
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-fn exchange(child: &mut Child, request: &str, timeout: Duration) -> io::Result<Reply> {
+fn exchange(
+    child: &mut Child,
+    request: &str,
+    timeout: Duration,
+    stdout: File,
+    stderr: File,
+) -> io::Result<Reply> {
     let start = Instant::now();
-    let stdout = capture(child.stdout.take().expect("piped stdout"))?;
-    let stderr = capture(child.stderr.take().expect("piped stderr"))?;
     let sent = child
         .stdin
         .take()
@@ -224,35 +225,55 @@ fn exchange(child: &mut Child, request: &str, timeout: Duration) -> io::Result<R
         if let Some(status) = child.try_wait()? {
             break status;
         }
+        check_size(stdout.metadata()?.len().max(stderr.metadata()?.len()))?;
         thread::sleep(remaining().min(Duration::from_millis(1)));
     };
     if status.success() {
         sent?;
     }
-    let receive = |rx: Receiver<io::Result<String>>| {
-        rx.recv_timeout(remaining())
-            .map_err(|_| io::ErrorKind::TimedOut)?
-    };
     Ok(Reply {
         status,
-        stdout: receive(stdout)?,
-        stderr: receive(stderr)?,
+        stdout: read_stream(stdout)?,
+        stderr: read_stream(stderr)?,
     })
 }
 
 fn invoke(executable: &Path, request: &str, timeout: Duration) -> io::Result<Reply> {
+    // An inherited pipe can keep a reader thread blocked after the calculator
+    // exits. These unnamed files close automatically with their last handle.
+    let stdout = tempfile::tempfile()?;
+    let stderr = tempfile::tempfile()?;
     let mut child = Command::new(executable)
         .args(["payg-withholding", "--refusal-json"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
         .spawn()?;
-    let result = exchange(&mut child, request, timeout);
+    let result = exchange(&mut child, request, timeout, stdout, stderr);
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
     result
+}
+
+fn check_executable(executable: &Path) -> Result<(), &'static str> {
+    const INVALID: &str = "executable must identify an existing absolute local file";
+    if !executable.is_absolute() {
+        return Err(INVALID);
+    }
+    #[cfg(windows)]
+    {
+        if !executable
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Err("choose the local calculator .exe");
+        }
+        crate::workspace_windows::check_creation(executable)
+            .map_err(|_| "calculator must be on a local Windows drive")?;
+    }
+    executable.is_file().then_some(()).ok_or(INVALID)
 }
 
 /// Calculate explicitly confirmed regular pays with a trusted local executable.
@@ -266,16 +287,7 @@ pub fn calculate_role_withholding(
     engine_version: &str,
     timeout: Duration,
 ) -> Result<WithholdingReport, String> {
-    #[cfg(windows)]
-    if !executable
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Err("choose the local calculator .exe".into());
-    }
-    if !executable.is_absolute() || !executable.is_file() {
-        return Err("executable must identify an existing absolute local file".into());
-    }
+    check_executable(executable)?;
     if engine_version.trim_matches(space).is_empty() {
         return Err("engine_version must be explicitly pinned".into());
     }

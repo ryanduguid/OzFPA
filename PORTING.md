@@ -216,7 +216,9 @@ replies. It returns the settlement rows and evidence strings as parallel
 arrays. Errors use the native command's diagnostics and exit code 2.
 Rust requires quoted AUD amounts within the settlement range and a timeout
 that fits a positive `Duration`. It requires an `.exe` on Windows and limits
-each output stream to 1 MiB per pay. No tax tables are copied.
+each output stream to 1 MiB per pay. The streams use unnamed temporary
+files that the operating system removes when their last handle closes.
+The executable must be on a local drive. No tax tables are copied.
 
 The native role tests exercise settlement, invalid replies, timeouts and
 batch refusal. The checkout comparison below also runs both adapters with

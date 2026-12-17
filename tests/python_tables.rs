@@ -284,10 +284,12 @@ fn checkout_role_withholding() {
         "{}",
         String::from_utf8_lossy(&reference.stderr)
     );
-    let expected: Vec<Value> = serde_json::from_slice(&reference.stdout).unwrap();
+    let expected: Vec<(Value, Value)> = serde_json::from_slice(&reference.stdout).unwrap();
     assert_eq!(expected.len(), cases.len());
-    assert_eq!(expected.iter().filter(|r| !r.is_null()).count(), 30);
-    for ((pay, reply), result) in cases.into_iter().zip(expected) {
+    assert_eq!(expected.iter().filter(|(_, r)| !r.is_null()).count(), 30);
+    let request = dir.join("request");
+    for ((pay, reply), (sent, result)) in cases.into_iter().zip(expected) {
+        fs::remove_file(&request).unwrap();
         fs::write(dir.join("reply"), reply).unwrap();
         let native = au_fpa_pack::calculate_role_withholding(
             &serde_json::json!([pay]).to_string(),
@@ -295,6 +297,8 @@ fn checkout_role_withholding() {
             "fixture",
             Duration::from_secs(10),
         );
+        let actual: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+        assert_eq!(actual, sent);
         if result.is_null() {
             native.unwrap_err();
         } else {
@@ -347,15 +351,17 @@ from pyfpa.io.native_tax import calculate_role_withholding
 exe = Path(sys.argv[1])
 results = []
 for row, reply in json.loads(Path(sys.argv[2]).read_bytes()):
+    exe.with_name("request").unlink(missing_ok=True)
     exe.with_name("reply").write_bytes(reply.encode())
     pay = RolePay(**{**row, "payday": date.fromisoformat(row["payday"]), "earnings": Decimal(row["earnings"])})
     try:
         result, = calculate_role_withholding([pay], executable=exe, engine_version="fixture")
         item = dict(role_name=pay.role_name, payday=str(pay.payday), earnings=str(pay.earnings),
                     withholding=str(result.withholding))
-        results.append(dict(role_withholding=[item], evidence_json=[result.evidence_json]))
+        report = dict(role_withholding=[item], evidence_json=[result.evidence_json])
     except ValueError:
-        results.append(None)
+        report = None
+    results.append([json.loads(exe.with_name("request").read_bytes()), report])
 print(json.dumps(results))
 "#;
 
