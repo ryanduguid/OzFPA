@@ -98,6 +98,10 @@ fn adjusted_flows(
 /// ```
 pub fn apply_scenario(cfg: &Config, scenario: &str) -> Result<Config, String> {
     let case: Scenario = parse(scenario)?;
+    adjusted(cfg, &case)
+}
+
+pub(crate) fn adjusted(cfg: &Config, case: &Scenario) -> Result<Config, String> {
     name(&case.name)?;
     cfg.validate()?;
     let opening_cash = case.opening_cash.unwrap_or(cfg.opening_cash);

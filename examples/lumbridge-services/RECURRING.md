@@ -30,18 +30,29 @@ The fixed example runs to December. It does not extend the sales plan automatica
 
 ## Invoice book and operating bridge
 
-`models/generated/invoice_cash.py` prepares opening-book cash from signed invoice and credit balances. Its test combines a $10,000 invoice, $4,000 settlement and a $500 credit: the ledger book is $5,500 and the forecast receives $5,500 once. Credit allocation requires an explicit invoice link. Due date and expected date are distinct. Add this opening-book cash once, separately from new projected sales.
-
-`models/generated/operating_variance.py` splits revenue into volume, mix and price with `pyfpa.analysis.pvm.price_volume_mix`. Jobs rise from 200 to 220 and price rises from $100 to $110. Volume contributes $2,000, mix $0 because there is one service, and price $2,200. Ledger revenue increases by $4,150, leaving an unexplained -$50 residual. The interaction belongs to price because price is measured at current volume. With several services, mix measures the shift between them at prior prices. No inferred cause is assigned to the residual.
-
-Run their independent arithmetic and adverse-input checks with:
+Run the 2 fictional workpapers from the repository root with Rust.
 
 ```powershell
-uv run --locked --extra dev pytest -q tests/test_utility_examples.py
+cargo run --locked --example utility_demo
 ```
 
-Print both fabricated workpapers as JSON with:
+The invoice book starts with $10,000, a $4,000 settlement and a $500 credit.
+The ledger balance is $5,500. Forecast that collection once, separately
+from new sales. A credit needs an explicit invoice link. Keep the due date
+and expected collection date separate.
+
+Jobs rise from 200 to 220 and the price rises from $100 to $110. Volume
+contributes $2,000 and price contributes $2,200. Mix is zero for one service.
+Ledger revenue increases by $4,150, leaving −$50 unexplained. With several
+services, mix measures the shift between them at prior prices. Price uses
+current volume. Check both ledger differences even if they cancel.
+
+For your own figures, copy the 2 JSON files, retain the evidence for each
+row and supply the ledger balances independently. Use decimal strings with
+up to 15 whole digits, 2 places for ledger amounts and 6 for units or prices.
 
 ```powershell
-uv run --locked --extra dev python examples/lumbridge-services/models/generated/utility_demo.py
+$data = '.\examples\lumbridge-services\models\generated'
+cargo run --locked --bin au-fpa-pack -- invoice-cash "$data\invoice-book.json"
+cargo run --locked --bin au-fpa-pack -- revenue-bridge "$data\revenue-bridge.json"
 ```

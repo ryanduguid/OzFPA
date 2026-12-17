@@ -62,6 +62,14 @@ def test_invalid_grant_handoffs_stop(mutation):
         BUILD(content, digest, plan)
 
 
+def test_rehashed_workpaper_still_needs_every_allocation():
+    workpaper = json.loads(SOURCE.read_bytes())
+    workpaper["allocation_evidence"].pop(3)
+    content = json.dumps(workpaper).encode()
+    with pytest.raises(ValueError, match="allocation evidence"):
+        BUILD(content, hashlib.sha256(content).hexdigest(), json.loads(PLAN.read_text()))
+
+
 def test_temporary_shortfall_survives_a_positive_closing_balance():
     content = SOURCE.read_bytes()
     plan = json.loads(PLAN.read_text())

@@ -50,6 +50,14 @@ The facility adds capacity without changing cash. Breaches use a strict
 less-than comparison. Projections follow the Python model's floating point
 arithmetic without rounding each week to cents.
 
+Use `au-fpa-pack cash13-decisions cash13.yaml --scenarios scenarios.yaml`
+to see the changed assumptions, change in closing cash and one-off receipts
+outside the window. The delayed 600 receipt above remains due in week 4.
+`au-fpa-pack opening-buffer cash13.yaml --floor 0` reruns the base case with
+the extra opening balance needed to reach the floor. The test covers weekly
+closing balances only. Check the rerun before relying on a rounded display.
+No borrowing or funding approval is assumed.
+
 ### Reuse weekly inputs in Rust
 
 Read the YAML once with `load_cash13_config` and pass the returned `Config`
@@ -210,6 +218,46 @@ inside `export`. The `paid_invoices` and `paid_receipts` paths are relative
 to the server folder. Rust callers can pass `Cash13ExportFiles` to
 `cash13_config_from_export_files` and read `full_receipt()`. The existing
 `receipt()` keeps its original fields.
+
+## Reconcile cash plans
+
+From the OzFPA source checkout, build the command with `cargo build --locked`.
+These examples use fictional inputs. Each prints JSON on success. A failed
+check reports an error and leaves the input files unchanged.
+
+```powershell
+$run = '.\target\debug\au-fpa-pack.exe'
+$data = '.\examples\lumbridge-services\models\generated'
+& $run invoice-cash "$data\invoice-book.json"
+& $run revenue-bridge "$data\revenue-bridge.json"
+& $run supplier-cash .\examples\creditor-cash\example.json
+& $run restricted-cash .\examples\restricted-cash\example.json
+& $run quarter-close .\examples\quarter-close\case.json --archive .\quarter.zip
+```
+
+Use a new archive path. Omit `--archive` to return the 4 month-end
+workpapers without writing files. With it, the ZIP also holds trial
+balances, subledgers, forecasts, 3 scores and a summary with source and
+snapshot hashes. The forecast covers known invoices only.
+
+| Command | What to check |
+| --- | --- |
+| `invoice-cash` | Reconcile the signed book to the ledger. A credit needs an explicit invoice link. The example collects $5,500 once. |
+| `supplier-cash` | Review each approved payment against its supplier and outstanding balance. The example schedules $3,500. No payment is made. |
+| `restricted-cash` | Compare the $83,000 closing bank balance with $13,000 available after restrictions. |
+| `revenue-bridge` | Compare comparable units and prices with 2 independent ledger totals. The example leaves −$50 unexplained. Check each period even when the residual is zero. |
+
+The invoice and supplier commands stop if a linked credit is disputed or
+would leave less cash than the disputed balance. Resolve the allocation
+before including the invoice in a cash plan.
+
+For a separately prepared job pack, run `au-fpa-pack project-cash PACK`.
+Keep `job-to-cash.json` beside `cash-assumptions.csv`. The command checks the
+CSV digest and distinguishes retention from collections inside the window.
+For grant evidence, run `au-fpa-pack grant-cash WORKPAPER.json --workpaper-sha256 SHA256 --plan PLAN.json`.
+Use the digest from the trusted producer. The allocation rows must add up
+to the allocated total, including unapproved items. Review the dated low point as
+well as the closing allocation. Same-day net flows cannot show intraday risk.
 
 ## Read saved Xero reports and budgets
 

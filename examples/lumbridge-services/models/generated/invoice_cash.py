@@ -48,6 +48,8 @@ def invoice_cash(invoices: list[dict], *, control_balance: str, cutoff: str) -> 
                 cash[key] = Decimal(0)
                 if cash[target] < 0:
                     raise ValueError("Credit allocations exceed the target invoice")
+                if row["disputed"] or rows[target]["disputed"] > cash[target]:
+                    raise ValueError("Credit allocations cannot absorb disputed amounts")
         return {"control_balance": str(control), "ledger_outstanding": {key: str(row["outstanding"]) for key, row in rows.items()},
                 "cash": [{"invoice_id": key, "expected_date": rows[key]["expected_date"], "amount": str(value),
                           "disputed": str(rows[key]["disputed"]), "evidence": rows[key]["evidence"]}

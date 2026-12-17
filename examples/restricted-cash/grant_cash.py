@@ -101,13 +101,18 @@ def grant_cash(content: bytes, expected_sha256: str, plan: dict) -> dict:
         if money(workpaper["ledger_total"]) != money(workpaper["allocated_total"]) + money(workpaper["unallocated_total"]):
             raise ValueError("Source ledger tie-out does not agree")
         outstanding, eligible = {}, {}
+        allocated = Decimal(0)
         for key, row in allocations.items():
-            amount = money(row["amount"]) - money(row["cash_allocated"])
+            gross = money(row["amount"])
+            allocated += gross
+            amount = gross - money(row["cash_allocated"])
             if amount < 0:
                 raise ValueError("Source cash exceeds allocated expenditure")
             outstanding[key] = amount
             if row["approved"] == "yes" and row["within_period"] == "yes" and row["evidence"].strip() and row["source_evidence"].strip():
                 eligible[key] = amount
+        if allocated != money(workpaper["allocated_total"]):
+            raise ValueError("Source allocation evidence does not match allocated expenditure")
         paid = dict.fromkeys(allocations, Decimal(0))
         fund_spend = dict.fromkeys(movements, Decimal(0))
         seen = set()

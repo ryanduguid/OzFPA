@@ -6,13 +6,13 @@ Generate the supplied contract evidence with Rust in the `the-wip-tally` compone
 cargo run --locked --example job_to_cash -- --output path/to/new-job-pack
 ```
 
-Then, from the `OzFPA` repository:
+Read the new pack from the `OzFPA` checkout.
 
 ```powershell
-uv run --locked --extra dev python examples/job-to-cash/project_cash.py --pack path/to/new-job-pack
+cargo run --locked --bin au-fpa-pack -- project-cash .\path\to\new-job-pack
 ```
 
-The file hand-off is `job-to-cash.json` plus `cash-assumptions.csv`. The consumer verifies the cash file's SHA-256 and uses the existing `cash13_forecast` kernel. It does not import or reproduce the WIP engine.
+The pack contains `job-to-cash.json` and `cash-assumptions.csv`. The consumer verifies the cash file's SHA-256 before running the weekly forecast. The WIP engine stays with the producer.
 
 The supplied $1 million contract has estimated total cost of $800,000, so forecast gross profit is $200,000. Cost-based progress produces $500,000 revenue to date against $450,000 certified billings. The engine reports a $50,000 contract asset. These amounts are distinct from cash.
 

@@ -7,7 +7,6 @@ import hashlib
 import json
 import runpy
 import shutil
-from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -128,6 +127,15 @@ def test_partial_invoice_and_credit_note_reconcile_without_duplicate_cash():
     assert result["cash"][0]["disputed"] == "1000"
 
 
+@pytest.mark.parametrize("invoice,credit", [("5500.01", "0"), ("0", "0.01")])
+def test_credits_cannot_hide_disputes(invoice, credit):
+    function = runpy.run_path(str(GENERATED / "invoice_cash.py"))["invoice_cash"]
+    rows = invoice_rows()
+    rows[0]["disputed"], rows[1]["disputed"] = invoice, credit
+    with pytest.raises(ValueError, match="disputed"):
+        function(rows, control_balance="5500", cutoff="2026-09-30")
+
+
 @pytest.mark.parametrize("mutation", ["overcredit", "duplicate", "wrong_balance", "infinite"])
 def test_invoice_book_rejects_unsupported_allocations(mutation):
     function = runpy.run_path(str(GENERATED / "invoice_cash.py"))["invoice_cash"]
@@ -144,30 +152,6 @@ def test_invoice_book_rejects_unsupported_allocations(mutation):
         rows[0]["outstanding"] = "Infinity"
     with pytest.raises(ValueError):
         function(rows, control_balance=control, cutoff="2026-09-30")
-
-
-def test_price_volume_bridge_retains_unexplained_ledger_residual():
-    function = runpy.run_path(str(GENERATED / "operating_variance.py"))["revenue_bridge"]
-    result = function([{"service": "Maintenance", "prior_units": "200", "current_units": "220",
-                        "prior_price": "100", "current_price": "110", "evidence": "Fabricated job register"}],
-                      "20000", "24150")
-    assert result["volume"] == "2000.00"
-    assert result["mix"] == "0.00"
-    assert result["price"] == "2200.00"
-    assert result["residual"] == "-50.00"
-    assert sum(Decimal(result[key]) for key in ("price", "volume", "mix", "residual")) == Decimal(result["observed"])
-
-
-def test_operating_bridge_splits_a_shift_between_services_into_mix():
-    function = runpy.run_path(str(GENERATED / "operating_variance.py"))["revenue_bridge"]
-    rows = [{"service": "Maintenance", "prior_units": "100", "current_units": "120", "prior_price": "10",
-             "current_price": "11", "evidence": "Fabricated job register"},
-            {"service": "Repairs", "prior_units": "100", "current_units": "60", "prior_price": "20",
-             "current_price": "20", "evidence": "Fabricated job register"}]
-    result = function(rows, "3000", "2500")
-    assert (result["volume"], result["mix"], result["price"]) == ("-300.00", "-300.00", "120.00")
-    assert result["residual"] == "-20.00"
-    assert sum(Decimal(result[key]) for key in ("price", "volume", "mix", "residual")) == Decimal(result["observed"])
 
 
 @pytest.mark.parametrize("amount", ["1e100", "1.001", "100000000000000000000000000000000000000000000000000000000000001", 1.0])

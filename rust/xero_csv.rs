@@ -31,6 +31,28 @@ pub(crate) struct Row<T = String> {
     pub cells: Vec<T>,
 }
 
+pub(crate) fn find_columns<const N: usize>(
+    header: &[String],
+    fields: [&str; N],
+    name: &str,
+) -> Result<[usize; N], String> {
+    let mut columns = [0; N];
+    for (index, field) in fields.iter().enumerate() {
+        let mut matches = header
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| value.trim_matches(space) == *field);
+        columns[index] = matches
+            .next()
+            .ok_or_else(|| format!("{name} needs a {field} column"))?
+            .0;
+        if matches.next().is_some() {
+            return Err(format!("{name} has multiple {field} columns"));
+        }
+    }
+    Ok(columns)
+}
+
 pub(crate) fn parse(path: &Path, text: &str, strict: bool) -> Result<Vec<Row>, String> {
     records(path, text, strict).collect()
 }

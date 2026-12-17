@@ -27,28 +27,6 @@ pub struct ReceivablesPrediction {
     pub fallback_reason: Option<&'static str>,
 }
 
-fn find_columns<const N: usize>(
-    header: &[String],
-    fields: [&str; N],
-    name: &str,
-) -> Result<[usize; N], String> {
-    let mut columns = [0; N];
-    for (index, field) in fields.iter().enumerate() {
-        let mut matches = header
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| value.trim_matches(space) == *field);
-        columns[index] = matches
-            .next()
-            .ok_or_else(|| format!("{name} needs a {field} column"))?
-            .0;
-        if matches.next().is_some() {
-            return Err(format!("{name} has multiple {field} columns"));
-        }
-    }
-    Ok(columns)
-}
-
 fn history_rows<const N: usize, T>(
     path: &Path,
     fields: [&str; N],
@@ -64,7 +42,7 @@ fn history_rows<const N: usize, T>(
     let (header, body) = rows
         .split_first()
         .ok_or_else(|| format!("{name} is empty"))?;
-    let columns = find_columns(&header.cells, fields, &name)?;
+    let columns = xero_csv::find_columns(&header.cells, fields, &name)?;
     let mut parsed = Vec::with_capacity(body.len());
     for row in body {
         if row

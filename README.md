@@ -44,6 +44,11 @@ the funding decision stays with a person.
 [Australian scope and source dates](docs/australian-pack.md) ·
 [the case explained on the web](https://duguid.com.au/examples/profit-vs-cash-flow/)
 
+Run the [native cash planning commands](rust/README.md#reconcile-cash-plans)
+without Python. From a source checkout, `cargo run --locked --example utility_demo`
+reconciles the fictional invoice book and shows why the change in ledger
+revenue is $50 below the amount explained by jobs and prices.
+
 Source examples also cover [refreshing the cash forecast from actuals](examples/lumbridge-services/RECURRING.md),
 [passing the opening balances to close controls](examples/lumbridge-services/CLOSE-HANDOFF.md),
 [tracing WIP into project cash](examples/job-to-cash/README.md) and

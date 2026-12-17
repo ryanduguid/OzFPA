@@ -83,8 +83,8 @@ half up to cents from the exact product at each of those stages, so volume,
 mix and price sum exactly to the change in revenue, line by line and in total.
 Mix assumes the lines' units are comparable, such as jobs or hours. Prior
 units totalling zero are refused, because volume and mix are then undefined.
-The Lumbridge `operating_variance.py` adds an unexplained residual against
-ledger revenue.
+The native `revenue-bridge` command reconciles both periods to ledger
+revenue and retains the unexplained residual.
 
 ### Tying a briefing's figures
 

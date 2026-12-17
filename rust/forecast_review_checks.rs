@@ -1,4 +1,5 @@
 use super::*;
+use crate::reporting::format_cash as dollars;
 
 pub(super) fn check_identity(
     identity: Identity,
@@ -150,17 +151,4 @@ fn missing_roll_forward(findings: &mut Vec<ForecastFinding>) {
         "FR-CASH-ROLLFORWARD", ForecastReviewStatus::NotRun, None,
         "the cash roll-forward needs an ordered monthly index and one column each for ending_cash and change_in_cash".into(),
     ));
-}
-
-fn dollars(amount: f64) -> String {
-    let fixed = format!("{:.2}", amount.abs());
-    let (integer, fraction) = fixed.split_once('.').expect("two decimal places");
-    let mut result = String::with_capacity(fixed.len() + integer.len() / 3 + 1);
-    if amount.is_sign_negative() {
-        result.push('-');
-    }
-    crate::reporting::grouped_digits(&mut result, integer);
-    result.push('.');
-    result.push_str(fraction);
-    result
 }
