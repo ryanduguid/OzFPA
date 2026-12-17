@@ -10,6 +10,12 @@ The revenue bridge and Xero import use the crate's Unicode decimal digit
 table, including U+11DE0 to U+11DE9 from Unicode 17. Python 3.14 uses
 Unicode 16.0.
 
+`xero-report --gst-exclusive-control` calls `XeroReport::gst_inclusive`.
+Compare its true, false and null results with `io/xero_au.py::detect_gst_inclusive`.
+The command requires an explicit, finite positive control for this check.
+Omitting it preserves the original report receipt. Passing a malformed or
+non-positive amount is a command error.
+
 The weekly workbook port compares each Forecast and Scenarios cell and the JSON
 receipt with the signed Python source on the same YAML inputs. The ZIP encoders
 write different package metadata. Scenario labels are literal text in both
@@ -160,7 +166,7 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `runway.py` and `scenarios.py` | Reusable adjusted inputs and ordered comparisons, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
 | `cash13/exports.py` and the Xero balance sheet reader | Weekly YAML from flat and report-style balance sheets and aged CSVs, including monthly or quarterly BAS, lodgment choices and separate opening PAYG withholding |
-| `io/xero_au.py`, `io/xero_budget.py` and `memory/reimport.py` | Saved report postings and tracking totals, monthly budget reports with GST controls and read-only account and metadata comparisons |
+| `io/xero_au.py`, `io/xero_budget.py` and `memory/reimport.py` | Saved report postings and tracking totals, optional GST-exclusive revenue controls for reports and budgets and read-only account and metadata comparisons |
 | `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `memory/inspection.py` | Bounded file inventory and filename signals. File links must resolve inside the selected directory. |
 | `memory/lineage.py::profile_table` | Column names, row counts, missing values and duplicate rows from delimited text or the first Excel worksheet |

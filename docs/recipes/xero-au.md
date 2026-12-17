@@ -34,6 +34,22 @@ for timing and non-revenue receipts before they can support a revenue control.
 
 ## Load and inspect
 
+For a saved P&L, the native command returns the posting rows and totals by
+account and tracking option. This example uses a fictional, independently
+reconciled GST-exclusive revenue control of $111,000.
+
+```powershell
+au-fpa-pack xero-report .\data\xero_pl_jul2026.csv --gst-exclusive-control 111000.00
+```
+
+Read `gst_inclusive` as a comparison only. A result of `false` is consistent
+with exclusive revenue, `true` with inclusive revenue and `null` with neither
+conclusion. Omit the option if you lack a control. The receipt then omits the
+field. For a tracking comparison add `--tracking-comparison` and supply a
+control covering the same options, including unassigned amounts.
+
+Python callers can use the same comparison.
+
 ```python
 from pyfpa.io.xero_au import read_xero_report, detect_gst_inclusive
 

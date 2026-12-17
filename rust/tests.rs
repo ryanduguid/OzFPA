@@ -36,6 +36,7 @@ mod tax_schedule_tests;
 mod workspace_contract_tests;
 mod workspace_data_tests;
 mod workspace_record_tests;
+mod xero_control_tests;
 mod xero_files_tests;
 
 const BASE: &str = include_str!("example.yaml");

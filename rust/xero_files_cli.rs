@@ -7,7 +7,9 @@ use au_fpa_pack::{
 use indexmap::IndexMap;
 use serde::Serialize;
 
-const REPORT: &str = "Usage: au-fpa-pack xero-report FILE.csv [--tracking-comparison]";
+use crate::{Report, json};
+
+const REPORT: &str = "Usage: au-fpa-pack xero-report FILE.csv [--tracking-comparison] [--gst-exclusive-control AMOUNT]";
 const BUDGET: &str =
     "Usage: au-fpa-pack xero-budget BUDGET.json ACCOUNTS.json [--controls FILE.json]";
 const REIMPORT: &str = "Usage: au-fpa-pack xero-reimport COMPARISON.json";
@@ -32,6 +34,13 @@ impl<'a> ReportData<'a> {
 }
 
 #[derive(Serialize)]
+struct ControlledReport<'a> {
+    #[serde(flatten)]
+    report: ReportData<'a>,
+    gst_inclusive: Option<bool>,
+}
+
+#[derive(Serialize)]
 struct BudgetData<'a> {
     budget_id: &'a str,
     description: &'a str,
@@ -41,15 +50,43 @@ struct BudgetData<'a> {
     gst_inclusive: Option<bool>,
 }
 
-pub(crate) fn report(args: &[OsString]) -> Result<String, Box<dyn std::error::Error>> {
-    let (file, tracking) = match args {
+fn report_options(args: &[OsString]) -> Result<(bool, Option<f64>), &'static str> {
+    let mut tracking = false;
+    let mut control = None;
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--tracking-comparison") if !tracking => tracking = true,
+            Some("--gst-exclusive-control") if control.is_none() => {
+                let amount = args
+                    .next()
+                    .and_then(|value| value.to_str()?.parse::<f64>().ok())
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .ok_or("--gst-exclusive-control requires a positive finite amount")?;
+                control = Some(amount);
+            }
+            _ => return Err(REPORT),
+        }
+    }
+    Ok((tracking, control))
+}
+
+pub(crate) fn report(args: &[OsString]) -> Report {
+    let (file, options) = match args {
         [flag] if flag == "--help" || flag == "-h" => return Ok(REPORT.into()),
-        [file] => (file, false),
-        [file, flag] if flag == "--tracking-comparison" => (file, true),
-        _ => return Err(REPORT.into()),
+        [file, options @ ..] => (file, options),
+        [] => return Err(REPORT.into()),
     };
+    let (tracking, control) = report_options(options)?;
     let report = read_xero_report(Path::new(file), tracking)?;
-    Ok(serde_json::to_string(&ReportData::new(&report)?)?)
+    let data = ReportData::new(&report)?;
+    match control {
+        Some(amount) => json(ControlledReport {
+            report: data,
+            gst_inclusive: report.gst_inclusive(Some(amount)),
+        }),
+        None => json(data),
+    }
 }
 
 pub(crate) fn budget(args: &[OsString]) -> Result<String, Box<dyn std::error::Error>> {

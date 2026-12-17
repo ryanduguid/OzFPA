@@ -24,7 +24,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack manifest-write DIRECTORY [--unhashed RELATIVE_FILE]...
        au-fpa-pack manifest-verify DIRECTORY
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
-       au-fpa-pack xero-report FILE.csv [--tracking-comparison]
+       au-fpa-pack xero-report FILE.csv [--tracking-comparison] [--gst-exclusive-control AMOUNT]
        au-fpa-pack hardcode-report FILE.xlsx [--sheet NAME] [--allowed NUMBERS]
        au-fpa-pack verify-structure FILE.xlsx
        au-fpa-pack xero-budget BUDGET.json ACCOUNTS.json [--controls FILE.json]
