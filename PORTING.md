@@ -382,8 +382,9 @@ Each run visits the first day and dates on which money could move. It keeps
 one minimum per run and replays the stream to recover the selected paths.
 Only those paths need the full calendar. The simulation works in whole cents.
 
-The comparison uses current source rules, including the limit of 3 alternatives,
-case-insensitive scenario names, opening overrides and extra weekly amounts.
+The comparison uses current source rules, including the limit of 8 alternatives
+(3 in the released 0.12.1 wheel), case-insensitive scenario names, opening
+overrides and extra weekly amounts.
 The checkout and wheel comparisons run the same 666 cases, including
 surrounding spaces on a scheduled flow name, a disabled metric, negative
 actuals and integer weights larger than the exact range of binary64.

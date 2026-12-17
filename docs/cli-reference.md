@@ -232,7 +232,7 @@ asserts these flows.
 `openfpa cash13 <folder> --config cash13.yaml --out cash13.xlsx [--scenarios scenarios.yaml]`
 builds the 13-week forecast workbook (`Forecast` sheet) and emits JSON with
 `closing_cash` and `runway`. Pass `--scenarios` with a YAML file holding a
-top-level `scenarios:` list of up to 3 named overrides (`receipts`,
+top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `disbursements`, `add_receipts`, `add_disbursements`, `extra_receipts`,
 `extra_payments` or `opening_cash`) to add a `Scenarios` sheet and return
 `scenarios` comparing the base and each scenario side by side with
@@ -255,7 +255,7 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   `balance_sheet_date`, `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
   `config` from those exports as `cash13-from-export` does, and returns the
   derivation under `derived`. With an optional `scenarios` path (a YAML file
-  of up to 3 named scenarios overriding flows, `extra_receipts`,
+  of up to 8 named scenarios overriding flows, `extra_receipts`,
   `extra_payments` or `opening_cash`), it adds a `Scenarios` sheet and returns
   `scenarios` side by side with closing cash (`ending_cash`) and the lowest
   week (`min_week` and `min_cash`). Each export and scenario path is confined

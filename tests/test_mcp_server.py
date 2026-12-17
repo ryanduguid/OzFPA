@@ -438,6 +438,21 @@ def test_cash13_tool_combines_export_and_scenarios(folder):
     assert content["scenarios"][1]["ending_cash"] == 75200.0
 
 
+def test_cash13_tool_writes_workbook_with_eight_scenarios(folder):
+    (folder / "eight.yaml").write_text(
+        "scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(1, 9)),
+        encoding="utf-8",
+    )
+    result = _call(folder, "cash13_workbook", {
+        "config": "cash13.yaml", "out": "eight.xlsx", "scenarios": "eight.yaml",
+    })
+    assert "isError" not in result
+    assert [r["scenario"] for r in result["structuredContent"]["scenarios"]] == [
+        "base", *(f"s{i}" for i in range(1, 9)),
+    ]
+    assert (folder / "eight.xlsx").is_file()
+
+
 @pytest.mark.parametrize(
     ("scenarios_value", "body", "message"),
     [
@@ -446,7 +461,11 @@ def test_cash13_tool_combines_export_and_scenarios(folder):
         ("", None, "non-empty path"),
         (None, None, "non-empty path"),
         ("missing.yaml", None, "missing.yaml"),
-        ("scenarios.yaml", "scenarios:\n  - name: a\n  - name: b\n  - name: c\n  - name: d\n", "at most 3"),
+        (
+            "scenarios.yaml",
+            "scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(9)),
+            "at most 8",
+        ),
         ("scenarios.yaml", "scenarios:\n  - name: ''\n", "empty"),
         ("scenarios.yaml", "scenarios:\n  - name: a\n    opening_cash: .nan\n", "opening_cash"),
         ("scenarios.yaml", "scenarios:\n  - name: a\n    extra_receipts:\n      14: 100\n", "at most 13"),

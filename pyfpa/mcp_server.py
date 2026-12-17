@@ -303,7 +303,7 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
             "description": (
                 "Build the 13-week direct-method cash flow from a Cash13Config YAML file "
                 "and write it to an .xlsx workbook; returns the cash trough, closing cash "
-                "and the weeks below zero. With scenarios (a YAML file of up to 3 named "
+                "and the weeks below zero. With scenarios (a YAML file of up to 8 named "
                 "scenarios, each overriding flows, extra weekly receipts or payments and "
                 "opening cash), also add a Scenarios sheet and return each scenario beside "
                 "the base with its closing cash and lowest week. With export, first derive "

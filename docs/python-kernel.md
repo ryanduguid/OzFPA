@@ -32,7 +32,7 @@ scenarios = pyfpa.load_cash13_scenarios("examples/ridgeline/scenarios.yaml")
 print(pyfpa.compare_scenarios(cash_config, scenarios))
 ```
 
-`load_cash13_scenarios` and `compare_scenarios` accept up to 3 unique scenario
+`load_cash13_scenarios` and `compare_scenarios` accept up to 8 unique scenario
 names besides `'base'`, and `compare_scenarios` returns one row per scenario,
 base first, with the cash trough (`min_cash`), its week (`min_week`), the first
 negative week, every week below zero (`negative_weeks`, a list) and closing cash

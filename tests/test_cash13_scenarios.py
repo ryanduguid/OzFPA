@@ -192,18 +192,32 @@ def test_extra_week_past_horizon_is_refused() -> None:
 
 
 def test_more_than_max_scenarios_and_case_collisions_are_refused(tmp_path: Path) -> None:
-    four = [Scenario(name=f"s{i}") for i in range(MAX_SCENARIOS + 1)]
-    with pytest.raises(ValueError, match="at most 3 scenarios"):
-        pyfpa.compare_scenarios(_base(), four)
+    max_cases = [Scenario(name=f"s{i}") for i in range(MAX_SCENARIOS)]
+    at_limit = pyfpa.compare_scenarios(_base(), max_cases)
+    assert len(at_limit) == MAX_SCENARIOS + 1
+
+    too_many = [Scenario(name=f"s{i}") for i in range(MAX_SCENARIOS + 1)]
+    with pytest.raises(ValueError, match="at most 8 scenarios"):
+        pyfpa.compare_scenarios(_base(), too_many)
     with pytest.raises(ValueError, match="must not be 'base'"):
         pyfpa.compare_scenarios(_base(), [Scenario(name=" Base ")])
     with pytest.raises(ValueError, match="must be unique"):
         pyfpa.compare_scenarios(_base(), [Scenario(name="Upside"), Scenario(name="upside")])
 
-    file_four = tmp_path / "four.yaml"
-    file_four.write_text("scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(4)), encoding="utf-8")
-    with pytest.raises(ValueError, match="at most 3 scenarios"):
-        pyfpa.load_cash13_scenarios(file_four)
+    file_at_limit = tmp_path / "eight.yaml"
+    file_at_limit.write_text(
+        "scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(MAX_SCENARIOS)),
+        encoding="utf-8",
+    )
+    assert len(pyfpa.load_cash13_scenarios(file_at_limit)) == MAX_SCENARIOS
+
+    file_too_many = tmp_path / "nine.yaml"
+    file_too_many.write_text(
+        "scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(MAX_SCENARIOS + 1)),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="at most 8 scenarios"):
+        pyfpa.load_cash13_scenarios(file_too_many)
 
 
 @pytest.mark.parametrize(
@@ -373,7 +387,7 @@ def test_cli_cash13_refuses_bad_inputs_without_touching_existing_workbook(tmp_pa
     bad_scenarios = tmp_path / "bad_scenarios.yaml"
     for text in (
         "scenarios:\n  - name: ''\n",
-        "scenarios:\n  - name: a\n  - name: b\n  - name: c\n  - name: d\n",
+        "scenarios:\n" + "".join(f"  - name: s{i}\n" for i in range(1, 10)),
         "scenarios:\n  - name: a\n    extra_receipts:\n      14: 100\n",
         "scenarios: [\n",
     ):
