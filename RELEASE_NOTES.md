@@ -28,10 +28,10 @@ Changed:
   both the Python kernel (`pyfpa/cash13/scenarios.py`, `pyfpa/cli.py`, `pyfpa/mcp_server.py`) and the Rust crate
   (`rust/lib.rs`, `rust/mcp-tools.json`), with matching CLI, MCP workbook and Rust tests and documentation (#440).
 - Tightened decimal precision, reconciliation and workspace safety across Python and Rust: single-period and monthly
-  ledger readers sum original decimal postings before converting to floating point, preserving exact half-cent controls
-  and small opposing balances in financial year summaries; workspace writes share `.fpa/.registry.lock`; Excel
-  structure checks recognise numeric table headings, Unicode names, quoted sheet names, Excel errors, signed array
-  entries and percentage powers (#404).
+  ledger readers sum original decimal postings before converting to floating point to preserve exact half-cent controls,
+  whilst financial year summaries (`fy_summary`) retain small opposing balances via exact float summation; workspace
+  writes share `.fpa/.registry.lock`; Excel structure checks recognise numeric table headings, Unicode names, quoted
+  sheet names and Excel errors, and formula hardcode checks recognise signed array entries and percentage powers (#404).
 - Xero P&L tracking-comparison imports now reconcile each row's `Unassigned,Total` columns using exact decimal
   arithmetic before importing tracking options in both Python (`pyfpa/io/xero_au.py`, `pyfpa/io/pl_csv.py`) and Rust
   (`rust/xero_report_parse.rs`, `rust/source_reconciliation.rs`) (#434).
