@@ -171,7 +171,7 @@ fn decimal(value: f64) -> BigDecimal {
         .expect("finite decimal")
 }
 
-fn ledger_amount(value: f64, text: &str, negative: bool) -> Result<BigDecimal, String> {
+pub(crate) fn ledger_amount(value: f64, text: &str, negative: bool) -> Result<BigDecimal, String> {
     let bad = || "control amount out of range".to_string();
     // Keep tiny postings for zero-tolerance controls. Limit how many zeroes
     // a short exponent can add when the input already rounds to binary zero.

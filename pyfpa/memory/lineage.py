@@ -4,7 +4,6 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
@@ -13,7 +12,7 @@ import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from pyfpa.io.loaders import read_optional_yaml, write_yaml
-from pyfpa.io.pl_csv import _account_csv, _posting
+from pyfpa.io.pl_csv import _account_csv, _ledger_amount
 
 
 def required_text(value: str) -> str:
@@ -256,20 +255,6 @@ def _account_rows(
 
 
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
-
-
-def _ledger_amount(raw: str | None) -> Fraction:
-    value, text, negative = _posting(raw)
-    # Preserve small postings whilst bounding expansion of short exponents
-    # that already round the input to binary zero.
-    if not value:
-        digits, _, exponent = text.lower().partition("e")
-        if not Decimal(digits):
-            return Fraction()
-        if exponent and Decimal(exponent) < -1024:
-            raise ValueError("control amount out of range")
-    amount = Fraction(Decimal(text))
-    return -amount if negative else amount
 
 
 def _reported(amount: Fraction, label: str) -> float:

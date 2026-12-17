@@ -76,10 +76,11 @@ off. Save the workbook as CSV from Excel first: totals in
 the `.xlsx` are formulas whose cached values are 0, which a reader relying
 on those cached values would take at face value.
 
-Xero's **Compare Region** export puts tracking options across columns, for
-example `Account,Eastside,North,South,West Coast,Unassigned` (observed
-13 September 2026). Confirm the source is a single-period P&L with one option
-per amount column, then load it directly:
+Xero's **Compare Region** export puts tracking options across columns.
+On 17 December 2026 the heading was
+`Account,Eastside,North,South,West Coast,Unassigned,Total`.
+Confirm the source is a single-period P&L. Recalculate the workbook in
+Excel before saving as CSV so the totals reflect the formulas.
 
 ```python
 report = read_xero_report("data/xero_pl_regions.csv", tracking_comparison=True)
@@ -91,10 +92,15 @@ This mode normalises every option's posting accounts and maps `Unassigned`
 to `(untracked)`. Reconcile every option and the combined total before use.
 The default period mode remains separate: names such as `2026` could be a
 year or a tracking option, so the CSV header cannot establish the mode.
-Tracking mode refuses duplicate or blank option names, a `Total` column,
-the reserved `(untracked)` label, malformed amounts and incomplete posting
-rows. Custom totals, renamed derived rows and multi-category layouts are
-outside this observed contract.
+With a final `Unassigned,Total` pair, the reader checks that each
+row's options sum exactly to its total,
+including subtotals and net profit. Supply a value for each amount.
+Use zero for a known zero. The reader excludes the total from the options.
+If all activity is unassigned, Xero can omit the named regions.
+Exports without a total still work. Other `Total` headings, duplicate or
+blank options, the reserved `(untracked)` label, malformed amounts and
+incomplete posting rows are refused. Custom totals, renamed derived rows
+and multi-category layouts are outside this format.
 
 Existing flat `Code,Account,Amount,Tracking Option` files still load without
 the flag. Their amounts must already be signed, with one row per posting

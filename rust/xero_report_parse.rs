@@ -8,6 +8,7 @@ use regex::Regex;
 
 use crate::inputs::space;
 use crate::python_text::decimal_digit;
+use crate::source_reconciliation::ledger_amount;
 use crate::xero_csv::{self, Row, quoted, quoted_list};
 
 use super::{XeroReport, XeroRow};
@@ -237,6 +238,7 @@ struct ReportLayout<'a> {
     value: usize,
     width: usize,
     tracking: bool,
+    has_total: bool,
     options: &'a [&'a str],
     path: &'a Path,
 }
@@ -298,6 +300,37 @@ fn cell_text(row: &Row, index: usize) -> &str {
         .trim_matches(space)
 }
 
+fn check_tracking_total(row: &Row, width: usize) -> Result<(), String> {
+    if row.cells.len() != width
+        || row.cells[1..].iter().any(|cell| {
+            cell.trim_matches(space)
+                .trim_matches(['$', ',', ' '])
+                .is_empty()
+        })
+    {
+        return Err(format!(
+            "incomplete tracking amounts in Xero report row {}",
+            row.line
+        ));
+    }
+    let amount = |cell: &str| {
+        xero_csv::with_amount(cell, ledger_amount)
+            .and_then(Result::ok)
+            .ok_or_else(|| format!("invalid tracking amount in Xero report row {}", row.line))
+    };
+    let mut total = bigdecimal::BigDecimal::default();
+    for cell in &row.cells[1..width - 1] {
+        total += amount(cell)?;
+    }
+    if total != amount(&row.cells[width - 1])? {
+        return Err(format!(
+            "tracking total mismatch in Xero report row {}",
+            row.line
+        ));
+    }
+    Ok(())
+}
+
 fn skip_or_reject_row(
     row: &Row,
     label: &str,
@@ -305,6 +338,10 @@ fn skip_or_reject_row(
     layout: &ReportLayout<'_>,
     headings: &HashSet<String>,
 ) -> Result<bool, String> {
+    let derived = DERIVED.contains(&label.to_lowercase().as_str());
+    if layout.has_total && (!blank || derived || label.starts_with("Total ")) {
+        check_tracking_total(row, layout.width)?;
+    }
     if !layout.tracking
         && row
             .cells
@@ -317,7 +354,7 @@ fn skip_or_reject_row(
             row.line,
         ));
     }
-    if DERIVED.contains(&label.to_lowercase().as_str()) {
+    if derived {
         return Ok(true);
     }
     if let Some(total) = label.strip_prefix("Total ") {
@@ -433,12 +470,19 @@ pub(super) fn report(
             path.display()
         ));
     }
-    let options = report_options(rows, start, name, first, &columns, path, tracking)?;
+    let has_total = tracking && columns.ends_with(&["Unassigned", "Total"]);
+    let headings = if has_total {
+        &columns[..columns.len() - 1]
+    } else {
+        &columns
+    };
+    let options = report_options(rows, start, name, first, headings, path, tracking)?;
     let layout = ReportLayout {
         name,
         value,
         width,
         tracking,
+        has_total,
         options: &options,
         path,
     };
