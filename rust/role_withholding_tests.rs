@@ -200,6 +200,16 @@ fn withholding_calculator_checks_the_request_response_and_process_result() {
 }
 
 #[test]
+fn withholding_refuses_an_existing_file_that_cannot_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("empty.exe");
+    fs::write(&file, []).unwrap();
+    let error = calculate_role_withholding(&json!([pay()]).to_string(), &file, "fixture", WAIT)
+        .unwrap_err();
+    assert!(error.contains("could not complete"), "{error}");
+}
+
+#[test]
 fn withholding_preserves_decimal_spelling_and_the_financial_year_boundary() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -211,7 +221,7 @@ fn withholding_preserves_decimal_spelling_and_the_financial_year_boundary() {
     response["amounts"]["withholding"] = json!("0.00");
     fs::write(dir.join("reply"), response.to_string()).unwrap();
     let mut pays = Vec::new();
-    for value in ["-0.00", "12e1", "0.01", "１_２.00", "0.12e+2"] {
+    for value in ["-0.00", "12e1", "1e1", "0.01", "１_２.00", "0.12e+2"] {
         before["earnings"] = json!(value);
         pays.push(before.clone());
     }
@@ -222,6 +232,6 @@ fn withholding_preserves_decimal_spelling_and_the_financial_year_boundary() {
         .iter()
         .map(|row| row.earnings.as_str())
         .collect();
-    assert_eq!(amounts, ["-0.00", "1.2E+2", "0.01", "12.00", "12"]);
-    assert_eq!(report.evidence_json, vec![response.to_string(); 5]);
+    assert_eq!(amounts, ["-0.00", "1.2E+2", "1E+1", "0.01", "12.00", "12"]);
+    assert_eq!(report.evidence_json, vec![response.to_string(); 6]);
 }
