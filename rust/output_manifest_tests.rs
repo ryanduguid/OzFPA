@@ -19,7 +19,7 @@ fn checked(folder: &Path, expected_status: i32) -> Vec<String> {
     serde_json::from_value(reply["problems"].clone()).unwrap()
 }
 
-fn checksum(data: &[u8]) -> String {
+pub(super) fn checksum(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .fold(String::new(), |mut hex, byte| {
@@ -143,10 +143,27 @@ fn output_manifest_reuses_identical_bytes_and_replaces_changed_or_corrupt_output
 }
 
 #[test]
-fn output_manifest_checks_usage_and_preserves_the_previous_manifest_during_a_write() {
+fn output_manifest_checks_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let name = temp.path().to_str().unwrap();
+    for args in [
+        &["manifest-write"][..],
+        &["manifest-verify", name, "--unhashed", "x"][..],
+        &["manifest-write", name, "--unhashed"][..],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(str::from_utf8(&output.stderr).unwrap().contains("Usage:"));
+    }
+    assert!(run(&["manifest-verify", "--help"]).status.success());
+    assert!(run(&["manifest-write", "-h"]).status.success());
+}
+
+#[test]
+fn output_manifest_preserves_the_previous_manifest_during_a_write() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path();
-    let name = folder.to_str().unwrap();
     let manifest = folder.join(MANIFEST);
     assert_eq!(checked(folder, 1), ["missing: manifest.json"]);
     assert_eq!(
@@ -166,18 +183,6 @@ fn output_manifest_checks_usage_and_preserves_the_previous_manifest_during_a_wri
             ["manifest.json: not a ozfpa-output-manifest/1 manifest"]
         );
     }
-    for args in [
-        &["manifest-write"][..],
-        &["manifest-verify", name, "--unhashed", "x"][..],
-        &["manifest-write", name, "--unhashed"][..],
-    ] {
-        let output = run(args);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(output.stdout.is_empty());
-        assert!(str::from_utf8(&output.stderr).unwrap().contains("Usage:"));
-    }
-    assert!(run(&["manifest-verify", "--help"]).status.success());
-    assert!(run(&["manifest-write", "-h"]).status.success());
     let old = fs::read(&manifest).unwrap();
     let staging = folder.join(".fpa-mcp-00000000000000000000000000000000");
     fs::create_dir(&staging).unwrap();

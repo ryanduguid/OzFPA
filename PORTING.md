@@ -6,6 +6,31 @@ The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
 command name so the 2 installations can share a directory.
 
+## Cash planning and ledger checks
+
+The native `invoice-cash`, `supplier-cash`, `restricted-cash`, `grant-cash`,
+`project-cash` and `quarter-close` commands read the existing example inputs.
+Compare amounts, dates, identifiers, allocations, evidence and refusal cases
+with the Python consumers used by the joined workflows. Preserve the original
+bytes for digest checks. The optional quarter ZIP holds the same 4 workpapers
+and forecast snapshots, 8 CSVs, 3 scored snapshots and one quarter summary.
+Compare contained records, not ZIP metadata.
+
+`revenue-bridge` extends the existing price, volume and mix calculation with
+both ledger differences and their unexplained change. `cash13-decisions`
+and `opening-buffer` use the weekly forecast model. Weekly cash keeps binary64
+precision. Ledger values use decimal strings. Use ISO dates, non-blank
+evidence, unique record keys and the bounded amounts in each example.
+
+Run `cargo run --locked --example utility_demo` from the checkout for the
+invoice and revenue workpapers. The `ridgeline` Cargo example writes the
+decision pack and the liquidity grid. These replace the standalone
+`utility_demo.py`, `operating_variance.py`, `decisions.py` and
+`liquidity_grid.py` examples. Run `cargo test --locked --example ridgeline`
+as well as the main suite. The monthly demo still uses the Python workbook API.
+
+## Existing comparisons
+
 The revenue bridge and Xero import use the crate's Unicode decimal digit
 table, including U+11DE0 to U+11DE9 from Unicode 17. Python 3.14 uses
 Unicode 16.0.

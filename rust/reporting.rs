@@ -62,6 +62,23 @@ pub(crate) fn grouped_digits(text: &mut String, integer: &str) {
     }
 }
 
+/// Format a signed cash amount with grouped digits and 2 decimal places.
+/// This is a display value. Keep the original amount for calculations.
+pub fn format_cash(amount: f64) -> String {
+    let fixed = format!("{:.2}", amount.abs());
+    let Some((integer, fraction)) = fixed.split_once('.') else {
+        return amount.to_string();
+    };
+    let mut result = String::with_capacity(fixed.len() + integer.len() / 3 + 1);
+    if amount.is_sign_negative() {
+        result.push('-');
+    }
+    grouped_digits(&mut result, integer);
+    result.push('.');
+    result.push_str(fraction);
+    result
+}
+
 fn money(text: &mut String, value: Amount) -> Result<(), String> {
     let digits = match value {
         Amount::Integer(n) => n.unsigned_abs().to_string(),

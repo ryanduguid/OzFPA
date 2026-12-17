@@ -58,10 +58,14 @@ pub struct PriceVolumeMixLine {
 }
 
 fn money<S: Serializer>(cents: &BigInt, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&formatted(cents))
+}
+
+fn formatted(cents: &BigInt) -> String {
     let sign = if cents.sign() == Sign::Minus { "-" } else { "" };
     let digits = cents.magnitude().to_str_radix(10);
     let (whole, fraction) = digits.split_at(digits.len().saturating_sub(2));
-    serializer.serialize_str(&format!("{sign}{whole:0>1}.{fraction:0>2}"))
+    format!("{sign}{whole:0>1}.{fraction:0>2}")
 }
 
 #[derive(Deserialize)]
@@ -174,7 +178,6 @@ fn rounded_revenue(units: &Amount, price: &Amount) -> BigInt {
     rounded_cents(revenue, &scale)
 }
 
-/// Split the change in revenue from the `lines` in the supplied YAML or JSON.
 fn build_pvm_line(
     row: Line<'_>,
     prior_units: &BigUint,
@@ -208,18 +211,22 @@ fn build_pvm_line(
     }
 }
 
+/// Split the change in revenue from the `lines` in the supplied YAML or JSON.
 ///
 /// Use comparable units, unique line names, and non-negative integer or
 /// plain decimal amounts. Prior units must total more than zero.
 pub fn price_volume_mix(config: &str) -> Result<PriceVolumeMix, String> {
     // JSON permits surrogate pairs in escaped names. The YAML reader does not.
     let input: Input = serde_json::from_str(config).or_else(|_| parse(config))?;
-    if input.lines.is_empty() {
+    calculate(&input.lines)
+}
+
+fn calculate(rows: &[Mapping]) -> Result<PriceVolumeMix, String> {
+    if rows.is_empty() {
         return Err("At least one line is required".into());
     }
-    let mut names = HashSet::with_capacity(input.lines.len());
-    let lines = input
-        .lines
+    let mut names = HashSet::with_capacity(rows.len());
+    let lines = rows
         .iter()
         .map(|row| parse_line(row, &mut names))
         .collect::<Result<Vec<_>, _>>()?;
@@ -257,6 +264,10 @@ pub fn price_volume_mix(config: &str) -> Result<PriceVolumeMix, String> {
         method: METHOD,
     })
 }
+
+#[path = "revenue_bridge.rs"]
+mod ledger;
+pub use ledger::revenue_bridge;
 
 #[cfg(test)]
 #[path = "pvm_tests.rs"]

@@ -1,0 +1,16 @@
+{
+  "control_balance": "5500",
+  "cutoff": "2026-09-30",
+  "invoices": [
+    {
+      "id": "I1", "original": "10000", "settled": "4000", "outstanding": "6000",
+      "due_date": "2026-10-01", "expected_date": "2026-11-01", "disputed": "1000",
+      "apply_to": "", "evidence": "Fabricated invoice and receipt"
+    },
+    {
+      "id": "CN1", "original": "-500", "settled": "0", "outstanding": "-500",
+      "due_date": "2026-10-01", "expected_date": "2026-11-01", "disputed": "0",
+      "apply_to": "I1", "evidence": "Fabricated credit allocation"
+    }
+  ]
+}

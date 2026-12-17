@@ -3,7 +3,7 @@
 Build the fabricated workpaper with the grant workpapers CLI, `apps/grant-acquittal-workpapers/grant_workpaper.py` in Accounting Review Pipeline, then run this consumer from the OzFPA checkout:
 
 ```powershell
-uv run --locked python examples/restricted-cash/grant_cash.py --workpaper path/to/workpaper.json --workpaper-sha256 EXPECTED_SHA256 --plan examples/restricted-cash/grant-plan.json
+cargo run --locked --bin au-fpa-pack -- grant-cash .\path\to\workpaper.json --workpaper-sha256 EXPECTED_SHA256 --plan .\examples\restricted-cash\grant-plan.json
 ```
 
 The digest binds the exact producer output. Supply it from the trusted build or review record, rather than accepting a digest offered beside an untrusted replacement. Entity, currency and period must match. The forecast begins the day after the workpaper's ledger end. The portable utility-workflows recipe performs both steps and passes the digest of its own generated workpaper.

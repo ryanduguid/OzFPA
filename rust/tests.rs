@@ -1,11 +1,17 @@
 use au_fpa_pack::{cash13, risk_week_actions};
 use std::process::Command;
 
+mod grant_cash_tests;
 mod payroll_due_tests;
 mod payroll_events_tests;
 mod payroll_forecast_tests;
+mod planning_cash_tests;
+mod project_cash_tests;
+mod quarter_close_tests;
+mod revenue_bridge_tests;
 mod role_withholding_tests;
 mod tax_cashflow_tests;
+mod weekly_decision_tests;
 mod withholding_fixture;
 
 mod analysis_cli_tests;

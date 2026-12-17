@@ -1,9 +1,9 @@
 # Supplier invoices to planned cash
 
-Run from the OzFPA checkout:
+Run the native command from the OzFPA checkout.
 
 ```powershell
-uv run --locked python examples/creditor-cash/supplier_cash.py
+cargo run --locked --bin au-fpa-pack -- supplier-cash .\examples\creditor-cash\example.json
 ```
 
 The canonical JSON example keeps a $6,000 supplier invoice, $2,000 settlement and $500 credit separate. The $3,500 net balance agrees to the supplied payables control and is scheduled as $1,000 plus $2,500. No payment is executed.

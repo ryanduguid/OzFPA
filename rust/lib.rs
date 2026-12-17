@@ -9,6 +9,7 @@ mod calendar;
 mod capital;
 mod cash13_exports;
 mod cash13_workbook;
+mod cash_inputs;
 mod collections;
 #[cfg(test)]
 mod coverage_core_tests;
@@ -39,10 +40,13 @@ mod fbt;
 mod figures;
 mod forecast_review;
 mod forecast_score;
+mod grant_cash;
+mod grant_liquidity;
 mod gst;
 mod hardcodes;
 mod income_tax;
 mod inputs;
+mod invoice_cash;
 mod lineage_registry;
 mod mcp;
 mod mcp_tools;
@@ -58,14 +62,18 @@ mod payroll_due;
 mod payroll_events;
 mod payroll_forecast;
 mod portfolio;
+mod project_cash;
 mod pvm;
 mod python_text;
+mod quarter_archive;
+mod quarter_close;
 mod random;
 mod receivables;
 mod reconcile;
 mod reforecast;
 mod reporting;
 mod research;
+mod restricted_cash;
 mod role_payments;
 mod role_withholding;
 #[cfg(test)]
@@ -84,6 +92,7 @@ mod tax_cashflow;
 mod tax_dates;
 mod tax_report;
 mod weekly;
+mod weekly_decisions;
 #[cfg(test)]
 mod weekly_tests;
 mod workbook;
@@ -145,11 +154,13 @@ pub use fbt::{fbt_schedule, fbt_weekly_flows};
 pub use figures::{FigureTie, figure_problems, figure_ties};
 pub use forecast_review::{ForecastFinding, ForecastReview, ForecastReviewStatus, review_forecast};
 pub use forecast_score::{score_forecast, score_forecast_from_config};
+pub use grant_cash::grant_cash;
 pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, monthly_gst};
 pub use gst::{Channel as LodgmentChannel, Cycle as BasCycle};
 pub use hardcodes::{Hardcode, HardcodeReport, KERNEL_LITERALS, formula_literals, hardcode_report};
 pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
 pub use inputs::{Config, Flow, Recurrence};
+pub use invoice_cash::{invoice_cash, supplier_cash};
 pub use lineage_registry::{MappingRule, SourceRecord};
 pub use mcp::McpServer;
 pub use model::{apply_receipt_delay, cashflow_from_config};
@@ -180,7 +191,10 @@ pub use portfolio::{
     BestSnapshot, MINEABLE_DRIVERS, Portfolio, PriorCandidate, PriorValidation, SkillCandidate,
     best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
 };
-pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix};
+pub use project_cash::project_cash;
+pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix, revenue_bridge};
+pub use quarter_archive::quarter_archive;
+pub use quarter_close::quarter_close;
 pub use receivables::{
     Id, Invoice, PaidHistory, Prediction, Predictions, collection_profile_from_history,
     predicted_receipts,
@@ -190,11 +204,12 @@ pub use reconcile::{
     variance_summary_from_config,
 };
 pub use reforecast::{InvoiceChange, Reforecast, reforecast_from_actuals};
-pub use reporting::{BriefingRunway, to_briefing_md};
+pub use reporting::{BriefingRunway, format_cash, to_briefing_md};
 pub use research::{
     EpochEvaluation, EpochEvidence, EpochStatus, MetricDirection, MetricObjective, ResearchEpoch,
     ResearchObjective, evaluate_challenger,
 };
+pub use restricted_cash::restricted_cash;
 pub use role_payments::RolePayment;
 pub use role_withholding::{WithholdingReport, calculate_role_withholding};
 pub use schedules::{
@@ -224,6 +239,7 @@ pub use tax_cashflow::{
 pub use tax_dates::{TaxFlows, TaxPayment};
 pub use tax_report::{TaxRow, payments_by_month, tax_report};
 pub use weekly::{apply_scenario, expand_flow, load_cash13_config};
+pub use weekly_decisions::{cash13_decisions, opening_buffer};
 pub use workbook_output::{ModelExport, model_export, model_to_excel};
 pub use workspace_admin::{CompanyWorkspace, InitResult};
 pub use workspace_connectors::{
@@ -317,6 +333,13 @@ pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String>
 
 /// Forecast already loaded weekly inputs, optionally comparing a YAML list of scenarios.
 pub fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forecast, String> {
+    forecast_cases(cfg, scenarios).map(|(report, _)| report)
+}
+
+fn forecast_cases(
+    cfg: &Config,
+    scenarios: Option<&str>,
+) -> Result<(Forecast, Vec<Scenario>), String> {
     cfg.validate()?;
     let alternatives = match scenarios {
         Some(text) => {
@@ -332,20 +355,23 @@ pub fn cash13_from_config(cfg: &Config, scenarios: Option<&str>) -> Result<Forec
     let mut names = vec![String::from("base")];
     let weekly = cfg.project(&Scenario::default())?;
     let mut summaries = vec![cfg.summary("base", &weekly)];
-    for case in alternatives {
+    for case in &alternatives {
         let label = name(&case.name)?;
         let folded = default_case_fold_str(label);
         if names.contains(&folded) {
             return Err("scenario names must be unique and must not be 'base'".into());
         }
         names.push(folded);
-        let path = cfg.project(&case).map_err(|e| format!("{label}: {e}"))?;
+        let path = cfg.project(case).map_err(|e| format!("{label}: {e}"))?;
         summaries.push(cfg.summary(label, &path));
     }
-    Ok(Forecast {
-        weekly,
-        scenarios: summaries,
-    })
+    Ok((
+        Forecast {
+            weekly,
+            scenarios: summaries,
+        },
+        alternatives,
+    ))
 }
 
 impl Config {

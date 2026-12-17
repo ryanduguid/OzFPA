@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cash13_export_cli;
+mod cash_cli;
 mod driver_cli;
 mod output_manifest_cli;
 mod portfolio_cli;
@@ -21,6 +22,8 @@ use std::{
 
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
        au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
+       au-fpa-pack cash13-decisions CONFIG.yaml --scenarios SCENARIOS.yaml
+       au-fpa-pack opening-buffer CONFIG.yaml --floor AMOUNT
        au-fpa-pack manifest-write DIRECTORY [--unhashed RELATIVE_FILE]...
        au-fpa-pack manifest-verify DIRECTORY
        au-fpa-pack cash13-from-export [ROOT] --balance-sheet FILE --bank-account NAME --window-start DATE --out FILE [OPTIONS]
@@ -70,6 +73,12 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack reconcile-source [ROOT] --source-id ID [--file PATH] [OPTIONS]
        au-fpa-pack cash-floor-bands CONFIG.yaml
        au-fpa-pack collections CONFIG.yaml
+       au-fpa-pack invoice-cash INVOICES.json
+       au-fpa-pack supplier-cash PLAN.json
+       au-fpa-pack restricted-cash PLAN.json
+       au-fpa-pack project-cash PACK
+       au-fpa-pack quarter-close CASE.json [--archive NEW.zip]
+       au-fpa-pack grant-cash WORKPAPER.json --workpaper-sha256 SHA256 --plan PLAN.json
        au-fpa-pack collection-profile CONFIG.yaml
        au-fpa-pack risk-week-actions CONFIG.yaml
        au-fpa-pack predicted-receipts CONFIG.yaml
@@ -102,6 +111,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
+       au-fpa-pack revenue-bridge SERVICES.json
        au-fpa-pack fy-summary MONTHS.yaml [--by fy|half|quarter] [--require-complete]
        au-fpa-pack pl-csv FILE.csv
        au-fpa-pack reconcile CONFIG.yaml
@@ -312,6 +322,7 @@ fn config_report(command: &str, file: &Path) -> Report {
         "divest" => divest,
         "net-debt-to-ebitda" => net_debt_to_ebitda,
         "price-volume-mix" => price_volume_mix,
+        "revenue-bridge" => revenue_bridge,
         "reconcile" => reconcile_from_config,
         "variance-summary" => variance_summary_from_config,
         "segment-pnl" => segment_pnl_from_config,
@@ -328,6 +339,9 @@ fn config_report(command: &str, file: &Path) -> Report {
         "monthly-settlement" => monthly_settlement,
         "weekly-settlement" => settlement_weekly_flows,
         "collections" => collections,
+        "invoice-cash" => invoice_cash,
+        "supplier-cash" => supplier_cash,
+        "restricted-cash" => restricted_cash,
         "collection-profile" => collection_profile_from_history,
         "risk-week-actions" => risk_week_actions,
         "predicted-receipts" => predicted_receipts,
@@ -341,11 +355,8 @@ fn config_report(command: &str, file: &Path) -> Report {
 
 fn file_report(command: &str, args: &[OsString]) -> Report {
     match (command, args) {
+        (cmd, _) if cash_cli::supports(cmd) => cash_cli::run(cmd, args),
         ("verify-structure", [file]) => json(au_fpa_pack::verify_structure(file.as_ref())?),
-        ("cash13-workbook", [config, output, rest @ ..]) => {
-            let scenarios = option(rest, "--scenarios")?;
-            json(au_fpa_pack::cash13_workbook(config, output, scenarios)?)
-        }
         ("model-assumptions", [config, rest @ ..]) => {
             let previous = option(rest, "--previous")?.map(read).transpose()?;
             json(au_fpa_pack::model_assumptions(

@@ -99,7 +99,7 @@ pub struct Alternatives {
     pub scenarios: Vec<Scenario>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub name: String,
@@ -118,7 +118,7 @@ pub struct Scenario {
     pub extra_payments: BTreeMap<usize, f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     name: String,
