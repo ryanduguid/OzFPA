@@ -1,3 +1,48 @@
+# v0.13.0
+
+Released 18 December 2026. Includes PRs #404, #423-#426 and #428-#440.
+
+Added:
+
+- Native Rust library and `au-fpa-pack` binary (`rust/`, `#![forbid(unsafe_code)]`, crate version `0.1.0`) covering
+  weekly cash forecasting and scoring, monthly financial models, verified Excel workbooks, Australian tax cash flows
+  and payment plans, Xero reports, budgets and re-imports, MCP server endpoints and capability-confined workspace and
+  portfolio registries alongside the Python package (`pyfpa` and `openfpa`) (#404).
+- Rust `role-withholding` command validating regular pays and returning settlement rows and pinned local calculator
+  evidence in the original payment order (#436).
+- Rust `experiment-record` command (`CompanyWorkspace::record_experiment`) validating experiment records under the
+  workspace lock, requiring `--overwrite` to replace history and keeping approval separate (#437).
+- Rust `xero-report --gst-exclusive-control` revenue check for period and tracking reports, reconciling tracking
+  totals before comparing revenue against the control (#438).
+- Nine Rust cash and ledger reconciliation commands (`invoice-cash`, `supplier-cash`, `restricted-cash`, `grant-cash`,
+  `project-cash`, `quarter-close`, `revenue-bridge`, `cash13-decisions` and `opening-buffer`), keeping grant
+  allocations complete, preserving disputed balances after credits, refusing occupied archive paths and moving the
+  weekly and revenue examples (`utility_demo` and `ridgeline`) to Cargo whilst retaining the installed Python
+  interfaces (#439).
+- Verified mutation-score report and manual workflow (`.github/workflows/mutation-score.yml`) with README badges for
+  mutation score (#425), Socket.dev (#426) and `deps.rs` (#430).
+
+Changed:
+
+- Raised the 13-week cash-flow scenario comparison cap (`MAX_SCENARIOS`) from 3 to 8 in addition to the base case across
+  both the Python kernel (`pyfpa/cash13/scenarios.py`, `pyfpa/cli.py`, `pyfpa/mcp_server.py`) and the Rust crate
+  (`rust/lib.rs`, `rust/mcp-tools.json`), with matching CLI, MCP workbook and Rust tests and documentation (#440).
+- Tightened decimal precision, reconciliation and workspace safety across Python and Rust: single-period and monthly
+  ledger readers sum original decimal postings before converting to floating point, preserving exact half-cent controls
+  and small opposing balances in financial year summaries; workspace writes share `.fpa/.registry.lock`; Excel
+  structure checks recognise numeric table headings, Unicode names, quoted sheet names, Excel errors, signed array
+  entries and percentage powers (#404).
+- Xero P&L tracking-comparison imports now reconcile each row's `Unassigned,Total` columns using exact decimal
+  arithmetic before importing tracking options in both Python (`pyfpa/io/xero_au.py`, `pyfpa/io/pl_csv.py`) and Rust
+  (`rust/xero_report_parse.rs`, `rust/source_reconciliation.rs`) (#434).
+- CI and coverage: cached native Cargo dependencies and audited both Rust lockfiles (#431); added SonarCloud coverage
+  verification against existing CI coverage reports (`.github/workflows/sonar.yml`) (#435); configured automated PR
+  review triggers in `.coderabbit.yaml` and `.pr_agent.toml` (#433).
+- Dependency and lockfile refreshes: updated `calamine` (`0.40`) and `rust_xlsxwriter` (`0.106`) (#430), Python
+  runtime, dev and fuzz pins (`pandas`, `lxml`, `coverage`, `diff-cover`, `ruff` `0.17.7`, `types-pyyaml`
+  `6.0.12.20261215`), both Rust lockfiles and GitHub Actions (`astral-sh/setup-uv`, `github/codeql-action` `v4.39.7`,
+  `taiki-e/install-action` `v2.91.2` and shared `secrets-scan`) (#423, #424, #428, #429, #432).
+
 # v0.12.1
 
 Includes PRs #420-#421.

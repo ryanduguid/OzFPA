@@ -116,13 +116,13 @@ On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.12.1`. Configure the client's command
+`python -m pip install au-fpa-pack==0.13.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.12.1 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.13.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
 `2025-11-25`. Versions 0.9.0 and later also answer revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
