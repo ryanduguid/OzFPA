@@ -226,8 +226,21 @@ commas and include an account on every populated posting line.
 
 ```powershell
 au-fpa-pack xero-report .\profit-and-loss.csv --tracking-comparison
+au-fpa-pack xero-report .\profit-and-loss.csv --gst-exclusive-control 111000.00
 au-fpa-pack xero-budget .\budget.json .\accounts.json --controls .\controls.json
 ```
+
+Use `--gst-exclusive-control` with an independently reconciled, positive
+revenue total for the same period, accounts and accounting basis. Enter the
+amount without currency symbols or thousands separators. You can combine it
+with `--tracking-comparison`. The command checks the tracking totals first.
+
+Only a request with this option includes `gst_inclusive`. A value of `false`
+means the selected positive income is within 1% of the control. A value of
+`true` means it is within 1% of 1.1 times the control. Both comparisons use
+a strict limit. A value of `null` leaves the basis unresolved. Confirm the
+export settings and reconcile mixed GST treatments separately. The command
+leaves the amounts unchanged.
 
 `xero-budget` reads a saved single-budget response and the saved chart of
 accounts. It returns one report per month with expenses in the same sign

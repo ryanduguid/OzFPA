@@ -19,28 +19,30 @@ the operating loop.
    Reconcile those control accounts separately. Confirm the P&L basis
    explicitly. Obtain BAS G1 total sales and 1A/1B GST amounts for separate
    reconciliations, following the recipe.
-2. **Load and inspect** with `pyfpa.io.xero_au.read_xero_report`.
-   Use a CSV saved from the recalculated Excel export. For a standard P&L
-   tracking comparison, confirm the source settings and select
-   `tracking_comparison=True` as described in the recipe. Reconcile each
-   option and the combined total; period-like option names cannot select the mode.
-   Check `by_tracking()` for `(untracked)` revenue/COGS - surface to
-   the user before mapping.
-3. **GST basis check**: `detect_gst_inclusive(report, control_total=...)`
-   with a reconciled GST-exclusive revenue control for the same accounts,
-   period and accounting basis. For `True`, obtain a GST-exclusive re-export;
-   for `None`, establish the basis before modelling. Follow the recipe's
-   treatment of wholly taxable amounts and mixed GST treatments.
+2. **Load and inspect** a CSV saved from the recalculated Excel export with
+   `au-fpa-pack xero-report FILE.csv` or `pyfpa.io.xero_au.read_xero_report`.
+   For a standard P&L tracking comparison, confirm the source settings and
+   use `--tracking-comparison` or Python's `tracking_comparison=True`.
+   Reconcile each option and the combined total. Period-like option names
+   cannot select the mode. Flag `(untracked)` revenue and cost of sales in
+   `by_tracking` before mapping.
+3. **Check the GST basis.** Use `--gst-exclusive-control AMOUNT` or Python's
+   `detect_gst_inclusive(report, control_total=...)` only with independently
+   reconciled GST-exclusive revenue for the same accounts, period and basis.
+   If `gst_inclusive` is true, request a GST-exclusive re-export. If it is
+   null or absent, establish the basis before modelling. A false result
+   is consistent with exclusive revenue. Confirm the report settings and
+   reconcile mixed GST treatments separately.
 4. **Register + map** via `source-register` / `mapping-register`.
    Standard AU accounts get standard targets: Wages -> opex.wages,
    Superannuation -> opex.super, Payroll Tax -> opex.payroll_tax,
    GST/PAYG clearing -> liability.*. GST-free sales map separately
-   (revenue.gst_free) so `pyfpa.au.monthly_gst` gets the right
+   (revenue.gst_free) so `monthly-gst` or `pyfpa.au.monthly_gst` gets the right
    taxable share.
 5. **Reconcile**: `reconcile-source` must pass. Then 2 AU ties:
    (a) P&L revenue versus BAS G1, reconciling GST basis and timing, with GST
    on sales tied separately to 1A; (b) wages/super/payroll tax vs
-   `pyfpa.au.payroll_forecast` for a matching month. Record
+   `payroll-forecast` or `pyfpa.au.payroll_forecast` for a matching month. Record
    differences as corrections, not adjustments in the fixture.
 6. **Budget** (optional): read a Budget Manager budget from the Accounting API with
    `pyfpa.io.xero_budget.read_xero_budget`, from saved `GET /Budgets/{BudgetID}` and `GET /Accounts`
