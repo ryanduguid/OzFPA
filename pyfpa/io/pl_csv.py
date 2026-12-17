@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
+from fractions import Fraction
 from math import isfinite
 from pathlib import Path
 
@@ -25,6 +27,20 @@ def _posting(raw: str | None) -> tuple[float, str, bool]:
 
 def _parse_amount(raw: str | None) -> float:
     return _posting(raw)[0]
+
+
+def _ledger_amount(raw: str | None) -> Fraction:
+    value, text, negative = _posting(raw)
+    # Preserve small postings whilst bounding expansion of short exponents
+    # that already round the input to binary zero.
+    if not value:
+        digits, _, exponent = text.lower().partition("e")
+        if not Decimal(digits):
+            return Fraction()
+        if exponent and Decimal(exponent) < -1024:
+            raise ValueError("control amount out of range")
+    amount = Fraction(Decimal(text))
+    return -amount if negative else amount
 
 
 @contextmanager

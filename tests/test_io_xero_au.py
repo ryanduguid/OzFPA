@@ -368,8 +368,58 @@ def test_explicit_tracking_comparison_preserves_every_option(tmp_path, first_opt
     assert [row.code for row in report.rows if row.account == "Sales"] == ["200"] * 3
 
 
+def test_tracking_total_with_only_unassigned_activity(tmp_path):
+    source = tmp_path / "annual.csv"
+    source.write_text(
+        "Profit and Loss\nFor the year ended 30 June 2026\nAccount,Unassigned,Total\n"
+        "Trading Income,,\nSales,120,120\nNet Profit,120,120\n"
+    )
+    report = read_xero_report(source, tracking_comparison=True)
+    assert report.by_tracking() == {"(untracked)": {"Sales": 120}}
+    assert report.by_account() == {"Sales": 120}
+
+
+def test_tracking_total_checks_every_option_without_counting_it_twice(tmp_path):
+    source = tmp_path / "regions.csv"
+    source.write_text(
+        "Profit and Loss\nFor the period 1 December 2026 to 17 December 2026\n"
+        "Account,East,North,Unassigned,Total\nTrading Income,,,,\n"
+        'Sales,0.10,0.20,"1,000.00","1,000.30"\nTotal Trading Income,0.10,0.20,1000,1000.30\n'
+        "Operating Expenses,,,,\nRent,10,(5),-,5\nNet Profit,(9.90),5.20,1000,995.30\n"
+    )
+    with pytest.raises(ValueError, match="unsupported report columns"):
+        read_xero_report(source)
+    report = read_xero_report(source, tracking_comparison=True)
+    assert len(report.rows) == 6
+    assert report.by_account() == {"Sales": 1000.30, "Rent": -5}
+    assert report.by_tracking() == {
+        "East": {"Sales": 0.1, "Rent": -10},
+        "North": {"Sales": 0.2, "Rent": 5},
+        "(untracked)": {"Sales": 1000, "Rent": 0},
+    }
+
+
+@pytest.mark.parametrize("row", [
+    "Sales,1,2,4", "Sales,1,2,3.0000000000000001", "Sales,1,2,NaN", "Sales,1,$,1",
+    "Sales,1,,1", "Sales,1,2,", "Sales,1,2", "Sales,1,2,3,4",
+    "Total Income,1,2,2", "Net Profit,1,2,4", "Net Profit,,,",
+])
+def test_tracking_total_refuses_bad_postings_and_summaries(tmp_path, row):
+    source = tmp_path / "regions.csv"
+    source.write_text(
+        "Profit and Loss\nAccount,East,Unassigned,Total\nIncome,,,\n"
+        f"Sales,1,2,3\n{row}\n"
+    )
+    with pytest.raises(ValueError, match="tracking .*row 5"):
+        read_xero_report(source, tracking_comparison=True)
+
+
 @pytest.mark.parametrize(
-    "columns", ["North,north", "North,", "North,Total", "North,(untracked)"]
+    "columns", [
+        "North,north", "North,", "North,Total", "North,(untracked)", "Total",
+        "North,Total,Unassigned", "North,Unassigned,TOTAL", "Total,Unassigned,Total",
+        "North,north,Unassigned,Total",
+    ]
 )
 def test_tracking_comparison_refuses_ambiguous_headers(tmp_path, columns):
     source = tmp_path / "ambiguous.csv"

@@ -93,6 +93,57 @@ fn xero_tracking_report_keeps_each_option_and_posting_sign() {
 }
 
 #[test]
+fn xero_tracking_total_checks_postings_and_summaries_without_becoming_an_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = "Profit and Loss\nAccount,East,Unassigned,Total\nIncome,,,\n";
+    let path = write(
+        dir.path(),
+        "regions.csv",
+        &format!(
+            "{header}Sales,0.10,0.20,0.30\nTotal Income,0.10,0.20,0.30\n\
+                  Operating Expenses,,,\nRent,\"1,000.00\",(5),995\nNet Profit,(999.90),5.20,(994.70)\n"
+        ),
+    );
+    let file = path.to_str().unwrap();
+    let args = ["xero-report", file, "--tracking-comparison"];
+    refusal(&["xero-report", file], "unsupported report columns");
+    let result = success(&args);
+    assert_eq!(result["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(result["by_tracking"]["East"]["Sales"], 0.1);
+    assert_eq!(result["by_tracking"]["(untracked)"]["Rent"], 5.);
+    assert_eq!(result["by_account"]["Rent"], -995.);
+    for row in [
+        "Sales,1,2,4",
+        "Sales,1,2,3.0000000000000001",
+        "Sales,1,2,NaN",
+        "Sales,1,$,1",
+        "Sales,1,,1",
+        "Sales,1,2,",
+        "Sales,1,2",
+        "Sales,1,2,3,4",
+        "Total Income,1,2,2",
+        "Net Profit,1,2,4",
+        "Net Profit,,,",
+    ] {
+        fs::write(&path, format!("{header}Sales,1,2,3\n{row}\n")).unwrap();
+        refusal(&args, "Xero report row 5");
+    }
+    fs::write(
+        &path,
+        "Profit and Loss\nAccount,Unassigned,Total\nSales,120,120\n",
+    )
+    .unwrap();
+    assert_eq!(
+        success(&args)["by_tracking"],
+        json!({"(untracked)": {"Sales": 120.0}})
+    );
+    for names in ["Total", "North,Unassigned,TOTAL", "Total,Unassigned,Total"] {
+        fs::write(&path, format!("Profit and Loss\nAccount,{names}\n")).unwrap();
+        refusal(&args, "ambiguous tracking columns");
+    }
+}
+
+#[test]
 fn xero_budget_cli_checks_monthly_controls_without_altering_files() {
     let dir = tempfile::tempdir().unwrap();
     let budget = write(dir.path(), "budget.json", BUDGET);

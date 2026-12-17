@@ -35,7 +35,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from pyfpa.io.pl_csv import _parse_amount
+from pyfpa.io.pl_csv import _ledger_amount, _parse_amount
 
 # Account-code ranges of a standard Australian Xero chart. Used only as a
 # heuristic signal; unknown codes never block parsing.
@@ -224,6 +224,17 @@ def _read_flat_layout(
     return parsed
 
 
+def _check_tracking_total(cells: list[str], width: int, line: int) -> None:
+    if len(cells) != width or any(not cell.strip("$, ") for cell in cells[1:]):
+        raise ValueError(f"incomplete tracking amounts in Xero report row {line}")
+    try:
+        amounts = [_ledger_amount(cell) for cell in cells[1:]]
+    except ValueError as exc:
+        raise ValueError(f"invalid tracking amount in Xero report row {line}") from exc
+    if sum(amounts[:-1]) != amounts[-1]:
+        raise ValueError(f"tracking total mismatch in Xero report row {line}")
+
+
 def _read_report_layout(
     rows: list[list[str]], lines: list[int], path: Path, *, tracking_comparison: bool = False
 ) -> tuple[list[XeroRow], str]:
@@ -241,8 +252,8 @@ def _read_report_layout(
     posting account. Xero writes every amount as its natural balance, with
     expenses and liabilities positive; rows under a section whose name
     contains expense, cost, liabilit or equity are negated to reach this
-    module's convention. Totals in the .xlsx are formulas whose cached
-    value is 0, which is one more reason they are never read.
+    module's convention. Recalculate workbook formulas before saving as
+    CSV. Tracking reports can include a final total that checks each row.
     """
     header_idx = next(
         (i for i, r in enumerate(rows) if "Account" in [c.strip() for c in r]), None
@@ -259,16 +270,18 @@ def _read_report_layout(
     if amount_idx >= len(header) or not header[amount_idx]:
         raise ValueError(f"no period column after 'Account' in {path}")
     columns = header[amount_idx:]
+    has_total = tracking_comparison and columns[-2:] == ["Unassigned", "Total"]
     if tracking_comparison:
         if rows[0][0].strip().casefold() != "profit and loss" or name_idx != 0:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
-        folded = [column.casefold() for column in columns]
+        options = columns[:-1] if has_total else columns
+        folded = [column.casefold() for column in options]
         if (
             any(not column or column in {"total", "(untracked)"} for column in folded)
             or len(set(folded)) != len(folded)
         ):
             raise ValueError(f"ambiguous tracking columns {columns} in {path}")
-        amount_indices = range(amount_idx, len(header))
+        amount_indices = range(amount_idx, amount_idx + len(options))
     elif any(_PERIOD_COLUMN.fullmatch(column) is None for column in columns):
         raise ValueError(
             f"unsupported report columns {columns} in {path}; "
@@ -290,7 +303,11 @@ def _read_report_layout(
         if not tracking_comparison and any(cells[len(header):]):
             raise ValueError(f"extra fields in Xero report row {line}; quote any amount that contains a comma")
         label = cells[name_idx] or (cells[0] if name_idx else "")
-        if label.lower() in _DERIVED_ROWS:
+        blank_amounts = not any(cells[amount_idx:])
+        derived = label.lower() in _DERIVED_ROWS
+        if has_total and (not blank_amounts or derived or label.startswith("Total ")):
+            _check_tracking_total(cells, len(header), line)
+        if derived:
             continue
         if label.startswith("Total "):
             if label[len("Total ") :].casefold() not in headings:
@@ -299,7 +316,6 @@ def _read_report_layout(
                     f"heading precedes it in {path}; if it is a posting account, rename it"
                 )
             continue
-        blank_amounts = all(cell == "" for cell in cells[amount_idx:])
         # A comparison-only row can be unlabelled. Its first period contributes nothing.
         if not tracking_comparison and not label and not cells[amount_idx]:
             continue
@@ -342,7 +358,8 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
     ``_read_report_layout`` for what the second one skips and normalises.
 
     Set tracking_comparison=True only for a standard P&L with one tracking
-    option per amount column. This preserves all options, including names
+    option per amount column and an optional total after Unassigned.
+    This preserves all options, including names
     that resemble dates, and maps Unassigned to untracked. The default reads
     the first period only. Report settings must establish which mode applies;
     column names alone cannot do so. Flat files already carry Tracking Option

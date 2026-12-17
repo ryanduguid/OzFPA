@@ -217,7 +217,10 @@ to the server folder. Rust callers can pass `Cash13ExportFiles` to
 totals, tracking totals and the period heading as JSON. The default reads
 the first period in a report-style export. The heading is empty for flat
 files and tracking comparisons. For a standard P&L exported with an amount column per
-tracking option, use `--tracking-comparison`. Flat CSVs take their options
+tracking option, use `--tracking-comparison`. With a final
+`Unassigned,Total` pair, the reader checks the sum on each row and excludes
+the total from the options. Recalculate formulas before saving as CSV.
+Flat CSVs take their options
 from the `Tracking Option` column. Quote amounts containing thousands
 commas and include an account on every populated posting line.
 
