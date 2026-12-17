@@ -1,5 +1,6 @@
 use super::run;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::fs;
 
 fn record_rent(root: &str) {
     let request = [
@@ -157,6 +158,129 @@ fn learning_cli_preserves_correction_history_and_reads_legacy_records() {
             .replace("\r\n", "\n"),
         saved
     );
+}
+
+#[test]
+fn experiment_record_has_one_creator_and_an_explicit_update() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let input = company.path().join("draft.yaml");
+    let draft = "slug: collections\ncreated: '2026-12-17'\nhypothesis: '1:20'\n";
+    fs::write(&input, draft).unwrap();
+    let command = ["experiment-record", root, input.to_str().unwrap()];
+    let (a, b) = std::thread::scope(|s| {
+        let first = s.spawn(|| run(&command));
+        let second = run(&command);
+        (first.join().unwrap(), second)
+    });
+    assert_ne!(a.status.success(), b.status.success());
+    let successful = if a.status.success() { a } else { b };
+    let path = company
+        .path()
+        .join(".fpa/experiments/collections.experiment.yaml");
+    assert_eq!(
+        serde_json::from_slice::<std::path::PathBuf>(&successful.stdout).unwrap(),
+        path
+    );
+    let before = fs::read(&path).unwrap();
+    let saved: Value = yaml_serde::from_slice(&before).unwrap();
+    assert_eq!(saved["schema_version"], 1);
+    assert_eq!(saved["hypothesis"], "1:20");
+    assert_eq!(saved["status"], "draft");
+    fs::write(
+        &input,
+        format!("{draft}status: proposed\nsnapshot: '2026-07'\n"),
+    )
+    .unwrap();
+    assert!(!run(&command).status.success());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(
+        run(&[&command[..], &["--overwrite"]].concat())
+            .status
+            .success()
+    );
+    let listed = run(&["experiment-list", root, "--status", "proposed"]);
+    let data: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(data["data"]["experiments"][0]["snapshot"], "2026-07");
+}
+
+fn ratified() -> Value {
+    json!({"schema_version":2, "slug":"timing", "created":"2026-12-17",
+        "hypothesis":"Cash follows the corrected receipt date.", "status":"accepted",
+        "cfo_question":"Which receipts moved?", "rationale":"December export",
+        "evidence":["Aged receivables"], "files_changed":["model.yaml"],
+        "training_periods":["2025-07"], "holdout_periods":["2026-12"],
+        "metrics_before":{"variance":1.0}, "metrics_after":{"variance":1.25e-12},
+        "checks":[{"name":"cash", "result":"pass", "details":"balanced"}],
+        "decision":{"outcome":"accepted", "decided_by":"Example reviewer",
+                    "decided_at":"2026-12-17", "notes":"Illustrative decision"}})
+}
+
+#[test]
+fn experiment_record_validates_before_replacing_history() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let input = company.path().join("review.yaml");
+    let command = [
+        "experiment-record",
+        root,
+        input.to_str().unwrap(),
+        "--overwrite",
+    ];
+    fs::write(&input, ratified().to_string()).unwrap();
+    assert!(run(&command).status.success());
+    let path = company
+        .path()
+        .join(".fpa/experiments/timing.experiment.yaml");
+    let original = fs::read(&path).unwrap();
+    let saved: Value = yaml_serde::from_slice(&original).unwrap();
+    for (key, value) in ratified().as_object().unwrap() {
+        assert_eq!(saved[key], *value, "{key}");
+    }
+    for (field, invalid) in [
+        ("decision", Value::Null),
+        ("status", json!("draft")),
+        ("slug", json!("../escape")),
+        ("slug", json!("com1")),
+        ("checks", json!([{"name":"cash","result":"fail"}])),
+        ("evidence", json!([])),
+        ("metrics_after", json!({"variance":"NaN"})),
+    ] {
+        let mut record = ratified();
+        record[field] = invalid;
+        fs::write(&input, record.to_string()).unwrap();
+        let refused = run(&command);
+        assert_eq!(refused.status.code(), Some(2), "{field}");
+        assert!(refused.stdout.is_empty());
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn experiment_record_never_follows_a_linked_destination() {
+    let company = tempfile::tempdir().unwrap();
+    let root = company.path().to_str().unwrap();
+    assert!(run(&["init", root]).status.success());
+    let input = company.path().join("proposal.yaml");
+    let record = ratified().to_string();
+    fs::write(&input, &record).unwrap();
+    let path = company
+        .path()
+        .join(".fpa/experiments/timing.experiment.yaml");
+    std::os::unix::fs::symlink(&input, &path).unwrap();
+    let output = run(&[
+        "experiment-record",
+        root,
+        input.to_str().unwrap(),
+        "--overwrite",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(path.is_symlink());
+    assert_eq!(fs::read_to_string(input).unwrap(), record);
 }
 
 #[test]

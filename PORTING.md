@@ -75,6 +75,14 @@ Native file and schema diagnostics identify the affected record. The Rust
 commands stay within the opened workspace and refuse linked file destinations.
 The existing Python distribution continues to serve its own CLI and API.
 
+`experiment-record` ports `memory/experiments.py::save_experiment` to
+`CompanyWorkspace::record_experiment`. Both validate the record and require
+explicit permission to overwrite it. Compare filenames and every field after
+each reader loads the other writer's YAML. The native command returns the
+path as JSON and uses the workspace's flow style for YAML. It locks the
+workspace and refuses links and reserved device names. Existing Python
+callers can still use `pyfpa.save_experiment` with a directory of their choice.
+
 For `memory/retrieval.py`, compare the full ordered index, every hit and the
 rendered Markdown against the 0.12.1 wheel. Read each language's saved index
 with the other. File order follows the platform. Equal scores use the original

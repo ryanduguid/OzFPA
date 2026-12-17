@@ -163,7 +163,7 @@ impl Correction {
 }
 
 /// An experiment and its recorded validation and decision.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Experiment {
     pub slug: String,
     pub created: String,
@@ -171,12 +171,8 @@ pub struct Experiment {
     pub status: String,
     pub hypothesis: String,
     pub snapshot: Option<String>,
-    #[serde(
-        default,
-        rename = "schema_version",
-        deserialize_with = "schema_version"
-    )]
-    _schema_version: (),
+    #[serde(default = "first_version", deserialize_with = "schema_version")]
+    schema_version: Value,
     #[serde(default, rename = "cfo_question")]
     _cfo_question: String,
     #[serde(default, rename = "rationale")]
@@ -220,7 +216,7 @@ pub enum CheckResult {
     NotRun,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct ExperimentDecision {
     outcome: String,
     #[serde(rename = "decided_by")]
@@ -234,7 +230,7 @@ struct ExperimentDecision {
 impl Experiment {
     pub const STATUSES: &[&str] = &["draft", "proposed", "accepted", "rejected", "reverted"];
 
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let mut slug = self.slug.bytes();
         let lower_or_digit = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
         if !slug.next().is_some_and(lower_or_digit)
@@ -299,7 +295,11 @@ pub(crate) fn finite_float<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D
         .ok_or_else(|| de::Error::custom("expected a finite number"))
 }
 
-fn schema_version<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+fn first_version() -> Value {
+    1.into()
+}
+
+fn schema_version<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
     let value = Value::deserialize(input)?;
     let number = numeric_scalar(&value).is_some_and(|number| number.fract() == 0.);
     let text = value.as_str().and_then(numeric_string).is_some_and(|text| {
@@ -310,7 +310,7 @@ fn schema_version<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
             && fraction.bytes().all(|digit| digit == b'0')
     });
     if number || text {
-        Ok(())
+        Ok(value)
     } else {
         Err(de::Error::custom("expected an integer schema version"))
     }

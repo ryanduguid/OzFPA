@@ -8,7 +8,10 @@ use std::{
 use au_fpa_pack::{CompanyWorkspace, evaluate_challenger, saved_record};
 use serde::de::DeserializeOwned;
 
+use crate::{Report, json};
+
 const COMMANDS: &[(&str, &str)] = &[
+    ("experiment-record", "ROOT EXPERIMENT.yaml [--overwrite]"),
     ("research-objective", "ROOT [--replace FILE]"),
     ("research-evaluate", "ROOT EVIDENCE.yaml"),
     ("research-epoch-list", "ROOT"),
@@ -29,23 +32,66 @@ fn document<T: DeserializeOwned>(file: &OsStr) -> Result<T, Box<dyn Error>> {
     saved_record(&contents).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-fn record_epoch(
+fn record(
+    command: &str,
     workspace: &CompanyWorkspace,
-    file: &OsString,
+    file: &OsStr,
     rest: &[OsString],
     usage: &dyn Fn() -> String,
-) -> Result<String, Box<dyn Error>> {
+) -> Report {
     let overwrite = match rest {
         [] => false,
         [flag] if flag == "--overwrite" => true,
         _ => return Err(usage().into()),
     };
+    if command == "experiment-record" {
+        let path = workspace.record_experiment(&document(file)?, overwrite)?;
+        return json(path.to_string_lossy());
+    }
     let epoch = document(file)?;
     workspace.record_research_epoch(&epoch, overwrite)?;
-    Ok(serde_json::to_string(&epoch)?)
+    json(epoch)
 }
 
-pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Error>> {
+fn objective(
+    command: &str,
+    workspace: &CompanyWorkspace,
+    args: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Report {
+    match (command, args) {
+        ("research-objective", []) => json(workspace.research_objective()?),
+        ("research-objective", [flag, file]) if flag == "--replace" => {
+            let objective = document(file)?;
+            workspace.replace_research_objective(&objective)?;
+            json(objective)
+        }
+        ("research-evaluate", [file]) => json(evaluate_challenger(
+            &workspace.research_objective()?,
+            document(file)?,
+        )?),
+        _ => Err(usage().into()),
+    }
+}
+
+fn model(
+    command: &str,
+    workspace: &CompanyWorkspace,
+    args: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Report {
+    match (command, args) {
+        ("model-registry", []) => json(workspace.model_registry()?),
+        ("model-register", [file]) => json(workspace.register_model(document(file)?)?),
+        ("model-promote", [epoch, file]) => {
+            let epoch = epoch.to_str().ok_or("invalid epoch_id")?;
+            json(workspace.promote_model(epoch, document(file)?)?)
+        }
+        _ => Err(usage().into()),
+    }
+}
+
+pub(crate) fn run(command: &str, args: &[OsString]) -> Report {
     let &(_, syntax) = COMMANDS
         .iter()
         .find(|&&(name, _)| name == command)
@@ -63,29 +109,14 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
             Path::new(root).join(".fpa").display()
         )
     })?;
-    Ok(match (command, args) {
-        ("research-objective", []) => serde_json::to_string(&workspace.research_objective()?)?,
-        ("research-objective", [flag, file]) if flag == "--replace" => {
-            let objective = document(file)?;
-            workspace.replace_research_objective(&objective)?;
-            serde_json::to_string(&objective)?
+    match (command, args) {
+        ("research-objective" | "research-evaluate", _) => {
+            objective(command, &workspace, args, &usage)
         }
-        ("research-evaluate", [file]) => {
-            let evaluated = evaluate_challenger(&workspace.research_objective()?, document(file)?)?;
-            serde_json::to_string(&evaluated)?
+        ("research-epoch-list", []) => json(workspace.research_epochs()?),
+        ("experiment-record" | "research-epoch-record", [file, rest @ ..]) => {
+            record(command, &workspace, file, rest, &usage)
         }
-        ("research-epoch-list", []) => serde_json::to_string(&workspace.research_epochs()?)?,
-        ("research-epoch-record", [file, rest @ ..]) => {
-            record_epoch(&workspace, file, rest, &usage)?
-        }
-        ("model-registry", []) => serde_json::to_string(&workspace.model_registry()?)?,
-        ("model-register", [file]) => {
-            serde_json::to_string(&workspace.register_model(document(file)?)?)?
-        }
-        ("model-promote", [epoch, file]) => {
-            let epoch = epoch.to_str().ok_or("invalid epoch_id")?;
-            serde_json::to_string(&workspace.promote_model(epoch, document(file)?)?)?
-        }
-        _ => return Err(usage().into()),
-    })
+        _ => model(command, &workspace, args, &usage),
+    }
 }
