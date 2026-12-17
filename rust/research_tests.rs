@@ -152,6 +152,16 @@ fn research_scores_raw_regressions_and_finite_large_weights() {
     ]);
     assert_eq!(evaluated["hard_checks_passed"], false);
     assert_eq!(evaluated["promotion_eligible"], false);
+
+    input["champion_metrics"] = json!({});
+    refused(
+        run(&[
+            "research-evaluate",
+            root_text,
+            &file(root, "evidence.yaml", &input),
+        ]),
+        "missing objective metrics",
+    );
 }
 
 #[test]
