@@ -3,33 +3,10 @@
   "name": "io.github.ryanduguid/au-fpa-pack",
   "title": "OzFPA",
   "description": "Local Australian FP&A stdio server for 13-week cash workbooks and variance summaries. Not advice.",
-  "websiteUrl": "https://github.com/ryanduguid/OzFPA",
+  "websiteUrl": "https://github.com/ryanduguid/OzFPA#connect-a-local-mcp-client",
   "repository": {
     "url": "https://github.com/ryanduguid/OzFPA",
     "source": "github"
   },
-  "version": "0.13.0",
-  "packages": [
-    {
-      "registryType": "pypi",
-      "identifier": "au-fpa-pack",
-      "version": "0.13.0",
-      "transport": {
-        "type": "stdio"
-      },
-      "packageArguments": [
-        {
-          "type": "positional",
-          "value": "mcp-serve"
-        },
-        {
-          "type": "positional",
-          "valueHint": "workspace_dir",
-          "description": "Path to the working folder the server confines file reads and writes to.",
-          "format": "filepath",
-          "isRequired": true
-        }
-      ]
-    }
-  ]
+  "version": "0.13.0"
 }
