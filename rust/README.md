@@ -1,7 +1,7 @@
 # OzFPA weekly and monthly cash forecasts
 
 Use `au-fpa-pack` to find the lowest cash balance, the first week below
-zero and every week below a facility buffer. Compare up to 3 alternatives
+zero and every week below a facility buffer. Compare up to 8 alternatives
 with the base forecast. The Rust library and command run offline without
 Python. The Python package also provides the wider OzFPA workbench.
 

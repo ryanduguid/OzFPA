@@ -24,7 +24,7 @@ from pyfpa.cash13.schemas import (
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 # The base plus this many named scenarios fits one side-by-side table.
-MAX_SCENARIOS = 3
+MAX_SCENARIOS = 8
 
 
 class FlowChange(BaseModel):

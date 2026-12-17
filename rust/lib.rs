@@ -349,8 +349,11 @@ fn forecast_cases(
         }
         None => Vec::new(),
     };
-    if alternatives.len() > 3 {
-        return Err("at most 3 scenarios besides the base".into());
+    const MAX_SCENARIOS: usize = 8;
+    if alternatives.len() > MAX_SCENARIOS {
+        return Err(format!(
+            "at most {MAX_SCENARIOS} scenarios besides the base"
+        ));
     }
     let mut names = vec![String::from("base")];
     let weekly = cfg.project(&Scenario::default())?;

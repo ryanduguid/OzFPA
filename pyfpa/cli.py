@@ -579,7 +579,7 @@ def build_parser() -> JsonArgumentParser:
     cash13_parser.add_argument("--config", required=True)
     cash13_parser.add_argument("--out", required=True)
     cash13_parser.add_argument(
-        "--scenarios", help="YAML with up to 3 named scenarios; adds a side-by-side Scenarios sheet")
+        "--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
     cash13_parser.set_defaults(handler=command_cash13)
 
     mcp_parser = subparsers.add_parser(

@@ -63,7 +63,7 @@ au-fpa-pack cash13-decisions .\cash13.yaml --scenarios .\scenarios.yaml
 au-fpa-pack opening-buffer .\cash13.yaml --floor 0
 ```
 
-The first command returns the baseline and up to 3 named alternatives.
+The first command returns the baseline and up to 8 named alternatives.
 The second reruns one configuration with the extra opening cash needed for
 the chosen weekly floor. Both print JSON. A receipt beyond the horizon
 remains visible in `one_off_receipts_beyond_horizon`.

@@ -331,6 +331,22 @@ disbursements: [{name: Rent, amount: 100, start_week: 1}]"#;
 }
 
 #[test]
+fn eight_named_scenarios_succeed_and_nine_are_refused() {
+    let eight = "scenarios: [{name: s1}, {name: s2}, {name: s3}, {name: s4}, {name: s5}, {name: s6}, {name: s7}, {name: s8}]";
+    let result = cash13(BASE, Some(eight)).unwrap();
+    assert_eq!(result.scenarios.len(), 9);
+    assert_eq!(result.scenarios[0].scenario, "base");
+    assert_eq!(result.scenarios[8].scenario, "s8");
+
+    let nine = "scenarios: [{name: s1}, {name: s2}, {name: s3}, {name: s4}, {name: s5}, {name: s6}, {name: s7}, {name: s8}, {name: s9}]";
+    let err = cash13(BASE, Some(nine)).unwrap_err();
+    assert!(
+        err.contains("at most 8 scenarios besides the base"),
+        "{err}"
+    );
+}
+
+#[test]
 fn invalid_scenarios_reject_the_whole_batch() {
     assert!(cash13(BASE, Some("[]")).is_err());
     assert!(cash13(BASE, Some("scenarios: null")).is_err());
@@ -340,7 +356,7 @@ fn invalid_scenarios_reject_the_whole_batch() {
         "scenarios: [{name: BASE}]",
         "scenarios: [{name: Stress, extra_payments: {1: 200, !x 1: 1}}]",
         "scenarios: [{name: Straße}, {name: STRASSE}]",
-        "scenarios: [{name: A}, {name: B}, {name: C}, {name: D}]",
+        "scenarios: [{name: s1}, {name: s2}, {name: s3}, {name: s4}, {name: s5}, {name: s6}, {name: s7}, {name: s8}, {name: s9}]",
         "scenarios: [{name: A}, {name: B, receipts: [{name: Rent}]}]",
         "scenarios: [{name: A, receipts: [{name: Sales}, {name: Sales}]}]",
         "scenarios: [{name: A, receipts: [{name: Sales, amount_factor: 1.0e308}]}]",
