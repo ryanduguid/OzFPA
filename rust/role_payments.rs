@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 use num_bigint::BigUint;
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
 const CENT_DIGITS: usize = 311;
 
 /// A role's regular gross pay and previously calculated withholding in AUD.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RolePayment {
     pub role_name: String,
@@ -76,7 +76,7 @@ fn shift(value: BigUint, places: u32) -> BigUint {
     value * BigUint::from(10_u8).pow(places)
 }
 
-fn cents(text: &str) -> Result<BigUint, String> {
+pub(crate) fn cents(text: &str) -> Result<BigUint, String> {
     let (value, scale) =
         decimal(text).ok_or("role amounts must be finite decimals of 0 or more")?;
     if scale > 2 {

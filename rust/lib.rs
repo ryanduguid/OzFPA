@@ -67,6 +67,7 @@ mod reforecast;
 mod reporting;
 mod research;
 mod role_payments;
+mod role_withholding;
 #[cfg(test)]
 mod schedule_precision_tests;
 mod schedules;
@@ -195,6 +196,7 @@ pub use research::{
     ResearchObjective, evaluate_challenger,
 };
 pub use role_payments::RolePayment;
+pub use role_withholding::{WithholdingReport, calculate_role_withholding};
 pub use schedules::{
     EntityConfig, Schedules, cogs_from_config, debt_from_config, load_config, opex_from_config,
     revenue_from_config, schedules_from_config, working_capital_from_config,

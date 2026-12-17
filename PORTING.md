@@ -195,6 +195,7 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `models/revenue.py`, `cogs.py`, `opex.py`, `debt.py` and `working_capital.py` | Five monthly tables from one entity, including channel sales, expenses, debt service and working capital |
 | `models/three_way.py` | Profit and loss, balance sheet and cash flow with optional GST and payroll events |
 | `au/payroll.py` | Monthly wages, effective-dated employer costs and leave provisions in the requested month order |
+| `au/payg_withholding.py` and `io/native_tax.py` | `role-withholding` checks regular pays, calls the selected local calculator and returns settlement rows with the full evidence in payment order |
 | `au/payroll_settlement.py` | Dated payroll events using average-rate or exact per-role withholding, monthly liabilities and weekly cash flows |
 | `au/paygw.py`, `au/payroll_tax.py` and `au/super_guarantee.py` | Payroll settlement date policies using reviewed rule tables, a caller-supplied super holiday calendar and explicit date overrides |
 | `au/gst.py` | Monthly GST, BAS payments and refunds with holiday adjustments, and weekly cash flows using caller-supplied refund dates |
@@ -205,6 +206,23 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `au/payday_super.py` and `au/tax_cashflow.py` | Fund receipt deadlines and all 8 cash categories, with original dates, source references, breach flags and out-of-window obligations |
 | `au/payment_plan.py` | Estimated ATO instalments, daily interest and weekly scenario disbursements |
 | `au/drivers.py` without downloads | RBA and ABS driver series from saved CSV text, with skipped observations in source order, and snapshots with the Python JSON bytes |
+
+The Rust `calculate_role_withholding` function reads a JSON array of
+`RolePay` objects. It checks the whole input before calling the calculator.
+Only earnings, period, scale, financial year and scope confirmation go to
+the calculator on stdin. The caller chooses the executable and pins the
+version outside the JSON. Rust keeps the Python text line endings in the
+replies. It returns the settlement rows and evidence strings as parallel
+arrays. Errors use the native command's diagnostics and exit code 2.
+Rust requires quoted AUD amounts within the settlement range and a timeout
+that fits a positive `Duration`. It requires an `.exe` on Windows and limits
+each output stream to 1 MiB per pay. The streams use unnamed temporary
+files that the operating system removes when their last handle closes.
+The executable must be on a local drive. No tax tables are copied.
+
+The native role tests exercise settlement, invalid replies, timeouts and
+batch refusal. The checkout comparison below also runs both adapters with
+the same local test executable across 30 June and 1 July.
 
 The driver series port reads text that the caller has already downloaded.
 The `driver-snapshot` command saves one series from one saved file, with the

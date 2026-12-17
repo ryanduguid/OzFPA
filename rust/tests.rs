@@ -4,7 +4,9 @@ use std::process::Command;
 mod payroll_due_tests;
 mod payroll_events_tests;
 mod payroll_forecast_tests;
+mod role_withholding_tests;
 mod tax_cashflow_tests;
+mod withholding_fixture;
 
 mod analysis_cli_tests;
 mod cash13_workbook_cli_tests;

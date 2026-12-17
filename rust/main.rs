@@ -78,6 +78,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack monthly-actuals-score CONFIG.yaml
        au-fpa-pack schedules CONFIG.yaml
        au-fpa-pack payroll-forecast CONFIG.yaml
+       au-fpa-pack role-withholding PAYS.json --calculator FILE --engine-version VERSION [--timeout SECONDS]
        au-fpa-pack settlement-events CONFIG.yaml
        au-fpa-pack monthly-settlement CONFIG.yaml
        au-fpa-pack weekly-settlement CONFIG.yaml
@@ -402,6 +403,26 @@ fn calculation(command: &str, args: &[OsString]) -> Report {
     }
 }
 
+fn role_withholding(args: &[OsString]) -> Report {
+    let [file, calculator, executable, engine, version, tail @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    if calculator != "--calculator" || engine != "--engine-version" {
+        return Err(USAGE.into());
+    }
+    let timeout = match tail {
+        [] => 10.0,
+        [flag, value] if flag == "--timeout" => value.to_str().ok_or(USAGE)?.parse()?,
+        _ => return Err(USAGE.into()),
+    };
+    json(au_fpa_pack::calculate_role_withholding(
+        &read(file.as_ref())?,
+        executable.as_ref(),
+        version.to_str().ok_or(USAGE)?,
+        std::time::Duration::try_from_secs_f64(timeout)?,
+    )?)
+}
+
 fn report(command: &str, args: &[OsString]) -> Report {
     match command {
         "--help" | "-h" if args.is_empty() => Ok(USAGE.into()),
@@ -411,6 +432,7 @@ fn report(command: &str, args: &[OsString]) -> Report {
         "xero-report" => xero_files_cli::report(args),
         "xero-budget" => xero_files_cli::budget(args),
         "xero-reimport" => xero_files_cli::reimport(args),
+        "role-withholding" => role_withholding(args),
         "hardcode-report" => hardcode_report(args),
         cmd if research_cli::supports(cmd) => research_cli::run(cmd, args),
         cmd if portfolio_cli::supports(cmd) => portfolio_cli::run(cmd, args),
