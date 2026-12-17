@@ -50,6 +50,7 @@ dev = [
 
 [project.scripts]
 openfpa = "pyfpa.cli:main"
+au-fpa-pack = "pyfpa.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ryanduguid/OzFPA"

@@ -139,6 +139,47 @@ class ReleaseChecksTests(unittest.TestCase):
         self.assertEqual([(entry["name"], entry["source"]) for entry in marketplace["plugins"]],
                          [(plugin["name"], "./")])
 
+    def test_mcp_manifests_match_the_package(self) -> None:
+        # The Official MCP Registry manifest, console-script alias and README
+        # ownership marker move with each release alongside glama.json.
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+        glama = json.loads((ROOT / "glama.json").read_text(encoding="utf-8"))
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            server["$schema"],
+            "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        )
+        self.assertEqual(server["name"], "io.github.ryanduguid/au-fpa-pack")
+        self.assertEqual(server["version"], project["version"])
+        self.assertGreaterEqual(len(server["description"]), 1)
+        self.assertLessEqual(len(server["description"]), 100)
+        self.assertEqual(
+            server["repository"],
+            {"url": "https://github.com/ryanduguid/OzFPA", "source": "github"},
+        )
+        repo_url = server["repository"]["url"]
+        website_url = server["websiteUrl"]
+        self.assertTrue(website_url.startswith(f"{repo_url}#"))
+        anchor = website_url.split("#", 1)[1]
+        headings = {
+            re.sub(r"[^a-z0-9 -]", "", heading.strip().lower()).replace(" ", "-")
+            for heading in re.findall(r"^#{1,6}\s+(.+)$", readme, re.M)
+        }
+        self.assertIn(anchor, headings)
+        self.assertNotIn("packages", server)
+        self.assertNotIn("remotes", server)
+        self.assertEqual(project["scripts"]["openfpa"], "pyfpa.cli:main")
+        self.assertEqual(project["scripts"][project["name"]], "pyfpa.cli:main")
+        self.assertIn(f"<!-- mcp-name: {server['name']} -->", readme)
+        self.assertEqual(
+            glama,
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": ["ryanduguid"],
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

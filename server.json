@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ryanduguid/au-fpa-pack",
+  "title": "OzFPA",
+  "description": "Local Australian FP&A stdio server for 13-week cash workbooks and variance summaries. Not advice.",
+  "websiteUrl": "https://github.com/ryanduguid/OzFPA#connect-a-local-mcp-client",
+  "repository": {
+    "url": "https://github.com/ryanduguid/OzFPA",
+    "source": "github"
+  },
+  "version": "0.13.0"
+}
