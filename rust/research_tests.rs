@@ -87,6 +87,34 @@ fn epoch(evaluation: Value) -> Value {
 }
 
 #[test]
+fn research_commands_refuse_misplaced_overwrite_flags() {
+    let workspace = setup();
+    let root = workspace.path().to_str().unwrap();
+    let input = file(
+        workspace.path(),
+        "input.yaml",
+        &json!({"slug": "input", "created": "2026-12-17", "hypothesis": "Late receipt"}),
+    );
+    for command in [
+        "research-objective",
+        "research-evaluate",
+        "model-register",
+        "experiment-record",
+    ] {
+        refused(
+            run(&[command, root, "--overwrite", &input]),
+            &format!("Usage: au-fpa-pack {command} "),
+        );
+    }
+    assert!(
+        !workspace
+            .path()
+            .join(".fpa/experiments/input.experiment.yaml")
+            .exists()
+    );
+}
+
+#[test]
 fn research_scores_raw_regressions_and_finite_large_weights() {
     let workspace = setup();
     let root = workspace.path();
@@ -124,6 +152,16 @@ fn research_scores_raw_regressions_and_finite_large_weights() {
     ]);
     assert_eq!(evaluated["hard_checks_passed"], false);
     assert_eq!(evaluated["promotion_eligible"], false);
+
+    input["champion_metrics"] = json!({});
+    refused(
+        run(&[
+            "research-evaluate",
+            root_text,
+            &file(root, "evidence.yaml", &input),
+        ]),
+        "missing objective metrics",
+    );
 }
 
 #[test]

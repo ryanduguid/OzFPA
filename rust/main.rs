@@ -45,6 +45,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack correction-record [ROOT] --slug NAME --type TYPE --target TARGET --date DATE
        au-fpa-pack correction-list [ROOT] [--status STATUS]
        au-fpa-pack experiment-list [ROOT] [--status STATUS]
+       au-fpa-pack experiment-record ROOT EXPERIMENT.yaml [--overwrite]
        au-fpa-pack research-objective ROOT [--replace FILE]
        au-fpa-pack research-evaluate ROOT EVIDENCE.yaml
        au-fpa-pack research-epoch-list ROOT

@@ -185,6 +185,34 @@ impl CompanyWorkspace {
         workspace_learning::corrections(&self.storage.memory)
     }
 
+    /// Save a validated experiment in the workspace and return its path.
+    /// A recorded decision never changes the active model.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid records, unsafe paths and existing files without explicit overwrite.
+    pub fn record_experiment(
+        &self,
+        experiment: &Experiment,
+        overwrite: bool,
+    ) -> Result<PathBuf, String> {
+        experiment.validate()?;
+        workspace_learning::check_record_slug(&experiment.slug, "experiment")?;
+        let name = format!("{}.experiment.yaml", experiment.slug);
+        let value = yaml_serde::to_value(experiment).map_err(|e| e.to_string())?;
+        let text = crate::snapshot::snapshot_text(&value)?;
+        let memory = &self.storage.memory;
+        let root = self.root.join(MEMORY);
+        let _lock = self.storage.lock().map_err(print_error)?;
+        if overwrite {
+            storage::write(memory, &root, &["experiments"], &name, &text, true)
+        } else {
+            storage::write_new(memory, &root, &["experiments"], &name, &text)
+        }
+        .map_err(print_error)?;
+        Ok(root.join("experiments").join(name))
+    }
+
     /// Read and validate experiments in filename order.
     ///
     /// # Errors

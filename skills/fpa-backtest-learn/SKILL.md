@@ -52,7 +52,8 @@ the champion. Everything learned lives as plain files in `.fpa/`.
    - **Monitor applied corrections:** if a `type: parametric` correction's target line keeps missing, flag it as possibly stale (`applied → superseded`) for the human - never auto-revert.
 4. **Create an experiment** before changing the model. State the financial
    hypothesis, CFO question, evidence, fit periods, holdout periods, and files
-   expected to change. Save it with `pyfpa.save_experiment`.
+   expected to change. Save the proposal with
+   `au-fpa-pack experiment-record ROOT EXPERIMENT.yaml` or `pyfpa.save_experiment`.
 5. **Propose**, tagged by type:
    - **Parametric** (an assumption change): re-score it with `holdout_backtest` on the
      company's history. Surface it **only if it lowers holdout fitness** (not in-sample),
@@ -64,9 +65,10 @@ the champion. Everything learned lives as plain files in `.fpa/`.
 6. **Evaluate.** Record before/after metrics and explicit checks in the experiment.
    A model change that breaks reconciliation or another accounting invariant is
    failed even if one headline metric improves.
-7. **Ratify + log.** Present proposals; the human accepts/rejects. On accept, add
-   an `ExperimentDecision`, set `status: accepted`, save with explicit
-   `overwrite=True`, update the company model, and append to `learnings.md`.
+7. **Ratify + log.** Present each proposal for a human decision. On acceptance,
+   add an `ExperimentDecision`, set `status: accepted` and save the complete record
+   with `--overwrite` or Python's `overwrite=True`. Only then update the company
+   model and append to `learnings.md`. Saving the decision does not apply it.
    Rejected and reverted experiments remain in memory.
 8. **Run `fpa-research-loop`** when the miss warrants multiple autonomous
    challenger epochs instead of one manually proposed change.

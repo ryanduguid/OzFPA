@@ -366,6 +366,57 @@ print(json.dumps(results))
 "#;
 
 #[test]
+#[ignore = "requires the checkout's Python environment"]
+fn checkout_experiment() {
+    use au_fpa_pack::{CompanyWorkspace, saved_record};
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    CompanyWorkspace::initialize(root, "Example").unwrap();
+    let workspace = CompanyWorkspace::open(root).unwrap().unwrap();
+    let records = json!([
+        {"slug":"draft","created":"2026-12-17","hypothesis":"yes"},
+        {"slug":"receipts","schema_version":2,"created":"2026-12-17","hypothesis":"1:20",
+         "status":"accepted","snapshot":"2026-12-17","evidence":["Café\nReceipts"],
+         "training_periods":["2025-07"],"holdout_periods":["2026-12"],
+         "metrics_after":{"yes":1.25e-12},"files_changed":["receipts.yaml"],
+         "checks":[{"name":"cash","result":"pass"}],
+         "decision":{"outcome":"accepted","decided_by":"Example","decided_at":"2026-12-17"}}
+    ]);
+    for row in records.as_array().unwrap() {
+        let experiment = saved_record(&row.to_string()).unwrap();
+        workspace.record_experiment(&experiment, false).unwrap();
+    }
+    let inputs = root.join("records.json");
+    fs::write(&inputs, records.to_string()).unwrap();
+    let reference = run(python().arg("-c").arg(PYTHON_EXPERIMENT).arg(inputs), 0);
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let expected: Value = serde_json::from_slice(&reference.stdout).unwrap();
+    let loaded = workspace.experiments().unwrap();
+    assert_eq!(serde_json::to_value(loaded).unwrap(), expected);
+}
+
+const PYTHON_EXPERIMENT: &str = r#"
+import json, sys
+from pathlib import Path
+from pyfpa.memory.experiments import Experiment, load_experiment, save_experiment
+source = Path(sys.argv[1])
+folder = source.parent / ".fpa" / "experiments"
+rows = []
+for item in json.loads(source.read_text(encoding="utf-8")):
+    record = Experiment.model_validate(item)
+    assert load_experiment(folder / (record.slug + ".experiment.yaml")) == record
+    save_experiment(record, folder, overwrite=True)
+    rows.append(record.model_dump())
+print(json.dumps(rows))
+"#;
+
+#[test]
 #[ignore = "requires a separate Python environment with au-fpa-pack 0.12.1"]
 fn wheel() {
     check(true, "wheel");

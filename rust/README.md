@@ -369,6 +369,7 @@ The library entry point is `CompanyWorkspace`.
 ```sh
 au-fpa-pack correction-record WORKSPACE --slug rent --type structural --target rent --date 2026-12-02 --notes "Separate warehouse rent"
 au-fpa-pack correction-list WORKSPACE --status open
+au-fpa-pack experiment-record WORKSPACE proposal.yaml
 au-fpa-pack experiment-list WORKSPACE --status proposed
 au-fpa-pack scorecard-render WORKSPACE
 au-fpa-pack context-pack WORKSPACE --task "review warehouse rent" --category corrections --limit 4
@@ -376,8 +377,26 @@ au-fpa-pack context-pack WORKSPACE --task "review warehouse rent" --category cor
 
 Recording a correction creates a new Markdown record under `.fpa/corrections`.
 The optional `--override-path` and finite `--override-value` belong together.
-Existing correction files are preserved. Experiment listing keeps the saved
-ratification checks. The scorecard replaces `.fpa/scorecard.md` after validating
+Existing correction files are preserved.
+
+`experiment-record` validates the experiment and returns the saved path as a
+JSON string. For example, save this proposal as `proposal.yaml`.
+
+```yaml
+slug: collections
+created: '2026-12-17'
+status: proposed
+hypothesis: December receipts moved because one invoice settled late.
+training_periods: ['2025-07', '2026-06']
+holdout_periods: ['2026-12']
+```
+
+The command creates `.fpa/experiments/collections.experiment.yaml`. To replace
+an existing record, supply the complete revised document and `--overwrite`.
+Recording a decision leaves the active model unchanged. The writer and reader
+apply the same checks to evidence, decisions and results.
+
+The scorecard replaces `.fpa/scorecard.md` after validating
 every saved snapshot. Context packs rank matching memory files and return their
 source paths without saving an index.
 
