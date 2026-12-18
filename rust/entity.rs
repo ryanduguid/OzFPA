@@ -66,6 +66,8 @@ pub(crate) struct Expense {
     pub monthly_amount: f64,
     #[serde(default)]
     pub pct_of_revenue: f64,
+    #[serde(default)]
+    pub escalation_rate: f64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -250,6 +252,13 @@ impl Entity {
             add_name(&mut seen, &mut line.name, "opex")?;
             magnitude(line.monthly_amount, "monthly_amount")?;
             magnitude(line.pct_of_revenue, "pct_of_revenue")?;
+            finite(line.escalation_rate, "escalation_rate")?;
+            if line.escalation_rate <= -1.0 {
+                return Err("escalation_rate must be greater than -1".into());
+            }
+            if matches!(line.kind, ExpenseKind::Variable) && line.escalation_rate != 0.0 {
+                return Err("escalation_rate applies only to fixed opex lines".into());
+            }
         }
         seen.clear();
         for loan in &mut self.debt {

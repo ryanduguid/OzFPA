@@ -34,14 +34,18 @@ pub const ABS_DATAFLOWS: &[(&str, &str)] = &[
     ("cpi_monthly", "CPI_H"),
     ("cpi_quarterly", "CPI_Q_H"),
     ("wpi", "WPI_H"),
+    ("awote", "AWE_H"),
+    ("ppi_final_demand", "PPI_FD_H"),
     ("retail_trade", "RT_H"),
     ("labour_force", "LF_H"),
 ];
-/// ABS series name and the observation frequency it promises: `M` or `Q`.
+/// ABS series name and the observation frequency it promises: `M`, `Q` or `S`.
 pub const ABS_FREQUENCIES: &[(&str, &str)] = &[
     ("cpi_monthly", "M"),
     ("cpi_quarterly", "Q"),
     ("wpi", "Q"),
+    ("awote", "S"),
+    ("ppi_final_demand", "Q"),
     ("retail_trade", "M"),
     ("labour_force", "M"),
 ];
@@ -72,6 +76,9 @@ pub struct DriverSeries {
     pub retrieved: NaiveDate,
     #[serde(default)]
     pub units: String,
+    /// Reference base period reported by ABS (for example, `Sep 2025 = 100.0`).
+    #[serde(default)]
+    pub base_period: String,
     #[serde(default)]
     pub frequency: String,
     /// The ABS column selection that isolated the series.
@@ -121,6 +128,7 @@ impl DriverSeries {
             series_id: series_id.into(),
             retrieved,
             units: units.into(),
+            base_period: String::new(),
             frequency: frequency.into(),
             dimensions: IndexMap::new(),
             data: IndexMap::new(),
@@ -236,9 +244,10 @@ pub fn abs_series(
     }
     let header = rows.remove(0);
     let (time, obs) = abs_columns(&header, dataflow)?;
-    let units = abs_select(&header, &mut rows, [time, obs], dimensions)?;
+    let (units, base_period) = abs_select(&header, &mut rows, [time, obs], dimensions)?;
     let url = format!("{ABS_BASE}/data/{dataflow}/csv");
     let mut series = DriverSeries::new(name, "abs", url, dataflow, retrieved, &units, expected);
+    series.base_period = base_period;
     series.dimensions.clone_from(dimensions);
     for row in &rows {
         let period = |raw: &str| abs_key(raw, name, dataflow, expected);
@@ -279,13 +288,38 @@ fn abs_columns(header: &[Cow<str>], dataflow: &str) -> Result<(usize, usize), St
     }
 }
 
-/// Apply the selection, then return the single unit of what remains.
+/// Collect the single distinct non-empty value in an optional attribute column.
+fn single_attribute(
+    header: &[Cow<str>],
+    rows: &Rows,
+    names: &[&str],
+    label: &str,
+) -> Result<(Option<usize>, String), String> {
+    let col = find(header, names);
+    let values: HashSet<&str> = col.map_or_else(HashSet::new, |index| {
+        rows.iter()
+            .map(|row| &*row[index])
+            .filter(|val| !val.is_empty())
+            .collect()
+    });
+    if values.len() > 1 {
+        return Err(format!(
+            "ambiguous ABS {label}; select a single series with dimensions"
+        ));
+    }
+    Ok((
+        col,
+        values.into_iter().next().unwrap_or_default().to_owned(),
+    ))
+}
+
+/// Apply the selection, then return the single unit and optional base period.
 fn abs_select(
     header: &[Cow<str>],
     rows: &mut Rows,
     reserved: [usize; 2],
     dimensions: &IndexMap<String, String>,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     for (column, wanted) in dimensions {
         let index = header
             .iter()
@@ -294,19 +328,20 @@ fn abs_select(
             .ok_or_else(|| format!("unknown ABS dimension {}", quoted(column)))?;
         rows.retain(|row| row[index] == *wanted);
     }
-    let units: HashSet<&str> =
-        find(header, &["UNIT_MEASURE", "UNIT"]).map_or_else(HashSet::new, |unit| {
-            rows.iter()
-                .map(|row| &*row[unit])
-                .filter(|unit| !unit.is_empty())
-                .collect()
-        });
-    if units.len() > 1 {
-        return Err("ambiguous ABS units; select a single series with dimensions".into());
-    }
+    let (_, units) = single_attribute(header, rows, &["UNIT_MEASURE", "UNIT"], "units")?;
+    let (base_col, base_period) = single_attribute(
+        header,
+        rows,
+        &["BASE_PERIOD", "REFERENCE BASE PERIOD"],
+        "base period",
+    )?;
     // Observation attributes such as OBS_STATUS may change within one series.
     let columns: Vec<usize> = (0..header.len())
-        .filter(|&index| index != reserved[0] && !header[index].to_uppercase().starts_with("OBS_"))
+        .filter(|&index| {
+            index != reserved[0]
+                && Some(index) != base_col
+                && !header[index].to_uppercase().starts_with("OBS_")
+        })
         .collect();
     let series: HashSet<Vec<&str>> = rows
         .iter()
@@ -315,7 +350,7 @@ fn abs_select(
     if series.len() > 1 {
         return Err("ambiguous ABS dimensions; select a single series with dimensions".into());
     }
-    Ok(units.into_iter().next().unwrap_or_default().to_owned())
+    Ok((units, base_period))
 }
 
 fn find(header: &[Cow<str>], names: &[&str]) -> Option<usize> {
@@ -332,7 +367,7 @@ fn abs_key(
 ) -> Result<Option<String>, String> {
     match abs_period(raw) {
         None => Err(format!(
-            "unsupported ABS period {}; use YYYY-MM, YYYY-Qn or YYYYQn",
+            "unsupported ABS period {}; use YYYY-MM, YYYY-Qn, YYYYQn, YYYY-Sn or YYYYSn",
             quoted(raw)
         )),
         Some(Some((_, frequency))) if frequency != expected => Err(format!(
@@ -346,11 +381,16 @@ fn abs_key(
 /// `None` for an unsupported spelling, `Some(None)` for a well-formed period
 /// out of range, otherwise the period key and its frequency.
 fn abs_period(text: &str) -> Option<Option<(String, &'static str)>> {
-    let year = text
-        .get(..4)
-        .and_then(number)
-        .filter(|year| (1..=9999).contains(year))?;
+    let year = text.get(..4).and_then(number)?;
     let rest = &text[4..];
+    if let Some(half) = rest.strip_prefix("-S").or_else(|| rest.strip_prefix('S')) {
+        let half = number(half).filter(|_| half.len() == 1)?;
+        let valid = (1..=9999).contains(&year) && (1..=2).contains(&half);
+        return Some(valid.then(|| (format!("{year:04}-S{half}"), "S")));
+    }
+    if !(1..=9999).contains(&year) {
+        return None;
+    }
     if let Some(quarter) = rest.strip_prefix("-Q").or_else(|| rest.strip_prefix('Q')) {
         let quarter = number(quarter).filter(|_| quarter.len() == 1)?;
         return Some(

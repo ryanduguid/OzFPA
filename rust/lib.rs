@@ -45,6 +45,7 @@ mod grant_liquidity;
 mod gst;
 mod hardcodes;
 mod income_tax;
+mod inflation;
 mod inputs;
 mod invoice_cash;
 mod lineage_registry;
@@ -159,6 +160,10 @@ pub use gst::{BasPayment, GstFlows, GstMonth, bas_schedule, gst_weekly_flows, mo
 pub use gst::{Channel as LodgmentChannel, Cycle as BasCycle};
 pub use hardcodes::{Hardcode, HardcodeReport, KERNEL_LITERALS, formula_literals, hardcode_report};
 pub use income_tax::{company_tax_schedule, income_tax_payment, individual_trust_tax_schedule};
+pub use inflation::{
+    InflationPriceSplit, decompose_price_inflation, deflate_series, index_change, nominal_rate,
+    real_rate, rebase_index,
+};
 pub use inputs::{Config, Flow, Recurrence};
 pub use invoice_cash::{invoice_cash, supplier_cash};
 pub use lineage_registry::{MappingRule, SourceRecord};

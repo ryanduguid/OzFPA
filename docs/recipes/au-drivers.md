@@ -14,6 +14,8 @@ publisher revises a series.
 | CPI | ABS Indicator API | `cpi_monthly` | `CPI_H` | M |
 | CPI | ABS Indicator API | `cpi_quarterly` | `CPI_Q_H` | Q |
 | Wage Price Index | ABS Indicator API | `wpi` | `WPI_H` | Q |
+| Average Weekly Earnings (AWOTE) | ABS Indicator API | `awote` | `AWE_H` | S (half-yearly) |
+| Producer Price Indexes (Final Demand) | ABS Indicator API | `ppi_final_demand` | `PPI_FD_H` | Q |
 | Retail trade (historical) | ABS Indicator API | `retail_trade` | `RT_H` | M, ceased |
 | Labour force | ABS Indicator API | `labour_force` | `LF_H` | M |
 
@@ -56,7 +58,8 @@ Or the batch script:
 python3 scripts/au_drivers_snapshot.py --out data/drivers
 ```
 
-Every snapshot carries source_url, series id, units, frequency and the
+Every snapshot carries source_url, series id, units, reference base period
+(when present, e.g. `Sep 2025 = 100.0` vs `2011-12 = 100`), frequency and the
 retrieval date. Re-running never overwrites an existing file; a
 revision by the RBA creates a new dated snapshot, and which one a
 forecast used stays auditable.
@@ -80,13 +83,14 @@ series = fetch_abs_series("wpi", dimensions=selected_dimensions)
 save_snapshot(series, "data/drivers")
 ```
 
-The snapshot preserves the selection and reported units. Duplicate periods,
-mixed units, multiple dimension combinations and selections with no
-observations raise an error. Different series are rejected even when their
-periods do not overlap. Observation attributes such as `OBS_STATUS` may
-change within a series. The batch
-script reports ambiguous dataflows as errors; use the Python function with
-an explicit selection for those dataflows. It never picks the last row.
+The snapshot preserves the selection, reported units and reference base period.
+Duplicate periods, mixed units, mixed reference base periods, multiple dimension
+combinations and selections with no observations raise an error. Different
+series are rejected even when their periods do not overlap. Observation
+attributes such as `OBS_STATUS` may change within a series. Pass repeatable
+`--dimension SERIES:COL=VAL` flags to `scripts/au_drivers_snapshot.py` (or call
+`fetch_abs_series(..., dimensions=...)` directly) when a dataflow contains
+multiple series. It never picks the last row.
 
 ## Use in a model
 
@@ -99,10 +103,14 @@ latest = cash.iloc[-1]                      # 4.35 (per cent)
 # stress with +100bp / +200bp scenarios.
 ```
 
-Wage escalation: use ABS WPI year-ended growth as the base escalation
-for `Role.annual_salary` in `pyfpa.au.payroll`, then layer award or
-EBA-specific rates per role in the company workspace. CPI is the
-default deflator for revenue sensitivity on CPI-linked contracts.
+Wage escalation: set `Role.annual_escalation_rate` and `Role.escalation_month`
+(default `7` for 1 July annual reviews) in `pyfpa.au.payroll` using ABS WPI or
+AWOTE growth, and set `OpexLine.escalation_rate` on fixed opex lines for
+CPI-linked costs. Use `pyfpa.analysis.inflation` (`real_rate`, `nominal_rate`,
+`rebase_index`, `index_change`, `deflate_series` and
+`decompose_price_inflation`) to rebase across ABS CPI base changes
+(`2011-12 = 100` to `Sep 2025 = 100.0`), deflate nominal projections to
+constant dollars and split PVM price variance into inflation and real price.
 
 ## Register as a source
 
