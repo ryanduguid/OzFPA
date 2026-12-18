@@ -125,7 +125,7 @@ impl Projection<'_> {
         for i in 0..self.months.len() {
             let revenue = self.sales(i, &mut growth, true)?;
             sales.push(revenue);
-            expenses(&self.cfg.opex, revenue, &mut self.opex);
+            expenses(&self.cfg.opex, i, revenue, &mut self.opex);
             let context = |e| format!("{}: {e}", self.months[i]);
             let cogs = total(&self.cogs, self.months.len(), "cogs").map_err(context)?;
             advance_debt(&self.cfg.debt, &mut service).map_err(context)?;
@@ -149,10 +149,17 @@ impl Projection<'_> {
     }
 }
 
-fn expenses(lines: &[Expense], revenue: f64, amounts: &mut Vec<f64>) {
+fn expenses(lines: &[Expense], index: usize, revenue: f64, amounts: &mut Vec<f64>) {
     amounts.clear();
+    let year_offset = (index / 12) as f64;
     amounts.extend(lines.iter().map(|line| match line.kind {
-        ExpenseKind::Fixed => line.monthly_amount,
+        ExpenseKind::Fixed => {
+            if line.escalation_rate == 0.0 {
+                line.monthly_amount
+            } else {
+                line.monthly_amount * (1.0 + line.escalation_rate).powf(year_offset)
+            }
+        }
         ExpenseKind::Variable => revenue * line.pct_of_revenue,
     }));
 }
@@ -380,13 +387,13 @@ fn operating_expenses(cfg: &Entity, revenue: &MonthlyTable) -> Result<MonthlyTab
         .iter()
         .any(|e| matches!(e.kind, ExpenseKind::Variable));
     let mut rows = MonthlyTable::new();
-    for (period, row) in revenue {
+    for (index, (period, row)) in revenue.iter().enumerate() {
         let sales = if variable {
             number(row, period, "total")?.value()
         } else {
             0.0
         };
-        expenses(&cfg.opex, sales, &mut amounts);
+        expenses(&cfg.opex, index, sales, &mut amounts);
         let sum = total(&amounts, revenue.len(), "opex").map_err(|e| format!("{period}: {e}"))?;
         let names = cfg.opex.iter().map(|e| e.name.as_str());
         rows.insert(period.clone(), breakdown(names, &amounts, sum)?);

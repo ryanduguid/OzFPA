@@ -27,6 +27,7 @@ import io
 import json
 import math
 import os
+import re
 import urllib.request
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -64,6 +65,8 @@ ABS_DATAFLOWS = {
     "cpi_monthly": "CPI_H",
     "cpi_quarterly": "CPI_Q_H",
     "wpi": "WPI_H",
+    "awote": "AWE_H",
+    "ppi_final_demand": "PPI_FD_H",
     "retail_trade": "RT_H",
     "labour_force": "LF_H",
 }
@@ -74,9 +77,13 @@ ABS_FREQUENCIES = {
     "cpi_monthly": "M",
     "cpi_quarterly": "Q",
     "wpi": "Q",
+    "awote": "S",
+    "ppi_final_demand": "Q",
     "retail_trade": "M",
     "labour_force": "M",
 }
+
+_SEMESTER_RE = re.compile(r"^(\d{4})-?S([12])$")
 
 _UA = "au-fpa-pack (github.com/ryanduguid/OzFPA)"
 
@@ -97,13 +104,16 @@ class DriverSeries(BaseModel):
     series_id: str
     retrieved: date  # UTC fetch date, so provenance does not vary by machine
     units: str = ""
+    base_period: str = ""
     frequency: str = ""
     dimensions: dict[str, str] = Field(default_factory=dict)
     data: dict[str, FiniteFloat] = Field(default_factory=dict)  # {period: value}
     skipped_observations: list[SkippedObservation] = Field(default_factory=list)
 
     def to_series(self) -> pd.Series:
-        """Series indexed by PeriodIndex (M or Q as recorded)."""
+        """Series indexed by PeriodIndex (M or Q) or semester labels (S)."""
+        if self.frequency.startswith("S"):
+            return pd.Series(list(self.data.values()), index=pd.Index(list(self.data)), name=self.name)
         freq = "Q" if self.frequency.startswith("Q") else "M"
         idx = pd.PeriodIndex(list(self.data), freq=freq)
         return pd.Series(list(self.data.values()), index=idx, name=self.name)
@@ -245,10 +255,19 @@ def fetch_abs_series(
     units = frame.loc[frame[unit_col] != "", unit_col].unique().tolist() if unit_col else []
     if len(units) > 1:
         raise ValueError("ambiguous ABS units; select a single series with dimensions")
+    base_col = next(
+        (c for c in frame.columns if c.upper() in ("BASE_PERIOD", "REFERENCE BASE PERIOD")),
+        None,
+    )
+    base_periods = frame.loc[frame[base_col] != "", base_col].unique().tolist() if base_col else []
+    if len(base_periods) > 1:
+        raise ValueError("ambiguous ABS base period; select a single series with dimensions")
     # Observation attributes may change over time within one series.
+    # Units and base_period are already validated above for single non-empty values.
+    excluded = {c for c in (time_col, base_col) if c is not None}
     dimension_columns = [
         column for column in frame.columns
-        if column != time_col and not column.upper().startswith("OBS_")
+        if column not in excluded and not column.upper().startswith("OBS_")
     ]
     if dimension_columns and len(frame[dimension_columns].drop_duplicates()) > 1:
         raise ValueError("ambiguous ABS dimensions; select a single series with dimensions")
@@ -265,14 +284,24 @@ def fetch_abs_series(
             skipped.append(SkippedObservation(period=period_raw, reason="missing value"))
             continue
         value = _observation_value(value_raw, dataflow, period_raw)
-        freq = "Q" if "Q" in period_raw else "M"
-        try:
-            source_period = pd.Period(period_raw, freq=freq)
-            if pd.isna(source_period):
-                raise ValueError("missing period")
-        except (ValueError, TypeError):
-            skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
-            continue
+        semester_match = _SEMESTER_RE.match(period_raw)
+        if semester_match:
+            year = int(semester_match.group(1))
+            if not 1 <= year <= 9999:
+                skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
+                continue
+            freq = "S"
+            period = f"{year:04d}-S{semester_match.group(2)}"
+        else:
+            freq = "Q" if "Q" in period_raw else "M"
+            try:
+                source_period = pd.Period(period_raw, freq=freq)
+                if pd.isna(source_period):
+                    raise ValueError("missing period")
+            except (ValueError, TypeError):
+                skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
+                continue
+            period = str(source_period)
         if freq != expected_frequency:
             raise ValueError(
                 f"ABS dataflow {dataflow} returned {freq} observations for {name!r}, "
@@ -281,7 +310,6 @@ def fetch_abs_series(
         if value is None:
             skipped.append(SkippedObservation(period=period_raw, reason="invalid value"))
             continue
-        period = str(source_period)
         if period in data:
             raise ValueError(f"duplicate ABS period {period}: select a single series with dimensions")
         data[period] = value
@@ -295,6 +323,7 @@ def fetch_abs_series(
         series_id=dataflow,
         retrieved=datetime.now(tz=UTC).date(),
         units=str(units[0]) if units else "",
+        base_period=str(base_periods[0]) if base_periods else "",
         dimensions=selection,
         frequency=expected_frequency,
         data=data,

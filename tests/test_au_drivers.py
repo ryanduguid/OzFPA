@@ -305,6 +305,8 @@ def test_abs_dataflow_ids_are_the_documented_indicator_api_ones():
         "cpi_monthly": "CPI_H",
         "cpi_quarterly": "CPI_Q_H",
         "wpi": "WPI_H",
+        "awote": "AWE_H",
+        "ppi_final_demand": "PPI_FD_H",
         "retail_trade": "RT_H",
         "labour_force": "LF_H",
     }

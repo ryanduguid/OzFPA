@@ -33,6 +33,7 @@ fn snapshots_have_python_json_bytes() {
   "series_id": "FIRMMCRTD",
   "retrieved": "2026-08-28",
   "units": "\u00e9 \"q\" \\ \n\u007f \ud83d\ude00",
+  "base_period": "",
   "frequency": "M",
   "dimensions": {},
   "data": {
