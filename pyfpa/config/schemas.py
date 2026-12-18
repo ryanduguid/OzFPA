@@ -68,7 +68,7 @@ class OpexLine(_ConfigModel):
 
     @model_validator(mode="after")
     def _escalation_fixed_only(self) -> OpexLine:
-        if self.kind == "variable" and self.escalation_rate != 0.0:
+        if self.kind == "variable" and abs(self.escalation_rate) > 0.0:
             raise ValueError("escalation_rate applies only to fixed opex lines")
         return self
 

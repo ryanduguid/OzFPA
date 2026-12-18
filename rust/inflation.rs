@@ -177,8 +177,7 @@ fn parse_signed_decimal(text: &str, name: &str) -> Result<SignedDecimal, String>
             "{name} must be written as a plain decimal: '{text}'"
         ));
     }
-    let scale = u32::try_from(fraction.len())
-        .map_err(|_| format!("{name} has too many fractional digits"))?;
+    let scale = u32::try_from(fraction.len()).expect("fractional digits fit in u32");
     let digits = format!("{whole}{fraction}");
     let mut coefficient = BigInt::parse_bytes(digits.as_bytes(), 10)
         .expect("verified non-empty ASCII decimal digits");
@@ -416,9 +415,11 @@ mod tests {
             .is_err()
         );
         assert!(
-            payroll_forecast_from_config("months: []\nroles: []\n")
-                .expect("empty")
-                .is_empty()
+            payroll_forecast_from_config(
+                "months: []\nroles:\n- name: EmptyMonthRole\n  annual_salary: 60000\n"
+            )
+            .expect("empty")
+            .is_empty()
         );
     }
 }

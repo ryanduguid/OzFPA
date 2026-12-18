@@ -183,7 +183,7 @@ def payroll_forecast(
             if not _employed(role, period):
                 continue
             scale = 1.0
-            if role.annual_escalation_rate != 0.0:
+            if abs(role.annual_escalation_rate) > 0.0:
                 anchor = (
                     pd.Period(role.start_month, freq="M")
                     if role.start_month is not None

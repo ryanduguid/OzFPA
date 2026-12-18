@@ -16,9 +16,7 @@ def opex_from_config(cfg: EntityConfig, revenue_df: pd.DataFrame) -> pd.DataFram
     cols: dict[str, pd.Series] = {}
     for line in cfg.opex:
         if line.kind == "fixed":
-            if line.escalation_rate == 0.0:
-                cols[line.name] = pd.Series(line.monthly_amount, index=idx, dtype="float64")
-            else:
+            if abs(line.escalation_rate) > 0.0:
                 values: list[float] = []
                 for i in range(len(idx)):
                     try:
@@ -30,6 +28,8 @@ def opex_from_config(cfg: EntityConfig, revenue_df: pd.DataFrame) -> pd.DataFram
                         raise ValueError(f"{line.name} escalation overflows finite range")
                     values.append(amount)
                 cols[line.name] = pd.Series(values, index=idx, dtype="float64")
+            else:
+                cols[line.name] = pd.Series(line.monthly_amount, index=idx, dtype="float64")
         else:  # variable
             cols[line.name] = revenue_df["total"] * line.pct_of_revenue
     df = pd.DataFrame(cols, index=idx)
