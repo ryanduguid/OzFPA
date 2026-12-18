@@ -375,4 +375,26 @@ mod tests {
             [f64::MAX; 2]
         );
     }
+
+    #[test]
+    fn require_validated_median_rejects_overflowing_even_median() {
+        use super::{Fold, PriorCandidate, require_validated_median};
+        use yaml_serde::Value;
+        let fold = || Fold {
+            value: f64::MAX,
+            config: Value::Null,
+            actuals: Vec::new(),
+            baseline: 0.0,
+            weight: 1.0,
+        };
+        let cand = PriorCandidate {
+            business_type: "services".to_owned(),
+            driver: "working_capital.dso_days",
+            value: 1.0,
+            support: Vec::new(),
+            dispersion: 0.0,
+        };
+        let err = require_validated_median(&cand, &[fold(), fold()]).expect_err("overflow");
+        assert!(err.contains("finite"));
+    }
 }

@@ -7,15 +7,11 @@
 //! against a practitioner-recorded approval bound to the candidate's SHA-256
 //! digest.
 
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::fs::OpenOptions;
 use std::io;
-use std::io::Write as _;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
@@ -29,7 +25,6 @@ use super::PriorCandidate;
 use super::SkillCandidate;
 use super::client_root;
 use crate::python_text::float_text;
-use crate::workspace_learning::saved_record;
 use crate::workspace_storage;
 use crate::workspace_storage::WorkspaceStorage;
 
@@ -62,36 +57,6 @@ static NON_ALNUM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^0-9a-z]+").expect("valid regex"));
 static BRACKETED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[(\[][^)\]]*[)\]]").expect("valid regex"));
-static DOLLAR_AMOUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$ ?\d").expect("valid regex"));
-static SENSITIVE_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    vec![
-        (
-            "abn-like number",
-            Regex::new(r"\b\d{2} ?\d{3} ?\d{3} ?\d{3}\b").expect("valid regex"),
-        ),
-        (
-            "tfn-like number",
-            Regex::new(r"\b\d{3} ?\d{3} ?\d{3}\b").expect("valid regex"),
-        ),
-        (
-            "email address",
-            Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]*\w").expect("valid regex"),
-        ),
-        (
-            "australian phone number",
-            Regex::new(r"(?:\+61[ -]?|\b0)[2-478](?:[ -]?\d){8}\b").expect("valid regex"),
-        ),
-        (
-            "bank bsb or account number",
-            Regex::new(concat!(
-                r"(?i)\b\d{3}-\d{3}\b(?:[ -]?\d{6,10}\b)?|",
-                r"\bacc(?:ount)?\.? ?(?:no\.?|number|#)? ?:? ?\d{6,10}\b",
-            ))
-            .expect("valid regex"),
-        ),
-    ]
-});
 
 /// Human confidentiality review recorded inside a [`PromotionApproval`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,19 +205,42 @@ fn normalise_workspace_ids(entries: &[String]) -> Result<Vec<String>, String> {
     Ok(ids.into_iter().collect())
 }
 
+pub(crate) fn path_err<T, E: std::fmt::Display>(
+    path: &Path,
+    res: Result<T, E>,
+) -> Result<T, String> {
+    res.map_err(|error| format!("{}: {error}", path.display()))
+}
+
+pub(crate) fn named_err<T, E: std::fmt::Display>(
+    name: &str,
+    res: Result<T, E>,
+) -> Result<T, String> {
+    res.map_err(|error| format!("{name}: {error}"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn strip_windows_prefix(text: &str) -> String {
+    if let Some(unc) = text.strip_prefix("\\\\?\\UNC\\") {
+        return format!("\\\\{unc}");
+    }
+    if let Some(stripped) = text.strip_prefix("\\\\?\\") {
+        return stripped.to_owned();
+    }
+    text.to_owned()
+}
+
 pub(crate) fn canonical_path_string(path: &Path) -> Result<String, String> {
-    let resolved = client_root(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let resolved = path_err(path, client_root(path))?;
     let text = resolved.to_string_lossy();
     #[cfg(windows)]
     {
-        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            return Ok(format!(r"\\{unc}"));
-        }
-        if let Some(stripped) = text.strip_prefix(r"\\?\") {
-            return Ok(stripped.to_owned());
-        }
+        Ok(strip_windows_prefix(&text))
     }
-    Ok(text.into_owned())
+    #[cfg(not(windows))]
+    {
+        Ok(text.into_owned())
+    }
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -299,8 +287,10 @@ pub fn business_name(workspace: &Path) -> Result<Option<String>, String> {
     else {
         return Ok(None);
     };
-    let Some(text) = workspace_storage::read(&storage.memory, &[], "business-profile.md")
-        .map_err(|error| format!("business-profile.md: {error}"))?
+    let Some(text) = named_err(
+        "business-profile.md",
+        workspace_storage::read(&storage.memory, &[], "business-profile.md"),
+    )?
     else {
         return Ok(None);
     };
@@ -317,7 +307,7 @@ pub fn business_name(workspace: &Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-fn squash(text: &str) -> String {
+pub(super) fn squash(text: &str) -> String {
     NON_ALNUM
         .replace_all(&text.to_lowercase(), " ")
         .into_owned()
@@ -374,7 +364,7 @@ pub(super) fn refuse_link_if_exists(path: &Path) -> Result<Option<fs::Metadata>,
             Ok(Some(meta))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => path_err(path, Err(error)),
     }
 }
 
@@ -383,23 +373,19 @@ fn walk_skill_tree(
     current: &Path,
     entries: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), String> {
-    for entry in fs::read_dir(current).map_err(|error| format!("{}: {error}", current.display()))? {
-        let path = entry
-            .map_err(|error| format!("{}: {error}", current.display()))?
-            .path();
+    for entry in path_err(current, fs::read_dir(current))? {
+        let path = path_err(current, entry)?.path();
         let meta = refuse_link(&path)?;
         if meta.is_dir() {
             walk_skill_tree(root, &path, entries)?;
-        } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+        } else {
+            let rel = path_err(&path, path.strip_prefix(root))?;
             let posix = rel
                 .components()
                 .map(|part| part.as_os_str().to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
-            let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let bytes = path_err(&path, fs::read(&path))?;
             entries.push((posix, bytes));
         }
     }
@@ -552,406 +538,24 @@ pub fn validation_is_attested(
     ct_eq(expected.as_bytes(), attestation.as_bytes())
 }
 
-fn narrative_without_code_fences(text: &str) -> String {
-    let mut kept = Vec::new();
-    let mut fenced = false;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if !fenced {
-            kept.push(line);
-        }
-    }
-    kept.join("\n")
-}
+#[path = "portfolio_approval_gate.rs"]
+mod gate;
 
-fn screen_entries(support: &[String], entries: &[(String, String)]) -> Result<Vec<String>, String> {
-    let mut names = BTreeMap::new();
-    for path in resolved_support(support)? {
-        if let Some(name) = business_name(Path::new(&path))? {
-            let norm = normalised_business_name(&name);
-            if !norm.is_empty() {
-                names.insert(workspace_id(Path::new(&path))?, norm);
-            }
-        }
-    }
-    let mut findings = BTreeSet::new();
-    for (location, text) in entries {
-        for (label, pattern) in &*SENSITIVE_PATTERNS {
-            if pattern.is_match(text) {
-                findings.insert(format!("{label} in {location}"));
-            }
-        }
-        if DOLLAR_AMOUNT.is_match(&narrative_without_code_fences(text)) {
-            findings.insert(format!("dollar amount in narrative in {location}"));
-        }
-        let squashed = squash(text);
-        for (identifier, name) in &names {
-            if squashed.contains(name.as_str()) {
-                findings.insert(format!(
-                    "business name of workspace {identifier} in {location}"
-                ));
-            }
-        }
-    }
-    Ok(findings.into_iter().collect())
-}
+pub use gate::*;
 
-/// Screen a [`PriorCandidate`]'s support metadata for potential client-identifying patterns.
-///
-/// # Errors
-///
-/// Returns an error if workspace paths or profiles cannot be read safely.
-pub fn screen_prior_candidate(candidate: &PriorCandidate) -> Result<Vec<String>, String> {
-    let mut entries = Vec::with_capacity(candidate.support.len());
-    for path in &candidate.support {
-        let id = workspace_id(Path::new(path))?;
-        entries.push((format!("support entry for workspace {id}"), path.clone()));
-    }
-    screen_entries(&candidate.support, &entries)
-}
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
 
-/// Screen a [`SkillCandidate`]'s captured files for potential client-identifying patterns.
-///
-/// # Errors
-///
-/// Returns an error if reading the skill tree or workspace profiles fails.
-pub fn screen_skill_candidate(
-    candidate: &SkillCandidate,
-    tree: Option<&[(String, Vec<u8>)]>,
-) -> Result<Vec<String>, String> {
-    let owned;
-    let files = match tree {
-        Some(captured) => captured,
-        None => {
-            owned = skill_tree(candidate)?;
-            &owned
-        }
-    };
-    let entries: Vec<(String, String)> = files
-        .iter()
-        .map(|(rel, bytes)| (rel.clone(), String::from_utf8_lossy(bytes).into_owned()))
-        .collect();
-    screen_entries(&candidate.support, &entries)
-}
-
-/// Path where the recorded approval for `digest` lives inside `library`.
-#[must_use]
-pub fn approval_path(library: &Path, digest: &str) -> PathBuf {
-    library.join("approvals").join(format!("{digest}.yaml"))
-}
-
-/// Load and verify the recorded [`PromotionApproval`] for `candidate_digest`, if present.
-///
-/// # Errors
-///
-/// Returns an error if the digest is invalid, the file is a symlink, unreadable or malformed,
-/// or the recorded `candidate_digest` does not match the requested lookup digest.
-pub fn load_promotion_approval(
-    library: &Path,
-    candidate_digest: &str,
-) -> Result<Option<PromotionApproval>, String> {
-    if !is_sha256_hex(candidate_digest) {
-        return Err(format!(
-            "candidate_digest must be a sha256 hex digest: {candidate_digest:?}"
-        ));
+    #[test]
+    fn strip_windows_prefix_and_error_helpers_cover_all_branches() {
+        assert_eq!(
+            strip_windows_prefix("\\\\?\\UNC\\srv\\share"),
+            "\\\\srv\\share"
+        );
+        assert_eq!(strip_windows_prefix("\\\\?\\C:\\work"), "C:\\work");
+        assert_eq!(strip_windows_prefix("/tmp/work"), "/tmp/work");
+        assert!(path_err(Path::new("a"), Err::<(), _>("fail")).is_err());
+        assert!(named_err("b", Err::<(), _>("fail")).is_err());
     }
-    let approvals_dir = library.join("approvals");
-    if refuse_link_if_exists(&approvals_dir)?.is_none() {
-        return Ok(None);
-    }
-    let path = approval_path(library, candidate_digest);
-    let Some(meta) = refuse_link_if_exists(&path)? else {
-        return Ok(None);
-    };
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let raw: PromotionApproval =
-        saved_record(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-    let approval = raw.normalise()?;
-    if approval.candidate_digest != candidate_digest {
-        return Err(format!(
-            "approval file {} records candidate digest {}, not the {candidate_digest} \
-             it was read for: it approves a different candidate",
-            path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-            approval.candidate_digest
-        ));
-    }
-    Ok(Some(approval))
-}
-
-/// Exclusively record one practitioner [`PromotionApproval`] inside `library`.
-///
-/// Fails if an approval for the same digest already exists.
-///
-/// # Errors
-///
-/// Returns an error if validation fails, the approval already exists or writing fails.
-pub fn record_promotion_approval(
-    library: &Path,
-    approval: PromotionApproval,
-) -> Result<PathBuf, String> {
-    let approval = approval.normalise()?;
-    let approvals_dir = library.join("approvals");
-    refuse_link_if_exists(&approvals_dir)?;
-    fs::create_dir_all(&approvals_dir)
-        .map_err(|error| format!("{}: {error}", approvals_dir.display()))?;
-    let path = approval_path(library, &approval.candidate_digest);
-    refuse_link_if_exists(&path)?;
-    let mut yaml = serde_json::to_string_pretty(&approval).map_err(|error| error.to_string())?;
-    yaml.push('\n');
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                format!("promotion approval already recorded: {}", path.display())
-            } else {
-                format!("{}: {error}", path.display())
-            }
-        })?;
-    file.write_all(yaml.as_bytes())
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(path)
-}
-
-/// Stamp the observed screen findings into an already-verified approval file.
-///
-/// # Errors
-///
-/// Returns an error if `candidate_digest` is not a valid SHA-256 hex digest,
-/// the target path is a symlink, or serialising or writing the approval file fails.
-pub fn record_screen_findings(
-    library: &Path,
-    candidate_digest: &str,
-    approval: &PromotionApproval,
-    findings: &[String],
-) -> Result<(), String> {
-    if !is_sha256_hex(candidate_digest) {
-        return Err(format!(
-            "candidate_digest must be a sha256 hex digest: {candidate_digest:?}"
-        ));
-    }
-    let approvals_dir = library.join("approvals");
-    refuse_link_if_exists(&approvals_dir)?;
-    let path = approval_path(library, candidate_digest);
-    refuse_link_if_exists(&path)?;
-    let mut updated = approval.clone();
-    updated.confidentiality_review.automated_checks = findings.to_vec();
-    let mut yaml = serde_json::to_string_pretty(&updated).map_err(|error| error.to_string())?;
-    yaml.push('\n');
-    fs::write(&path, yaml).map_err(|error| format!("{}: {error}", path.display()))
-}
-
-fn check_contributors(approval: &PromotionApproval, support: &[String]) -> Result<(), String> {
-    let mut identifiers = BTreeSet::new();
-    for path in support {
-        identifiers.insert(workspace_id(Path::new(path))?);
-    }
-    let expected: Vec<String> = identifiers.into_iter().collect();
-    if approval.contributing_workspaces != expected {
-        return Err(format!(
-            "approval contributing_workspaces do not match the candidate's support: \
-             approved {:?}, candidate {:?}",
-            approval.contributing_workspaces, expected
-        ));
-    }
-    if support.len() < 2 {
-        return Err("cross-client promotion needs at least two contributing workspaces".to_owned());
-    }
-    Ok(())
-}
-
-type BusinessNameGroups = (BTreeMap<String, Vec<String>>, Vec<String>);
-
-fn group_support_by_business_name(support: &[String]) -> Result<BusinessNameGroups, String> {
-    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut unestablished = Vec::new();
-    for path in support {
-        let id = workspace_id(Path::new(path))?;
-        match business_name(Path::new(path))? {
-            Some(name) => {
-                let norm = normalised_business_name(&name);
-                if norm.is_empty() {
-                    unestablished.push(id);
-                } else {
-                    grouped.entry(norm).or_default().push(id);
-                }
-            }
-            None => unestablished.push(id),
-        }
-    }
-    Ok((grouped, unestablished))
-}
-
-fn check_aliases(approval: &PromotionApproval, support: &[String]) -> Result<(), String> {
-    let (grouped, unestablished) = group_support_by_business_name(support)?;
-    let acknowledged: BTreeSet<&str> = approval
-        .aliases_acknowledged
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let reviewed = !approval.confidentiality_review.notes.trim().is_empty();
-    let mut contributors = 0usize;
-    let mut unresolved = Vec::new();
-    for mut ids in grouped.into_values() {
-        ids.sort();
-        if ids.len() == 1 {
-            contributors += 1;
-        } else if reviewed && ids.iter().all(|id| acknowledged.contains(id.as_str())) {
-            contributors += ids.len();
-        } else {
-            unresolved.push(ids);
-            contributors += 1;
-        }
-    }
-    if !unresolved.is_empty() {
-        unresolved.sort();
-        return Err(format!(
-            "these workspaces hold the same business name, so they count as one \
-             contributor: {unresolved:?}. Approving across them takes every one of \
-             those ids in aliases_acknowledged and review notes saying why they are \
-             separate clients."
-        ));
-    }
-    if contributors < 2 {
-        return Err(format!(
-            "support establishes {contributors} distinct client(s), not two. \
-             Workspaces with no business-profile heading establish none: {unestablished:?}"
-        ));
-    }
-    Ok(())
-}
-
-fn check_unreviewed_findings(
-    approval: &PromotionApproval,
-    findings: &[String],
-) -> Result<(), String> {
-    let reviewed: BTreeSet<&str> = approval
-        .confidentiality_review
-        .automated_checks
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let unreviewed: Vec<&str> = findings
-        .iter()
-        .map(String::as_str)
-        .filter(|finding| !reviewed.contains(finding))
-        .collect();
-    if !unreviewed.is_empty() {
-        return Err(format!(
-            "confidentiality screen findings are not recorded as reviewed in the \
-             approval: {unreviewed:?}"
-        ));
-    }
-    Ok(())
-}
-
-/// Verify that a recorded [`PromotionApproval`] covers a [`PriorCandidate`].
-///
-/// # Errors
-///
-/// Returns an error if no approval exists or any scope, contributor, alias or
-/// confidentiality-review gate fails.
-pub fn check_prior_approval(
-    library: &Path,
-    candidate: &PriorCandidate,
-) -> Result<(PromotionApproval, Vec<String>), String> {
-    let digest = prior_candidate_digest(candidate)?;
-    let approval = load_promotion_approval(library, &digest)?.ok_or_else(|| {
-        format!(
-            "no promotion approval recorded for candidate digest {digest}. \
-             Record one with record_promotion_approval; mining and validation do not \
-             authorise moving one client's information into another's work."
-        )
-    })?;
-    if approval.scope.business_type != candidate.business_type {
-        return Err(format!(
-            "approval covers business type {:?}, candidate is {:?}",
-            approval.scope.business_type, candidate.business_type
-        ));
-    }
-    if approval.scope.driver.as_deref() != Some(candidate.driver) {
-        return Err(format!(
-            "approval covers driver {:?}, candidate is {:?}",
-            approval.scope.driver, candidate.driver
-        ));
-    }
-    let support = resolved_support(&candidate.support)?;
-    check_contributors(&approval, &support)?;
-    check_aliases(&approval, &support)?;
-    let findings = screen_prior_candidate(candidate)?;
-    check_unreviewed_findings(&approval, &findings)?;
-    Ok((approval, findings))
-}
-
-fn check_allowed_skill_files(
-    approval: &PromotionApproval,
-    files: &[(String, Vec<u8>)],
-) -> Result<(), String> {
-    let allowed: BTreeSet<&str> = approval.allowed_files.iter().map(String::as_str).collect();
-    let extra: Vec<&str> = files
-        .iter()
-        .map(|(rel, _)| rel.as_str())
-        .filter(|rel| !allowed.contains(rel))
-        .collect();
-    if !extra.is_empty() {
-        return Err(format!(
-            "skill tree holds files the approval does not list in allowed_files: {extra:?}"
-        ));
-    }
-    Ok(())
-}
-
-/// Verify that a recorded [`PromotionApproval`] covers a [`SkillCandidate`].
-///
-/// # Errors
-///
-/// Returns an error if no approval exists or any scope, contributor, alias,
-/// `allowed_files` or confidentiality-review gate fails.
-pub fn check_skill_approval(
-    library: &Path,
-    candidate: &SkillCandidate,
-    tree: Option<&[(String, Vec<u8>)]>,
-) -> Result<(PromotionApproval, Vec<String>), String> {
-    let owned;
-    let files = match tree {
-        Some(captured) => captured,
-        None => {
-            owned = skill_tree(candidate)?;
-            &owned
-        }
-    };
-    let digest = skill_candidate_digest(candidate, Some(files))?;
-    let approval = load_promotion_approval(library, &digest)?.ok_or_else(|| {
-        format!(
-            "no promotion approval recorded for candidate digest {digest}. \
-             Record one with record_promotion_approval; mining and validation do not \
-             authorise moving one client's information into another's work."
-        )
-    })?;
-    if approval.scope.business_type != candidate.business_type {
-        return Err(format!(
-            "approval covers business type {:?}, candidate is {:?}",
-            approval.scope.business_type, candidate.business_type
-        ));
-    }
-    if approval.scope.skill.as_deref() != Some(candidate.name.as_str()) {
-        return Err(format!(
-            "approval covers skill {:?}, candidate is {:?}",
-            approval.scope.skill, candidate.name
-        ));
-    }
-    let support = resolved_support(&candidate.support)?;
-    check_contributors(&approval, &support)?;
-    check_aliases(&approval, &support)?;
-    check_allowed_skill_files(&approval, files)?;
-    let findings = screen_skill_candidate(candidate, Some(files))?;
-    check_unreviewed_findings(&approval, &findings)?;
-    Ok((approval, findings))
 }

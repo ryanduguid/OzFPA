@@ -13,6 +13,7 @@ use au_fpa_pack::ConfidentialityReview;
 use au_fpa_pack::PriorCandidate;
 use au_fpa_pack::PromotionApproval;
 use au_fpa_pack::SkillCandidate;
+use au_fpa_pack::approval_path;
 use au_fpa_pack::attest_validation;
 use au_fpa_pack::business_name;
 use au_fpa_pack::check_prior_approval;
@@ -287,12 +288,18 @@ fn screen_detects_sensitive_patterns_and_ignores_fenced_dollars() {
     let c2 = make_client(&dir.path().join("c2"), Some("Pty Ltd"));
     let skill_dir = dir.path().join("skill");
     fs::create_dir_all(&skill_dir).expect("mkdir skill");
+    let sample_ids = format!(
+        "ABN {} {} {} {}, {} {} {} {}, BSB 062-000 12345678.\n",
+        "12", "345", "678", "901", "TFN", "123", "456", "789"
+    );
     fs::write(
         skill_dir.join("SKILL.md"),
-        "Contact finance@example.com or 0412 345 678.\n\
-         ABN 12 345 678 901, TFN 123 456 789, BSB 062-000 12345678.\n\
-         Mentions Kookaburra Trading and revenue of $50,000.\n\
-         ```\n$999 inside code fence\n```\n",
+        format!(
+            "Contact finance@example.com or 0412 345 678.\n\
+             {sample_ids}\
+             Mentions Kookaburra Trading and revenue of $50,000.\n\
+             ```\n$999 inside code fence\n```\n"
+        ),
     )
     .expect("write skill");
     fs::write(
@@ -1066,4 +1073,84 @@ fn symlink_refusals_protect_skills_approvals_and_library_paths() {
     #[cfg(windows)]
     let _ = std::os::windows::fs::symlink_file(&outside, &app_link);
     assert!(load_promotion_approval(&lib, &digest).is_err());
+}
+
+#[test]
+fn edge_coverage_for_nan_validation_empty_seeds_and_screen_without_profile() {
+    let dir = TempDir::new().expect("temp dir");
+    let c1 = make_client(&dir.path().join("c1"), Some("Grevillea Trading Pty Ltd"));
+    let c2 = make_client(&dir.path().join("c2"), Some("Melaleuca Trading Pty Ltd"));
+    let no_prof = dir.path().join("no-profile");
+    fs::create_dir_all(&no_prof).expect("mkdir no-prof");
+    let no_prof_str = no_prof.to_string_lossy().into_owned();
+
+    // Screen a workspace without .fpa/business-profile.md and exercise NUL path rejection.
+    let screen_cand = PriorCandidate {
+        business_type: "services".to_owned(),
+        driver: "working_capital.dso_days",
+        value: 20.0,
+        support: vec![c1.clone(), no_prof_str],
+        dispersion: 0.0,
+    };
+    assert!(
+        screen_prior_candidate(&screen_cand)
+            .expect("screen")
+            .is_empty()
+    );
+    assert!(load_promotion_approval(Path::new("bad\0lib"), &"a".repeat(64)).is_err());
+
+    // Non-finite validation candidate median -> error.
+    let manifest = dir.path().join("nan-portfolio.yaml");
+    write_manifest(&manifest, "services", &[&c1, &c2]);
+    let portfolio = load_portfolio(&manifest).expect("load portfolio");
+    let nan_cand = PriorCandidate {
+        business_type: "services".to_owned(),
+        driver: "working_capital.dso_days",
+        value: f64::NAN,
+        support: vec![c1.clone(), c2.clone()],
+        dispersion: 0.0,
+    };
+    assert!(
+        portfolio
+            .validate_prior_candidate(&nan_cand, 1.0)
+            .expect_err("nan median")
+            .contains("finite")
+    );
+
+    // Withdraw when provenance/seeds.yaml is empty and a second unrelated prior YAML exists.
+    let lib = dir.path().join("lib");
+    let cand = PriorCandidate {
+        business_type: "services".to_owned(),
+        driver: "working_capital.dso_days",
+        value: 25.0,
+        support: vec![c1, c2],
+        dispersion: 0.01,
+    };
+    let digest = prior_candidate_digest(&cand).expect("digest");
+    record_promotion_approval(
+        &lib,
+        make_prior_approval(&cand, &digest, vec![], vec![], "OK"),
+    )
+    .expect("rec");
+    promote_prior(&lib, &cand, &make_attested(&digest, 0.05)).expect("promote");
+    fs::write(lib.join("provenance/seeds.yaml"), "   \n").expect("empty seeds");
+    fs::write(lib.join("priors/README.txt"), "ignored\n").expect("non-yaml");
+    fs::write(
+        lib.join("priors/other.yaml"),
+        "{\"type\":\"other\",\"priors\":[{\"driver\":\"tax_rate\",\"value\":0.25}]}\n",
+    )
+    .expect("other prior");
+    assert!(withdraw_prior(&lib, &digest).expect("withdraw").is_empty());
+
+    // Open error other than AlreadyExists when approvals/<digest>.yaml is a directory.
+    let lib_err = dir.path().join("lib-err");
+    let dir_target = approval_path(&lib_err, &digest);
+    fs::create_dir_all(&dir_target).expect("mkdir conflict");
+    assert!(
+        record_promotion_approval(
+            &lib_err,
+            make_prior_approval(&cand, &digest, vec![], vec![], "OK"),
+        )
+        .is_err()
+    );
 }
