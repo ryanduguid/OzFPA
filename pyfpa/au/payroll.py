@@ -61,6 +61,8 @@ class Role(BaseModel):
     start_month: str | None = None  # YYYY-MM; None = employed from horizon start
     end_month: str | None = None    # YYYY-MM inclusive; None = employed to horizon end
     bonus_pct: float = Field(default=0.0, ge=0)   # annual bonus as pct of salary
+    annual_escalation_rate: float = Field(default=0.0, gt=-1)  # annual WPI/CPI review step
+    escalation_month: int = Field(default=7, ge=1, le=12)  # 7 = July review month
     contractor: bool = False  # True: no leave provisions; payroll tax still applies
     sg_eligible: bool | None = None  # Established eligibility; required for contractors
 
@@ -71,6 +73,13 @@ class Role(BaseModel):
         if self.contractor and self.sg_eligible is None:
             raise ValueError("Set sg_eligible after assessing the contractor's SG eligibility")
         return self
+
+    @field_validator("annual_escalation_rate")
+    @classmethod
+    def _finite_escalation(cls, v: float) -> float:
+        if not isfinite(v):
+            raise ValueError("annual_escalation_rate must be finite")
+        return v
 
     @field_validator("name")
     @classmethod
@@ -115,6 +124,19 @@ def _employed(role: Role, period: pd.Period) -> bool:
     return not (before_start or after_end)
 
 
+def _escalation_steps(anchor: pd.Period, period: pd.Period, review_month: int) -> int:
+    """Count occurrences of `review_month` strictly after `anchor` up to `period`."""
+    if period <= anchor:
+        return 0
+    anchor_year = int(anchor.year)
+    anchor_month = int(anchor.month)
+    period_year = int(period.year)
+    period_month = int(period.month)
+    first_year = anchor_year + (1 if anchor_month >= review_month else 0)
+    last_year = period_year - (1 if period_month < review_month else 0)
+    return max(0, last_year - first_year + 1)
+
+
 def payroll_forecast(
     roles: list[Role],
     months: pd.PeriodIndex,
@@ -145,8 +167,11 @@ def payroll_forecast(
         "total_cash",
     ]
     frame = pd.DataFrame(0.0, index=months, columns=columns)
+    if len(months) == 0:
+        return frame
     taxable_jurisdictions: set[str] = set()
 
+    first_month = months[0]
     for period in months:
         sg_rate = rate_at(sg_table, period)
         gross = 0.0
@@ -157,7 +182,22 @@ def payroll_forecast(
         for role in roles:
             if not _employed(role, period):
                 continue
-            monthly_salary = role.annual_salary * role.fte / _MONTHS_PER_YEAR
+            scale = 1.0
+            if abs(role.annual_escalation_rate) > 0.0:
+                anchor = (
+                    pd.Period(role.start_month, freq="M")
+                    if role.start_month is not None
+                    else first_month
+                )
+                steps = _escalation_steps(anchor, period, role.escalation_month)
+                if steps:
+                    try:
+                        scale = (1.0 + role.annual_escalation_rate) ** steps
+                    except OverflowError as exc:
+                        raise ValueError("escalated salary overflows finite range") from exc
+            monthly_salary = role.annual_salary * scale * role.fte / _MONTHS_PER_YEAR
+            if not isfinite(monthly_salary):
+                raise ValueError("escalated salary overflows finite range")
             monthly_bonus = monthly_salary * role.bonus_pct
             gross += monthly_salary
             bonuses += monthly_bonus

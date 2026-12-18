@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{date, magnitude, name, parse};
@@ -26,9 +26,19 @@ pub struct PayrollRole {
     pub end_month: Option<String>,
     #[serde(default)]
     pub bonus_pct: f64,
+    /// Annual WPI/CPI review step rate (greater than `-1.0`; `0.0` disables escalation).
+    #[serde(default)]
+    pub annual_escalation_rate: f64,
+    /// Calendar month (1 to 12; default `7` for July) on which annual escalation applies.
+    #[serde(default = "default_escalation_month")]
+    pub escalation_month: u32,
     #[serde(default)]
     pub contractor: bool,
     pub sg_eligible: Option<bool>,
+}
+
+fn default_escalation_month() -> u32 {
+    7
 }
 
 fn full_time() -> f64 {
@@ -128,19 +138,43 @@ fn fraction(value: f64, field: &str) -> Result<(), String> {
 struct MonthlyRole {
     start: Option<NaiveDate>,
     end: Option<NaiveDate>,
-    salary: f64,
-    bonus: f64,
-    leave: f64,
+    anchor: NaiveDate,
+    annual_salary: f64,
+    fte: f64,
+    bonus_pct: f64,
+    annual_escalation_rate: f64,
+    escalation_month: u32,
+    contractor: bool,
+    leave_rate: f64,
     sg_eligible: bool,
     jurisdiction: String,
 }
 
+fn escalation_steps(anchor: NaiveDate, period: NaiveDate, review_month: u32) -> u32 {
+    if period <= anchor {
+        return 0;
+    }
+    let first_year = anchor.year() + i32::from(anchor.month() >= review_month);
+    let last_year = period.year() - i32::from(period.month() < review_month);
+    u32::try_from(last_year - first_year + 1).unwrap_or(0)
+}
+
 impl MonthlyRole {
-    fn prepare(role: &PayrollRole, leave_rate: f64) -> Result<Self, String> {
+    fn prepare(
+        role: &PayrollRole,
+        leave_rate: f64,
+        first_month: NaiveDate,
+    ) -> Result<Self, String> {
         name(&role.name)?;
         magnitude(role.annual_salary, "annual_salary")?;
         fraction(role.fte, "fte")?;
         magnitude(role.bonus_pct, "bonus_pct")?;
+        if !role.annual_escalation_rate.is_finite() || role.annual_escalation_rate <= -1.0 {
+            return Err("annual_escalation_rate must be finite and greater than -1".into());
+        }
+        if !(1..=12).contains(&role.escalation_month) {
+            return Err("escalation_month must be between 1 and 12".into());
+        }
         let start = role.start_month.as_deref().map(month_start).transpose()?;
         let end = role.end_month.as_deref().map(month_start).transpose()?;
         if start.zip(end).is_some_and(|(start, end)| start > end) {
@@ -149,17 +183,17 @@ impl MonthlyRole {
         if role.contractor && role.sg_eligible.is_none() {
             return Err("set sg_eligible after assessing the contractor's SG eligibility".into());
         }
-        let salary = role.annual_salary * role.fte / MONTHS;
         Ok(Self {
             start,
             end,
-            salary,
-            bonus: salary * role.bonus_pct,
-            leave: if role.contractor {
-                0.0
-            } else {
-                salary * leave_rate
-            },
+            anchor: start.unwrap_or(first_month),
+            annual_salary: role.annual_salary,
+            fte: role.fte,
+            bonus_pct: role.bonus_pct,
+            annual_escalation_rate: role.annual_escalation_rate,
+            escalation_month: role.escalation_month,
+            contractor: role.contractor,
+            leave_rate,
             sg_eligible: role.sg_eligible != Some(false),
             jurisdiction: role.jurisdiction.trim().to_uppercase(),
         })
@@ -167,6 +201,27 @@ impl MonthlyRole {
 
     fn active(&self, month: NaiveDate) -> bool {
         self.start.is_none_or(|start| month >= start) && self.end.is_none_or(|end| month <= end)
+    }
+
+    fn monthly_amounts(&self, day: NaiveDate) -> (f64, f64, f64) {
+        let scale = if self.annual_escalation_rate == 0.0 {
+            1.0
+        } else {
+            let steps = escalation_steps(self.anchor, day, self.escalation_month);
+            if steps == 0 {
+                1.0
+            } else {
+                (1.0 + self.annual_escalation_rate).powf(f64::from(steps))
+            }
+        };
+        let salary = self.annual_salary * scale * self.fte / MONTHS;
+        let bonus = salary * self.bonus_pct;
+        let leave = if self.contractor {
+            0.0
+        } else {
+            salary * self.leave_rate
+        };
+        (salary, bonus, leave)
     }
 }
 
@@ -256,22 +311,23 @@ fn accumulate_roles<'a>(
     let mut taxable = BTreeMap::new();
     let mut jurisdiction_order = Vec::new();
     for role in roles.iter().filter(|role| role.active(day)) {
+        let (salary, bonus, leave) = role.monthly_amounts(day);
         let sg = if role.sg_eligible {
-            (role.salary + role.bonus) * sg_rate
+            (salary + bonus) * sg_rate
         } else {
             0.0
         };
-        payroll.gross_wages += role.salary;
-        payroll.bonuses += role.bonus;
+        payroll.gross_wages += salary;
+        payroll.bonuses += bonus;
         payroll.super_guarantee += sg;
-        leave_provisions += role.leave;
+        leave_provisions += leave;
         if payroll_tax_registered {
             let jurisdiction = role.jurisdiction.as_str();
             let total = taxable.entry(jurisdiction).or_insert_with(|| {
                 jurisdiction_order.push(jurisdiction);
                 0.0
             });
-            *total = *total + role.salary + role.bonus + sg;
+            *total = *total + salary + bonus + sg;
         }
     }
     (leave_provisions, taxable, jurisdiction_order)
@@ -365,10 +421,19 @@ pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRo
     magnitude(assumptions.annual_leave_weeks, "annual_leave_weeks")?;
     fraction(assumptions.lsl_accrual_pct, "lsl_accrual_pct")?;
     let leave_rate = assumptions.annual_leave_weeks / 52.0 + assumptions.lsl_accrual_pct;
+    let Some(first_raw) = input.months.first() else {
+        let fallback = NaiveDate::MIN;
+        for role in &input.roles {
+            MonthlyRole::prepare(role, leave_rate, fallback)?;
+        }
+        resolve_rate_tables(input)?;
+        return Ok(Vec::new());
+    };
+    let first_month = month_start(first_raw)?;
     let roles = input
         .roles
         .iter()
-        .map(|role| MonthlyRole::prepare(role, leave_rate))
+        .map(|role| MonthlyRole::prepare(role, leave_rate, first_month))
         .collect::<Result<Vec<_>, _>>()?;
     let (super_rates, tax) = resolve_rate_tables(input)?;
     let mut seen = BTreeSet::new();

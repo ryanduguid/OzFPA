@@ -39,6 +39,24 @@ from pyfpa.au.drivers import (
 )
 
 
+def _parse_dimensions(raw_items: list[str]) -> dict[str, dict[str, str]]:
+    parsed: dict[str, dict[str, str]] = {}
+    for item in raw_items:
+        if ":" not in item or "=" not in item.split(":", 1)[1]:
+            raise ValueError(f"invalid --dimension {item!r}; expected SERIES:COL=VAL")
+        series_name, pair = item.split(":", 1)
+        col, val = pair.split("=", 1)
+        if not series_name or not col:
+            raise ValueError(f"invalid --dimension {item!r}; expected SERIES:COL=VAL")
+        if series_name not in ABS_DATAFLOWS:
+            raise ValueError(
+                f"unknown ABS series {series_name!r} in --dimension; "
+                f"expected one of {sorted(ABS_DATAFLOWS)}"
+            )
+        parsed.setdefault(series_name, {})[col] = val
+    return parsed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Snapshot AU economic driver series.")
     parser.add_argument("--out", default="data/drivers", help="output directory")
@@ -48,7 +66,14 @@ def main() -> int:
         action="store_true",
         help="fail (exit 1) when ABS_API_KEY is unset instead of skipping",
     )
+    parser.add_argument(
+        "--dimension",
+        action="append",
+        default=[],
+        help="ABS series dimension filter as SERIES:COL=VAL (repeatable)",
+    )
     args = parser.parse_args()
+    abs_dimensions = _parse_dimensions(args.dimension)
 
     out = Path(args.out)
     report: dict[str, list[str] | dict[str, str]] = {"saved": [], "skipped": {}, "errors": {}}
@@ -66,7 +91,8 @@ def main() -> int:
         if os.environ.get("ABS_API_KEY"):
             for name in ABS_DATAFLOWS:
                 try:
-                    path = save_snapshot(fetch_abs_series(name), out)
+                    dims = abs_dimensions.get(name)
+                    path = save_snapshot(fetch_abs_series(name, dimensions=dims), out)
                     report["saved"].append(str(path))
                 except Exception as exc:  # noqa: BLE001
                     report["errors"][f"abs:{name}"] = str(exc)

@@ -382,7 +382,11 @@ fn abs_skips_follow_source_order_and_the_frequency_check_precedes_bad_values() {
 
 #[test]
 fn abs_refusals() {
-    let unknown = "unknown ABS dataflow 'made_up'; expected one of ['cpi_monthly', 'cpi_quarterly', 'labour_force', 'retail_trade', 'wpi']";
+    let unknown = concat!(
+        "unknown ABS dataflow 'made_up'; expected one of ",
+        "['awote', 'cpi_monthly', 'cpi_quarterly', 'labour_force', ",
+        "'ppi_final_demand', 'retail_trade', 'wpi']"
+    );
     assert_eq!(
         refused(abs("made_up", "TIME,OBS_VALUE\n2026Q1,1", &[])),
         unknown
@@ -404,7 +408,7 @@ fn abs_refusals() {
         ),
         (
             "TIME,OBS_VALUE\n2026-1,1",
-            "unsupported ABS period '2026-1'; use YYYY-MM, YYYY-Qn or YYYYQn",
+            "unsupported ABS period '2026-1'; use YYYY-MM, YYYY-Qn, YYYYQn, YYYY-Sn or YYYYSn",
         ),
     ] {
         assert_eq!(refused(abs("wpi", csv, &[])), message, "{csv}");
@@ -465,7 +469,9 @@ fn abs_months_pandas_reads_as_other_dates_are_refused_and_short_rows_padded() {
     for period in ["0001-13", "0012-99"] {
         let text = format!("TIME,OBS_VALUE\n{period},1\n2026-01,1");
         let message = refused(abs("cpi_monthly", &text, &[]));
-        let wanted = format!("unsupported ABS period '{period}'; use YYYY-MM, YYYY-Qn or YYYYQn");
+        let wanted = format!(
+            "unsupported ABS period '{period}'; use YYYY-MM, YYYY-Qn, YYYYQn, YYYY-Sn or YYYYSn"
+        );
         assert_eq!(message, wanted);
     }
 }

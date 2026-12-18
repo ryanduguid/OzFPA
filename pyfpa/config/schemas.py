@@ -64,6 +64,13 @@ class OpexLine(_ConfigModel):
     # read as income in the cash model rather than a cost.
     monthly_amount: float = Field(default=0.0, ge=0)   # used when kind == "fixed"
     pct_of_revenue: float = Field(default=0.0, ge=0)   # used when kind == "variable"
+    escalation_rate: float = Field(default=0.0, gt=-1)  # annual YoY on fixed lines
+
+    @model_validator(mode="after")
+    def _escalation_fixed_only(self) -> OpexLine:
+        if self.kind == "variable" and abs(self.escalation_rate) > 0.0:
+            raise ValueError("escalation_rate applies only to fixed opex lines")
+        return self
 
 
 class DebtInstrument(_ConfigModel):
