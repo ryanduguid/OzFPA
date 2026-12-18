@@ -1,12 +1,20 @@
 //! Evaluate peer-derived assumptions against held-out workspaces.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use indexmap::IndexMap;
 use serde::Serialize;
 use yaml_serde::Value;
 
+use super::approval::attest_validation;
+use super::approval::canonical_path_string;
+use super::approval::prior_candidate_digest;
+use super::approval::resolved_support;
+use super::library::AttestedPriorValidation;
 use super::{
-    Portfolio, SelectedSnapshot, applied_overrides, assumption, recover_saved_actuals,
-    with_client_snapshot,
+    Portfolio, PriorCandidate, SelectedSnapshot, applied_overrides, assumption,
+    recover_saved_actuals, with_client_snapshot,
 };
 use crate::{
     actuals::Amount,
@@ -101,8 +109,8 @@ impl Portfolio {
     /// correction. Indexed and wildcard paths use applied exact-path corrections.
     /// Malformed saved records fail the check. Unusable baseline evidence is
     /// excluded before peer selection. A refused forecast fails the fitness
-    /// check even if the tolerance is infinite. Use the Python portfolio
-    /// workbench for attestation and practitioner-approved promotion.
+    /// check even if the tolerance is infinite. Use [`Self::validate_prior_candidate`]
+    /// to obtain an attested result for practitioner-approved library promotion.
     ///
     /// # Errors
     ///
@@ -115,37 +123,58 @@ impl Portfolio {
         tolerance: f64,
     ) -> Result<PriorValidation, String> {
         let folds = self.prior_folds(kind, driver)?;
-        let n_folds = folds.len();
-        if n_folds < 2 {
-            return Ok(PriorValidation {
-                mean_delta: Some(0.0),
-                n_folds,
-                validated: false,
-                refused_folds: 0,
-            });
-        }
+        score_folds(folds, driver, tolerance)
+    }
 
-        let peers = peer_medians(folds.iter().map(|fold| fold.value))?;
-        let path = parse_driver_path(driver)?;
-        let mut deltas = Vec::with_capacity(n_folds);
-        for (mut fold, peer) in folds.into_iter().zip(peers) {
-            apply_override(&mut fold.assumptions, &path, peer)
-                .ok_or_else(|| format!("cannot apply override path {}", quote(driver)))?;
-            if let Ok(delta) = fold.delta() {
-                deltas.push(delta);
-            }
+    /// Validate a [`PriorCandidate`] across held-out peers and stamp the result
+    /// with this process's ephemeral HMAC attestation when it passes.
+    ///
+    /// Refuses any candidate whose support references workspaces outside this
+    /// portfolio's clients for `candidate.business_type` or whose value does not
+    /// equal the median across usable clients.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the candidate's support or median fails verification,
+    /// computing the digest fails or running peer validation fails.
+    pub fn validate_prior_candidate(
+        &self,
+        candidate: &PriorCandidate,
+        tolerance: f64,
+    ) -> Result<AttestedPriorValidation, String> {
+        let mut known = BTreeSet::new();
+        for client in self.of_type(&candidate.business_type) {
+            known.insert(canonical_path_string(Path::new(&client.reference.path))?);
         }
-        let refused_folds = n_folds - deltas.len();
-        let mean_delta = if refused_folds == 0 {
-            Some(precise_sum(deltas, "validation mean delta")? / n_folds as f64)
-        } else {
-            None
+        let missing = resolved_support(&candidate.support)?
+            .into_iter()
+            .filter(|path| !known.contains(path))
+            .count();
+        if missing > 0 {
+            return Err(format!(
+                "candidate support includes {missing} workspace(s) outside the \
+                 validated client list, so the folds do not hold them out"
+            ));
+        }
+        let candidate_digest = prior_candidate_digest(candidate)?;
+        let folds = self.prior_folds(&candidate.business_type, candidate.driver)?;
+        if folds.len() >= 2 {
+            require_validated_median(candidate, &folds)?;
+        }
+        let result = score_folds(folds, candidate.driver, tolerance)?;
+        let attestation = match result.mean_delta {
+            Some(mean_delta) if result.validated && result.n_folds >= 2 => {
+                attest_validation(&candidate_digest, result.n_folds, mean_delta)
+            }
+            _ => String::new(),
         };
-        Ok(PriorValidation {
-            mean_delta,
-            n_folds,
-            validated: mean_delta.is_some_and(|mean| mean <= tolerance),
-            refused_folds,
+        Ok(AttestedPriorValidation {
+            mean_delta: result.mean_delta,
+            n_folds: result.n_folds,
+            validated: result.validated,
+            refused_folds: result.refused_folds,
+            candidate_digest,
+            attestation,
         })
     }
 
@@ -172,6 +201,63 @@ impl Portfolio {
     }
 }
 
+fn score_folds(folds: Vec<Fold>, driver: &str, tolerance: f64) -> Result<PriorValidation, String> {
+    let n_folds = folds.len();
+    if n_folds < 2 {
+        return Ok(PriorValidation {
+            mean_delta: Some(0.0),
+            n_folds,
+            validated: false,
+            refused_folds: 0,
+        });
+    }
+    let peers = peer_medians(folds.iter().map(|fold| fold.value))?;
+    let path = parse_driver_path(driver)?;
+    let mut deltas = Vec::with_capacity(n_folds);
+    for (mut fold, peer) in folds.into_iter().zip(peers) {
+        apply_override(&mut fold.assumptions, &path, peer)
+            .ok_or_else(|| format!("cannot apply override path {}", quote(driver)))?;
+        if let Ok(delta) = fold.delta() {
+            deltas.push(delta);
+        }
+    }
+    let refused_folds = n_folds - deltas.len();
+    let mean_delta = if refused_folds == 0 {
+        Some(precise_sum(deltas, "validation mean delta")? / n_folds as f64)
+    } else {
+        None
+    };
+    Ok(PriorValidation {
+        mean_delta,
+        n_folds,
+        validated: mean_delta.is_some_and(|mean| mean <= tolerance),
+        refused_folds,
+    })
+}
+
+fn require_validated_median(candidate: &PriorCandidate, folds: &[Fold]) -> Result<(), String> {
+    let mut values: Vec<f64> = folds.iter().map(|fold| fold.value).collect();
+    values.sort_by(|left, right| left.partial_cmp(right).expect("finite driver values"));
+    let mid = values.len() / 2;
+    let tested = if values.len().is_multiple_of(2) {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    };
+    if !tested.is_finite() {
+        return Err("validation candidate median must be finite".to_owned());
+    }
+    if candidate.value != tested {
+        return Err(format!(
+            "candidate value {} is not the validated median {} across the {} usable clients",
+            candidate.value,
+            tested,
+            values.len()
+        ));
+    }
+    Ok(())
+}
+
 fn peer_medians(values: impl Iterator<Item = f64>) -> Result<Vec<f64>, String> {
     let mut ranked: Vec<_> = values.enumerate().collect();
     // Stable ordering preserves the signs of zeros when values compare equal.
@@ -194,13 +280,13 @@ fn peer_medians(values: impl Iterator<Item = f64>) -> Result<Vec<f64>, String> {
     Ok(medians)
 }
 
-enum Element {
+pub(super) enum Element {
     Field,
     Index(usize),
     All,
 }
 
-fn parse_driver_path(path: &str) -> Result<Vec<(&str, Element)>, String> {
+pub(super) fn parse_driver_path(path: &str) -> Result<Vec<(&str, Element)>, String> {
     path.split('.')
         .map(|segment| {
             let invalid = || format!("malformed override path segment {}", quote(segment));
@@ -227,7 +313,7 @@ fn parse_driver_path(path: &str) -> Result<Vec<(&str, Element)>, String> {
         .collect()
 }
 
-fn apply_override(node: &mut Value, path: &[(&str, Element)], value: f64) -> Option<()> {
+pub(super) fn apply_override(node: &mut Value, path: &[(&str, Element)], value: f64) -> Option<()> {
     let Some(((key, element), rest)) = path.split_first() else {
         let integer = value as u64;
         *node = if node.as_u64().is_some() && value == integer as f64 && value < u64::MAX as f64 {

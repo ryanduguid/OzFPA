@@ -1,7 +1,9 @@
 use std::{error::Error, ffi::OsString, path::Path};
 
 use au_fpa_pack::{
-    CompanyWorkspace, best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
+    CompanyWorkspace, PromotionApproval, best_portfolio_snapshot, load_library, load_portfolio,
+    load_promotion_approval, record_promotion_approval, recover_snapshot_actuals, saved_record,
+    seed_from_library, withdraw_prior,
 };
 
 const COMMANDS: &[(&str, &str)] = &[
@@ -21,6 +23,14 @@ const COMMANDS: &[(&str, &str)] = &[
         "portfolio-skills",
         "MANIFEST.yaml BUSINESS_TYPE [--min-support COUNT]",
     ),
+    ("portfolio-library", "LIBRARY"),
+    ("portfolio-approval-record", "LIBRARY APPROVAL.yaml"),
+    ("portfolio-approval-load", "LIBRARY DIGEST"),
+    (
+        "portfolio-seed",
+        "LIBRARY BUSINESS_TYPE CONFIG.yaml COMPANY_ROOT --seeded-at TIMESTAMP",
+    ),
+    ("portfolio-withdraw", "LIBRARY DIGEST"),
 ];
 
 pub(crate) fn supports(command: &str) -> bool {
@@ -118,6 +128,45 @@ fn run_mine_or_skills(
     }
 }
 
+fn run_library_command(
+    command: &str,
+    args: &[OsString],
+    usage: &dyn Fn() -> String,
+) -> Result<String, Box<dyn Error>> {
+    match (command, args) {
+        ("portfolio-library", [library]) => {
+            Ok(serde_json::to_string(&load_library(Path::new(library))?)?)
+        }
+        ("portfolio-approval-record", [library, file]) => {
+            let text = crate::read(Path::new(file))?;
+            let approval: PromotionApproval = saved_record(&text)?;
+            let path = record_promotion_approval(Path::new(library), approval)?;
+            Ok(serde_json::to_string(&path)?)
+        }
+        ("portfolio-approval-load", [library, digest]) => {
+            let digest = digest.to_str().ok_or("digest must be UTF-8")?;
+            let approval = load_promotion_approval(Path::new(library), digest)?;
+            Ok(serde_json::to_string(&approval)?)
+        }
+        ("portfolio-seed", [library, kind, config, root, flag, seeded_at])
+            if flag == "--seeded-at" =>
+        {
+            let kind = kind.to_str().ok_or("business type must be UTF-8")?;
+            let seeded_at = seeded_at.to_str().ok_or("seeded-at must be UTF-8")?;
+            let yaml = crate::read(Path::new(config))?;
+            let seeded =
+                seed_from_library(Path::new(library), kind, &yaml, Path::new(root), seeded_at)?;
+            Ok(serde_json::to_string(&seeded)?)
+        }
+        ("portfolio-withdraw", [library, digest]) => {
+            let digest = digest.to_str().ok_or("digest must be UTF-8")?;
+            let seeded = withdraw_prior(Path::new(library), digest)?;
+            Ok(serde_json::to_string(&seeded)?)
+        }
+        _ => Err(usage().into()),
+    }
+}
+
 pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Error>> {
     let syntax = COMMANDS
         .iter()
@@ -146,6 +195,6 @@ pub(crate) fn run(command: &str, args: &[OsString]) -> Result<String, Box<dyn Er
         ("portfolio-mine" | "portfolio-skills", [manifest, kind, flags @ ..]) => {
             run_mine_or_skills(command, manifest, kind, flags, &usage)
         }
-        _ => Err(usage().into()),
+        _ => run_library_command(command, args, &usage),
     }
 }

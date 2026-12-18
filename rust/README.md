@@ -551,6 +551,11 @@ au-fpa-pack snapshot-recover WORKSPACE/.fpa/forecasts/october.snapshot.yaml
 au-fpa-pack portfolio-mine portfolio.yaml services --min-support 3 --dispersion-max 0.15
 au-fpa-pack portfolio-validate portfolio.yaml services working_capital.dso_days --tolerance 0.01
 au-fpa-pack portfolio-skills portfolio.yaml services --min-support 3
+au-fpa-pack portfolio-library LIBRARY
+au-fpa-pack portfolio-approval-record LIBRARY APPROVAL.yaml
+au-fpa-pack portfolio-approval-load LIBRARY DIGEST
+au-fpa-pack portfolio-seed LIBRARY services entity.yaml WORKSPACE --seeded-at 2026-12-18T00:00:00Z
+au-fpa-pack portfolio-withdraw LIBRARY DIGEST
 ```
 
 `snapshot-best` returns the filename, label, creation field and fitness of
@@ -582,8 +587,10 @@ Validation scores the new forecast against the recovered actuals, then
 compares the mean increase in weighted error to the tolerance (default 0).
 The result includes the total and refused fold counts, the mean delta and
 whether the check passed. An unscorable fold gives a null mean and a failed
-result whilst the other folds are still scored. Use the Python portfolio
-workbench for attestation and practitioner-approved library promotion.
+result whilst the other folds are still scored. Use `portfolio-approval-record`,
+`portfolio-approval-load`, `portfolio-library`, `portfolio-seed` and
+`portfolio-withdraw` (or the Rust library functions in `au_fpa_pack`) for
+attested validation, practitioner-approved promotion, seeding and withdrawal.
 
 ## Reconcile a registered source
 

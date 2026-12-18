@@ -25,6 +25,10 @@ use crate::{
 
 #[path = "portfolio_actuals.rs"]
 mod actuals;
+#[path = "portfolio_approval.rs"]
+mod approval;
+#[path = "portfolio_library.rs"]
+mod library;
 #[path = "portfolio_skills.rs"]
 mod skills;
 #[path = "portfolio_validation.rs"]
@@ -32,6 +36,18 @@ mod validation;
 
 use actuals::recover_saved_actuals;
 pub use actuals::recover_snapshot_actuals;
+pub use approval::{
+    APPROVAL_STATEMENT, ApprovalScope, ConfidentialityReview, PromotionApproval,
+    WORKSPACE_ID_LENGTH, approval_path, attest_validation, business_name, check_prior_approval,
+    check_skill_approval, load_promotion_approval, normalised_business_name,
+    prior_candidate_digest, prior_digest_for, record_promotion_approval, record_screen_findings,
+    resolved_support, screen_prior_candidate, screen_skill_candidate, skill_candidate_digest,
+    skill_tree, validation_is_attested, workspace_id,
+};
+pub use library::{
+    AttestedPriorValidation, PortfolioLibrary, PromotedPrior, SeededConfig, WorkspaceSeed,
+    load_library, promote_prior, promote_skill, seed_from_library, withdraw_prior,
+};
 pub use skills::SkillCandidate;
 pub use validation::PriorValidation;
 
@@ -284,7 +300,7 @@ pub fn load_portfolio(path: &Path) -> Result<Portfolio, String> {
 }
 
 /// A candidate prior and the manifest clients that support it.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PriorCandidate {
     pub business_type: String,
     pub driver: &'static str,

@@ -15,7 +15,7 @@ The baseline suite passed 18 tests. Each change ran in a fresh Python process. O
 ~~~sh
 uv sync --locked --extra dev --no-install-project --no-build
 .venv/bin/python -m pytest -q tests/test_au_calendar.py
-GITHUB_SHA=$(git rev-parse HEAD) .venv/bin/python .github/mutation-score/measure.py
+GITHUB_SHA=$(git rev-parse HEAD) cargo run --manifest-path .github/mutation-score/Cargo.toml --locked -- .venv/bin/python
 ~~~
 
 ## Updates
