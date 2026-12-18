@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// A generated skill whose recorded SKILL.md is identical across its support.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct SkillCandidate {
     pub business_type: String,
     pub name: String,
