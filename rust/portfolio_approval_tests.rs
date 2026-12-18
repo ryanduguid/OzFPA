@@ -1166,4 +1166,22 @@ fn edge_coverage_for_nan_validation_empty_seeds_and_screen_without_profile() {
         )
         .is_err()
     );
+
+    // On Unix, O_CREAT | O_EXCL on an existing directory returns EEXIST (AlreadyExists).
+    // Use a read-only approvals directory to exercise the non-AlreadyExists open error branch.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let lib_ro = dir.path().join("lib-ro");
+        let approvals_ro = lib_ro.join("approvals");
+        fs::create_dir_all(&approvals_ro).expect("mkdir ro");
+        fs::set_permissions(&approvals_ro, fs::Permissions::from_mode(0o555)).expect("chmod ro");
+        let err = record_promotion_approval(
+            &lib_ro,
+            make_prior_approval(&cand, &digest, vec![], vec![], "OK"),
+        )
+        .expect_err("read-only approvals directory must fail");
+        fs::set_permissions(&approvals_ro, fs::Permissions::from_mode(0o755)).expect("chmod rw");
+        assert!(!err.contains("already recorded"), "unexpected error: {err}");
+    }
 }
