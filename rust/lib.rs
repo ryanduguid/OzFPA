@@ -193,8 +193,16 @@ pub use payroll_forecast::{
     PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
 };
 pub use portfolio::{
-    BestSnapshot, MINEABLE_DRIVERS, Portfolio, PriorCandidate, PriorValidation, SkillCandidate,
-    best_portfolio_snapshot, load_portfolio, recover_snapshot_actuals,
+    APPROVAL_STATEMENT, ApprovalScope, AttestedPriorValidation, BestSnapshot,
+    ConfidentialityReview, MINEABLE_DRIVERS, Portfolio, PortfolioLibrary, PriorCandidate,
+    PriorValidation, PromotedPrior, PromotionApproval, SeededConfig, SkillCandidate,
+    WORKSPACE_ID_LENGTH, WorkspaceSeed, approval_path, attest_validation, best_portfolio_snapshot,
+    business_name, check_prior_approval, check_skill_approval, load_library, load_portfolio,
+    load_promotion_approval, normalised_business_name, prior_candidate_digest, prior_digest_for,
+    promote_prior, promote_skill, record_promotion_approval, record_screen_findings,
+    recover_snapshot_actuals, resolved_support, screen_prior_candidate, screen_skill_candidate,
+    seed_from_library, skill_candidate_digest, skill_tree, validation_is_attested, withdraw_prior,
+    workspace_id,
 };
 pub use project_cash::project_cash;
 pub use pvm::{PriceVolumeMix, PriceVolumeMixLine, price_volume_mix, revenue_bridge};
