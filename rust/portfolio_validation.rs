@@ -379,13 +379,14 @@ mod tests {
     #[test]
     fn require_validated_median_rejects_overflowing_even_median() {
         use super::{Fold, PriorCandidate, require_validated_median};
+        use indexmap::IndexMap;
         use yaml_serde::Value;
         let fold = || Fold {
             value: f64::MAX,
-            config: Value::Null,
-            actuals: Vec::new(),
-            baseline: 0.0,
-            weight: 1.0,
+            fitness: 0.0,
+            assumptions: Value::Null,
+            actuals: IndexMap::new(),
+            weights: Vec::new(),
         };
         let cand = PriorCandidate {
             business_type: "services".to_owned(),
