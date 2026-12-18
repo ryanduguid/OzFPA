@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -75,6 +76,12 @@ class ReceivablesBacktest:
     details: pd.DataFrame
     weekly_comparison: pd.DataFrame
     summary: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class _SnapshotWindow:
+    start: date
+    weeks: int
 
 
 def _validated_as_of_dates(as_of_dates: Sequence[date]) -> list[date]:
@@ -145,73 +152,90 @@ def _actual_weekly_inflows(
     return actual_w
 
 
+def _detail_record(
+    row: Any,
+    actual_on: date,
+    window: _SnapshotWindow,
+) -> tuple[dict[str, object], int | None, int | None]:
+    actual_week = _week_in_window(actual_on, window.start, window.weeks)
+    pred_on: date = row.expected_on
+    due_on: date = row.due_on
+    due_base_on = due_on if due_on >= window.start else window.start
+    due_base_week = _week_in_window(due_base_on, window.start, window.weeks)
+    pred_err = (pred_on - actual_on).days
+    due_err = (due_base_on - actual_on).days
+    record: dict[str, object] = {
+        "window_start": window.start,
+        "invoice": row.invoice,
+        "customer": row.customer,
+        "amount": float(row.amount),
+        "issued_on": row.issued_on,
+        "due_on": due_on,
+        "actual_cleared_on": actual_on,
+        "actual_week": pd.NA if actual_week is None else actual_week,
+        "basis": row.basis,
+        "sample_size": int(row.sample_size),
+        "predicted_on": pred_on,
+        "predicted_week": row.week,
+        "due_baseline_on": due_base_on,
+        "due_baseline_week": pd.NA if due_base_week is None else due_base_week,
+        "predicted_error_days": pred_err,
+        "due_baseline_error_days": due_err,
+        "predicted_abs_error_days": abs(pred_err),
+        "due_baseline_abs_error_days": abs(due_err),
+        "predicted_within_1_week": abs(pred_err) <= 7,
+        "due_baseline_within_1_week": abs(due_err) <= 7,
+    }
+    pred_week = int(row.week) if pd.notna(row.week) else None
+    return record, pred_week, due_base_week
+
+
+def _weekly_rows(
+    window: _SnapshotWindow,
+    actual_w: dict[int, list[float]],
+    pred_w: dict[int, list[float]],
+    due_w: dict[int, list[float]],
+) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for week in range(1, window.weeks + 1):
+        actual_amt = cash_sum(actual_w[week])
+        pred_amt = cash_sum(pred_w[week])
+        due_amt = cash_sum(due_w[week])
+        rows.append(
+            {
+                "window_start": window.start,
+                "week": week,
+                "actual_amount": actual_amt,
+                "predicted_amount": pred_amt,
+                "due_baseline_amount": due_amt,
+                "predicted_abs_error": abs(pred_amt - actual_amt),
+                "due_baseline_abs_error": abs(due_amt - actual_amt),
+            }
+        )
+    return rows
+
+
 def _snapshot_rows(
     predicted: pd.DataFrame,
     future_receipts: pd.DataFrame,
     cleared_of: dict[object, date],
-    window_start: date,
-    weeks: int,
+    window: _SnapshotWindow,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     detail_rows: list[dict[str, object]] = []
-    actual_w = _actual_weekly_inflows(future_receipts, window_start, weeks)
-    pred_w: dict[int, list[float]] = {w: [] for w in range(1, weeks + 1)}
-    due_w: dict[int, list[float]] = {w: [] for w in range(1, weeks + 1)}
+    actual_w = _actual_weekly_inflows(future_receipts, window.start, window.weeks)
+    pred_w: dict[int, list[float]] = {w: [] for w in range(1, window.weeks + 1)}
+    due_w: dict[int, list[float]] = {w: [] for w in range(1, window.weeks + 1)}
 
     for row in predicted.itertuples(index=False):
-        actual_on = cleared_of[row.invoice]
-        actual_week = _week_in_window(actual_on, window_start, weeks)
-        pred_on: date = row.expected_on
-        pred_week = row.week
-        due_on: date = row.due_on
-        due_base_on = due_on if due_on >= window_start else window_start
-        due_base_week = _week_in_window(due_base_on, window_start, weeks)
-        pred_err = (pred_on - actual_on).days
-        due_err = (due_base_on - actual_on).days
+        record, pred_week, due_base_week = _detail_record(row, cleared_of[row.invoice], window)
         amount = float(row.amount)
-
-        if pd.notna(pred_week):
-            pred_w[int(pred_week)].append(amount)
+        if pred_week is not None:
+            pred_w[pred_week].append(amount)
         if due_base_week is not None:
             due_w[due_base_week].append(amount)
+        detail_rows.append(record)
 
-        detail_rows.append(
-            {
-                "window_start": window_start,
-                "invoice": row.invoice,
-                "customer": row.customer,
-                "amount": amount,
-                "issued_on": row.issued_on,
-                "due_on": due_on,
-                "actual_cleared_on": actual_on,
-                "actual_week": pd.NA if actual_week is None else actual_week,
-                "basis": row.basis,
-                "sample_size": int(row.sample_size),
-                "predicted_on": pred_on,
-                "predicted_week": pred_week,
-                "due_baseline_on": due_base_on,
-                "due_baseline_week": pd.NA if due_base_week is None else due_base_week,
-                "predicted_error_days": pred_err,
-                "due_baseline_error_days": due_err,
-                "predicted_abs_error_days": abs(pred_err),
-                "due_baseline_abs_error_days": abs(due_err),
-                "predicted_within_1_week": abs(pred_err) <= 7,
-                "due_baseline_within_1_week": abs(due_err) <= 7,
-            }
-        )
-
-    weekly_rows = [
-        {
-            "window_start": window_start,
-            "week": week,
-            "actual_amount": (actual_amt := cash_sum(actual_w[week])),
-            "predicted_amount": (pred_amt := cash_sum(pred_w[week])),
-            "due_baseline_amount": (due_amt := cash_sum(due_w[week])),
-            "predicted_abs_error": abs(pred_amt - actual_amt),
-            "due_baseline_abs_error": abs(due_amt - actual_amt),
-        }
-        for week in range(1, weeks + 1)
-    ]
-    return detail_rows, weekly_rows
+    return detail_rows, _weekly_rows(window, actual_w, pred_w, due_w)
 
 
 def _method_metrics(
@@ -248,17 +272,10 @@ def _method_metrics(
     }
 
 
-def backtest_receivables(
+def _build_paid_ledger(
     invoices: pd.DataFrame,
     receipts: pd.DataFrame,
-    as_of_dates: Sequence[date],
-    *,
-    weeks: int = 13,
-) -> ReceivablesBacktest:
-    """Score `predicted_receipts` against due-date collection timing at historical cutoffs."""
-    if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
-        raise ValueError("weeks must be a whole number of at least 1")
-    snapshots = _validated_as_of_dates(as_of_dates)
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[object, date]]:
     if "due_on" not in invoices.columns:
         raise ValueError("invoices needs a due_on column to compare against due-date timing")
     if invoices["due_on"].isna().any():
@@ -282,18 +299,13 @@ def backtest_receivables(
             "actual_cleared_on": [cleared_of[inv] for inv in invoices["invoice"]],
         }
     )
+    return ledger, paid_rows, cleared_of
 
-    all_details: list[dict[str, object]] = []
-    all_weekly: list[dict[str, object]] = []
-    for window_start in snapshots:
-        open_at_cutoff, future_receipts = _open_invoices_at(ledger, paid_rows, window_start)
-        if open_at_cutoff.empty:
-            continue
-        predicted = predicted_receipts(invoices, receipts, open_at_cutoff, window_start, weeks=weeks)
-        snap_details, snap_weekly = _snapshot_rows(predicted, future_receipts, cleared_of, window_start, weeks)
-        all_details.extend(snap_details)
-        all_weekly.extend(snap_weekly)
 
+def _assemble_backtest(
+    all_details: list[dict[str, object]],
+    all_weekly: list[dict[str, object]],
+) -> ReceivablesBacktest:
     details = pd.DataFrame(all_details, columns=DETAIL_COLUMNS).astype(
         {
             "actual_week": "Int64",
@@ -312,3 +324,31 @@ def backtest_receivables(
     )
     summary.index.name = "method"
     return ReceivablesBacktest(details=details, weekly_comparison=weekly, summary=summary)
+
+
+def backtest_receivables(
+    invoices: pd.DataFrame,
+    receipts: pd.DataFrame,
+    as_of_dates: Sequence[date],
+    *,
+    weeks: int = 13,
+) -> ReceivablesBacktest:
+    """Score `predicted_receipts` against due-date collection timing at historical cutoffs."""
+    if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
+        raise ValueError("weeks must be a whole number of at least 1")
+    snapshots = _validated_as_of_dates(as_of_dates)
+    ledger, paid_rows, cleared_of = _build_paid_ledger(invoices, receipts)
+
+    all_details: list[dict[str, object]] = []
+    all_weekly: list[dict[str, object]] = []
+    for window_start in snapshots:
+        open_at_cutoff, future_receipts = _open_invoices_at(ledger, paid_rows, window_start)
+        if open_at_cutoff.empty:
+            continue
+        predicted = predicted_receipts(invoices, receipts, open_at_cutoff, window_start, weeks=weeks)
+        window = _SnapshotWindow(start=window_start, weeks=weeks)
+        snap_details, snap_weekly = _snapshot_rows(predicted, future_receipts, cleared_of, window)
+        all_details.extend(snap_details)
+        all_weekly.extend(snap_weekly)
+
+    return _assemble_backtest(all_details, all_weekly)
