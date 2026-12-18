@@ -1,0 +1,186 @@
+# Copyright 2026 Ryan Duguid
+# SPDX-License-Identifier: Apache-2.0
+
+"""Walk-forward backtests comparing `predicted_receipts` against due-date collection timing."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from pyfpa.cash13.backtest import ReceivablesBacktest, backtest_receivables
+
+
+def _ledger(rows: list[tuple[str, str, date, date, float, list[tuple[date, float]]]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    invoices, receipts = [], []
+    for invoice, customer, issued, due, amount, pays in rows:
+        invoices.append(
+            {
+                "invoice": invoice,
+                "customer": customer,
+                "issued_on": issued.isoformat(),
+                "due_on": due.isoformat(),
+                "amount": amount,
+            }
+        )
+        for received, paid_amount in pays:
+            receipts.append({"invoice": invoice, "received_on": received.isoformat(), "amount": paid_amount})
+    return pd.DataFrame(invoices), pd.DataFrame(receipts)
+
+
+def test_backtest_scores_predicted_receipts_against_due_date_without_leakage():
+    rows: list[tuple[str, str, date, date, float, list[tuple[date, float]]]] = []
+    # 6 prior Slowco invoices cleared before 2026-09-01, consistently 21 days late (due + 21).
+    for idx in range(6):
+        issued = date(2026, 3, 1) + timedelta(days=14 * idx)
+        due = issued + timedelta(days=14)
+        cleared = due + timedelta(days=21)
+        rows.append((f"S-hist-{idx}", "Slowco", issued, due, 1000.0, [(cleared, 1000.0)]))
+
+    # Open at 2026-09-01: issued 2026-08-25, due 2026-09-08, actually paid 21 days late on 2026-09-29.
+    # Also partially paid ($250 before snapshot, $750 after snapshot) to verify remaining-balance weighting.
+    rows.append(
+        (
+            "S-open-1",
+            "Slowco",
+            date(2026, 8, 25),
+            date(2026, 9, 8),
+            1000.0,
+            [(date(2026, 8, 28), 250.0), (date(2026, 9, 29), 750.0)],
+        )
+    )
+    # Open at 2026-09-01 and already overdue (due 2026-08-29, paid 21 days late on 2026-09-19).
+    rows.append(
+        (
+            "S-open-2",
+            "Slowco",
+            date(2026, 8, 15),
+            date(2026, 8, 29),
+            2000.0,
+            [(date(2026, 9, 19), 2000.0)],
+        )
+    )
+    # Cleared on 2026-10-20 (after 2026-09-01 snapshot): must NOT leak into 2026-09-01 training history.
+    rows.append(
+        (
+            "S-future",
+            "Slowco",
+            date(2026, 9, 5),
+            date(2026, 9, 19),
+            500.0,
+            [(date(2026, 10, 20), 500.0)],
+        )
+    )
+
+    invoices, receipts = _ledger(rows)
+    result = backtest_receivables(
+        invoices,
+        receipts,
+        [datetime(2026, 9, 1, 9, 0), date(2026, 9, 25)],
+        weeks=6,
+    )
+    assert isinstance(result, ReceivablesBacktest)
+    # At 2026-09-01: S-open-1 ($750 remaining) and S-open-2 ($2,000) are open; 6 prior paid invoices train Slowco.
+    sep1 = result.details[result.details["window_start"] == date(2026, 9, 1)].reset_index(drop=True)
+    assert sep1["invoice"].tolist() == ["S-open-1", "S-open-2"]
+    assert sep1["amount"].tolist() == [750.0, 2000.0]
+    assert sep1["sample_size"].tolist() == [6, 6]
+    assert sep1["basis"].tolist() == ["customer", "customer"]
+    assert sep1["predicted_on"].tolist() == [date(2026, 9, 29), date(2026, 9, 19)]
+    assert sep1["due_baseline_on"].tolist() == [date(2026, 9, 8), date(2026, 9, 1)]
+    assert sep1["predicted_abs_error_days"].tolist() == [0, 0]
+    assert sep1["due_baseline_abs_error_days"].tolist() == [21, 18]
+    assert sep1["predicted_within_1_week"].tolist() == [True, True]
+    assert sep1["due_baseline_within_1_week"].tolist() == [False, False]
+
+    # At 2026-09-25: S-open-1 and S-future are open; S-open-2 cleared 2026-09-19 so training sample grows to 7.
+    sep25 = result.details[result.details["window_start"] == date(2026, 9, 25)].reset_index(drop=True)
+    assert sep25["invoice"].tolist() == ["S-open-1", "S-future"]
+    assert sep25["sample_size"].tolist() == [7, 7]
+
+    # Summary confirms predicted_receipts beats due_date across every error metric.
+    pred = result.summary.loc["predicted_receipts"]
+    due = result.summary.loc["due_date"]
+    assert pred["observations"] == 4
+    assert due["observations"] == 4
+    assert pred["mae_days"] < due["mae_days"]
+    assert pred["weighted_mae_days"] < due["weighted_mae_days"]
+    assert pred["median_abs_error_days"] < due["median_abs_error_days"]
+    assert pred["within_1_week_rate"] > due["within_1_week_rate"]
+    assert pred["weekly_cash_mae"] < due["weekly_cash_mae"]
+    assert len(result.weekly_comparison) == 12  # 2 active snapshots x 6 weeks
+
+
+def test_backtest_handles_empty_snapshots_and_outside_window_clearances():
+    invoices, receipts = _ledger(
+        [
+            (
+                "A-1",
+                "Alpha",
+                date(2026, 6, 1),
+                date(2026, 6, 15),
+                400.0,
+                [(date(2026, 9, 1), 400.0)],
+            ),
+            (
+                "A-2",
+                "Alpha",
+                date(2026, 6, 1),
+                date(2026, 7, 15),
+                600.0,
+                [(date(2026, 9, 1), 600.0)],
+            ),
+        ]
+    )
+    # First snapshot has no open invoices; second snapshot has A-1 clearing outside a 2-week window
+    # and A-2 with due date and predicted date also beyond the 2-week horizon.
+    empty_only = backtest_receivables(invoices, receipts, [date(2026, 5, 1)], weeks=2)
+    assert empty_only.details.empty
+    assert empty_only.weekly_comparison.empty
+    assert empty_only.summary.loc["predicted_receipts", "observations"] == 0
+    assert math.isnan(empty_only.summary.loc["predicted_receipts", "mae_days"])
+
+    outside = backtest_receivables(invoices, receipts, [date(2026, 5, 1), date(2026, 6, 5)], weeks=2)
+    assert len(outside.details) == 2
+    assert pd.isna(outside.details.loc[0, "actual_week"])
+    assert outside.details.loc[0, "basis"] == "none"
+    assert outside.details.loc[0, "predicted_week"] == 2
+    assert outside.details.loc[0, "due_baseline_week"] == 2
+    assert pd.isna(outside.details.loc[1, "predicted_week"])
+    assert pd.isna(outside.details.loc[1, "due_baseline_week"])
+
+
+def test_backtest_validates_inputs():
+    invoices, receipts = _ledger(
+        [
+            (
+                "A-1",
+                "Alpha",
+                date(2026, 6, 1),
+                date(2026, 6, 15),
+                400.0,
+                [(date(2026, 6, 15), 400.0)],
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="weeks must be a whole number"):
+        backtest_receivables(invoices, receipts, [date(2026, 6, 5)], weeks=0)
+    with pytest.raises(ValueError, match="weeks must be a whole number"):
+        backtest_receivables(invoices, receipts, [date(2026, 6, 5)], weeks=True)
+    with pytest.raises(ValueError, match="at least one snapshot date"):
+        backtest_receivables(invoices, receipts, [])
+    with pytest.raises(ValueError, match="date objects"):
+        backtest_receivables(invoices, receipts, ["2026-06-05"])  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="duplicate date"):
+        backtest_receivables(invoices, receipts, [date(2026, 6, 5), date(2026, 6, 5)])
+    with pytest.raises(ValueError, match="due_on column"):
+        backtest_receivables(invoices.drop(columns="due_on"), receipts, [date(2026, 6, 5)])
+    missing_due = invoices.assign(due_on=pd.NA)
+    with pytest.raises(ValueError, match="every invoices row needs a due_on date"):
+        backtest_receivables(missing_due, receipts, [date(2026, 6, 5)])
+    bad_due = invoices.assign(due_on="2026-05-01")
+    with pytest.raises(ValueError, match="due_on before issued_on"):
+        backtest_receivables(bad_due, receipts, [date(2026, 6, 5)])
