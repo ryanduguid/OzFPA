@@ -281,14 +281,23 @@ jobs:
         with:
           tool: cargo-audit@0.23.0,cargo-llvm-cov@0.9.2
           fallback: none
-      - name: Audit both locked dependency graphs
+      - name: Audit locked dependency graphs
         if: runner.os == 'Linux'
         run: |
           cargo audit --deny unsound --deny yanked
           cargo audit --deny unsound --deny yanked --file tools/fixture-screen/Cargo.lock
+          cargo audit --deny unsound --deny yanked --file tools/driver-fetch/Cargo.lock
+          cargo audit --deny unsound --deny yanked --file .github/mutation-score/Cargo.lock
       - run: cargo fmt --check
+      - run: cargo fmt --manifest-path tools/driver-fetch/Cargo.toml --check
+      - run: cargo fmt --manifest-path .github/mutation-score/Cargo.toml --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path tools/driver-fetch/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path .github/mutation-score/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked --example lumbridge_eval
+      - run: cargo test --manifest-path tools/driver-fetch/Cargo.toml --locked
+      - run: cargo test --manifest-path .github/mutation-score/Cargo.toml --locked
       - run: cargo build --locked --release
       - run: cargo package --locked
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

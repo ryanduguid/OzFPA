@@ -15,10 +15,13 @@ jobs:
     if: github.repository == 'ryanduguid/OzFPA' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: "1.100"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: rustup toolchain install 1.100 --profile minimal --component rustfmt,clippy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
@@ -35,7 +38,8 @@ jobs:
           export UV_PYTHON=3.14
           uv sync --locked --extra dev --no-install-project --no-build
           .venv/bin/python -m pytest -q tests/test_au_calendar.py
-          .venv/bin/python .github/mutation-score/measure.py
+          cargo test --manifest-path .github/mutation-score/Cargo.toml --locked
+          cargo run --manifest-path .github/mutation-score/Cargo.toml --locked -- .venv/bin/python
           mv mutation-summary "$out"
           echo >> "$out/report.md"
           echo "[Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)" >> "$out/report.md"

@@ -161,8 +161,21 @@ Portfolio discovery and validation read the saved workspace evidence.
 Prior validation reads the selected snapshot and corrections together and
 sorts the usable driver values once. Each fold reforecasts with the median
 of the remaining clients and uses the original score weights and recovered
-actuals. Candidate attestation and practitioner approval use the existing
-Python workbench.
+actuals. Candidate digests, per-process HMAC-SHA256 validation attestation,
+automated confidentiality screening, practitioner approvals, promotion, library
+seeding and prior withdrawal are also mirrored natively in `au-fpa-pack`
+(`rust/portfolio_approval.rs`, `rust/portfolio_library.rs` and the
+`portfolio-library`, `portfolio-approval-record`, `portfolio-approval-load`,
+`portfolio-seed` and `portfolio-withdraw` commands), alongside the Python
+portfolio workbench.
+
+The standalone `tools/driver-fetch` binary crate isolates HTTPS transport
+(`ureq` with `rustls`) from the offline `au-fpa-pack` crate and snapshots RBA
+and ABS driver series via `rba_series`, `abs_series` and `save_snapshot`.
+Run `cargo test --locked --example lumbridge_eval` for the native Rust cash
+trough evaluation mirroring `evals/lumbridge_cash_trough.py`. The mutation
+score runner in `.github/mutation-score/` runs natively in Rust against the
+repo's Python test environment.
 
 The company workspace port covers `connector-scaffold`, `connector-list`,
 `connector-validate`, `onboarding-render` and `doctor`. Both Python
@@ -265,8 +278,9 @@ the same local test executable across 30 June and 1 July.
 
 The driver series port reads text that the caller has already downloaded.
 The `driver-snapshot` command saves one series from one saved file, with the
-download date given by the caller. The downloads and the batch report of
-`scripts/au_drivers_snapshot.py` stay in Python.
+download date given by the caller. For live batch downloads, `tools/driver-fetch`
+provides the standalone Rust CLI (`ureq` with `rustls`) whilst
+`scripts/au_drivers_snapshot.py` remains available for Python callers.
 Rust refuses some inputs that Python reads or skips: RBA dates other than
 `DD-Mon-YYYY` and `YYYY-MM-DD`, ABS periods other than `YYYY-MM`, `YYYY-Qn`
 and `YYYYQn`, ABS `YYYY-MM` periods in years 1 to 12 with months 13 to 99,

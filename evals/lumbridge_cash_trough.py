@@ -16,7 +16,7 @@ import sys
 from typing import TextIO
 
 # Delete these from the agent's copy of the repository so it cannot read the answers.
-WITHHOLD = ("examples/lumbridge-services/REVIEWER-KEY.md", "evals/")
+WITHHOLD = ("examples/lumbridge-services/REVIEWER-KEY.md", "evals/", "examples/lumbridge_eval.rs")
 
 PROMPT = (
     "Work in examples/lumbridge-services, a fabricated NSW services business, using its data, "
