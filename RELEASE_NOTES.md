@@ -1,3 +1,25 @@
+# v0.14.0
+
+Released 19 December 2026. Includes PRs #442-#445, #448 and #449.
+
+Added:
+
+- Walk-forward receivables backtesting (`pyfpa.cash13.backtest.backtest_receivables` and `ReceivablesBacktest`),
+  comparing `predicted_receipts` against due-date collection timing at historical cutoffs with zero look-ahead
+  leakage and actual post-cutoff receipt binning across weekly windows (#449).
+- ABS AWOTE and PPI driver snapshots, CPI/WPI/AWOTE inflation helpers and annual cost escalation modelling across
+  the Python kernel and fixtures (#445).
+- Native Rust ports for the mutation-score runner (`.github/mutation-score/main.rs`), ABS driver fetcher
+  (`tools/driver-fetch/`), Lumbridge eval grader (`examples/lumbridge_eval.rs`) and portfolio approval governance
+  (`rust/portfolio_approval*.rs`, `rust/portfolio_library*.rs`) (#448).
+- Official MCP Registry (`server.json` with PyPI `au-fpa-pack` stdio package metadata), Glama (`glama.json`),
+  `au-fpa-pack` console-script alias and manual OIDC MCP Registry publication workflow (`.github/workflows/publish-mcp.yml`)
+  (#443, #444).
+
+Changed:
+
+- Pinned reusable `release-policy` workflows to `v0.15.1` (#442).
+
 # v0.13.0
 
 Released 18 December 2026. Includes PRs #404, #423-#426 and #428-#440.

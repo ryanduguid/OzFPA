@@ -8,5 +8,15 @@
     "url": "https://github.com/ryanduguid/OzFPA",
     "source": "github"
   },
-  "version": "0.13.0"
+  "version": "0.14.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "au-fpa-pack",
+      "version": "0.14.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
 }

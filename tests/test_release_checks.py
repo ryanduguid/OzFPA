@@ -167,7 +167,17 @@ class ReleaseChecksTests(unittest.TestCase):
             for heading in re.findall(r"^#{1,6}\s+(.+)$", readme, re.M)
         }
         self.assertIn(anchor, headings)
-        self.assertNotIn("packages", server)
+        self.assertEqual(
+            server["packages"],
+            [
+                {
+                    "registryType": "pypi",
+                    "identifier": project["name"],
+                    "version": project["version"],
+                    "transport": {"type": "stdio"},
+                }
+            ],
+        )
         self.assertNotIn("remotes", server)
         self.assertEqual(project["scripts"]["openfpa"], "pyfpa.cli:main")
         self.assertEqual(project["scripts"][project["name"]], "pyfpa.cli:main")
