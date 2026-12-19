@@ -1,3 +1,10 @@
+# Unreleased
+
+Changed:
+
+- The MCP `variance_summary` tool declares `readOnlyHint` (and `openWorldHint: false`) like `cash13_backtest`, and a
+  test fails if any listed tool other than `cash13_workbook` does not declare it.
+
 # v0.15.0
 
 Released 20 December 2026. Includes PRs #450 and #452-#455.
