@@ -8,8 +8,7 @@ Changed:
 Fixed:
 
 - `runway_summary` compares closing cash and headroom to the cent, so float drift in cent-exact flows no longer
-  counts a $0.00 week as below zero or below the headroom buffer in `openfpa cash13`, and the lowest week is the first
-  of weeks equal to the cent.
+  counts a $0.00 week as below zero or below the headroom buffer in `openfpa cash13`.
 
 # v0.15.0
 

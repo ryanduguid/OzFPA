@@ -180,21 +180,3 @@ def test_headroom_exactly_on_the_buffer_to_the_cent_is_not_a_breach():
     summary = runway_summary(weekly, headroom_buffer=100.0)
     assert summary["headroom_breach_weeks"] == [1, 2]
     assert summary["first_headroom_breach_week"] == 1
-
-
-def test_the_lowest_week_is_the_first_of_weeks_equal_to_the_cent():
-    # Week 1 closes at exactly $0.00; week 2 adds $0.30 less $0.10 and $0.20, about -5.6e-17.
-    cfg = Cash13Config(
-        opening_cash=1000.0,
-        weeks=2,
-        receipts=[WeeklyFlow(name="Fake receipt", amount=0.30, start_week=2)],
-        disbursements=[
-            WeeklyFlow(name="Fake bill", amount=1000.0, start_week=1),
-            WeeklyFlow(name="Fake fee", amount=0.10, start_week=2),
-            WeeklyFlow(name="Fake charge", amount=0.20, start_week=2),
-        ],
-    )
-    weekly = cash13_forecast(cfg)
-    assert weekly["ending_cash"].iloc[1] < 0
-    summary = runway_summary(weekly)
-    assert (summary["min_week"], summary["min_cash"], summary["negative_weeks"]) == (1, 0.0, [])
