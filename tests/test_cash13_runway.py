@@ -147,3 +147,54 @@ def test_scenarios_carry_the_limit_and_buffer_into_the_comparison():
     assert frame.loc["more rent", "min_headroom"] == -60.0
     plain = compare_scenarios(_lumpy_config(), [])
     assert "first_headroom_breach_week" not in plain.columns
+
+
+def _cent_exact(last_outflow: float, **facility):
+    # $1,000.30 less $1,000.10 and the last outflow; with $0.20 float arithmetic leaves about -1.1e-13, not $0.00.
+    return Cash13Config(
+        opening_cash=1000.30,
+        weeks=2,
+        disbursements=[
+            WeeklyFlow(name="Fake bill", amount=1000.10, start_week=1),
+            WeeklyFlow(name="Fake fee", amount=last_outflow, start_week=1),
+        ],
+        **facility,
+    )
+
+
+def test_a_cent_exact_zero_balance_is_not_below_zero():
+    summary = runway_summary(cash13_forecast(_cent_exact(0.20)))
+    assert summary["negative_weeks"] == []
+    assert summary["first_negative_week"] is None
+    summary = runway_summary(cash13_forecast(_cent_exact(0.21)))
+    assert summary["negative_weeks"] == [1, 2]
+    assert summary["first_negative_week"] == 1
+
+
+def test_headroom_exactly_on_the_buffer_to_the_cent_is_not_a_breach():
+    weekly = cash13_forecast(_cent_exact(0.20, facility_limit=100.0))
+    summary = runway_summary(weekly, headroom_buffer=100.0)
+    assert summary["headroom_breach_weeks"] == []
+    assert summary["first_headroom_breach_week"] is None
+    weekly = cash13_forecast(_cent_exact(0.21, facility_limit=100.0))
+    summary = runway_summary(weekly, headroom_buffer=100.0)
+    assert summary["headroom_breach_weeks"] == [1, 2]
+    assert summary["first_headroom_breach_week"] == 1
+
+
+def test_the_lowest_week_is_the_first_of_weeks_equal_to_the_cent():
+    # Week 1 closes at exactly $0.00; week 2 adds $0.30 less $0.10 and $0.20, about -5.6e-17.
+    cfg = Cash13Config(
+        opening_cash=1000.0,
+        weeks=2,
+        receipts=[WeeklyFlow(name="Fake receipt", amount=0.30, start_week=2)],
+        disbursements=[
+            WeeklyFlow(name="Fake bill", amount=1000.0, start_week=1),
+            WeeklyFlow(name="Fake fee", amount=0.10, start_week=2),
+            WeeklyFlow(name="Fake charge", amount=0.20, start_week=2),
+        ],
+    )
+    weekly = cash13_forecast(cfg)
+    assert weekly["ending_cash"].iloc[1] < 0
+    summary = runway_summary(weekly)
+    assert (summary["min_week"], summary["min_cash"], summary["negative_weeks"]) == (1, 0.0, [])
