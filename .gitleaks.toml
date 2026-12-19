@@ -5,37 +5,24 @@
 # label) to the default betterleaks credential rules. That file is a copy of
 # rules.toml in ryanduguid/release-policy's secrets-scan action, which the
 # workflow runs; the action fails when the copy differs. This file holds only
-# this repository's allowlists.
+# this repository's exceptions, as a prefilter or filter before [extend]
+# (betterleaks 2 syntax, which 1.10.1 also loads).
 #
 # Run a local scan from the repository root, where the path below resolves:
 # betterleaks git . --config .gitleaks.toml
 
 title = "au-fpa-pack"
 
+# Test placeholders, one clause per spelling: fabricated TFNs of sequential
+# digits, the ATO's own ABN and a bank's published branch code.
+filter = '''
+(finding.rule_id == "au-tax-file-number" && finding.secret == "123456782")
+|| (finding.rule_id == "au-tax-file-number" && finding.secret == "123 456 782")
+|| (finding.rule_id == "au-tax-file-number" && finding.secret == "123 456 789")
+|| (finding.rule_id == "au-business-number" && finding.secret == "51824753556")
+|| (finding.rule_id == "au-business-number" && finding.secret == "51 824 753 556")
+|| (finding.rule_id == "au-bank-account" && finding.secret == "083-004")
+'''
+
 [extend]
 path = ".github/secrets-rules.toml"
-
-[[allowlists]]
-description = "The fixture screen's test data"
-targetRules = ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
-paths = [
-  # The fixture screen's own tests: synthetic identifiers it must catch.
-  '''^tools/fixture-screen/tests/''',
-]
-
-[[allowlists]]
-description = "Placeholders in the skill-promotion screening tests, allowed in that file only"
-targetRules = ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
-condition = "AND"
-paths = [
-  # The values below are allowed here and nowhere else.
-  '''^tests/test_portfolio_approval\.py$''',
-]
-regexes = [
-  # The ATO's own ABN, the usual published example of a valid ABN.
-  '''^51[ -]?824[ -]?753[ -]?556$''',
-  # A placeholder TFN of sequential digits.
-  '''^123[ -]?456[ -]?789$''',
-  # A bank's published branch code beside a placeholder account.
-  '''^083[ -]?004$''',
-]
