@@ -58,6 +58,17 @@ def test_handshake_lists_the_tools_and_ignores_notifications(folder):
     assert replies[2]["result"] == {}
 
 
+WRITING_TOOLS = {"cash13_workbook"}
+
+
+def test_every_listed_tool_that_only_reads_declares_read_only(folder):
+    reply = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert reply is not None
+    for tool in reply["result"]["tools"]:
+        read_only = tool.get("annotations", {}).get("readOnlyHint", False)
+        assert read_only is (tool["name"] not in WRITING_TOOLS), tool["name"]
+
+
 def test_an_unknown_protocol_version_gets_the_latest(folder):
     reply = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                             "params": {"protocolVersion": "1999-01-01"}})

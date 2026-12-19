@@ -3,10 +3,16 @@
 Added:
 
 - `openfpa cash13-briefing` writes the 13-week cash forecast as one self-contained HTML file that prints on A4:
-  opening and closing cash, the lowest week, each week's movement and closing cash, the weeks below zero or below the
-  headroom buffer, and the largest inflow and outflow lines. It has inline CSS only, no script and a
-  Content-Security-Policy that loads nothing, escapes every label, gives the same bytes for the same config and keeps
-  an existing file unless `--overwrite` is passed.
+  opening and closing cash, the lowest week, each week's movement and closing cash, the weeks below zero and, with a
+  facility, the weeks below the headroom buffer, and the largest inflow and outflow lines with an 'Other lines' row so
+  each table sums to the window's total. It has inline CSS only, no script and a Content-Security-Policy that loads
+  nothing, escapes every label, gives the same bytes for the same config and keeps an existing file unless
+  `--overwrite` is passed.
+
+Changed:
+
+- The MCP `variance_summary` tool declares `readOnlyHint` (and `openWorldHint: false`) like `cash13_backtest`, and a
+  test fails if any listed tool other than `cash13_workbook` does not declare it.
 
 # v0.15.0
 
