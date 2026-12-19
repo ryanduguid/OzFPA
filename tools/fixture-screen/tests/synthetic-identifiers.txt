@@ -11,3 +11,5 @@
 # Never list a value taken from client or personal data.
 tests/test_portfolio_approval.py abn 51824753556 the ATO's own ABN, a public register number, as a sensitive field the approval gate must catch; checked on ABN Lookup on 4 November 2026
 tools/fixture-screen/tests/fixture_screen.rs tfn 123456782 the screen's own planted test value
+.gitleaks.toml tfn 123456782 the screen's own planted test value, exempted from the secrets scan
+.gitleaks.toml abn 51824753556 the ATO's own ABN, a public register number, exempted from the secrets scan; checked on ABN Lookup on 4 November 2026
