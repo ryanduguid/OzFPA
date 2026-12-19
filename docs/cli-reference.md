@@ -238,6 +238,21 @@ top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `scenarios` comparing the base and each scenario side by side with
 `ending_cash` and `min_week`.
 
+### Receipts backtest
+
+`openfpa cash13-backtest <folder> --paid-invoices paid-invoices.csv --paid-receipts paid-receipts.csv --as-of 2026-09-01 [--as-of ...] [--weeks 13]`
+runs `pyfpa.cash13.backtest.backtest_receivables` on paid history read as
+`cash13-from-export` reads `--paid-invoices` (`invoice`, `customer`,
+`issued_on`, `due_on`, `amount`) and `--paid-receipts` (`invoice`,
+`received_on`, `amount`). At each `--as-of` cutoff, the invoices open then are
+predicted from history cleared before it. The JSON `summary` scores
+`predicted_receipts` and the `due_date` baseline (`mae_days`,
+`weighted_mae_days`, `median_abs_error_days`, `bias_days`,
+`within_1_week_rate`, `weekly_cash_mae`); a metric with no observations is
+`null`. `weekly_comparison` lists each cutoff's weeks with actual, predicted
+and due-date amounts. An unreadable file, a duplicate cutoff or `--weeks`
+below 1 is refused as `invalid_backtest`; a date that is not ISO is a usage error.
+
 ### Local MCP server
 
 `openfpa mcp-serve <folder>` speaks the Model Context Protocol over stdin and
@@ -260,6 +275,9 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   `scenarios` side by side with closing cash (`ending_cash`) and the lowest
   week (`min_week` and `min_cash`). Each export and scenario path is confined
   like `config`, and an existing `config` is never replaced.
+- `cash13_backtest` takes `paid_invoices` and `paid_receipts` CSV paths,
+  `as_of_dates` (a list of `YYYY-MM-DD` cutoffs) and an optional `weeks`
+  (default 13), and returns what `cash13-backtest` returns. It writes nothing.
 - `variance_summary` takes `model` and `actual` objects of line name to amount
   and an optional `tolerance` (default 0.01) and returns `reconcile`'s lines,
   the lines outside tolerance, the line with the largest absolute variance and

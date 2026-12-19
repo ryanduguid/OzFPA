@@ -28,6 +28,7 @@ from pyfpa.cli_commands.lineage import (
 )
 from pyfpa.cli_commands.reporting import (
     command_cash13,
+    command_cash13_backtest,
     command_cash13_from_export,
     command_mcp_serve,
     command_model_assumptions,
@@ -581,6 +582,19 @@ def build_parser() -> JsonArgumentParser:
     cash13_parser.add_argument(
         "--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
     cash13_parser.set_defaults(handler=command_cash13)
+
+    backtest_parser = subparsers.add_parser(
+        "cash13-backtest",
+        parents=[common],
+        help="Score predicted receipt timing against due dates at historical cutoffs from paid-history CSVs",
+    )
+    backtest_parser.add_argument("--paid-invoices", required=True, help="CSV of historical paid invoices with due_on")
+    backtest_parser.add_argument("--paid-receipts", required=True, help="CSV of historical receipts for paid invoices")
+    backtest_parser.add_argument(
+        "--as-of", type=date.fromisoformat, action="append", required=True,
+        help="A historical cutoff date (YYYY-MM-DD); repeat for each snapshot")
+    backtest_parser.add_argument("--weeks", type=int, default=13)
+    backtest_parser.set_defaults(handler=command_cash13_backtest)
 
     mcp_parser = subparsers.add_parser(
         "mcp-serve",

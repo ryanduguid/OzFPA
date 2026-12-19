@@ -14,15 +14,18 @@ cash receipts binned by receipt date across weeks `1..weeks`.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from pyfpa._totals import cash_sum
+from pyfpa.cash13.exports import _read_paid_history_csv
 from pyfpa.cash13.receivables import _require_customers, predicted_receipts
 from pyfpa.models.working_capital import _dates, _paid_history
 
@@ -352,3 +355,38 @@ def backtest_receivables(
         all_weekly.extend(snap_weekly)
 
     return _assemble_backtest(all_details, all_weekly)
+
+
+def _json_value(value: object) -> object:
+    # JSON has no date or NaN: dates become ISO text and a metric with no observations is null.
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    return value
+
+
+def backtest_receivables_report(
+    paid_invoices: str | Path,
+    paid_receipts: str | Path,
+    as_of_dates: Sequence[date],
+    *,
+    weeks: int = 13,
+) -> dict[str, Any]:
+    """Run `backtest_receivables` on paid-history CSVs and return its summary and weekly comparison as JSON data.
+
+    The CSVs are read as `cash13-from-export` reads `--paid-invoices` and `--paid-receipts`.
+    """
+    result = backtest_receivables(
+        _read_paid_history_csv(paid_invoices), _read_paid_history_csv(paid_receipts), as_of_dates, weeks=weeks
+    )
+    return {
+        "summary": {
+            method: {key: _json_value(value) for key, value in row.items()}
+            for method, row in result.summary.to_dict("index").items()
+        },
+        "weekly_comparison": [
+            {key: _json_value(value) for key, value in row.items()}
+            for row in result.weekly_comparison.to_dict("records")
+        ],
+    }

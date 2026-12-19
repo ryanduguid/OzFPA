@@ -5,13 +5,23 @@
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from pyfpa.cash13.backtest import ReceivablesBacktest, backtest_receivables
+from pyfpa.cash13.backtest import (
+    ReceivablesBacktest,
+    backtest_receivables,
+    backtest_receivables_report,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures/cash13-backtest"
+PAID_INVOICES = FIXTURES / "paid-invoices.csv"
+PAID_RECEIPTS = FIXTURES / "paid-receipts.csv"
 
 
 def _ledger(rows: list[tuple[str, str, date, date, float, list[tuple[date, float]]]]) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -239,3 +249,45 @@ def test_backtest_validates_inputs():
     bad_due = invoices.assign(due_on="2026-05-01")
     with pytest.raises(ValueError, match="due_on before issued_on"):
         backtest_receivables(bad_due, receipts, [date(2026, 6, 5)])
+
+
+def test_report_from_csvs_is_json_ready_and_hand_checkable():
+    # 6 paid invoices each cleared 14 days after due; D-7 ($1,500, due 3 Sep) and D-8 ($2,500,
+    # due 10 Sep) are open at 1 Sep and also clear 14 days late, in weeks 3 and 4.
+    report = backtest_receivables_report(PAID_INVOICES, PAID_RECEIPTS, [date(2026, 9, 1)], weeks=4)
+    assert report["summary"]["predicted_receipts"] == {
+        "observations": 2, "total_amount": 4000.0, "mae_days": 0.0, "weighted_mae_days": 0.0,
+        "median_abs_error_days": 0.0, "bias_days": 0.0, "within_1_week_rate": 1.0, "weekly_cash_mae": 0.0,
+    }
+    due = report["summary"]["due_date"]
+    assert (due["mae_days"], due["bias_days"], due["within_1_week_rate"]) == (14.0, -14.0, 0.0)
+    assert due["weekly_cash_mae"] == (1500 + 2500 + 1500 + 2500) / 4
+    weekly = report["weekly_comparison"]
+    assert [row["window_start"] for row in weekly] == ["2026-09-01"] * 4
+    assert [row["actual_amount"] for row in weekly] == [0.0, 0.0, 1500.0, 2500.0]
+    assert [row["predicted_amount"] for row in weekly] == [0.0, 0.0, 1500.0, 2500.0]
+    assert [row["due_baseline_amount"] for row in weekly] == [1500.0, 2500.0, 0.0, 0.0]
+    # Nothing was open on 1 May, so every metric is undefined and comes back as null, not NaN.
+    empty = backtest_receivables_report(PAID_INVOICES, PAID_RECEIPTS, [date(2026, 5, 1)])
+    assert empty["weekly_comparison"] == []
+    assert empty["summary"]["due_date"]["observations"] == 0
+    assert empty["summary"]["due_date"]["mae_days"] is None
+    json.dumps(empty, allow_nan=False)
+
+
+def test_cli_reports_the_backtest_and_refuses_bad_input(run_cli, tmp_path):
+    args = ["cash13-backtest", str(tmp_path), "--paid-invoices", str(PAID_INVOICES),
+            "--paid-receipts", str(PAID_RECEIPTS), "--as-of", "2026-09-01", "--weeks", "4"]
+    result = run_cli(*args)
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["command"] == "cash13-backtest"
+    assert payload["data"] == backtest_receivables_report(PAID_INVOICES, PAID_RECEIPTS, [date(2026, 9, 1)], weeks=4)
+
+    zero_weeks = run_cli(*args[:-1], "0")
+    assert zero_weeks.returncode == 1
+    assert json.loads(zero_weeks.stdout)["error"] == {
+        "type": "invalid_backtest", "message": "weeks must be a whole number of at least 1"}
+    missing = run_cli(*args[:3], str(tmp_path / "missing.csv"), *args[4:])
+    assert json.loads(missing.stdout)["error"]["type"] == "invalid_backtest"
+    assert run_cli(*args[:7], "1/09/2026").returncode == 2

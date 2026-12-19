@@ -4,12 +4,14 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
 
 from pyfpa import mcp_server
+from pyfpa.cash13.backtest import backtest_receivables_report
 from pyfpa.cli import main
 from pyfpa.mcp_server import PROTOCOL_VERSIONS, confined_path, handle, serve
 from tests.conftest import call_mcp_tool as _call
@@ -36,7 +38,7 @@ def folder(tmp_path):
     return tmp_path
 
 
-def test_handshake_lists_both_tools_and_ignores_notifications(folder):
+def test_handshake_lists_the_tools_and_ignores_notifications(folder):
     replies = _session(
         folder,
         {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -52,7 +54,7 @@ def test_handshake_lists_both_tools_and_ignores_notifications(folder):
     assert init["protocolVersion"] == "2025-06-18"
     assert init["capabilities"] == {"tools": {}}
     assert init["serverInfo"]["name"] == "openfpa"
-    assert [t["name"] for t in replies[1]["result"]["tools"]] == ["cash13_workbook", "variance_summary"]
+    assert [t["name"] for t in replies[1]["result"]["tools"]] == ["cash13_workbook", "cash13_backtest", "variance_summary"]
     assert replies[2]["result"] == {}
 
 
@@ -81,7 +83,7 @@ def test_a_modern_client_discovers_and_calls_without_a_handshake(folder):
     assert discover["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "openfpa"
     for cacheable in (discover, listed):
         assert (cacheable["resultType"], cacheable["ttlMs"], cacheable["cacheScope"]) == ("complete", 0, "public")
-    assert [t["name"] for t in listed["tools"]] == ["cash13_workbook", "variance_summary"]
+    assert [t["name"] for t in listed["tools"]] == ["cash13_workbook", "cash13_backtest", "variance_summary"]
     assert called["resultType"] == "complete"
     assert "ttlMs" not in called
     assert called["structuredContent"]["lines"] == []
@@ -200,6 +202,50 @@ def test_cash13_tool_reports_an_invalid_config(folder):
     for name in ("bad.yaml", "wrong.yaml"):
         result = _call(folder, "cash13_workbook", {"config": name, "out": "a.xlsx"})
         assert result["isError"] is True
+
+
+@pytest.fixture
+def backtest_folder(folder):
+    for name in ("paid-invoices.csv", "paid-receipts.csv"):
+        shutil.copy(ROOT / "tests/fixtures/cash13-backtest" / name, folder / name)
+    return folder
+
+
+def test_cash13_backtest_tool_matches_the_cli_and_the_library(backtest_folder, run_cli):
+    folder = backtest_folder
+    arguments = {"paid_invoices": "paid-invoices.csv", "paid_receipts": "paid-receipts.csv",
+                 "as_of_dates": ["2026-09-01"], "weeks": 4}
+    result = _call(folder, "cash13_backtest", arguments)
+    assert "isError" not in result
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+    library = backtest_receivables_report(folder / "paid-invoices.csv", folder / "paid-receipts.csv",
+                                          [date(2026, 9, 1)], weeks=4)
+    cli = run_cli("cash13-backtest", str(folder), "--paid-invoices", str(folder / "paid-invoices.csv"),
+                  "--paid-receipts", str(folder / "paid-receipts.csv"), "--as-of", "2026-09-01", "--weeks", "4")
+    assert result["structuredContent"] == library == json.loads(cli.stdout)["data"]
+    assert library["summary"]["due_date"]["mae_days"] == 14.0
+    spec = next(spec for spec, _ in mcp_server.TOOLS.values() if spec["name"] == "cash13_backtest")
+    assert spec["annotations"]["readOnlyHint"] is True
+    assert sorted(p.name for p in folder.iterdir()) == ["cash13.yaml", "paid-invoices.csv", "paid-receipts.csv"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"as_of_dates": "2026-09-01"}, "list of YYYY-MM-DD dates"),
+        ({"as_of_dates": ["1/09/2026"]}, "list of YYYY-MM-DD dates"),
+        ({"as_of_dates": [20260901]}, "list of YYYY-MM-DD dates"),
+        ({"as_of_dates": []}, "at least one snapshot date"),
+        ({"as_of_dates": ["2026-09-01"], "weeks": 0}, "weeks must be a whole number"),
+        ({"as_of_dates": ["2026-09-01"], "paid_invoices": "../paid-invoices.csv"}, "leaves the server folder"),
+        ({"as_of_dates": ["2026-09-01"], "paid_receipts": "missing.csv"}, "missing.csv"),
+    ],
+)
+def test_cash13_backtest_tool_refuses_bad_arguments(backtest_folder, arguments, message):
+    result = _call(backtest_folder, "cash13_backtest", {
+        "paid_invoices": "paid-invoices.csv", "paid_receipts": "paid-receipts.csv", **arguments})
+    assert result["isError"] is True
+    assert message in result["content"][0]["text"]
 
 
 def test_variance_summary_ranks_and_flags_lines(folder):
