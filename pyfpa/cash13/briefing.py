@@ -36,6 +36,7 @@ th, td { border-bottom: 1px solid #9B7735; padding: 1mm 2mm; text-align: left; }
 thead th { background: #66023C; color: #E5E4E2; }
 .num { text-align: right; white-space: nowrap; }
 .date { white-space: nowrap; }
+th + td:last-child { text-align: right; }
 tbody th { overflow-wrap: anywhere; }
 tr.flag th, tr.flag td { background: #990024; color: #E5E4E2; }
 tr.low th, tr.low td { font-weight: bold; }
