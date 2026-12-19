@@ -245,8 +245,10 @@ top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 writes the same forecast and `runway` as one self-contained HTML file that prints
 on A4: opening and closing cash, the lowest week, each week's receipts,
 disbursements, net movement and closing cash (and headroom with a
-`facility_limit`), the weeks below zero or below `headroom_buffer`, and the 5
-largest inflow and outflow lines by total in the window. The page has inline CSS
+`facility_limit`), the weeks below zero and, with a facility, the weeks below
+`headroom_buffer`, and the 5 largest inflow and outflow lines by total in the
+window (ties by name) with an 'Other lines' row for the rest, so each table sums
+to total receipts or disbursements. The page has inline CSS
 only, no script and a Content-Security-Policy that loads nothing; every label is
 HTML-escaped, and the same config gives the same bytes. An existing `--out` is
 refused as `invalid_cash13` unless `--overwrite` is passed; errors name a file

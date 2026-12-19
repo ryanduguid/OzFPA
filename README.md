@@ -194,8 +194,9 @@ MCP, call `cash13_backtest` with `paid_invoices`, `paid_receipts`, `as_of_dates`
 `openfpa cash13-briefing . --config cash13.yaml --out briefing.html` writes the
 13-week forecast as one HTML file to open, print on A4 or email: opening and
 closing cash, the lowest week, each week's net movement and closing cash, the
-weeks below zero (or below the headroom buffer when the config has a facility)
-and the largest inflow and outflow lines. It loads nothing and runs no script,
+weeks below zero and, with a facility, the weeks below the headroom buffer, and
+the largest inflow and outflow lines with an 'Other lines' row so each table
+sums to the window's total. It loads nothing and runs no script,
 and the same config gives the same file. `--title` sets the heading; an existing
 file is kept unless you pass `--overwrite`.
 
