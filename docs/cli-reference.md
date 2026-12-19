@@ -32,6 +32,7 @@ openfpa context-pack
 openfpa onboarding-render
 openfpa model-export
 openfpa cash13
+openfpa cash13-briefing
 openfpa cash13-from-export
 openfpa mcp-serve
 openfpa model-assumptions
@@ -237,6 +238,21 @@ top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `extra_payments` or `opening_cash`) to add a `Scenarios` sheet and return
 `scenarios` comparing the base and each scenario side by side with
 `ending_cash` and `min_week`.
+
+### 13-week cash briefing
+
+`openfpa cash13-briefing <folder> --config cash13.yaml --out briefing.html [--title "..."] [--overwrite]`
+writes the same forecast and `runway` as one self-contained HTML file that prints
+on A4: opening and closing cash, the lowest week, each week's receipts,
+disbursements, net movement and closing cash (and headroom with a
+`facility_limit`), the weeks below zero and, with a facility, the weeks below
+`headroom_buffer`, and the 5 largest inflow and outflow lines by total in the
+window (ties by name) with an 'Other lines' row for the rest, so each table sums
+to total receipts or disbursements. The page has inline CSS
+only, no script and a Content-Security-Policy that loads nothing; every label is
+HTML-escaped, and the same config gives the same bytes. An existing `--out` is
+refused as `invalid_cash13` unless `--overwrite` is passed; errors name a file
+by its path in `<folder>` or its name. The MCP server does not expose it.
 
 ### Receipts backtest
 
