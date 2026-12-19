@@ -455,14 +455,17 @@ impl Config {
         let mut low = &path[0];
         let mut negative_weeks = Vec::new();
         let mut breaches = Vec::new();
+        // Like pandas `round(2)`, compare to the cent with ties to even; keep the raw lowest week.
+        let cents = |x: f64| (x * 100.0).round_ties_even() / 100.0;
+        let buffer = cents(self.headroom_buffer);
         for row in path {
             if row.ending_cash < low.ending_cash {
                 low = row;
             }
-            if row.ending_cash < 0.0 {
+            if cents(row.ending_cash) < 0.0 {
                 negative_weeks.push(row.week);
             }
-            if row.headroom.is_some_and(|h| h < self.headroom_buffer) {
+            if row.headroom.is_some_and(|h| cents(h) < buffer) {
                 breaches.push(row.week);
             }
         }

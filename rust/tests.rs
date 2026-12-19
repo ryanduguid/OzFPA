@@ -209,9 +209,56 @@ disbursements:
         None,
     )
     .unwrap();
-    assert_eq!(result.scenarios[0].first_negative_week, Some(1));
+    // 0.3 - (0.1 + 0.2); 0.3 - 0.1 - 0.2 would give -2.7755575615628914e-17.
+    assert_eq!(result.weekly[0].ending_cash, -5.551115123125783e-17);
+    // The drift rounds to $0.00, so the week is not below zero.
+    assert_eq!(result.scenarios[0].first_negative_week, None);
     assert!(result.scenarios[0].facility.is_none());
     assert!(!serde_json::to_string(&result).unwrap().contains("headroom"));
+}
+
+#[test]
+fn runway_compares_to_the_cent() {
+    let result = cash13(
+        "opening_cash: 1000.30
+weeks: 2
+facility_limit: 100
+headroom_buffer: 100
+disbursements:
+  - {name: Fake bill, start_week: 1, amount: 1000.10}
+  - {name: Fake fee, start_week: 1, amount: 0.20}",
+        Some("scenarios: [{name: One cent short, extra_payments: {1: 0.01}}]"),
+    )
+    .unwrap();
+    let [drift, short] = result.scenarios.as_slice() else {
+        panic!()
+    };
+    // Float drift leaves about -1.1e-13, which is $0.00 and headroom exactly on the buffer.
+    assert!(drift.ending_cash < 0.0);
+    assert_eq!(drift.first_negative_week, None);
+    assert!(drift.negative_weeks.is_empty());
+    let facility = drift.facility.as_ref().unwrap();
+    assert_eq!(facility.first_headroom_breach_week, None);
+    assert!(facility.headroom_breach_weeks.is_empty());
+    // A genuine -$0.01 is below zero and leaves headroom a cent under the buffer.
+    assert_eq!(short.first_negative_week, Some(1));
+    assert_eq!(short.negative_weeks, [1, 2]);
+    let facility = short.facility.as_ref().unwrap();
+    assert_eq!(facility.first_headroom_breach_week, Some(1));
+    assert_eq!(facility.headroom_breach_weeks, [1, 2]);
+}
+
+#[test]
+fn half_cent_buffer_rounds_half_to_even_like_pandas() {
+    // Python's round() would give 0.01 for both buffers.
+    for (opening, buffer, breaches) in [(-100.0, 0.005, 0), (-99.99, 0.015, 1)] {
+        let config = format!(
+            "opening_cash: {opening}\nweeks: 1\nfacility_limit: 100\nheadroom_buffer: {buffer}"
+        );
+        let result = cash13(&config, None).unwrap();
+        let facility = result.scenarios[0].facility.as_ref().unwrap();
+        assert_eq!(facility.headroom_breach_weeks.len(), breaches, "{buffer}");
+    }
 }
 
 #[test]

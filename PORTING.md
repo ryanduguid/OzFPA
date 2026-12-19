@@ -19,8 +19,11 @@ Compare contained records, not ZIP metadata.
 `revenue-bridge` extends the existing price, volume and mix calculation with
 both ledger differences and their unexplained change. `cash13-decisions`
 and `opening-buffer` use the weekly forecast model. Weekly cash keeps binary64
-precision. Ledger values use decimal strings. Use ISO dates, non-blank
-evidence, unique record keys and the bounded amounts in each example.
+precision. The runway compares closing cash, headroom and the headroom
+buffer to the cent, rounding half to even, but finds the lowest week from
+the unrounded balances. Ledger values use decimal strings. Use ISO dates,
+non-blank evidence, unique record keys and the bounded amounts in each
+example.
 
 Run `cargo run --locked --example utility_demo` from the checkout for the
 invoice and revenue workpapers. The `ridgeline` Cargo example writes the
@@ -399,9 +402,10 @@ Only those paths need the full calendar. The simulation works in whole cents.
 The comparison uses current source rules, including the limit of 8 alternatives
 (3 in the released 0.12.1 wheel), case-insensitive scenario names, opening
 overrides and extra weekly amounts.
-The checkout and wheel comparisons run the same 666 cases, including
-surrounding spaces on a scheduled flow name, a disabled metric, negative
-actuals and integer weights larger than the exact range of binary64.
+The checkout comparison runs 667 cases. The wheel comparison runs the same
+cases less the cent-exact runway case, which the released wheel predates.
+They include surrounding spaces on a scheduled flow name, a disabled metric,
+negative actuals and integer weights larger than the exact range of binary64.
 The wheel comparison checks 7 older tax and payment amounts explicitly
 before comparing the corrected amounts. The checkout uses the corrections
 directly.

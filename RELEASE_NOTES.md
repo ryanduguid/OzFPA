@@ -14,6 +14,12 @@ Changed:
 - The MCP `variance_summary` tool declares `readOnlyHint` (and `openWorldHint: false`) like `cash13_backtest`, and a
   test fails if any listed tool other than `cash13_workbook` does not declare it.
 
+Fixed:
+
+- `runway_summary` and the Rust port's `cash13` both compare closing cash, headroom and the headroom buffer to the
+  cent, rounding half to even, so float drift in cent-exact flows no longer counts a $0.00 week as below zero or below
+  the headroom buffer in `openfpa cash13` or `au-fpa-pack cash13`. The lowest week still uses unrounded balances.
+
 # v0.15.0
 
 Released 20 December 2026. Includes PRs #450 and #452-#455.

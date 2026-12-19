@@ -161,8 +161,10 @@ fn python_cases(wheel: bool) -> Vec<Case> {
     if wheel {
         cmd.arg("-I");
     }
-    let inputs = cases::inputs();
-    assert_eq!(inputs.len(), 666);
+    let mut inputs = cases::inputs();
+    assert_eq!(inputs.len(), 667);
+    // The released wheel predates the cent comparison, so it would flag the drift case.
+    inputs.retain(|row| !wheel || !row.to_string().contains("One cent short"));
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())
