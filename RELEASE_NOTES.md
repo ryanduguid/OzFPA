@@ -1,3 +1,18 @@
+# v0.15.0
+
+Released 20 December 2026. Includes PRs #450 and #452-#455.
+
+Added:
+
+- `openfpa cash13-backtest` command and read-only `cash13_backtest` MCP tool exposing the walk-forward receivables
+  backtest (`backtest_receivables_report`) over paid-invoices and paid-receipts CSVs, returning the summary and weekly
+  comparison as JSON, bounding `weeks` to 1 to 52 and confining MCP paths to the server folder (#454).
+
+Changed:
+
+- Moved the secrets scan to `release-policy` `v0.16.0` (betterleaks 2) and mirrored its rules (#450, #452, #453).
+- Pinned the SonarCloud coverage import workflow (#455).
+
 # v0.14.0
 
 Released 19 December 2026. Includes PRs #442-#445, #448 and #449.
