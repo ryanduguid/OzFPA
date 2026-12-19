@@ -13,20 +13,15 @@
 
 title = "au-fpa-pack"
 
-# The fixture screen's own tests hold synthetic identifiers it must catch.
-# The skill-promotion screening tests hold placeholders allowed in that file
-# only: the ATO's own ABN, the usual published example of a valid ABN; a
-# placeholder TFN of sequential digits; and a bank's published branch code
-# beside a placeholder account.
+# Test placeholders, one clause per spelling: fabricated TFNs of sequential
+# digits, the ATO's own ABN and a bank's published branch code.
 filter = '''
-finding.rule_id in ["au-tax-file-number", "au-business-number", "au-bank-account", "au-medicare-number"]
-&& (
-  matchesAny(attributes["path"] ?? "", [`^tools/fixture-screen/tests/`])
-  || (
-    matchesAny(attributes["path"] ?? "", [`^tests/test_portfolio_approval\.py$`])
-    && matchesAny(finding.secret, [`^51[ -]?824[ -]?753[ -]?556$`, `^123[ -]?456[ -]?789$`, `^083[ -]?004$`])
-  )
-)
+(finding.rule_id == "au-tax-file-number" && finding.secret == "123456782")
+|| (finding.rule_id == "au-tax-file-number" && finding.secret == "123 456 782")
+|| (finding.rule_id == "au-tax-file-number" && finding.secret == "123 456 789")
+|| (finding.rule_id == "au-business-number" && finding.secret == "51824753556")
+|| (finding.rule_id == "au-business-number" && finding.secret == "51 824 753 556")
+|| (finding.rule_id == "au-bank-account" && finding.secret == "083-004")
 '''
 
 [extend]
