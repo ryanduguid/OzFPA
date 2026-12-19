@@ -29,6 +29,7 @@ from pyfpa.cli_commands.lineage import (
 from pyfpa.cli_commands.reporting import (
     command_cash13,
     command_cash13_backtest,
+    command_cash13_briefing,
     command_cash13_from_export,
     command_mcp_serve,
     command_model_assumptions,
@@ -582,6 +583,17 @@ def build_parser() -> JsonArgumentParser:
     cash13_parser.add_argument(
         "--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
     cash13_parser.set_defaults(handler=command_cash13)
+
+    briefing_parser = subparsers.add_parser(
+        "cash13-briefing",
+        parents=[common],
+        help="Write a single-file HTML briefing of the 13-week cash flow from a Cash13Config YAML",
+    )
+    briefing_parser.add_argument("--config", required=True)
+    briefing_parser.add_argument("--out", required=True, help="The .html file to write")
+    briefing_parser.add_argument("--title", default="13-week cash briefing")
+    briefing_parser.add_argument("--overwrite", action="store_true", help="Replace an existing briefing")
+    briefing_parser.set_defaults(handler=command_cash13_briefing)
 
     backtest_parser = subparsers.add_parser(
         "cash13-backtest",
