@@ -131,6 +131,17 @@ def command_cash13(args: argparse.Namespace) -> int:
     return _success("cash13", root, data)
 
 
+def command_cash13_backtest(args: argparse.Namespace) -> int:
+    from pyfpa.cash13.backtest import backtest_receivables_report
+
+    root = _root(args.path)
+    try:
+        data = backtest_receivables_report(args.paid_invoices, args.paid_receipts, args.as_of, weeks=args.weeks)
+    except (OSError, ValueError, OverflowError) as exc:
+        return _failure("cash13-backtest", root, "invalid_backtest", str(exc))
+    return _success("cash13-backtest", root, data)
+
+
 def command_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the MCP tools over stdin and stdout until stdin closes."""
     from pyfpa.mcp_server import serve

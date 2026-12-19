@@ -19,6 +19,7 @@ from typing import Any, NoReturn, TextIO
 import yaml
 
 from pyfpa.analysis.reconcile import reconcile
+from pyfpa.cash13.backtest import backtest_receivables_report
 from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
@@ -194,6 +195,19 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     return result
 
 
+def _cash13_backtest(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    paid_invoices = confined_path(root, arguments.get("paid_invoices"), label="paid_invoices")
+    paid_receipts = confined_path(root, arguments.get("paid_receipts"), label="paid_receipts")
+    raw_dates = arguments.get("as_of_dates")
+    try:
+        if not isinstance(raw_dates, list):
+            raise TypeError
+        as_of_dates = [date.fromisoformat(raw) for raw in raw_dates]
+    except (TypeError, ValueError):
+        raise ToolError("as_of_dates must be a list of YYYY-MM-DD dates") from None
+    return backtest_receivables_report(paid_invoices, paid_receipts, as_of_dates, weeks=arguments.get("weeks", 13))
+
+
 def _amounts(arguments: Mapping[str, Any], key: str) -> dict[str, float]:
     values = arguments.get(key)
     if not isinstance(values, dict):
@@ -322,6 +336,34 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
         },
         _cash13_workbook,
     ),
+    "cash13_backtest": (
+        {
+            "name": "cash13_backtest",
+            "title": "13-week receipts backtest",
+            "description": (
+                "Score predicted receipt timing against due dates at historical cutoffs. Reads a paid "
+                "invoices CSV (invoice, customer, issued_on, due_on, amount) and a paid receipts CSV "
+                "(invoice, received_on, amount); at each as_of date, invoices open then are predicted "
+                "from history cleared before it and compared with when they were paid. Returns, for "
+                "predicted_receipts and the due_date baseline, the error in days and the weekly cash "
+                "error, and each week's actual, predicted and due-date amounts. Writes nothing."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "paid_invoices": _PATH,
+                    "paid_receipts": _PATH,
+                    "as_of_dates": {"type": "array", "items": {"type": "string", "format": "date"},
+                                    "minItems": 1, "uniqueItems": True},
+                    "weeks": {"type": "integer", "minimum": 1, "maximum": 52, "default": 13},
+                },
+                "required": ["paid_invoices", "paid_receipts", "as_of_dates"],
+                "additionalProperties": False,
+            },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        _cash13_backtest,
+    ),
     "variance_summary": (
         {
             "name": "variance_summary",
@@ -351,6 +393,15 @@ def _error(message_id: object, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": message_id, "error": {"code": code, "message": message}}
 
 
+def _error_text(root: Path, exc: BaseException) -> str:
+    """The failure as text, naming a file by its path in the server folder, never the folder's absolute path."""
+    if not isinstance(exc, OSError) or exc.filename is None:
+        return str(exc)
+    path = Path(os.fsdecode(exc.filename))
+    shown = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+    return f"{exc.strerror or 'cannot open file'}: {shown}"
+
+
 def _call_tool(root: Path, message_id: object, params: Mapping[str, Any]) -> dict[str, Any]:
     name = params.get("name")
     if not isinstance(name, str) or name not in TOOLS:
@@ -369,7 +420,7 @@ def _call_tool(root: Path, message_id: object, params: Mapping[str, Any]) -> dic
     except (ValueError, OverflowError, OSError, RecursionError, yaml.YAMLError) as exc:
         # Tool failures go back as results the model can read and act on.
         return {"jsonrpc": "2.0", "id": message_id, "result": {
-            "content": [{"type": "text", "text": str(exc)}], "isError": True}}
+            "content": [{"type": "text", "text": _error_text(root, exc)}], "isError": True}}
     return {"jsonrpc": "2.0", "id": message_id, "result": {
         "content": [{"type": "text", "text": text}], "structuredContent": result}}
 

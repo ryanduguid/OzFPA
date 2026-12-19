@@ -1,0 +1,9 @@
+invoice,customer,issued_on,due_on,amount
+D-1,Draynor Joinery,2026-06-01,2026-06-15,1000.00
+D-2,Draynor Joinery,2026-06-08,2026-06-22,1000.00
+D-3,Draynor Joinery,2026-06-15,2026-06-29,1000.00
+D-4,Draynor Joinery,2026-06-22,2026-07-06,1000.00
+D-5,Draynor Joinery,2026-06-29,2026-07-13,1000.00
+D-6,Draynor Joinery,2026-07-06,2026-07-20,1000.00
+D-7,Draynor Joinery,2026-08-20,2026-09-03,1500.00
+D-8,Draynor Joinery,2026-08-27,2026-09-10,2500.00

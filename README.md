@@ -128,7 +128,8 @@ Version 0.14.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 has no handshake: `server/discover` lists the supported revisions, each request
 names its revision in `_meta`, and a revision the server lacks gets error
 `-32022` with that list. `tools/list` exposes `cash13_workbook`,
-which writes a 13-week cash forecast workbook under the working folder, and
+which writes a 13-week cash forecast workbook under the working folder,
+`cash13_backtest`, which scores predicted receipt timing on paid history, and
 `variance_summary`, which summarises supplied budget and actual figures.
 
 ### From an accounting export to the 13-week workbook
@@ -164,6 +165,29 @@ file holds up to 8 named scenarios overriding existing flows, `extra_receipts`,
 `extra_payments` or `opening_cash`; OzFPA adds a `Scenarios` sheet beside
 `Forecast` and returns the base and each scenario with closing cash (`ending_cash`)
 and the lowest week (`min_week` and `min_cash`).
+
+### Backtest receipt timing
+
+`openfpa cash13-backtest` checks how well receipts predicted from payment history
+would have done at past cutoffs, against the due-date baseline. Each `--as-of` date
+predicts the invoices open then from history cleared before it. On the synthetic
+fixtures, where every invoice is paid 14 days late:
+
+```console
+$ openfpa cash13-backtest . --paid-invoices tests/fixtures/cash13-backtest/paid-invoices.csv \
+    --paid-receipts tests/fixtures/cash13-backtest/paid-receipts.csv --as-of 2026-09-01 --weeks 4
+```
+
+returns JSON whose `summary` includes, for each method:
+
+```json
+"due_date":           {"mae_days": 14.0, "bias_days": -14.0, "within_1_week_rate": 0.0, "weekly_cash_mae": 2000.0},
+"predicted_receipts": {"mae_days": 0.0,  "bias_days": 0.0,   "within_1_week_rate": 1.0, "weekly_cash_mae": 0.0}
+```
+
+`weekly_comparison` gives each week's actual, predicted and due-date amounts. Through
+MCP, call `cash13_backtest` with `paid_invoices`, `paid_receipts`, `as_of_dates` and
+`weeks`; it writes nothing.
 
 ## Skills
 
@@ -276,7 +300,7 @@ Yes, to verify live formula recalculation. Python generates the `.xlsx` workbook
 `pyfpa/portfolio` is default-deny. Mining and validation only propose candidates; nothing enters the shared library until a practitioner records an explicit `PromotionApproval` for that candidate. Read [SECURITY.md](SECURITY.md) and [`skills/fpa-portfolio-learn`](skills/fpa-portfolio-learn/SKILL.md) before promoting anything.
 
 **What does the local MCP server expose?**
-`openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook) and `variance_summary` (compare modelled and actual amounts).
+`openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook), `cash13_backtest` (score predicted receipt timing against due dates on paid history) and `variance_summary` (compare modelled and actual amounts).
 
 **Can OzFPA build a 13-week cash forecast from my accounting exports?**
 Yes, in `au-fpa-pack` 0.10.0 and later. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
