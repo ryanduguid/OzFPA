@@ -236,7 +236,8 @@ def test_cash13_backtest_tool_matches_the_cli_and_the_library(backtest_folder, r
         ({"as_of_dates": ["1/09/2026"]}, "list of YYYY-MM-DD dates"),
         ({"as_of_dates": [20260901]}, "list of YYYY-MM-DD dates"),
         ({"as_of_dates": []}, "at least one snapshot date"),
-        ({"as_of_dates": ["2026-09-01"], "weeks": 0}, "weeks must be a whole number"),
+        ({"as_of_dates": ["2026-09-01"], "weeks": 0}, "weeks must be a whole number from 1 to 52"),
+        ({"as_of_dates": ["2026-09-01"], "weeks": 53}, "weeks must be a whole number from 1 to 52"),
         ({"as_of_dates": ["2026-09-01"], "paid_invoices": "../paid-invoices.csv"}, "leaves the server folder"),
         ({"as_of_dates": ["2026-09-01"], "paid_receipts": "missing.csv"}, "missing.csv"),
     ],
@@ -246,6 +247,27 @@ def test_cash13_backtest_tool_refuses_bad_arguments(backtest_folder, arguments, 
         "paid_invoices": "paid-invoices.csv", "paid_receipts": "paid-receipts.csv", **arguments})
     assert result["isError"] is True
     assert message in result["content"][0]["text"]
+    assert str(backtest_folder.resolve()) not in result["content"][0]["text"]
+
+
+def test_cash13_backtest_tool_accepts_52_weeks(backtest_folder):
+    result = _call(backtest_folder, "cash13_backtest", {
+        "paid_invoices": "paid-invoices.csv", "paid_receipts": "paid-receipts.csv",
+        "as_of_dates": ["2026-09-01"], "weeks": 52})
+    assert len(result["structuredContent"]["weekly_comparison"]) == 52
+
+
+def test_a_file_error_names_the_path_in_the_folder_not_the_server_folder(backtest_folder):
+    (backtest_folder / "sub").mkdir()
+    for receipts, shown in (("sub/missing.csv", "sub/missing.csv"), ("sub", "sub")):
+        text = _call(backtest_folder, "cash13_backtest", {
+            "paid_invoices": "paid-invoices.csv", "paid_receipts": receipts,
+            "as_of_dates": ["2026-09-01"]})["content"][0]["text"]
+        assert text.endswith(": " + shown)
+        assert str(backtest_folder.resolve()) not in text
+    # A failure that names a file outside the folder gives its name only.
+    outside = mcp_server._error_text(backtest_folder, FileNotFoundError(2, "No such file", "/elsewhere/x.csv"))
+    assert outside == "No such file: x.csv"
 
 
 def test_variance_summary_ranks_and_flags_lines(folder):

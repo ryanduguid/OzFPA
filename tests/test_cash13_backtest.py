@@ -259,9 +259,11 @@ def test_report_from_csvs_is_json_ready_and_hand_checkable():
         "observations": 2, "total_amount": 4000.0, "mae_days": 0.0, "weighted_mae_days": 0.0,
         "median_abs_error_days": 0.0, "bias_days": 0.0, "within_1_week_rate": 1.0, "weekly_cash_mae": 0.0,
     }
-    due = report["summary"]["due_date"]
-    assert (due["mae_days"], due["bias_days"], due["within_1_week_rate"]) == (14.0, -14.0, 0.0)
-    assert due["weekly_cash_mae"] == (1500 + 2500 + 1500 + 2500) / 4
+    assert report["summary"]["due_date"] == {
+        "observations": 2, "total_amount": 4000.0, "mae_days": 14.0, "weighted_mae_days": 14.0,
+        "median_abs_error_days": 14.0, "bias_days": -14.0, "within_1_week_rate": 0.0,
+        "weekly_cash_mae": (1500 + 2500 + 1500 + 2500) / 4,
+    }
     weekly = report["weekly_comparison"]
     assert [row["window_start"] for row in weekly] == ["2026-09-01"] * 4
     assert [row["actual_amount"] for row in weekly] == [0.0, 0.0, 1500.0, 2500.0]
@@ -275,6 +277,15 @@ def test_report_from_csvs_is_json_ready_and_hand_checkable():
     json.dumps(empty, allow_nan=False)
 
 
+def test_report_accepts_52_weeks_and_refuses_53_before_reading_files(tmp_path):
+    longest = backtest_receivables_report(PAID_INVOICES, PAID_RECEIPTS, [date(2026, 9, 1)], weeks=52)
+    assert len(longest["weekly_comparison"]) == 52
+    for weeks in (0, 53, True, 4.0):
+        with pytest.raises(ValueError, match="weeks must be a whole number from 1 to 52"):
+            backtest_receivables_report(tmp_path / "absent.csv", tmp_path / "absent.csv", [date(2026, 9, 1)],
+                                        weeks=weeks)  # type: ignore[arg-type]
+
+
 def test_cli_reports_the_backtest_and_refuses_bad_input(run_cli, tmp_path):
     args = ["cash13-backtest", str(tmp_path), "--paid-invoices", str(PAID_INVOICES),
             "--paid-receipts", str(PAID_RECEIPTS), "--as-of", "2026-09-01", "--weeks", "4"]
@@ -284,10 +295,12 @@ def test_cli_reports_the_backtest_and_refuses_bad_input(run_cli, tmp_path):
     assert payload["command"] == "cash13-backtest"
     assert payload["data"] == backtest_receivables_report(PAID_INVOICES, PAID_RECEIPTS, [date(2026, 9, 1)], weeks=4)
 
-    zero_weeks = run_cli(*args[:-1], "0")
-    assert zero_weeks.returncode == 1
-    assert json.loads(zero_weeks.stdout)["error"] == {
-        "type": "invalid_backtest", "message": "weeks must be a whole number of at least 1"}
+    assert run_cli(*args[:-1], "52").returncode == 0
+    for weeks in ("0", "53"):
+        refused = run_cli(*args[:-1], weeks)
+        assert refused.returncode == 1
+        assert json.loads(refused.stdout)["error"] == {
+            "type": "invalid_backtest", "message": "weeks must be a whole number from 1 to 52"}
     missing = run_cli(*args[:3], str(tmp_path / "missing.csv"), *args[4:])
     assert json.loads(missing.stdout)["error"]["type"] == "invalid_backtest"
     assert run_cli(*args[:7], "1/09/2026").returncode == 2

@@ -376,7 +376,10 @@ def backtest_receivables_report(
     """Run `backtest_receivables` on paid-history CSVs and return its summary and weekly comparison as JSON data.
 
     The CSVs are read as `cash13-from-export` reads `--paid-invoices` and `--paid-receipts`.
+    `weeks` is bounded like `Cash13Config.weeks`, before any file is read.
     """
+    if isinstance(weeks, bool) or not isinstance(weeks, int) or not 1 <= weeks <= 52:
+        raise ValueError("weeks must be a whole number from 1 to 52")
     result = backtest_receivables(
         _read_paid_history_csv(paid_invoices), _read_paid_history_csv(paid_receipts), as_of_dates, weeks=weeks
     )

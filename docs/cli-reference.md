@@ -251,7 +251,7 @@ predicted from history cleared before it. The JSON `summary` scores
 `within_1_week_rate`, `weekly_cash_mae`); a metric with no observations is
 `null`. `weekly_comparison` lists each cutoff's weeks with actual, predicted
 and due-date amounts. An unreadable file, a duplicate cutoff or `--weeks`
-below 1 is refused as `invalid_backtest`; a date that is not ISO is a usage error.
+outside 1 to 52 is refused as `invalid_backtest`; a date that is not ISO is a usage error.
 
 ### Local MCP server
 
@@ -277,7 +277,7 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   like `config`, and an existing `config` is never replaced.
 - `cash13_backtest` takes `paid_invoices` and `paid_receipts` CSV paths,
   `as_of_dates` (a list of `YYYY-MM-DD` cutoffs) and an optional `weeks`
-  (default 13), and returns what `cash13-backtest` returns. It writes nothing.
+  (1 to 52, default 13), and returns what `cash13-backtest` returns. It writes nothing.
 - `variance_summary` takes `model` and `actual` objects of line name to amount
   and an optional `tolerance` (default 0.01) and returns `reconcile`'s lines,
   the lines outside tolerance, the line with the largest absolute variance and
