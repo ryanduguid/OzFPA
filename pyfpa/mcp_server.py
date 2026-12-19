@@ -383,6 +383,7 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
                 "required": ["model", "actual"],
                 "additionalProperties": False,
             },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
         },
         _variance_summary,
     ),
