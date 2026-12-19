@@ -131,6 +131,37 @@ def command_cash13(args: argparse.Namespace) -> int:
     return _success("cash13", root, data)
 
 
+def command_cash13_briefing(args: argparse.Namespace) -> int:
+    from pyfpa.cash13.briefing import cash13_briefing_html
+    from pyfpa.cash13.forecast import cash13_forecast
+    from pyfpa.cash13.runway import runway_summary
+    from pyfpa.io.loaders import load_cash13_config
+    from pyfpa.mcp_server import _error_text
+
+    root = _root(args.path)
+    out = _root(args.out)
+    try:
+        if out.suffix.lower() != ".html":
+            raise ValueError("the briefing must be an .html path")
+        if out.exists() and not args.overwrite:
+            raise ValueError(f"{out.name} already exists; pass --overwrite to replace it")
+        if out.exists() and out.samefile(args.config):
+            raise ValueError("the briefing must not overwrite the configuration")
+        cfg = load_cash13_config(args.config)
+        weekly = cash13_forecast(cfg)
+        runway = runway_summary(weekly, cfg.headroom_buffer)
+        page = cash13_briefing_html(cfg, weekly, runway, title=args.title).encode("utf-8")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("wb" if args.overwrite else "xb") as stream:
+            stream.write(page)
+    except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as exc:
+        # Name a file by its path in the folder, or its name, never the absolute path.
+        return _failure("cash13-briefing", root, "invalid_cash13", _error_text(root, exc))
+    return _success("cash13-briefing", root, {"briefing_path": str(out), "weeks": cfg.weeks,
+                                              "closing_cash": float(weekly["ending_cash"].iloc[-1]),
+                                              "runway": runway})
+
+
 def command_cash13_backtest(args: argparse.Namespace) -> int:
     from pyfpa.cash13.backtest import backtest_receivables_report
 
