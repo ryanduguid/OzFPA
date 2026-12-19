@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 
@@ -33,7 +34,8 @@ def runway_summary(forecast_df: pd.DataFrame, headroom_buffer: float = 0.0) -> d
     }
     if "headroom" in forecast_df.columns:
         headroom = forecast_df["headroom"]
-        breach = headroom.index[headroom.round(2) < round(headroom_buffer, 2)]
+        # The series round half to even on x * 100, so round the buffer the same way, not with round().
+        breach = headroom.index[headroom.round(2) < np.rint(headroom_buffer * 100) / 100]
         summary["min_headroom"] = float(headroom.min())
         summary["first_headroom_breach_week"] = _first_week(breach)
         summary["headroom_breach_weeks"] = [int(week) for week in breach]

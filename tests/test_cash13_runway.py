@@ -180,3 +180,10 @@ def test_headroom_exactly_on_the_buffer_to_the_cent_is_not_a_breach():
     summary = runway_summary(weekly, headroom_buffer=100.0)
     assert summary["headroom_breach_weeks"] == [1, 2]
     assert summary["first_headroom_breach_week"] == 1
+
+
+@pytest.mark.parametrize(("opening", "buffer", "breaches"), [(-100.0, 0.005, []), (-99.99, 0.015, [1])])
+def test_a_half_cent_buffer_rounds_half_to_even_like_the_headroom(opening, buffer, breaches):
+    # round() would give 0.01 for both buffers; the Rust port rounds like pandas.
+    weekly = cash13_forecast(Cash13Config(opening_cash=opening, weeks=1, facility_limit=100.0))
+    assert runway_summary(weekly, headroom_buffer=buffer)["headroom_breach_weeks"] == breaches

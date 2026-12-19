@@ -7,8 +7,9 @@ Changed:
 
 Fixed:
 
-- `runway_summary` compares closing cash and headroom to the cent, so float drift in cent-exact flows no longer
-  counts a $0.00 week as below zero or below the headroom buffer in `openfpa cash13`.
+- `runway_summary` and the Rust port's `cash13` both compare closing cash, headroom and the headroom buffer to the
+  cent, rounding half to even, so float drift in cent-exact flows no longer counts a $0.00 week as below zero or below
+  the headroom buffer in `openfpa cash13` or `au-fpa-pack cash13`. The lowest week still uses unrounded balances.
 
 # v0.15.0
 

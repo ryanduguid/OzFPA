@@ -466,6 +466,12 @@ pub fn inputs() -> Vec<Value> {
             include_str!("../../examples/ridgeline/scenarios.yaml")
         ]),
         json!(["cash13", "opening_cash: 0", null]),
+        // Cent-exact flows close at about -1.1e-13, which both compare as $0.00.
+        json!([
+            "cash13",
+            "opening_cash: 1000.30\nweeks: 2\nfacility_limit: 100\nheadroom_buffer: 100\ndisbursements: [{name: Fake bill, start_week: 1, amount: 1000.10}, {name: Fake fee, start_week: 1, amount: 0.20}]",
+            "scenarios: [{name: One cent short, extra_payments: {1: 0.01}}]"
+        ]),
     ];
     weekly(&mut rows);
     current(&mut rows);
