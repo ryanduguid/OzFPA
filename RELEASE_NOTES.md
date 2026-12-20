@@ -1,6 +1,6 @@
 # v0.16.0
 
-Released 20 December 2026. Includes PRs #457-#459.
+Released 20 December 2026. Includes PRs #457-#459 and #461.
 
 Added:
 
@@ -9,7 +9,8 @@ Added:
   facility, the weeks below the headroom buffer, and the largest inflow and outflow lines with an 'Other lines' row so
   each table sums to the window's total. It has inline CSS only, no script and a Content-Security-Policy that loads
   nothing, escapes every label, gives the same bytes for the same config and keeps an existing file unless
-  `--overwrite` is passed (#458).
+  `--overwrite` is passed (#458). It refuses a config with a sub-cent amount, naming the field and value, so every
+  table foots (#461).
 
 Changed:
 

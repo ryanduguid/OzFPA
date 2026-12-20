@@ -58,6 +58,18 @@ def _money(value: float) -> str:
     return f"-{text}" if cents < 0 else text
 
 
+def _require_whole_cents(cfg: Cash13Config) -> None:
+    """Refuse sub-cent money inputs: ``_money`` rounds each figure on its own, so they would not foot."""
+    amounts = [("opening_cash", cfg.opening_cash), ("headroom_buffer", cfg.headroom_buffer)]
+    if cfg.facility_limit is not None:
+        amounts.append(("facility_limit", cfg.facility_limit))
+    amounts += [(f"{kind} flow '{flow.name}' amount", flow.amount)
+                for kind, flows in (("receipts", cfg.receipts), ("disbursements", cfg.disbursements)) for flow in flows]
+    for field, value in amounts:
+        if round(value, 2) != value:
+            raise ValueError(f"{field} is {value}; the briefing needs amounts to the cent")
+
+
 def _day(day: date) -> str:
     return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
 
@@ -100,7 +112,11 @@ def _flow_table(caption: str, cfg: Cash13Config, flows: list[WeeklyFlow]) -> str
 
 
 def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[str, Any], *, title: str) -> str:
-    """Render ``cash13_forecast(cfg)`` and its ``runway_summary`` as one self-contained HTML page."""
+    """Render ``cash13_forecast(cfg)`` and its ``runway_summary`` as one self-contained HTML page.
+
+    Raises ``ValueError`` for a money input that is not a whole number of cents.
+    """
+    _require_whole_cents(cfg)
     title = title if title.strip() else _TITLE
     facility = "headroom" in weekly.columns
     # Amounts are right-aligned and never wrap; the sentence and the week lists may wrap.

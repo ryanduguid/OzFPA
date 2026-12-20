@@ -252,7 +252,8 @@ to total receipts or disbursements. The page has inline CSS
 only, no script and a Content-Security-Policy that loads nothing; every label is
 HTML-escaped, and the same config gives the same bytes. An existing `--out` is
 refused as `invalid_cash13` unless `--overwrite` is passed; errors name a file
-by its path in `<folder>` or its name. The MCP server does not expose it.
+by its path in `<folder>` or its name. A config with a sub-cent amount is refused as
+`invalid_cash13`, naming the field, so every table foots. The MCP server does not expose it.
 
 ### Receipts backtest
 
