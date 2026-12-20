@@ -1,4 +1,6 @@
-# Unreleased
+# v0.16.0
+
+Released 20 December 2026. Includes PRs #457-#459.
 
 Added:
 
@@ -7,18 +9,19 @@ Added:
   facility, the weeks below the headroom buffer, and the largest inflow and outflow lines with an 'Other lines' row so
   each table sums to the window's total. It has inline CSS only, no script and a Content-Security-Policy that loads
   nothing, escapes every label, gives the same bytes for the same config and keeps an existing file unless
-  `--overwrite` is passed.
+  `--overwrite` is passed (#458).
 
 Changed:
 
 - The MCP `variance_summary` tool declares `readOnlyHint` (and `openWorldHint: false`) like `cash13_backtest`, and a
-  test fails if any listed tool other than `cash13_workbook` does not declare it.
+  test fails if any listed tool other than `cash13_workbook` does not declare it (#457).
 
 Fixed:
 
-- `runway_summary` and the Rust port's `cash13` both compare closing cash, headroom and the headroom buffer to the
-  cent, rounding half to even, so float drift in cent-exact flows no longer counts a $0.00 week as below zero or below
-  the headroom buffer in `openfpa cash13` or `au-fpa-pack cash13`. The lowest week still uses unrounded balances.
+- `openfpa cash13` and `au-fpa-pack cash13` no longer report a week whose closing cash shows as $0.00 as below zero,
+  or headroom that exactly meets the buffer as below it. `runway_summary` and the Rust port now compare closing cash,
+  headroom and the headroom buffer to the cent, rounding half to even, so float drift in cent-exact flows cannot tip a
+  balance under the line. The lowest week still uses unrounded balances (#459).
 
 # v0.15.0
 
