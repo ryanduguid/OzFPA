@@ -199,6 +199,7 @@ the largest inflow and outflow lines with an 'Other lines' row so each table
 sums to the window's total. It loads nothing and runs no script,
 and the same config gives the same file. `--title` sets the heading; an existing
 file is kept unless you pass `--overwrite`.
+It refuses a config with a sub-cent amount, naming the field, so every table foots.
 
 ## Skills
 

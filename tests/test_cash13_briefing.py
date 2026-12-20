@@ -274,6 +274,46 @@ def test_errors_never_show_the_absolute_path(tmp_path, run_cli):
     assert messages[2] == "the briefing must be an .html path"
 
 
+SUB_CENT = [
+    ("opening_cash: 0.125\nweeks: 2\n", "opening_cash is 0.125"),
+    ("opening_cash: 100\nweeks: 2\nfacility_limit: 1000.005\n", "facility_limit is 1000.005"),
+    ("opening_cash: 100\nweeks: 2\nfacility_limit: 1000\nheadroom_buffer: 3.001\n", "headroom_buffer is 3.001"),
+    ("opening_cash: 100\nweeks: 2\nreceipts:\n  - {name: Fake receipt, amount: 0.125, start_week: 1}\n",
+     "receipts flow 'Fake receipt' amount is 0.125"),
+    ("opening_cash: 100\nweeks: 2\ndisbursements:\n  - {name: Fake rent, amount: 10, start_week: 1}\n"
+     "  - {name: Fake fee, amount: 0.005, start_week: 2}\n", "disbursements flow 'Fake fee' amount is 0.005"),
+]
+
+
+def test_a_sub_cent_amount_is_refused_by_name_and_no_file_is_written(tmp_path, run_cli):
+    # Each figure is rounded to the cent on its own, so sub-cent inputs would give tables that do not foot.
+    out = tmp_path / "brief.html"
+    for text, field in SUB_CENT:
+        result, payload = _brief(run_cli, tmp_path, _config(tmp_path, text), out)
+        assert result.returncode == 1
+        assert payload["error"]["type"] == "invalid_cash13"
+        assert payload["error"]["message"] == f"{field}; the briefing needs amounts to the cent"
+        assert not out.exists()
+
+
+def test_amounts_with_at_most_two_decimals_are_accepted(tmp_path, run_cli):
+    page = _page(run_cli, tmp_path, "opening_cash: 100\nweeks: 2\nfacility_limit: 1.15\nheadroom_buffer: 0.1\n"
+                 "receipts:\n  - {name: Fake receipt, amount: 0.29, start_week: 1}\n"
+                 "  - {name: Fake grant, amount: 2.67, start_week: 2}\n"
+                 "disbursements:\n  - {name: Fake fee, amount: 0.1, start_week: 1, recurrence: weekly}\n")
+    assert _flows("Largest inflows", ("Fake grant", "$2.67"), ("Fake receipt", "$0.29")) in page
+    assert _flows("Largest outflows", ("Fake fee", "$0.20")) in page
+
+
+def test_the_forecast_command_still_accepts_sub_cent_amounts(tmp_path, run_cli):
+    # Only the briefing promises tables that foot; cash13 and its loaders keep accepting sub-cent amounts.
+    for index, (text, _) in enumerate(SUB_CENT):
+        out = tmp_path / f"cash13-{index}.xlsx"
+        result = run_cli("cash13", str(tmp_path), "--config", str(_config(tmp_path, text)), "--out", str(out))
+        assert result.returncode == 0, result.stdout
+        assert out.exists()
+
+
 def test_money_rounds_to_the_cent_without_a_negative_zero():
     assert _money(-0.004) == "$0.00"
     assert _money(-1234.5) == "-$1,234.50"
