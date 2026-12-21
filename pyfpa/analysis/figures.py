@@ -21,7 +21,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
+
+from pyfpa.cash13.bands import _to_cents as _cents
 
 _NUMBER = re.compile(r"\d(?:[\d,.]*\d)?")
 
@@ -33,11 +35,6 @@ class FigureTie:
     name: str
     pattern: str
     sources: tuple[object, ...]
-
-
-def _cents(value: object) -> int:
-    """Whole cents from the amount as written (1.005 is 101), half a cent rounding up."""
-    return int((Decimal(str(value)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def _same(found: str, source: object) -> bool:
