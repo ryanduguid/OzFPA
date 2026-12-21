@@ -162,3 +162,38 @@ def test_failed_comparison_save_preserves_destination_and_removes_staging(tmp_pa
     assert set(tmp_path.iterdir()) == original
     if existing:
         assert destination.read_bytes() == b"previous report"
+
+
+def test_model_to_excel_refuses_formula_limits_before_replacement(tmp_path):
+    from pyfpa.config.loader import load_config
+    from pyfpa.config.schemas import DebtInstrument
+    from pyfpa.excel.toolkit import EXCEL_FORMULA_LENGTH, check_formula_length
+
+    check_formula_length("edge", "B", 2, "=" + "a" * EXCEL_FORMULA_LENGTH)
+    with pytest.raises(ValueError, match=r"edge formula in B2 exceeds Excel's 8192-character limit"):
+        check_formula_length("edge", "B", 2, "=" + "a" * (EXCEL_FORMULA_LENGTH + 1))
+
+    base = load_config(REPO / "examples/ridgeline/config.yaml").model_copy(update={"horizon_months": 1})
+    destination = tmp_path / "forecast.xlsx"
+    destination.write_bytes(b"previous forecast")
+
+    too_many_facilities = [
+        DebtInstrument(name=f"Facility {n}", kind="loc", opening_balance=0.0, annual_rate=0.0)
+        for n in range(256)
+    ]
+    with pytest.raises(ValueError, match="255 instruments"):
+        model_to_excel(base.model_copy(update={"debt": too_many_facilities}), destination)
+    assert destination.read_bytes() == b"previous forecast"
+
+    model_to_excel(base.model_copy(update={"debt": too_many_facilities[:255]}), destination)
+    after = destination.read_bytes()
+
+    sample_channel = base.channels[0]
+    too_many_channels = list(base.channels) + [
+        sample_channel.model_copy(update={"name": f"Channel {n}", "annual_revenue": 0.0})
+        for n in range(500)
+    ]
+    with pytest.raises(ValueError, match=r"cogs formula in B\d+ exceeds Excel's 8192-character limit"):
+        model_to_excel(base.model_copy(update={"channels": too_many_channels}), destination)
+    assert destination.read_bytes() == after
+    assert list(tmp_path.iterdir()) == [destination]

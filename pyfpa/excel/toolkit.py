@@ -24,6 +24,16 @@ CHECK_TOLERANCE = 0.000001
 CHECKS_SHEET = "Checks"
 CHECK_STATUS_REF = f"{CHECKS_SHEET}!$B$1"
 _CHECKS_FIRST_ROW = 4
+EXCEL_FUNCTION_ARGUMENTS = 255
+EXCEL_FORMULA_LENGTH = 8192
+
+
+def check_formula_length(label: str, col: str, row: int, formula: str) -> None:
+    """Refuse a formula exceeding Excel's 8,192-character limit (excluding leading '=')."""
+    if len(formula) > EXCEL_FORMULA_LENGTH + 1:
+        raise ValueError(
+            f"{label} formula in {col}{row} exceeds Excel's {EXCEL_FORMULA_LENGTH}-character limit"
+        )
 
 def add_named_cell(
     wb: Workbook,
@@ -82,7 +92,9 @@ def fill_formula_row(
     ws.cell(row=row, column=1, value=label)
     for m in range(1, n_cols + 1):
         col = get_column_letter(start_col + m - 1)
-        cell = ws.cell(row=row, column=start_col + m - 1, value=template(m, col))
+        formula = template(m, col)
+        check_formula_length(label, col, row, formula)
+        cell = ws.cell(row=row, column=start_col + m - 1, value=formula)
         if number_format:
             cell.number_format = number_format
 
@@ -160,7 +172,9 @@ def add_checks_sheet(
         ws.cell(row=r, column=3, value=CHECK_TOLERANCE)
         ws.cell(row=r, column=4, value=f'=IF(B{r}<=C{r},"OK","FAIL")')
         status = f'IF(D{r}="OK",{status},"CHECK FAILS: {label}")'
-    ws.cell(row=1, column=2, value=f"={status}").font = Font(bold=True)
+    status_formula = f"={status}"
+    check_formula_length("Model status", "B", 1, status_formula)
+    ws.cell(row=1, column=2, value=status_formula).font = Font(bold=True)
     for sheet, ref in banners:
         sheet[ref] = f"={CHECK_STATUS_REF}"
         sheet[ref].font = Font(bold=True)

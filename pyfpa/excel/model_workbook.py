@@ -23,11 +23,13 @@ from pyfpa.excel.toolkit import (
     AMOUNT_KM_FORMAT,
     DATE_FORMAT,
     DAYS_FORMAT,
+    EXCEL_FUNCTION_ARGUMENTS,
     MONEY_FORMAT,
     PERCENT_FORMAT,
     add_checks_sheet,
     add_named_cell,
     add_named_row,
+    check_formula_length,
     fill_formula_row,
 )
 from pyfpa.io.atomic import staged_output
@@ -186,9 +188,11 @@ class _RowAlloc:
 
     def write_cells(self, row: int, formulas: list[str], fmt: str) -> None:
         """Fill an already-allocated row (label written separately)."""
+        label = str(self._ws.cell(row=row, column=1).value)
         for m_idx, formula in enumerate(formulas):
-            self._ws.cell(row=row, column=_MODEL_START_COL + m_idx,
-                          value=formula).number_format = fmt
+            col_num = _MODEL_START_COL + m_idx
+            check_formula_length(label, get_column_letter(col_num), row, formula)
+            self._ws.cell(row=row, column=col_num, value=formula).number_format = fmt
 
 
 def _season_cell(sr: _SeasonRef, cal_month_0: int) -> str:
@@ -560,6 +564,10 @@ def model_to_excel(
         raise ValueError("the Excel export does not support collection_profile; its receivables are days-based")
     if cfg.working_capital.inventory_basis != "days":
         raise ValueError("the Excel export does not support inventory_basis replenishment; its inventory is days-based")
+    if len(cfg.debt) > EXCEL_FUNCTION_ARGUMENTS:
+        raise ValueError(
+            f"the Excel debt checks support up to {EXCEL_FUNCTION_ARGUMENTS} instruments"
+        )
     cashflow_from_config(cfg)
     wb = Workbook()
     ws_assump = wb.active
