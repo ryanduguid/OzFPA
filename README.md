@@ -302,9 +302,6 @@ No. The export step, the workbook builder and the MCP server read and write loca
 **What does it not do?**
 It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The [limits of the export step](docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.
 
-**Does OzFPA connect to live bank feeds or Xero accounts?**
-No. All calculations, forecasts and MCP tools run locally on files you supply, with no credentials or network calls. For Xero budgets, `pyfpa.io.xero_budget` reads saved JSON responses from `GET /Budgets/{BudgetID}` and `GET /Accounts`.
-
 **Do I need desktop Excel to check the generated workbooks?**
 Yes, to verify live formula recalculation. Python generates the `.xlsx` workbooks without running Excel's calculation engine, so open them in desktop Excel with automatic calculation enabled before relying on calculated outputs.
 
@@ -314,17 +311,11 @@ Yes, to verify live formula recalculation. Python generates the `.xlsx` workbook
 **What does the local MCP server expose?**
 `openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook), `cash13_backtest` (score predicted receipt timing against due dates on paid history) and `variance_summary` (compare modelled and actual amounts).
 
-**Can OzFPA build a 13-week cash forecast from my accounting exports?**
-Yes, in `au-fpa-pack` 0.10.0 and later. `openfpa cash13-from-export` reads a balance sheet export and optional aged receivables and payables CSVs and writes the 13-week config: opening cash from the bank accounts you name, each invoice and bill in the week it falls due and, when you name BAS accounts, the BAS on its quarterly due date. The balance sheet must be as at the day before the window: a flat file needs `--balance-sheet-date`. Through MCP, pass the same inputs as `export` to `cash13_workbook` to get the workbook in one call. The [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted headings.
-
 **How are overdue invoices and bills treated?**
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.
 
 **What does the export step not derive?**
 Payroll, super guarantee and other recurring costs; add them to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
-
-**Can I compare 13-week cash scenarios side by side in the workbook?**
-Yes, in `au-fpa-pack` 0.10.0 and later. Pass `--scenarios` to `openfpa cash13` or `scenarios` to the MCP `cash13_workbook` tool with a YAML file holding up to 8 named scenarios that override flows, `extra_receipts`, `extra_payments` or `opening_cash`. The workbook adds a `Scenarios` sheet beside `Forecast` and the JSON response lists the base and each scenario side by side with closing cash (`ending_cash`) and the lowest week (`min_week` and `min_cash`).
 
 **Is OzFPA financial or tax advice?**
 No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).
