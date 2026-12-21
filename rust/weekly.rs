@@ -133,6 +133,10 @@ pub(crate) fn adjusted(cfg: &Config, case: &Scenario) -> Result<Config, String> 
         headroom_buffer: cfg.headroom_buffer,
         facility_draws: cfg.facility_draws.clone(),
         facility_repayments: cfg.facility_repayments.clone(),
+        min_cash: cfg.min_cash,
+        auto_draw: cfg.auto_draw,
+        sweep_surplus: cfg.sweep_surplus,
+        min_liquidity: cfg.min_liquidity,
         window_start: cfg.window_start,
     })
 }

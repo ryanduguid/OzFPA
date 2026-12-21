@@ -295,7 +295,7 @@ pub struct Forecast {
     pub scenarios: Vec<Summary>,
 }
 
-/// A week numbered from 1. Without debt inputs, facility capacity never changes the cash balance.
+/// A week numbered from 1. Without debt or liquidity policy inputs, facility capacity never changes the cash balance.
 #[derive(Debug, Serialize)]
 pub struct Week {
     pub week: usize,
@@ -305,6 +305,10 @@ pub struct Week {
     pub facility_draws: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facility_repayments: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_draws: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_repayments: Option<f64>,
     pub net_cash: f64,
     pub ending_cash: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -313,6 +317,8 @@ pub struct Week {
     pub available_facility: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headroom: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_liquidity_breach: Option<bool>,
 }
 
 /// The earliest trough wins a tie. A zero balance is not a negative week.
@@ -325,6 +331,8 @@ pub struct Summary {
     pub negative_weeks: Vec<usize>,
     #[serde(flatten)]
     pub facility: Option<Facility>,
+    #[serde(flatten)]
+    pub liquidity_covenant: Option<LiquidityCovenant>,
     pub ending_cash: f64,
 }
 
@@ -334,6 +342,13 @@ pub struct Facility {
     pub min_headroom: f64,
     pub first_headroom_breach_week: Option<usize>,
     pub headroom_breach_weeks: Vec<usize>,
+}
+
+/// Weeks strictly below the specified minimum liquidity covenant.
+#[derive(Clone, Debug, Serialize)]
+pub struct LiquidityCovenant {
+    pub first_min_liquidity_breach_week: Option<usize>,
+    pub min_liquidity_breach_weeks: Vec<usize>,
 }
 
 /// Read the same typed YAML files as the OzFPA weekly cash model.
@@ -398,6 +413,10 @@ fn forecast_cases(
     ))
 }
 
+fn cent_round(x: f64) -> f64 {
+    (x * 100.0).round_ties_even() / 100.0
+}
+
 fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
     if drawn.is_finite() && drawn < 0.0 {
         if (drawn * 100.0).round_ties_even() < 0.0 {
@@ -417,10 +436,20 @@ impl Config {
             || !self.facility_repayments.is_empty()
     }
 
+    pub(crate) fn has_liquidity_policy(&self) -> bool {
+        self.auto_draw || self.sweep_surplus
+    }
+
     fn validate(&self) -> Result<(), String> {
         weekly::window(self.weeks, self.window_start)?;
         magnitude(self.headroom_buffer, "headroom_buffer")?;
         magnitude(self.opening_drawn, "opening_drawn")?;
+        if let Some(floor) = self.min_cash {
+            magnitude(floor, "min_cash")?;
+        }
+        if let Some(floor) = self.min_liquidity {
+            magnitude(floor, "min_liquidity")?;
+        }
         if let Some(limit) = self.facility_limit {
             magnitude(limit, "facility_limit")?;
         } else if self.headroom_buffer > 0.0 {
@@ -430,8 +459,47 @@ impl Config {
                 "opening_drawn, facility_draws and facility_repayments need a facility_limit"
                     .into(),
             );
+        } else if self.has_liquidity_policy() {
+            return Err("auto_draw and sweep_surplus need a facility_limit".into());
+        }
+        if self.auto_draw && self.min_cash.is_none() {
+            return Err("auto_draw needs min_cash".into());
         }
         Ok(())
+    }
+
+    fn apply_policy(&self, mut balance: f64, mut drawn: f64, limit: f64) -> (f64, f64, f64, f64) {
+        let (mut auto_draw, mut auto_repay) = (0.0, 0.0);
+        if !balance.is_finite() || !drawn.is_finite() {
+            return (balance, drawn, auto_draw, auto_repay);
+        }
+        if self.auto_draw
+            && let Some(floor) = self.min_cash
+        {
+            let deficit = floor - balance;
+            let available = (limit - drawn).max(0.0);
+            if deficit > 0.0
+                && (deficit * 100.0).round_ties_even() > 0.0
+                && (available * 100.0).round_ties_even() > 0.0
+            {
+                auto_draw = deficit.min(available);
+                balance += auto_draw;
+                drawn += auto_draw;
+            }
+        }
+        if self.sweep_surplus {
+            let keep = self.min_cash.unwrap_or(0.0) + self.headroom_buffer;
+            let surplus = balance - keep;
+            if surplus > 0.0
+                && (surplus * 100.0).round_ties_even() > 0.0
+                && (drawn * 100.0).round_ties_even() > 0.0
+            {
+                auto_repay = surplus.min(drawn);
+                balance -= auto_repay;
+                drawn = (drawn - auto_repay).max(0.0);
+            }
+        }
+        (balance, drawn, auto_draw, auto_repay)
     }
 
     fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
@@ -466,18 +534,26 @@ impl Config {
         let none = std::collections::BTreeMap::new();
         let draws = totals(self, &self.facility_draws, &[], &[], &none)?;
         let repayments = totals(self, &self.facility_repayments, &[], &[], &none)?;
+        let show_auto = self.has_liquidity_policy();
+        let covenant_floor = self.min_liquidity.map(cent_round);
         let mut drawn = self.opening_drawn;
         let mut path = Vec::with_capacity(self.weeks);
         for i in 0..self.weeks {
             let (r, d, draw, repay) = (receipts[i], payments[i], draws[i], repayments[i]);
             let delta = draw - repay;
-            let net_cash = (r - d) + delta;
-            balance += net_cash;
+            balance += (r - d) + delta;
             drawn = next_drawn(drawn + delta, i + 1)?;
+            let (next_balance, next_drawn_val, auto_d, auto_r) =
+                self.apply_policy(balance, drawn, limit);
+            balance = next_balance;
+            drawn = next_drawn_val;
+            let (week_draw, week_repay) = (draw + auto_d, repay + auto_r);
+            let net_cash = (r - d) + (week_draw - week_repay);
             let available = limit - drawn;
             let headroom = balance + available;
             let vals = [
-                r, d, draw, repay, net_cash, balance, drawn, available, headroom,
+                r, d, week_draw, week_repay, auto_d, auto_r, net_cash, balance, drawn, available,
+                headroom,
             ];
             if !vals.into_iter().all(f64::is_finite) {
                 return Err(format!("non-finite projection in week {}", i + 1));
@@ -486,13 +562,16 @@ impl Config {
                 week: i + 1,
                 receipts: r,
                 disbursements: d,
-                facility_draws: Some(draw),
-                facility_repayments: Some(repay),
+                facility_draws: Some(week_draw),
+                facility_repayments: Some(week_repay),
+                auto_draws: show_auto.then_some(auto_d),
+                auto_repayments: show_auto.then_some(auto_r),
                 net_cash,
                 ending_cash: balance,
                 drawn_balance: Some(drawn),
                 available_facility: Some(available),
                 headroom: Some(headroom),
+                min_liquidity_breach: covenant_floor.map(|floor| cent_round(headroom) < floor),
             });
         }
         Ok(path)
@@ -504,9 +583,13 @@ impl Config {
         receipts: Vec<f64>,
         payments: Vec<f64>,
     ) -> Result<Vec<Week>, String> {
-        if let Some(limit) = self.facility_limit.filter(|_| self.has_debt()) {
+        if let Some(limit) = self
+            .facility_limit
+            .filter(|_| self.has_debt() || self.has_liquidity_policy())
+        {
             return self.debt_path(limit, balance, receipts, payments);
         }
+        let covenant_floor = self.min_liquidity.map(cent_round);
         let mut path = Vec::with_capacity(self.weeks);
         for (i, (receipts, disbursements)) in receipts.into_iter().zip(payments).enumerate() {
             // Keep the Python order of operations, including the separate net.
@@ -516,17 +599,21 @@ impl Config {
             if !balance.is_finite() || headroom.is_some_and(|h| !h.is_finite()) {
                 return Err(format!("non-finite projection in week {}", i + 1));
             }
+            let liquidity = headroom.unwrap_or(balance);
             path.push(Week {
                 week: i + 1,
                 receipts,
                 disbursements,
                 facility_draws: None,
                 facility_repayments: None,
+                auto_draws: None,
+                auto_repayments: None,
                 net_cash,
                 ending_cash: balance,
                 drawn_balance: None,
                 available_facility: None,
                 headroom,
+                min_liquidity_breach: covenant_floor.map(|floor| cent_round(liquidity) < floor),
             });
         }
         Ok(path)
@@ -537,20 +624,26 @@ impl Config {
         let mut min_headroom: Option<f64> = None;
         let mut negative_weeks = Vec::new();
         let mut breaches = Vec::new();
+        let mut covenant_breaches = Vec::new();
         // Like pandas `round(2)`, compare to the cent with ties to even; keep the raw lowest week.
-        let cents = |x: f64| (x * 100.0).round_ties_even() / 100.0;
-        let buffer = cents(self.headroom_buffer);
+        let buffer = cent_round(self.headroom_buffer);
+        let covenant_floor = self.min_liquidity.map(cent_round);
         for row in path {
             if row.ending_cash < low.ending_cash {
                 low = row;
             }
             if let Some(headroom) = row.headroom {
                 min_headroom = Some(min_headroom.map_or(headroom, |cur| cur.min(headroom)));
-                if cents(headroom) < buffer {
+                if cent_round(headroom) < buffer {
                     breaches.push(row.week);
                 }
             }
-            if cents(row.ending_cash) < 0.0 {
+            if let Some(floor) = covenant_floor
+                && cent_round(row.headroom.unwrap_or(row.ending_cash)) < floor
+            {
+                covenant_breaches.push(row.week);
+            }
+            if cent_round(row.ending_cash) < 0.0 {
                 negative_weeks.push(row.week);
             }
         }
@@ -564,6 +657,10 @@ impl Config {
                 min_headroom,
                 first_headroom_breach_week: breaches.first().copied(),
                 headroom_breach_weeks: breaches,
+            }),
+            liquidity_covenant: self.min_liquidity.map(|_| LiquidityCovenant {
+                first_min_liquidity_breach_week: covenant_breaches.first().copied(),
+                min_liquidity_breach_weeks: covenant_breaches,
             }),
             ending_cash: path[self.weeks - 1].ending_cash,
         }

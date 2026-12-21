@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -113,6 +114,14 @@ class Cash13Config(BaseModel):
     headroom_buffer: float = Field(default=0.0, ge=0)
     facility_draws: list[WeeklyFlow] = Field(default_factory=list)
     facility_repayments: list[WeeklyFlow] = Field(default_factory=list)
+    # Opt-in liquidity policy: auto_draw keeps ending cash at or above min_cash
+    # using unused facility capacity; sweep_surplus repays drawn debt from cash
+    # above (min_cash or 0) + headroom_buffer; min_liquidity flags weekly
+    # covenant breaches against headroom (with a facility) or ending_cash.
+    min_cash: float | None = Field(default=None, ge=0)
+    auto_draw: bool = False
+    sweep_surplus: bool = False
+    min_liquidity: float | None = Field(default=None, ge=0)
     # The first day of week 1: week n runs for 7 days from window_start plus
     # 7(n - 1) days, as gst_weekly_flows and settlement_weekly_flows count.
     # Monthly and quarterly flows need it to place their dates.
@@ -123,6 +132,18 @@ class Cash13Config(BaseModel):
     def _opening_drawn_number(cls, value: object) -> object:
         return require_number(value, "opening_drawn")
 
+    @field_validator("min_cash", "min_liquidity", mode="before")
+    @classmethod
+    def _optional_policy_number(cls, value: object, info: ValidationInfo) -> object:
+        return require_number(value, str(info.field_name), allow_none=True)
+
+    @field_validator("auto_draw", "sweep_surplus", mode="before")
+    @classmethod
+    def _strict_policy_flag(cls, value: object, info: ValidationInfo) -> object:
+        if not isinstance(value, bool):
+            raise ValueError(f"{info.field_name} must be a boolean")
+        return value
+
     @model_validator(mode="after")
     def _buffer_needs_a_limit(self) -> Cash13Config:
         if self.facility_limit is None:
@@ -130,6 +151,10 @@ class Cash13Config(BaseModel):
                 raise ValueError("headroom_buffer needs a facility_limit")
             if self.opening_drawn > 0 or self.facility_draws or self.facility_repayments:
                 raise ValueError("opening_drawn, facility_draws and facility_repayments need a facility_limit")
+            if self.auto_draw or self.sweep_surplus:
+                raise ValueError("auto_draw and sweep_surplus need a facility_limit")
+        if self.auto_draw and self.min_cash is None:
+            raise ValueError("auto_draw needs min_cash")
         return self
 
     @model_validator(mode="after")

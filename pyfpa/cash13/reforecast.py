@@ -105,6 +105,8 @@ def reforecast_from_actuals(
         raise ValueError(
             "reforecast_from_actuals does not support opening_drawn, facility_draws or facility_repayments"
         )
+    if cfg.auto_draw or cfg.sweep_surplus:
+        raise ValueError("reforecast_from_actuals does not support auto_draw or sweep_surplus")
     window_start, actuals = _closed_weeks(cfg, actuals_by_week)
     closed = len(actuals)
     scheduled = list(cfg.receipts)

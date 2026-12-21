@@ -85,6 +85,14 @@ pub struct Config {
     pub facility_draws: Vec<Flow>,
     #[serde(default, deserialize_with = "non_null")]
     pub facility_repayments: Vec<Flow>,
+    #[serde(default)]
+    pub min_cash: Option<f64>,
+    #[serde(default)]
+    pub auto_draw: bool,
+    #[serde(default)]
+    pub sweep_surplus: bool,
+    #[serde(default)]
+    pub min_liquidity: Option<f64>,
     #[serde(default, deserialize_with = "iso_date")]
     pub window_start: Option<NaiveDate>,
 }
