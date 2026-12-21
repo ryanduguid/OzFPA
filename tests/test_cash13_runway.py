@@ -403,8 +403,9 @@ def test_funding_gap_solver_handles_none_cash_liquidity_both_and_round_trip():
     # Ending cash: [110, 120, -70, -60]; with facility 100 -> headroom [210, 220, 30, 40].
     df = cash13_forecast(_lumpy_config(facility_limit=100.0))
 
-    # Compliant case: no gap.
-    clear = funding_gap(cash13_forecast(Cash13Config(opening_cash=200.0, weeks=2)), min_cash=100.0, min_liquidity=150.0)
+    # Compliant case: no gap (with and without min_liquidity).
+    clear_df = cash13_forecast(Cash13Config(opening_cash=200.0, weeks=2))
+    clear = funding_gap(clear_df, min_cash=100.0, min_liquidity=150.0)
     assert clear == {
         "required_funding": 0.0,
         "cash_gap": 0.0,
@@ -413,6 +414,19 @@ def test_funding_gap_solver_handles_none_cash_liquidity_both_and_round_trip():
         "liquidity_gap_week": None,
         "binding_constraint": "none",
         "peak_week": None,
+    }
+    assert funding_gap(clear_df, min_cash=100.0) == clear
+
+    # Cash-only call (min_liquidity omitted).
+    cash_only = funding_gap(df, min_cash=50.0)
+    assert cash_only == {
+        "required_funding": 120.0,
+        "cash_gap": 120.0,
+        "cash_gap_week": 3,
+        "liquidity_gap": 0.0,
+        "liquidity_gap_week": None,
+        "binding_constraint": "min_cash",
+        "peak_week": 3,
     }
 
     # Cash-binding: min_cash=50 -> cash_gap=120 at wk 3; min_liquidity=100 -> liq_gap=70 at wk 3.

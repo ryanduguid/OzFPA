@@ -80,22 +80,24 @@ def funding_gap(
     ending = forecast_df["ending_cash"]
     cash_short = _cent_floor(min_cash) - ending.round(2)
     cash_gap = round(max(0.0, float(cash_short.max())), 2)
-    cash_week = int(cash_short.idxmax()) if cash_gap > 0.0 else None
+    cash_peak = int(cash_short.idxmax())
+    cash_week = cash_peak if cash_gap > 0.0 else None
 
     liquidity_gap = 0.0
+    liq_peak = cash_peak
     liquidity_week: int | None = None
     if min_liquidity is not None:
         liquidity = forecast_df["headroom"] if "headroom" in forecast_df.columns else ending
         liq_short = _cent_floor(min_liquidity) - liquidity.round(2)
         liquidity_gap = round(max(0.0, float(liq_short.max())), 2)
-        liquidity_week = int(liq_short.idxmax()) if liquidity_gap > 0.0 else None
+        liq_peak = int(liq_short.idxmax())
+        liquidity_week = liq_peak if liquidity_gap > 0.0 else None
 
     required = max(cash_gap, liquidity_gap)
     if required == 0.0:
         binding, peak_week = "none", None
     elif cash_gap == liquidity_gap:
-        binding = "both"
-        peak_week = min(w for w in (cash_week, liquidity_week) if w is not None)
+        binding, peak_week = "both", min(cash_peak, liq_peak)
     elif cash_gap > liquidity_gap:
         binding, peak_week = "min_cash", cash_week
     else:
