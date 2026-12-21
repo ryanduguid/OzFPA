@@ -295,14 +295,22 @@ pub struct Forecast {
     pub scenarios: Vec<Summary>,
 }
 
-/// A week numbered from 1. Facility capacity never changes the cash balance.
+/// A week numbered from 1. Without debt inputs, facility capacity never changes the cash balance.
 #[derive(Debug, Serialize)]
 pub struct Week {
     pub week: usize,
     pub receipts: f64,
     pub disbursements: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facility_draws: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facility_repayments: Option<f64>,
     pub net_cash: f64,
     pub ending_cash: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn_balance: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_facility: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headroom: Option<f64>,
 }
@@ -390,14 +398,38 @@ fn forecast_cases(
     ))
 }
 
+fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
+    if drawn.is_finite() && drawn < 0.0 {
+        if (drawn * 100.0).round_ties_even() < 0.0 {
+            return Err(format!(
+                "facility repayments exceed drawn balance in week {week}"
+            ));
+        }
+        return Ok(0.0);
+    }
+    Ok(drawn)
+}
+
 impl Config {
+    pub(crate) fn has_debt(&self) -> bool {
+        self.opening_drawn > 0.0
+            || !self.facility_draws.is_empty()
+            || !self.facility_repayments.is_empty()
+    }
+
     fn validate(&self) -> Result<(), String> {
         weekly::window(self.weeks, self.window_start)?;
         magnitude(self.headroom_buffer, "headroom_buffer")?;
+        magnitude(self.opening_drawn, "opening_drawn")?;
         if let Some(limit) = self.facility_limit {
             magnitude(limit, "facility_limit")?;
         } else if self.headroom_buffer > 0.0 {
             return Err("headroom_buffer needs a facility_limit".into());
+        } else if self.has_debt() {
+            return Err(
+                "opening_drawn, facility_draws and facility_repayments need a facility_limit"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -424,12 +456,57 @@ impl Config {
         )
     }
 
+    fn debt_path(
+        &self,
+        limit: f64,
+        mut balance: f64,
+        receipts: Vec<f64>,
+        payments: Vec<f64>,
+    ) -> Result<Vec<Week>, String> {
+        let none = std::collections::BTreeMap::new();
+        let draws = totals(self, &self.facility_draws, &[], &[], &none)?;
+        let repayments = totals(self, &self.facility_repayments, &[], &[], &none)?;
+        let mut drawn = self.opening_drawn;
+        let mut path = Vec::with_capacity(self.weeks);
+        for i in 0..self.weeks {
+            let (r, d, draw, repay) = (receipts[i], payments[i], draws[i], repayments[i]);
+            let delta = draw - repay;
+            let net_cash = (r - d) + delta;
+            balance += net_cash;
+            drawn = next_drawn(drawn + delta, i + 1)?;
+            let available = limit - drawn;
+            let headroom = balance + available;
+            let vals = [
+                r, d, draw, repay, net_cash, balance, drawn, available, headroom,
+            ];
+            if !vals.into_iter().all(f64::is_finite) {
+                return Err(format!("non-finite projection in week {}", i + 1));
+            }
+            path.push(Week {
+                week: i + 1,
+                receipts: r,
+                disbursements: d,
+                facility_draws: Some(draw),
+                facility_repayments: Some(repay),
+                net_cash,
+                ending_cash: balance,
+                drawn_balance: Some(drawn),
+                available_facility: Some(available),
+                headroom: Some(headroom),
+            });
+        }
+        Ok(path)
+    }
+
     fn path(
         &self,
         mut balance: f64,
         receipts: Vec<f64>,
         payments: Vec<f64>,
     ) -> Result<Vec<Week>, String> {
+        if let Some(limit) = self.facility_limit.filter(|_| self.has_debt()) {
+            return self.debt_path(limit, balance, receipts, payments);
+        }
         let mut path = Vec::with_capacity(self.weeks);
         for (i, (receipts, disbursements)) in receipts.into_iter().zip(payments).enumerate() {
             // Keep the Python order of operations, including the separate net.
@@ -443,8 +520,12 @@ impl Config {
                 week: i + 1,
                 receipts,
                 disbursements,
+                facility_draws: None,
+                facility_repayments: None,
                 net_cash,
                 ending_cash: balance,
+                drawn_balance: None,
+                available_facility: None,
                 headroom,
             });
         }
@@ -453,6 +534,7 @@ impl Config {
 
     fn summary(&self, scenario: &str, path: &[Week]) -> Summary {
         let mut low = &path[0];
+        let mut min_headroom: Option<f64> = None;
         let mut negative_weeks = Vec::new();
         let mut breaches = Vec::new();
         // Like pandas `round(2)`, compare to the cent with ties to even; keep the raw lowest week.
@@ -462,11 +544,14 @@ impl Config {
             if row.ending_cash < low.ending_cash {
                 low = row;
             }
+            if let Some(headroom) = row.headroom {
+                min_headroom = Some(min_headroom.map_or(headroom, |cur| cur.min(headroom)));
+                if cents(headroom) < buffer {
+                    breaches.push(row.week);
+                }
+            }
             if cents(row.ending_cash) < 0.0 {
                 negative_weeks.push(row.week);
-            }
-            if row.headroom.is_some_and(|h| cents(h) < buffer) {
-                breaches.push(row.week);
             }
         }
         Summary {
@@ -475,7 +560,7 @@ impl Config {
             min_week: low.week,
             first_negative_week: negative_weeks.first().copied(),
             negative_weeks,
-            facility: low.headroom.map(|min_headroom| Facility {
+            facility: min_headroom.map(|min_headroom| Facility {
                 min_headroom,
                 first_headroom_breach_week: breaches.first().copied(),
                 headroom_breach_weeks: breaches,

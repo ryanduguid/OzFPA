@@ -208,6 +208,34 @@ def test_a_config_without_window_start_is_refused():
         risk_week_actions(Cash13Config(opening_cash=-1.0), _receivables(), _payables())
 
 
+def test_drawn_debt_triggers_collection_actions_before_the_headroom_trough():
+    # Cash stays positive after a week 2 facility draw, yet opening drawn debt pushes
+    # headroom below the buffer in weeks 1 and 2, ranking overdue collections before the trough.
+    receivables = _receivables(
+        ("INV-1", "Harbour Co", 800.0, "2026-09-20", 3),
+        ("INV-2", "Ridge Co", 300.0, "2026-09-25", 4),
+    )
+    payables = _payables()
+    cfg = _config(
+        receivables,
+        payables,
+        100.0,
+        weeks=4,
+        facility_limit=500.0,
+        opening_drawn=400.0,
+        headroom_buffer=250.0,
+        facility_draws=[WeeklyFlow(name="Line draw", amount=200.0, start_week=2)],
+        facility_repayments=[WeeklyFlow(name="Line repay", amount=80.0, start_week=3)],
+    )
+    actions = risk_week_actions(cfg, receivables, payables)
+    assert actions[["week", "shortfall", "rank", "action", "amount", "source"]].values.tolist() == [
+        [1, 50.0, 1, "chase", 800.0, "receivables invoice INV-1"],
+        [1, 50.0, 2, "chase", 300.0, "receivables invoice INV-2"],
+        [2, 50.0, 1, "chase", 800.0, "receivables invoice INV-1"],
+        [2, 50.0, 2, "chase", 300.0, "receivables invoice INV-2"],
+    ]
+
+
 def _ending(config: Cash13Config, week: int) -> float:
     return float(cash13_forecast(config).at[week, "ending_cash"])
 

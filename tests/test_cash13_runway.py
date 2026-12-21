@@ -187,3 +187,104 @@ def test_a_half_cent_buffer_rounds_half_to_even_like_the_headroom(opening, buffe
     # round() would give 0.01 for both buffers; the Rust port rounds like pandas.
     weekly = cash13_forecast(Cash13Config(opening_cash=opening, weeks=1, facility_limit=100.0))
     assert runway_summary(weekly, headroom_buffer=buffer)["headroom_breach_weeks"] == breaches
+
+
+def test_facility_draws_and_repayments_keep_cash_plus_unused_credit_constant():
+    # With 100 cash and a 500 limit, drawing +200 then repaying 80 leaves cash + unused credit at 600 throughout.
+    cfg = Cash13Config(
+        opening_cash=100.0,
+        weeks=3,
+        facility_limit=500.0,
+        facility_draws=[WeeklyFlow(name="Line draw", amount=200.0, start_week=2)],
+        facility_repayments=[WeeklyFlow(name="Line repay", amount=80.0, start_week=3)],
+    )
+    weekly = cash13_forecast(cfg)
+    assert weekly["ending_cash"].tolist() == [100.0, 300.0, 220.0]
+    assert weekly["facility_draws"].tolist() == [0.0, 200.0, 0.0]
+    assert weekly["facility_repayments"].tolist() == [0.0, 0.0, 80.0]
+    assert weekly["drawn_balance"].tolist() == [0.0, 200.0, 120.0]
+    assert weekly["available_facility"].tolist() == [500.0, 300.0, 380.0]
+    assert weekly["headroom"].tolist() == [600.0, 600.0, 600.0]
+
+
+def test_opening_drawn_reduces_unused_credit_and_tracks_headroom_independently_of_cash_trough():
+    # Week 1: operating loss -50 + draw +200 -> cash 250, drawn 350, available 150, headroom 400 (min_headroom).
+    # Week 2: operating profit +10 + repay 200 -> cash 60 (min_cash), drawn 150, available 350, headroom 410.
+    cfg = Cash13Config(
+        opening_cash=100.0,
+        weeks=2,
+        facility_limit=500.0,
+        opening_drawn=150.0,
+        headroom_buffer=405.0,
+        receipts=[WeeklyFlow(name="Sales", amount=10.0, start_week=2)],
+        disbursements=[WeeklyFlow(name="Bill", amount=50.0, start_week=1)],
+        facility_draws=[WeeklyFlow(name="Draw", amount=200.0, start_week=1)],
+        facility_repayments=[WeeklyFlow(name="Repay", amount=200.0, start_week=2)],
+    )
+    weekly = cash13_forecast(cfg)
+    summary = runway_summary(weekly, headroom_buffer=cfg.headroom_buffer)
+    assert weekly["ending_cash"].tolist() == [250.0, 60.0]
+    assert weekly["drawn_balance"].tolist() == [350.0, 150.0]
+    assert weekly["available_facility"].tolist() == [150.0, 350.0]
+    assert weekly["headroom"].tolist() == [400.0, 410.0]
+    assert summary["min_cash"] == 60.0
+    assert summary["min_week"] == 2
+    assert summary["min_headroom"] == 400.0
+    assert summary["first_headroom_breach_week"] == 1
+    assert summary["headroom_breach_weeks"] == [1]
+
+
+def test_repayment_edges_clamp_float_drift_and_refuse_over_repayment_and_overflow():
+    # Cent-exact full repayment leaves -1.1e-13 float drift, which clamps cleanly to 0.0.
+    exact = Cash13Config(
+        opening_cash=2000.0,
+        weeks=1,
+        facility_limit=2000.0,
+        opening_drawn=1000.30,
+        facility_repayments=[
+            WeeklyFlow(name="Repay A", amount=1000.10, start_week=1),
+            WeeklyFlow(name="Repay B", amount=0.20, start_week=1),
+        ],
+    )
+    weekly = cash13_forecast(exact)
+    assert weekly["drawn_balance"].tolist() == [0.0]
+    assert weekly["available_facility"].tolist() == [2000.0]
+    # A cent over the drawn balance is refused.
+    over = Cash13Config(
+        opening_cash=2000.0,
+        weeks=1,
+        facility_limit=2000.0,
+        opening_drawn=100.0,
+        facility_repayments=[WeeklyFlow(name="Over", amount=100.01, start_week=1)],
+    )
+    with pytest.raises(ValueError, match="facility repayments exceed drawn balance in week 1"):
+        cash13_forecast(over)
+    # Non-finite overflow in debt projection raises ValueError.
+    overflow = Cash13Config(
+        opening_cash=0.0,
+        weeks=1,
+        facility_limit=500.0,
+        opening_drawn=1e308,
+        facility_draws=[WeeklyFlow(name="Huge", amount=1e308, start_week=1)],
+    )
+    with pytest.raises(ValueError, match="non-finite"):
+        cash13_forecast(overflow)
+
+
+def test_debt_fields_require_facility_limit_and_valid_numbers():
+    for bad in (
+        {"opening_drawn": 10.0},
+        {"facility_draws": [{"name": "Draw", "amount": 10.0, "start_week": 1}]},
+        {"facility_repayments": [{"name": "Repay", "amount": 10.0, "start_week": 1}]},
+    ):
+        with pytest.raises(ValueError, match="facility_limit"):
+            Cash13Config.model_validate({"opening_cash": 100.0, **bad})
+    for bad_drawn in (True, "5", -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            Cash13Config.model_validate({"opening_cash": 100.0, "facility_limit": 500.0, "opening_drawn": bad_drawn})
+    with pytest.raises(ValueError, match="window_start"):
+        Cash13Config.model_validate({
+            "opening_cash": 100.0,
+            "facility_limit": 500.0,
+            "facility_draws": [{"name": "Monthly", "amount": 10.0, "start_week": 1, "recurrence": "monthly", "anchor_date": "2026-10-05"}],
+        })

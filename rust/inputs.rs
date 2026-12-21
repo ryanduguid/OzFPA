@@ -78,7 +78,13 @@ pub struct Config {
     pub disbursements: Vec<Flow>,
     pub facility_limit: Option<f64>,
     #[serde(default)]
+    pub opening_drawn: f64,
+    #[serde(default)]
     pub headroom_buffer: f64,
+    #[serde(default, deserialize_with = "non_null")]
+    pub facility_draws: Vec<Flow>,
+    #[serde(default, deserialize_with = "non_null")]
+    pub facility_repayments: Vec<Flow>,
     #[serde(default, deserialize_with = "iso_date")]
     pub window_start: Option<NaiveDate>,
 }
@@ -132,7 +138,7 @@ fn one() -> f64 {
     1.0
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Flow {
     pub name: String,

@@ -162,9 +162,13 @@ fn python_cases(wheel: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let mut inputs = cases::inputs();
-    assert_eq!(inputs.len(), 667);
-    // The released wheel predates the cent comparison, so it would flag the drift case.
-    inputs.retain(|row| !wheel || !row.to_string().contains("One cent short"));
+    assert_eq!(inputs.len(), 668);
+    // The released wheel predates the cent comparison and opening_drawn debt tracking.
+    inputs.retain(|row| {
+        !wheel
+            || (!row.to_string().contains("One cent short")
+                && !row.to_string().contains("opening_drawn"))
+    });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
         .stdin(Stdio::piped())

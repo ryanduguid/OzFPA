@@ -125,9 +125,15 @@ pub(crate) fn adjusted(cfg: &Config, case: &Scenario) -> Result<Config, String> 
     )?;
     Ok(Config {
         opening_cash,
+        weeks: cfg.weeks,
         receipts,
         disbursements,
-        ..*cfg
+        facility_limit: cfg.facility_limit,
+        opening_drawn: cfg.opening_drawn,
+        headroom_buffer: cfg.headroom_buffer,
+        facility_draws: cfg.facility_draws.clone(),
+        facility_repayments: cfg.facility_repayments.clone(),
+        window_start: cfg.window_start,
     })
 }
 
@@ -137,7 +143,13 @@ pub fn load_cash13_config(config: &str) -> Result<Config, String> {
     let mut cfg: Config = parse(config)?;
     cfg.validate()?;
     finite(cfg.opening_cash, "opening_cash")?;
-    for flow in cfg.receipts.iter_mut().chain(&mut cfg.disbursements) {
+    for flow in cfg
+        .receipts
+        .iter_mut()
+        .chain(&mut cfg.disbursements)
+        .chain(&mut cfg.facility_draws)
+        .chain(&mut cfg.facility_repayments)
+    {
         flow.normalise(cfg.window_start)?;
     }
     Ok(cfg)
