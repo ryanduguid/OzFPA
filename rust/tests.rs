@@ -492,3 +492,87 @@ fn run(args: &[&str]) -> std::process::Output {
         .output()
         .unwrap()
 }
+
+#[test]
+fn liquidity_policy_auto_draw_sweep_and_covenants() {
+    let yaml = "opening_cash: 100
+weeks: 4
+facility_limit: 100
+headroom_buffer: 10
+min_cash: 50
+auto_draw: true
+sweep_surplus: true
+min_liquidity: 80
+receipts:
+  - {name: Sales, amount: 10, start_week: 1, recurrence: weekly}
+  - {name: Windfall, amount: 200, start_week: 4}
+disbursements:
+  - {name: Tax, amount: 200, start_week: 3}
+";
+    let res = cash13(yaml, None).unwrap();
+    assert_eq!(res.weekly[0].auto_draws, Some(0.0));
+    assert_eq!(res.weekly[0].auto_repayments, Some(0.0));
+    assert_eq!(res.weekly[2].auto_draws, Some(100.0));
+    assert_eq!(res.weekly[2].ending_cash, 30.0);
+    assert_eq!(res.weekly[2].drawn_balance, Some(100.0));
+    assert_eq!(res.weekly[2].min_liquidity_breach, Some(true));
+    assert_eq!(res.weekly[3].auto_repayments, Some(100.0));
+    assert_eq!(res.weekly[3].ending_cash, 140.0);
+    assert_eq!(res.weekly[3].drawn_balance, Some(0.0));
+    assert_eq!(res.weekly[3].min_liquidity_breach, Some(false));
+    let cov = res.scenarios[0].liquidity_covenant.as_ref().unwrap();
+    assert_eq!(cov.first_min_liquidity_breach_week, Some(3));
+    assert_eq!(cov.min_liquidity_breach_weeks, vec![3]);
+
+    // Without facility, min_liquidity evaluates ending_cash directly.
+    let no_fac = cash13("opening_cash: 50\nweeks: 1\nmin_liquidity: 60", None).unwrap();
+    assert_eq!(no_fac.weekly[0].min_liquidity_breach, Some(true));
+    assert_eq!(
+        no_fac.scenarios[0]
+            .liquidity_covenant
+            .as_ref()
+            .unwrap()
+            .min_liquidity_breach_weeks,
+        vec![1]
+    );
+
+    // Validation & overflow & reforecast fail-closed checks.
+    for (bad, msg) in [
+        ("opening_cash: 100\nmin_cash: -1", "min_cash"),
+        ("opening_cash: 100\nmin_liquidity: -1", "min_liquidity"),
+        (
+            "opening_cash: 100\nmin_cash: 50\nauto_draw: true",
+            "auto_draw and sweep_surplus need a facility_limit",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 100\nauto_draw: true",
+            "auto_draw needs min_cash",
+        ),
+        (
+            "opening_cash: 1e308\nweeks: 1\nfacility_limit: 1e308\nmin_cash: 50\nauto_draw: true\nreceipts: [{name: Big, amount: 1e308, start_week: 1}]",
+            "non-finite projection in week 1",
+        ),
+    ] {
+        assert!(cash13(bad, None).unwrap_err().contains(msg), "{bad}");
+    }
+
+    let reforecast_yaml = "forecast:
+  opening_cash: 100
+  weeks: 2
+  window_start: 2026-11-02
+  facility_limit: 100
+  min_cash: 50
+  auto_draw: true
+actuals_by_week:
+  2026-11-02: {receipts: 0, disbursements: 0, ending_cash: 100}
+predicted: []
+invoices: []
+receipts: []
+open_invoices: []
+";
+    assert!(
+        au_fpa_pack::reforecast_from_actuals(reforecast_yaml)
+            .unwrap_err()
+            .contains("auto_draw or sweep_surplus")
+    );
+}

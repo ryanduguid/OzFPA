@@ -375,6 +375,10 @@ fn finalize_export(
         headroom_buffer: 0.0,
         facility_draws: Vec::new(),
         facility_repayments: Vec::new(),
+        min_cash: None,
+        auto_draw: false,
+        sweep_surplus: false,
+        min_liquidity: None,
         window_start: Some(options.window_start),
     };
     Ok(Cash13TaxExport {

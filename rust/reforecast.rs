@@ -161,6 +161,9 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
                 .into(),
         );
     }
+    if cfg.has_liquidity_policy() {
+        return Err("reforecast_from_actuals does not support auto_draw or sweep_surplus".into());
+    }
     let (start, balance) = reconcile(&cfg, input.actuals_by_week.iter())?;
     for flow in cfg.receipts.iter_mut().chain(&mut cfg.disbursements) {
         flow.name = name(&flow.name)?.into();
