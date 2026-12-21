@@ -1,3 +1,15 @@
+# v0.17.1
+
+Patch release covering merged changes since `v0.17.0`:
+
+## Fixes
+
+- **Excel formula and argument limits (#467):** enforces Excel's 8,192-character formula limit and 255-argument `SUM` limit in `pyfpa.excel` (`fill_formula_row`, `_RowAlloc.write_cells` and `Checks!B1`) before staging or replacing destination workbooks, matching the Rust workbook exporter.
+
+## Refactoring and documentation
+
+- **Deferred simplification pass (#466):** reuses `_to_cents` in `figures.py`, tidies `.githooks/commit-msg` and trims repeated FAQ and contributing guidance with no behaviour change.
+
 # v0.17.0
 
 Released 21 December 2026. Includes PRs #462-#464.
