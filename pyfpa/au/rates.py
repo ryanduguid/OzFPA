@@ -47,6 +47,7 @@ class PayrollTaxEntry(BaseModel):
     annual_threshold: float = Field(ge=0)
     annual_deduction: float | None = Field(default=None, ge=0)
     annual_rate_ramp_width: float = Field(default=0, ge=0)
+    deduction_taper_rate: float = Field(default=0.0, ge=0, le=1)
     notes: str = ""
     source_url: str = ""
 

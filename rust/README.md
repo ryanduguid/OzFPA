@@ -853,8 +853,8 @@ includes it.
 The command uses the packaged super and payroll tax tables on the first
 day of each month and enforces their review dates. Supply `sg_table` or
 `payroll_tax_table` with `entries` and an optional `reviewed_until` to use
-reviewed assumptions of your own. The forecast rejects mixed SA and
-interstate taxable wages across the requested months. Set
+reviewed assumptions of your own. The forecast rejects mixed SA/interstate
+or NT/interstate taxable wages across the requested months. Set
 `assumptions.payroll_tax_registered` to `false` for an unregistered employer.
 
 Use the returned rows as `payroll` in `settlement-events` alongside the

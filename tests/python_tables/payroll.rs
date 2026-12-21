@@ -13,6 +13,13 @@ pub(super) fn forecasts(rows: &mut Vec<Value>) {
             rows.push(json!(["payroll-forecast", case, null]));
         }
     }
+    for salary in [3_000_000, 7_500_000] {
+        let case = json!({
+            "months": ["2026-07", "2027-06"],
+            "roles": [{"name": "Darwin", "annual_salary": salary, "jurisdiction": "NT"}],
+        });
+        rows.push(json!(["payroll-forecast", case, null]));
+    }
     let custom = json!({
         "months": ["2026-08", "2026-07", "2026-06"],
         "roles": [{"name": "Planner", "annual_salary": 120000, "jurisdiction": " nsw "},

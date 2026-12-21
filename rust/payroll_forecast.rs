@@ -97,6 +97,8 @@ pub struct PayrollTaxRate {
     pub annual_deduction: Option<f64>,
     #[serde(default)]
     pub annual_rate_ramp_width: f64,
+    #[serde(default)]
+    pub deduction_taper_rate: f64,
 }
 
 /// The requested months, roles and optional overrides for a payroll forecast.
@@ -255,7 +257,8 @@ impl PayrollTaxRate {
         if let Some(deduction) = self.annual_deduction {
             magnitude(deduction, "annual_deduction")?;
         }
-        magnitude(self.annual_rate_ramp_width, "annual_rate_ramp_width")
+        magnitude(self.annual_rate_ramp_width, "annual_rate_ramp_width")?;
+        fraction(self.deduction_taper_rate, "deduction_taper_rate")
     }
 }
 
@@ -286,17 +289,21 @@ fn payroll_tax(
         return Ok(0.0);
     }
     let mut rate = entry.rate;
-    if entry.annual_rate_ramp_width > 0.0 {
-        let width = entry.annual_rate_ramp_width;
+    let mut deduction = entry.annual_deduction.unwrap_or(entry.annual_threshold);
+    if entry.annual_rate_ramp_width > 0.0 || entry.deduction_taper_rate > 0.0 {
         let excess = if annualised.is_finite() {
             annualised - entry.annual_threshold
         } else {
             // Fuse the product and subtraction when the excess could still fit.
             wages.mul_add(MONTHS, -entry.annual_threshold)
         };
-        rate *= (excess / width).min(1.0);
+        if entry.annual_rate_ramp_width > 0.0 {
+            rate *= (excess / entry.annual_rate_ramp_width).min(1.0);
+        }
+        if entry.deduction_taper_rate > 0.0 {
+            deduction = (deduction - excess * entry.deduction_taper_rate).max(0.0);
+        }
     }
-    let deduction = entry.annual_deduction.unwrap_or(entry.annual_threshold);
     Ok((wages - deduction / MONTHS).max(0.0) * rate)
 }
 
@@ -362,8 +369,12 @@ fn forecast_month<'a>(
             .iter()
             .filter_map(|(key, wages)| (*wages > 0.0).then_some(*key)),
     );
-    if taxable_jurisdictions.len() > 1 && taxable_jurisdictions.contains("SA") {
-        return Err("SA interstate payroll tax requires deduction apportionment; use an entity-specific calculator".into());
+    for state in ["SA", "NT"] {
+        if taxable_jurisdictions.len() > 1 && taxable_jurisdictions.contains(state) {
+            return Err(format!(
+                "{state} interstate payroll tax requires deduction apportionment; use an entity-specific calculator"
+            ));
+        }
     }
     for jurisdiction in jurisdiction_order {
         payroll.payroll_tax += payroll_tax(tax, jurisdiction, day, taxable[jurisdiction])?;
@@ -413,8 +424,8 @@ fn resolve_rate_tables(
 }
 
 /// Forecast payroll in the supplied month order. Both embedded schedules use the first day
-/// of each month. Missing rates, expired schedules and mixed SA/interstate taxable wages
-/// return errors. The resulting payroll costs can be passed to [crate::settlement_events].
+/// of each month. Missing rates, expired schedules and mixed SA/interstate or NT/interstate
+/// taxable wages return errors. The resulting payroll costs can be passed to [crate::settlement_events].
 pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {
     let assumptions = input.assumptions.unwrap_or_default();
     fraction(assumptions.workers_comp_rate, "workers_comp_rate")?;
