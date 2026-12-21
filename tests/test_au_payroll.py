@@ -151,6 +151,89 @@ def test_staggered_sa_interstate_payroll_requires_apportionment(months, first, s
     assert frame["gross_wages"].sum() == pytest.approx(2000000)
 
 
+@pytest.mark.parametrize(
+    ("annual_taxable_wages", "annual_tax"),
+    [
+        (2499996, 0.0),
+        (2500000, 0.0),
+        (2500008, 0.66),
+        (3000000, 41250.0),
+        (4500000, 165000.0),
+        (7499988, 412499.01),
+        (7500000, 412500.0),
+        (7500012, 412500.66),
+        (99999996, 5499999.78),
+    ],
+)
+def test_nt_threshold_and_deduction_taper(months, annual_taxable_wages, annual_tax):
+    # Territory Revenue Office NT 2026-27 full-year ungrouped NT-only employer:
+    # $2.5m deduction tapers $1 per $2 above $2.5m (zero at $7.5m+) at 5.5%.
+    roles = [
+        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12, jurisdiction="NT")
+        for i in range(10)
+    ]
+    frame = payroll_forecast(roles, months)
+    assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
+    assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
+
+
+@pytest.mark.parametrize("first, second", [("NT", "NSW"), ("NSW", "NT")])
+def test_nt_interstate_and_part_year_boundaries(months, first, second):
+    staggered = [
+        Role(name="First half", annual_salary=2000000, jurisdiction=first, end_month="2026-12"),
+        Role(name="Second half", annual_salary=2000000, jurisdiction=second, start_month="2027-01"),
+    ]
+    with pytest.raises(ValueError, match="NT interstate payroll tax"):
+        payroll_forecast(staggered, months)
+    unregistered = payroll_forecast(
+        staggered, months, PayrollAssumptions(payroll_tax_registered=False)
+    )
+    assert unregistered["payroll_tax"].sum() == 0.0
+    # Part-year NT wages (Jan to Jun 2027 at $3m annualised run rate = $1.5m actual)
+    # apply the annualised monthly taper run rate; part-year reconciliation is not modelled.
+    part_year = [
+        Role(
+            name="Half-year",
+            annual_salary=3000000 / 1.12,
+            jurisdiction="NT",
+            start_month="2027-01",
+        )
+    ]
+    part_frame = payroll_forecast(part_year, months)
+    assert part_frame["payroll_tax"].sum() == pytest.approx(20625.0, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("threshold", "deduction", "expected"),
+    [
+        # Annualised 2.04e308 overflows float, but fused excess 0.54e308 stays finite:
+        # deduction = 1.5e308 - 0.27e308 = 1.23e308 -> taxable (0.81e308 / 12) * 0.055.
+        (1.5e308, None, 3.7125e305),
+        # Fused excess also overflows (inf): deduction tapers cleanly to 0 without NaN.
+        (0.0, 1e307, (1.7e308 / 12) * 1.2 * 0.055),
+    ],
+)
+def test_nt_deduction_taper_survives_overflowing_annual_run_rate(
+    months, threshold, deduction, expected
+):
+    entry = {
+        "from": "2026-01-01",
+        "jurisdiction": "NT",
+        "rate": 0.055,
+        "annual_threshold": threshold,
+        "deduction_taper_rate": 0.5,
+    }
+    if deduction is not None:
+        entry["annual_deduction"] = deduction
+    frame = payroll_forecast(
+        [Role(name="Planner", annual_salary=1.7e308, jurisdiction="NT")],
+        months[:1],
+        sg_table=[RateEntry.model_validate({"from": "2026-01-01", "rate": 0.2})],
+        payroll_tax_table=[PayrollTaxEntry.model_validate(entry)],
+    )
+    assert frame.iloc[0]["payroll_tax"] == pytest.approx(expected, rel=1e-14)
+
+
 def test_above_threshold_pays_payroll_tax(months):
     # 40 x 150k in NSW: 6m salaries + 12% SG = 6.72m taxable wages incl super,
     # well above threshold.

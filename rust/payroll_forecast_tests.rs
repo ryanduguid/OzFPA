@@ -295,3 +295,65 @@ fn commands_emit_whole_forecasts_that_feed_payroll_settlement() {
         14364.0
     );
 }
+
+#[test]
+fn applies_nt_deduction_taper_and_refuses_interstate_nt_wages() {
+    let months = [
+        "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02",
+        "2027-03", "2027-04", "2027-05", "2027-06",
+    ];
+    for (annual_wages, want_tax) in [
+        (2_500_000.0, 0.0),
+        (2_500_008.0, 0.66),
+        (3_000_000.0, 41_250.0),
+        (4_500_000.0, 165_000.0),
+        (7_499_988.0, 412_499.01),
+        (7_500_000.0, 412_500.0),
+        (7_500_012.0, 412_500.66),
+    ] {
+        let case = json!({
+            "months": months,
+            "roles": [{"name": "Team", "annual_salary": annual_wages / 1.12, "jurisdiction": "NT"}],
+        });
+        let rows = payroll_forecast_from_config(&case.to_string()).unwrap();
+        let total: f64 = rows.iter().map(|r| r.payroll.payroll_tax).sum();
+        assert!(
+            (total - want_tax).abs() < 0.01,
+            "{annual_wages}: {total} vs {want_tax}"
+        );
+    }
+    let mixed = "months: ['2026-07', '2026-08']\nroles:\n  - {name: Darwin, annual_salary: 120000, jurisdiction: NT, end_month: '2026-07'}\n  - {name: Sydney, annual_salary: 120000, jurisdiction: NSW, start_month: '2026-08'}\n";
+    assert!(
+        payroll_forecast_from_config(mixed)
+            .unwrap_err()
+            .contains("NT interstate")
+    );
+}
+
+#[test]
+fn nt_taper_validates_rate_and_survives_overflow() {
+    let bad_taper =
+        format!("{CUSTOM}\n").replace("annual_rate_ramp_width: 12000", "deduction_taper_rate: 1.5");
+    assert!(
+        payroll_forecast_from_config(&bad_taper)
+            .unwrap_err()
+            .contains("deduction_taper_rate")
+    );
+    for (threshold, deduction, expected) in [
+        (1.5e308, None, 3.7125e305),
+        (0.0, Some(1.0e307), (1.7e308 / 12.0) * 1.2 * 0.055),
+    ] {
+        let overflow = json!({
+            "months": ["2026-07"],
+            "roles": [{"name": "Planner", "annual_salary": 1.7e308, "jurisdiction": "NT"}],
+            "sg_table": {"entries": [{"from": "2026-01-01", "rate": 0.2}]},
+            "payroll_tax_table": {"entries": [{
+                "from": "2026-01-01", "jurisdiction": "NT", "rate": 0.055,
+                "annual_threshold": threshold, "annual_deduction": deduction,
+                "deduction_taper_rate": 0.5,
+            }]},
+        });
+        let rows = payroll_forecast_from_config(&overflow.to_string()).unwrap();
+        assert!((rows[0].payroll.payroll_tax / expected - 1.0).abs() < 1e-14);
+    }
+}

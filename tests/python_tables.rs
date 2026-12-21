@@ -162,7 +162,7 @@ fn python_cases(wheel: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let mut inputs = cases::inputs();
-    assert_eq!(inputs.len(), 668);
+    assert_eq!(inputs.len(), 670);
     // The released wheel predates the cent comparison and opening_drawn debt tracking.
     inputs.retain(|row| {
         !wheel

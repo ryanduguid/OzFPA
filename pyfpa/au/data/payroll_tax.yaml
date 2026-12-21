@@ -105,12 +105,17 @@ jurisdictions:
     from: 2025-07-01
     rate: 0.055
     annual_threshold: 2500000
+    deduction_taper_rate: 0.5
     notes: >-
       From 1 July 2025: threshold and maximum annual deduction raised
-      from $1.5m to $2.5m; apprentice and trainee wages exempt. From
-      1 July 2026 a 6.5% rate applies to employers/groups with
-      Australia-wide wages of $100m+ (base 5.5% and threshold
-      unchanged; large-group tier not modelled).
+      from $1.5m to $2.5m; deduction reduces by $1 for every $2 of
+      taxable wages above $2.5m (zero at $7.5m+); apprentice and
+      trainee wages exempt. Modelled for an ungrouped NT-only employer
+      by annualising each month's wages. Mixed NT/interstate wages are
+      refused because deduction apportionment is not modelled. Annual
+      reconciliation, grouping, part-year adjustments and the 1 July
+      2026 6.5% rate for employers/groups with Australia-wide wages of
+      $100m+ are not modelled.
     source_url: https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-tax-rates-and-thresholds
 
 # Monthly lodgers' due dates, checked 2026-09-29 at each revenue office. A
