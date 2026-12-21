@@ -1,3 +1,22 @@
+# v0.17.0
+
+Released 21 December 2026. Includes PRs #462-#464.
+
+Added:
+
+- `pyfpa.cash13` and `au-fpa-pack cash13` track `opening_drawn`, `facility_draws`, `facility_repayments`, `drawn_balance`
+  and `available_facility` separately from operating cash across the Python engine, Rust port, HTML briefing and Excel
+  workbook. `reforecast_from_actuals` fails closed when a facility is configured so actual closing cash cannot silently
+  overwrite drawn debt; `min_headroom` in Rust now includes the facility headroom consistently with Python (#463).
+- Northern Territory payroll tax deduction taper across Python (`pyfpa.au.payroll`, `pyfpa.au.rates`) and Rust
+  (`rust/payroll_forecast.rs`): reduces the $2.5m annual deduction by $1 for every $2 of annualised taxable wages above
+  $2.5m (zero at $7.5m or more), using overflow-safe fused arithmetic, refusing mixed NT/interstate wages when
+  registered and documenting the ungrouped NT-only forecast boundaries (#464).
+
+Changed:
+
+- Pinned the SonarCloud coverage import workflow to `a49aac95` (#462).
+
 # v0.16.0
 
 Released 20 December 2026. Includes PRs #457-#459 and #461.
