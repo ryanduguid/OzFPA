@@ -1,3 +1,16 @@
+# v0.18.0
+
+Released 22 December 2026. Includes PR #469.
+
+Added:
+
+- Opt-in liquidity policy and covenant tracking across `pyfpa.cash13` and the native Rust `au-fpa-pack` crate (#469):
+  - `min_cash`, `auto_draw`, `sweep_surplus` and `min_liquidity` on `Cash13Config` / `Config` with strict validation.
+  - Per-week automatic facility draw up to available credit when ending cash falls below `min_cash`, and surplus sweep above `min_cash + headroom_buffer` with cent-rounded hysteresis, recording `auto_draws` and `auto_repayments` when active.
+  - Weekly `min_liquidity_breach` flags plus `first_min_liquidity_breach_week` and `min_liquidity_breach_weeks` across `runway_summary`, `compare_scenarios` and Rust `Summary`.
+  - Exported `funding_gap` solver in `pyfpa.cash13.runway` to compute peak additional funding across `min_cash` and `min_liquidity` constraints.
+  - `reforecast_from_actuals` fails closed when `auto_draw` or `sweep_surplus` is active; `briefing._require_whole_cents` checks `min_cash` and `min_liquidity`.
+
 # v0.17.1
 
 Patch release covering merged changes since `v0.17.0`:
