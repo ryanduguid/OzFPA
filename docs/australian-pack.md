@@ -69,6 +69,16 @@ or part-year adjustments. This is not an annual reconciliation or a
 statutory monthly return. See [RevenueSA](https://www.revenuesa.sa.gov.au/payrolltax/rates-and-thresholds)
 and [*Payroll Tax Act 2009*, Schedule 1 clauses 2 and 5](https://www.legislation.sa.gov.au/_legislation-documents/lz/c/a/payroll-tax-act-2009/current/2009.22.auth.pdf).
 
+NT uses a $2.5 million threshold and maximum annual deduction that reduces
+by $1 for every $2 of annualised taxable wages above $2.5 million, phasing
+out to zero at $7.5 million. The forecast multiplies each month's wages by
+12 to compute the tapered deduction. This assumes an ungrouped NT-only
+employer with a steady full-year wage run rate. Mixed NT/interstate wages
+are refused; use an entity-specific calculator for apportionment, grouping,
+part-year adjustments, annual reconciliation or the 1 July 2026 6.5% rate
+for employers or groups with Australia-wide wages of $100 million or more.
+See [Territory Revenue Office](https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-tax-rates-and-thresholds).
+
 ```python
 from pyfpa.au import PayrollAssumptions, Role, payroll_forecast
 from pyfpa.au.calendar import fy_month_range

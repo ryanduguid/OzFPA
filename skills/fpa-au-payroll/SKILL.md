@@ -48,9 +48,9 @@ carrying the last entry forward is not evidence that it remains applicable.
 
 ## Known simplifications (state these to the user)
 
-- Payroll tax outside SA: marginal rate above annual threshold / 12 per month.
-  Grouping provisions, interstate apportionment, QLD deduction taper,
-  WA diminishing threshold, VIC surcharge tiers are NOT modelled. For
+- Payroll tax outside SA and NT: marginal rate above annual threshold / 12
+  per month. Grouping provisions, interstate apportionment, QLD deduction
+  taper, WA diminishing threshold, VIC surcharge tiers are NOT modelled. For
   a grouped or multi-state employer, generate a company-specific
   calculator and register it as an entrypoint.
 - SA: the forecast separates the liability threshold from the deduction and
@@ -58,6 +58,13 @@ carrying the last entry forward is not evidence that it remains applicable.
   ungrouped SA-only employer with a steady full-year wage run rate. Mixed
   SA/interstate wages are refused. Use an entity-specific calculator for
   grouping, apportionment, part-year adjustments and annual reconciliation.
+- NT: the AUD 2.5m annual deduction reduces by AUD 1 for every AUD 2 of
+  annualised taxable wages above AUD 2.5m (zero at AUD 7.5m or more), using
+  each month's wages multiplied by 12. Use it for an ungrouped NT-only
+  employer with a steady full-year wage run rate. Mixed NT/interstate wages
+  are refused. Use an entity-specific calculator for grouping, apportionment,
+  part-year adjustments, annual reconciliation and the 1 July 2026 6.5% rate
+  for employers or groups with Australia-wide wages of AUD 100m or more.
 - SG maximum contribution base not modelled (quarterly before 1 July 2026,
   annual from that date; only matters above AUD 62,500 of ordinary time
   earnings a quarter for 2025-26 or AUD 270,830 of qualifying earnings a year
