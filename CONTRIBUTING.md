@@ -69,8 +69,7 @@ succeeded. These are the commands each job runs (`ci.yml` unless named):
 `pytest.ini` deselects the `network` marker by default, so a Reserve Bank outage or a
 published layout change cannot fail a branch that did not cause it. Run `pytest -m
 network` when you touch `pyfpa/au/drivers.py` or refresh the RBA fixtures under
-`tests/fixtures/`. CI also runs them weekly and on demand in the `live-network`
-job, which does not gate merges.
+`tests/fixtures/`.
 
 The distribution is `au-fpa-pack`; the importable package is `pyfpa` (`import pyfpa`).
 
@@ -85,8 +84,6 @@ See [PORTING.md](PORTING.md) for the comparison rules.
 Pandas 3 requires openpyxl 3.1.5 or newer. Versions before 3.1.3 can retain workbook file handles
 on Windows with Python 3.11.8 or newer, preventing verified exports from replacing
 their destination. See [openpyxl issue 2149 in its release notes](https://openpyxl.readthedocs.io/en/stable/changes.html).
-CI runs the minimum-dependency suite on Python 3.14 on both Linux
-and Windows.
 
 ## The workflow
 
