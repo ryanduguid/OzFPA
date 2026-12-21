@@ -20,6 +20,34 @@ def _sum_flows(flows: list[WeeklyFlow], weeks: int, window_start: date | None) -
     return totals
 
 
+def _apply_policy(
+    balance: float,
+    drawn: float,
+    limit: float,
+    cfg: Cash13Config,
+) -> tuple[float, float, float, float]:
+    """Apply opt-in auto-draw to `min_cash` and surplus sweep above buffer."""
+    auto_draw = 0.0
+    auto_repay = 0.0
+    if not (math.isfinite(balance) and math.isfinite(drawn)):
+        return balance, drawn, auto_draw, auto_repay
+    if cfg.auto_draw and cfg.min_cash is not None:
+        deficit = cfg.min_cash - balance
+        available = max(0.0, limit - drawn)
+        if deficit > 0.0 and float(np.rint(deficit * 100.0)) > 0.0 and float(np.rint(available * 100.0)) > 0.0:
+            auto_draw = min(deficit, available)
+            balance += auto_draw
+            drawn += auto_draw
+    if cfg.sweep_surplus:
+        keep = (cfg.min_cash or 0.0) + cfg.headroom_buffer
+        surplus = balance - keep
+        if surplus > 0.0 and float(np.rint(surplus * 100.0)) > 0.0 and float(np.rint(drawn * 100.0)) > 0.0:
+            auto_repay = min(surplus, drawn)
+            balance -= auto_repay
+            drawn = max(0.0, drawn - auto_repay)
+    return balance, drawn, auto_draw, auto_repay
+
+
 def _debt_frame(
     cfg: Cash13Config,
     limit: float,
@@ -27,56 +55,63 @@ def _debt_frame(
     disbursements: list[float],
 ) -> dict[str, list[float]]:
     weeks = cfg.weeks
-    draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start)
-    repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start)
-    net_cash: list[float] = []
-    ending_cash: list[float] = []
-    drawn_balance: list[float] = []
-    available_facility: list[float] = []
-    headroom: list[float] = []
-    balance = cfg.opening_cash
-    drawn = cfg.opening_drawn
+    scheduled_draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start)
+    scheduled_repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start)
+    cols: dict[str, list[float]] = {
+        "receipts": receipts,
+        "disbursements": disbursements,
+        "facility_draws": [],
+        "facility_repayments": [],
+    }
+    if cfg.auto_draw or cfg.sweep_surplus:
+        cols["auto_draws"] = []
+        cols["auto_repayments"] = []
+    for name in ("net_cash", "ending_cash", "drawn_balance", "available_facility", "headroom"):
+        cols[name] = []
+    balance, drawn = cfg.opening_cash, cfg.opening_drawn
     for week, (receipt, payment, draw, repay) in enumerate(
-        zip(receipts, disbursements, draws, repayments),
+        zip(receipts, disbursements, scheduled_draws, scheduled_repayments),
         start=1,
     ):
-        debt_delta = draw - repay
-        net = (receipt - payment) + debt_delta
-        balance += net
-        drawn += debt_delta
+        balance += (receipt - payment) + (draw - repay)
+        drawn += draw - repay
         if math.isfinite(drawn) and drawn < 0.0:
             if float(np.rint(drawn * 100.0)) < 0.0:
                 raise ValueError(f"facility repayments exceed drawn balance in week {week}")
             drawn = 0.0
+        balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg)
+        week_draw, week_repay = draw + auto_d, repay + auto_r
         available = limit - drawn
-        net_cash.append(net)
-        ending_cash.append(balance)
-        drawn_balance.append(drawn)
-        available_facility.append(available)
-        headroom.append(balance + available)
-    return {
-        "receipts": receipts,
-        "disbursements": disbursements,
-        "facility_draws": draws,
-        "facility_repayments": repayments,
-        "net_cash": net_cash,
-        "ending_cash": ending_cash,
-        "drawn_balance": drawn_balance,
-        "available_facility": available_facility,
-        "headroom": headroom,
-    }
+        cols["facility_draws"].append(week_draw)
+        cols["facility_repayments"].append(week_repay)
+        if "auto_draws" in cols:
+            cols["auto_draws"].append(auto_d)
+            cols["auto_repayments"].append(auto_r)
+        cols["net_cash"].append((receipt - payment) + (week_draw - week_repay))
+        cols["ending_cash"].append(balance)
+        cols["drawn_balance"].append(drawn)
+        cols["available_facility"].append(available)
+        cols["headroom"].append(balance + available)
+    return cols
 
 
 def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     """Weekly direct-method cash forecast: receipts, disbursements, net, and
     cumulative ending cash, plus headroom when the config states a facility
-    limit. When opening_drawn, facility_draws or facility_repayments are
-    supplied, tracks drawn debt and unused credit separately so cash plus
-    unused credit stays reconciled."""
+    limit. When opening_drawn, facility_draws, facility_repayments, auto_draw
+    or sweep_surplus are supplied, tracks drawn debt and unused credit
+    separately so cash plus unused credit stays reconciled. When min_liquidity
+    is supplied, adds weekly boolean `min_liquidity_breach` flags."""
     weeks = cfg.weeks
     receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start)
     disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start)
-    has_debt = cfg.opening_drawn > 0 or bool(cfg.facility_draws) or bool(cfg.facility_repayments)
+    has_debt = (
+        cfg.opening_drawn > 0
+        or bool(cfg.facility_draws)
+        or bool(cfg.facility_repayments)
+        or cfg.auto_draw
+        or cfg.sweep_surplus
+    )
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
     if cfg.facility_limit is not None and has_debt:
         frame = pd.DataFrame(_debt_frame(cfg, cfg.facility_limit, receipts, disbursements), index=idx)
@@ -97,4 +132,8 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     for column in frame:
         if not all(math.isfinite(value) for value in frame[column]):
             raise ValueError(f"{column} contains non-finite values")
+    if cfg.min_liquidity is not None:
+        liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
+        floor = float(np.rint(cfg.min_liquidity * 100.0)) / 100.0
+        frame["min_liquidity_breach"] = liquidity.round(2) < floor
     return frame

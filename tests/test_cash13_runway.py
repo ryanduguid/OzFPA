@@ -1,7 +1,9 @@
 import pytest
 
+from pyfpa.cash13.briefing import _require_whole_cents
 from pyfpa.cash13.forecast import cash13_forecast
-from pyfpa.cash13.runway import runway_summary
+from pyfpa.cash13.reforecast import reforecast_from_actuals
+from pyfpa.cash13.runway import funding_gap, runway_summary
 from pyfpa.cash13.scenarios import Scenario, compare_scenarios
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 
@@ -288,3 +290,208 @@ def test_debt_fields_require_facility_limit_and_valid_numbers():
             "facility_limit": 500.0,
             "facility_draws": [{"name": "Monthly", "amount": 10.0, "start_week": 1, "recurrence": "monthly", "anchor_date": "2026-10-05"}],
         })
+
+
+def test_auto_draw_and_surplus_sweep_manage_facility_with_hysteresis():
+    # Week 1: 100 - 80 = 20 (< min_cash 50) -> auto-draw 30 -> cash 50, drawn 30.
+    # Week 2: 50 + 15 = 65 (in [50, 70] hysteresis band: min_cash 50 + buffer 20) -> no draw, no sweep.
+    # Week 3: 65 + 25 = 90 (> 70) -> sweep 20 -> cash 70, drawn 10.
+    # Week 4: 70 + 50 = 120 (> 70, surplus 50 > drawn 10) -> sweep 10 -> cash 110, drawn 0.
+    cfg = Cash13Config(
+        opening_cash=100.0,
+        weeks=4,
+        facility_limit=100.0,
+        min_cash=50.0,
+        headroom_buffer=20.0,
+        auto_draw=True,
+        sweep_surplus=True,
+        receipts=[
+            WeeklyFlow(name="W2", amount=15.0, start_week=2),
+            WeeklyFlow(name="W3", amount=25.0, start_week=3),
+            WeeklyFlow(name="W4", amount=50.0, start_week=4),
+        ],
+        disbursements=[WeeklyFlow(name="Bill", amount=80.0, start_week=1)],
+    )
+    weekly = cash13_forecast(cfg)
+    assert weekly["auto_draws"].tolist() == [30.0, 0.0, 0.0, 0.0]
+    assert weekly["auto_repayments"].tolist() == [0.0, 0.0, 20.0, 10.0]
+    assert weekly["facility_draws"].tolist() == [30.0, 0.0, 0.0, 0.0]
+    assert weekly["facility_repayments"].tolist() == [0.0, 0.0, 20.0, 10.0]
+    assert weekly["ending_cash"].tolist() == [50.0, 65.0, 70.0, 110.0]
+    assert weekly["drawn_balance"].tolist() == [30.0, 30.0, 10.0, 0.0]
+    assert weekly["available_facility"].tolist() == [70.0, 70.0, 90.0, 100.0]
+    assert weekly["headroom"].tolist() == [120.0, 135.0, 160.0, 210.0]
+
+
+def test_auto_draw_caps_at_available_facility_and_ignores_float_drift():
+    capped = Cash13Config(
+        opening_cash=10.0,
+        weeks=1,
+        facility_limit=50.0,
+        opening_drawn=30.0,
+        min_cash=50.0,
+        auto_draw=True,
+    )
+    df = cash13_forecast(capped)
+    # Deficit is 40, only 20 available -> draws 20, cash ends at 30, facility maxed at 50.
+    assert df["auto_draws"].tolist() == [20.0]
+    assert df["ending_cash"].tolist() == [30.0]
+    assert df["drawn_balance"].tolist() == [50.0]
+    assert df["available_facility"].tolist() == [0.0]
+
+    # Cent-exact balance of -1.1e-13 against min_cash=0.0 triggers no phantom draw.
+    drift = _cent_exact(0.20, facility_limit=100.0, min_cash=0.0, auto_draw=True)
+    drift_df = cash13_forecast(drift)
+    assert drift_df["auto_draws"].tolist() == [0.0, 0.0]
+    assert drift_df["drawn_balance"].tolist() == [0.0, 0.0]
+
+
+def test_sweep_surplus_without_min_cash_and_policy_overflow_refusal():
+    sweep = Cash13Config(
+        opening_cash=80.0,
+        weeks=1,
+        facility_limit=200.0,
+        opening_drawn=100.0,
+        sweep_surplus=True,
+    )
+    df = cash13_forecast(sweep)
+    assert df["auto_repayments"].tolist() == [80.0]
+    assert df["ending_cash"].tolist() == [0.0]
+    assert df["drawn_balance"].tolist() == [20.0]
+
+    overflow = Cash13Config(
+        opening_cash=1e308,
+        weeks=1,
+        facility_limit=100.0,
+        min_cash=50.0,
+        auto_draw=True,
+        receipts=[WeeklyFlow(name="Huge", amount=1e308, start_week=1)],
+    )
+    with pytest.raises(ValueError, match="non-finite"):
+        cash13_forecast(overflow)
+
+
+def test_min_liquidity_covenant_flags_with_and_without_facility_and_in_scenarios():
+    # With facility: headroom is [210, 220, 30, 40].
+    with_fac = _lumpy_config(facility_limit=100.0, min_liquidity=35.0)
+    df = cash13_forecast(with_fac)
+    assert df["min_liquidity_breach"].tolist() == [False, False, True, False]
+    summary = runway_summary(df, min_liquidity=35.0)
+    assert summary["first_min_liquidity_breach_week"] == 3
+    assert summary["min_liquidity_breach_weeks"] == [3]
+    # Exact cent match is not a breach.
+    assert runway_summary(df, min_liquidity=30.0)["min_liquidity_breach_weeks"] == []
+
+    # Without facility: liquidity is ending_cash [110, 120, -70, -60].
+    no_fac = _lumpy_config(min_liquidity=115.0)
+    no_fac_df = cash13_forecast(no_fac)
+    assert no_fac_df["min_liquidity_breach"].tolist() == [True, False, True, True]
+    no_fac_sum = runway_summary(no_fac_df, min_liquidity=115.0)
+    assert no_fac_sum["first_min_liquidity_breach_week"] == 1
+    assert no_fac_sum["min_liquidity_breach_weeks"] == [1, 3, 4]
+
+    # Scenarios propagate min_liquidity covenant columns.
+    comp = compare_scenarios(
+        with_fac,
+        [Scenario(name="extra inflow", add_receipts=[WeeklyFlow(name="Grant", amount=20.0, start_week=1)])],
+    )
+    assert comp.loc["base", "first_min_liquidity_breach_week"] == 3
+    assert comp.loc["extra inflow", "min_liquidity_breach_weeks"] == []
+
+
+def test_funding_gap_solver_handles_none_cash_liquidity_both_and_round_trip():
+    # Ending cash: [110, 120, -70, -60]; with facility 100 -> headroom [210, 220, 30, 40].
+    df = cash13_forecast(_lumpy_config(facility_limit=100.0))
+
+    # Compliant case: no gap.
+    clear = funding_gap(cash13_forecast(Cash13Config(opening_cash=200.0, weeks=2)), min_cash=100.0, min_liquidity=150.0)
+    assert clear == {
+        "required_funding": 0.0,
+        "cash_gap": 0.0,
+        "cash_gap_week": None,
+        "liquidity_gap": 0.0,
+        "liquidity_gap_week": None,
+        "binding_constraint": "none",
+        "peak_week": None,
+    }
+
+    # Cash-binding: min_cash=50 -> cash_gap=120 at wk 3; min_liquidity=100 -> liq_gap=70 at wk 3.
+    cash_bound = funding_gap(df, min_cash=50.0, min_liquidity=100.0)
+    assert cash_bound == {
+        "required_funding": 120.0,
+        "cash_gap": 120.0,
+        "cash_gap_week": 3,
+        "liquidity_gap": 70.0,
+        "liquidity_gap_week": 3,
+        "binding_constraint": "min_cash",
+        "peak_week": 3,
+    }
+
+    # Liquidity-binding: min_cash=0 -> cash_gap=70; min_liquidity=150 -> liq_gap=120 at wk 3.
+    liq_bound = funding_gap(df, min_cash=0.0, min_liquidity=150.0)
+    assert liq_bound["binding_constraint"] == "min_liquidity"
+    assert liq_bound["required_funding"] == 120.0
+    assert liq_bound["peak_week"] == 3
+
+    # Tied constraints: cash_gap == liquidity_gap == 70 -> binding="both".
+    tied = funding_gap(df, min_cash=0.0, min_liquidity=100.0)
+    assert tied["binding_constraint"] == "both"
+    assert tied["required_funding"] == 70.0
+    assert tied["peak_week"] == 3
+
+    # Without facility, min_liquidity checks ending_cash directly.
+    no_fac_gap = funding_gap(cash13_forecast(_lumpy_config()), min_cash=0.0, min_liquidity=20.0)
+    assert no_fac_gap["liquidity_gap"] == 90.0
+    assert no_fac_gap["binding_constraint"] == "min_liquidity"
+
+    # Round-trip proof: injecting required_funding into opening_cash clears both constraints.
+    funded_cfg = _lumpy_config(facility_limit=100.0, min_liquidity=150.0).model_copy(
+        update={"opening_cash": 100.0 + liq_bound["required_funding"]}
+    )
+    funded_df = cash13_forecast(funded_cfg)
+    assert funding_gap(funded_df, min_cash=0.0, min_liquidity=150.0)["required_funding"] == 0.0
+    assert funded_df["min_liquidity_breach"].tolist() == [False, False, False, False]
+
+
+def test_liquidity_policy_validation_and_downstream_boundaries():
+    with pytest.raises(ValueError, match="auto_draw and sweep_surplus need a facility_limit"):
+        Cash13Config(opening_cash=100.0, min_cash=50.0, auto_draw=True)
+    with pytest.raises(ValueError, match="auto_draw and sweep_surplus need a facility_limit"):
+        Cash13Config(opening_cash=100.0, sweep_surplus=True)
+    with pytest.raises(ValueError, match="auto_draw needs min_cash"):
+        Cash13Config(opening_cash=100.0, facility_limit=100.0, auto_draw=True)
+
+    for bad_flag in (1, 0, "true"):
+        with pytest.raises(ValueError, match="must be a boolean"):
+            Cash13Config.model_validate({"opening_cash": 100.0, "facility_limit": 100.0, "auto_draw": bad_flag})
+        with pytest.raises(ValueError, match="must be a boolean"):
+            Cash13Config.model_validate({"opening_cash": 100.0, "facility_limit": 100.0, "sweep_surplus": bad_flag})
+
+    for bad_num in (True, "5", -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            Cash13Config.model_validate({"opening_cash": 100.0, "min_cash": bad_num})
+        with pytest.raises(ValueError):
+            Cash13Config.model_validate({"opening_cash": 100.0, "min_liquidity": bad_num})
+
+    weekly = cash13_forecast(_lumpy_config(facility_limit=100.0))
+    for bad in (True, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="min_liquidity"):
+            runway_summary(weekly, min_liquidity=bad)
+        with pytest.raises(ValueError, match="min_cash"):
+            funding_gap(weekly, min_cash=bad)
+        with pytest.raises(ValueError, match="min_liquidity"):
+            funding_gap(weekly, min_liquidity=bad)
+
+    with pytest.raises(ValueError, match="auto_draw or sweep_surplus"):
+        reforecast_from_actuals(
+            Cash13Config(opening_cash=100.0, facility_limit=100.0, min_cash=50.0, auto_draw=True),
+            {},
+            [],
+            [],
+            [],
+            [],
+        )
+    with pytest.raises(ValueError, match="min_cash"):
+        _require_whole_cents(Cash13Config(opening_cash=100.0, min_cash=10.005))
+    with pytest.raises(ValueError, match="min_liquidity"):
+        _require_whole_cents(Cash13Config(opening_cash=100.0, min_liquidity=10.005))

@@ -67,6 +67,10 @@ def _require_whole_cents(cfg: Cash13Config) -> None:
     ]
     if cfg.facility_limit is not None:
         amounts.append(("facility_limit", cfg.facility_limit))
+    if cfg.min_cash is not None:
+        amounts.append(("min_cash", cfg.min_cash))
+    if cfg.min_liquidity is not None:
+        amounts.append(("min_liquidity", cfg.min_liquidity))
     flow_groups = (
         ("receipts", cfg.receipts),
         ("disbursements", cfg.disbursements),

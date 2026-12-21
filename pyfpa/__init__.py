@@ -30,7 +30,7 @@ from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.levers import debtor_lateness, pull_forward_levers
 from pyfpa.cash13.receivables import predicted_receipt_flows, predicted_receipts
 from pyfpa.cash13.reforecast import Reforecast, reforecast_from_actuals
-from pyfpa.cash13.runway import runway_summary
+from pyfpa.cash13.runway import funding_gap, runway_summary
 from pyfpa.cash13.scenarios import (
     FlowChange,
     Scenario,
@@ -251,6 +251,7 @@ __all__ = [
     "find_recurring_skills",
     "flat_actuals_table",
     "forecast_to_excel",
+    "funding_gap",
     "hardcode_report",
     "holdout_backtest",
     "initialize_workspace",
