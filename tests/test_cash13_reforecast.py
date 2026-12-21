@@ -159,3 +159,17 @@ def test_actuals_are_refused_as_the_weekly_score_refuses_them():
     gap = {label: week for label, week in CLOSED.items() if label != "2026-11-09"}
     with pytest.raises(ValueError, match=r"actuals are missing for weeks \[2\], before week 4"):
         reforecast_from_actuals(CONFIG, gap, PREDICTED, *_history(PAID_SINCE), _open(STILL_OPEN))
+
+
+@pytest.mark.parametrize(
+    "debt_fields",
+    [
+        {"opening_drawn": 100.0},
+        {"facility_draws": [WeeklyFlow(name="Draw", amount=100.0, start_week=1)]},
+        {"facility_repayments": [WeeklyFlow(name="Repay", amount=50.0, start_week=1)]},
+    ],
+)
+def test_reforecast_refuses_debt_inputs_until_actual_drawn_balances_are_tracked(debt_fields):
+    cfg = CONFIG.model_copy(update={"facility_limit": 500.0, **debt_fields})
+    with pytest.raises(ValueError, match="opening_drawn, facility_draws or facility_repayments"):
+        reforecast_from_actuals(cfg, CLOSED, PREDICTED, *_history(PAID_SINCE), _open(STILL_OPEN))

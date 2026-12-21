@@ -411,7 +411,7 @@ fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
 }
 
 impl Config {
-    fn has_debt(&self) -> bool {
+    pub(crate) fn has_debt(&self) -> bool {
         self.opening_drawn > 0.0
             || !self.facility_draws.is_empty()
             || !self.facility_repayments.is_empty()

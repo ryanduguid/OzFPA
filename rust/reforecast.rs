@@ -155,6 +155,12 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
     let input: Input = parse(config)?;
     let mut cfg = input.forecast;
     cfg.validate()?;
+    if cfg.has_debt() {
+        return Err(
+            "reforecast_from_actuals does not support opening_drawn, facility_draws or facility_repayments"
+                .into(),
+        );
+    }
     let (start, balance) = reconcile(&cfg, input.actuals_by_week.iter())?;
     for flow in cfg.receipts.iter_mut().chain(&mut cfg.disbursements) {
         flow.name = name(&flow.name)?.into();

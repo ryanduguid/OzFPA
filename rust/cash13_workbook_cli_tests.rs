@@ -59,6 +59,88 @@ fn cash13_workbook_cli_writes_facility_and_comparison_cells() {
 }
 
 #[test]
+fn cash13_workbook_cli_writes_drawn_debt_and_unused_credit_columns() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("debt.yaml");
+    let out = folder.path().join("debt.xlsx");
+    fs::write(
+        &config,
+        "opening_cash: 100\nweeks: 3\nfacility_limit: 500\nopening_drawn: 150\n\
+         facility_draws: [{name: Line draw, amount: 200, start_week: 2}]\n\
+         facility_repayments: [{name: Line repay, amount: 80, start_week: 3}]\n",
+    )
+    .unwrap();
+    let output = run(&[
+        "cash13-workbook",
+        config.to_str().unwrap(),
+        out.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let mut workbook: Xlsx<_> = open_workbook(&out).unwrap();
+    let forecast = workbook.worksheet_range("Forecast").unwrap();
+    let headers: Vec<&str> = (0..10)
+        .map(|col| match forecast.get((0, col)) {
+            Some(Data::String(text)) => text.as_str(),
+            other => panic!("unexpected header at col {col}: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        headers,
+        [
+            "week",
+            "receipts",
+            "disbursements",
+            "facility_draws",
+            "facility_repayments",
+            "net_cash",
+            "ending_cash",
+            "drawn_balance",
+            "available_facility",
+            "headroom",
+        ]
+    );
+    // Week 2: cash 300, draw 200, drawn 350, available 150, headroom 450.
+    // Week 3: cash 220, repay 80, drawn 270, available 230, headroom 450.
+    for (row, col, want) in [
+        (2, 3, 200.0),
+        (2, 6, 300.0),
+        (2, 7, 350.0),
+        (2, 8, 150.0),
+        (2, 9, 450.0),
+        (3, 4, 80.0),
+        (3, 6, 220.0),
+        (3, 7, 270.0),
+        (3, 8, 230.0),
+        (3, 9, 450.0),
+    ] {
+        assert_eq!(
+            forecast.get((row, col)),
+            Some(&Data::Float(want)),
+            "({row},{col})"
+        );
+    }
+}
+
+#[test]
+fn debt_reforecast_and_non_finite_projection_are_refused() {
+    let reforecast_yaml = "forecast:\n  opening_cash: 100\n  weeks: 2\n  window_start: 2026-11-02\n  facility_limit: 500\n  opening_drawn: 50\nactuals_by_week:\n  2026-11-02: {receipts: 0, disbursements: 0, ending_cash: 100}\npredicted: []\ninvoices: []\nreceipts: []\nopen_invoices: []\n";
+    assert!(
+        au_fpa_pack::reforecast_from_actuals(reforecast_yaml)
+            .unwrap_err()
+            .contains("opening_drawn, facility_draws or facility_repayments")
+    );
+    let overflow = "opening_cash: 1e308\nweeks: 1\nfacility_limit: 1e308\nopening_drawn: 0\nfacility_draws: [{name: Overflow, amount: 1e308, start_week: 1}]\n";
+    assert!(
+        au_fpa_pack::cash13(overflow, None)
+            .unwrap_err()
+            .contains("non-finite projection in week 1")
+    );
+}
+
+#[test]
 fn cash13_workbook_cli_preserves_inputs_and_prior_output_when_refusing() {
     let folder = tempfile::tempdir().unwrap();
     let config = folder.path().join("inputs.yaml");

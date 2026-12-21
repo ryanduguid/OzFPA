@@ -101,6 +101,10 @@ def reforecast_from_actuals(
     and an invoice `predicted` held that is now neither open nor in the paid
     history, which would leave the forecast without a word.
     """
+    if cfg.opening_drawn > 0 or cfg.facility_draws or cfg.facility_repayments:
+        raise ValueError(
+            "reforecast_from_actuals does not support opening_drawn, facility_draws or facility_repayments"
+        )
     window_start, actuals = _closed_weeks(cfg, actuals_by_week)
     closed = len(actuals)
     scheduled = list(cfg.receipts)
