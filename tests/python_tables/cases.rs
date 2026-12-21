@@ -472,6 +472,11 @@ pub fn inputs() -> Vec<Value> {
             "opening_cash: 1000.30\nweeks: 2\nfacility_limit: 100\nheadroom_buffer: 100\ndisbursements: [{name: Fake bill, start_week: 1, amount: 1000.10}, {name: Fake fee, start_week: 1, amount: 0.20}]",
             "scenarios: [{name: One cent short, extra_payments: {1: 0.01}}]"
         ]),
+        json!([
+            "cash13",
+            "opening_cash: 100\nweeks: 3\nfacility_limit: 500\nopening_drawn: 150\nheadroom_buffer: 455\nreceipts: [{name: Sales, amount: 10, start_week: 2}]\ndisbursements: [{name: Bill, amount: 50, start_week: 1}]\nfacility_draws: [{name: Line draw, amount: 200, start_week: 2}]\nfacility_repayments: [{name: Line repay, amount: 80, start_week: 3}]",
+            "scenarios: [{name: Debt stress, extra_payments: {2: 40}}]"
+        ]),
     ];
     weekly(&mut rows);
     current(&mut rows);

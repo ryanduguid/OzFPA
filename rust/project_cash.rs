@@ -99,7 +99,10 @@ pub fn project_cash(evidence: &str, csv: &str) -> Result<Json, String> {
         receipts: Vec::new(),
         disbursements: Vec::new(),
         facility_limit: None,
+        opening_drawn: 0.0,
         headroom_buffer: 0.0,
+        facility_draws: Vec::new(),
+        facility_repayments: Vec::new(),
         window_start: None,
     };
     let outside = schedule(csv, start, &mut cfg)?;

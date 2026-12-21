@@ -273,38 +273,76 @@ pub(crate) fn build_workbook(
     Ok(workbook)
 }
 
+fn write_debt_row(sheet: &mut Worksheet, row: u32, week: &crate::Week) -> Result<(), XlsxError> {
+    let values = [
+        week.receipts,
+        week.disbursements,
+        week.facility_draws.unwrap_or(0.0),
+        week.facility_repayments.unwrap_or(0.0),
+        week.net_cash,
+        week.ending_cash,
+        week.drawn_balance.unwrap_or(0.0),
+        week.available_facility.unwrap_or(0.0),
+        week.headroom.unwrap_or(0.0),
+    ]
+    .map(workbook_number);
+    sheet.write_row(row, 1, values)?;
+    Ok(())
+}
+
 fn forecast_sheet(sheet: &mut Worksheet, forecast: &Forecast) -> Result<(), XlsxError> {
     sheet.set_name("Forecast")?;
-    sheet.write_row(
-        0,
-        0,
-        [
-            "week",
-            "receipts",
-            "disbursements",
-            "net_cash",
-            "ending_cash",
-        ],
-    )?;
-    if forecast.weekly[0].headroom.is_some() {
-        sheet.write_string(0, 5, "headroom")?;
+    let has_debt = forecast.weekly[0].drawn_balance.is_some();
+    if has_debt {
+        sheet.write_row(
+            0,
+            0,
+            [
+                "week",
+                "receipts",
+                "disbursements",
+                "facility_draws",
+                "facility_repayments",
+                "net_cash",
+                "ending_cash",
+                "drawn_balance",
+                "available_facility",
+                "headroom",
+            ],
+        )?;
+    } else {
+        sheet.write_row(
+            0,
+            0,
+            [
+                "week",
+                "receipts",
+                "disbursements",
+                "net_cash",
+                "ending_cash",
+            ],
+        )?;
+        if forecast.weekly[0].headroom.is_some() {
+            sheet.write_string(0, 5, "headroom")?;
+        }
     }
     for week in &forecast.weekly {
         let row = week.week as u32;
         sheet.write_number(row, 0, row)?;
-        sheet.write_row(
-            row,
-            1,
-            [
+        if has_debt {
+            write_debt_row(sheet, row, week)?;
+        } else {
+            let values = [
                 week.receipts,
                 week.disbursements,
                 week.net_cash,
                 week.ending_cash,
             ]
-            .map(workbook_number),
-        )?;
-        if let Some(headroom) = week.headroom {
-            sheet.write_number(row, 5, workbook_number(headroom))?;
+            .map(workbook_number);
+            sheet.write_row(row, 1, values)?;
+            if let Some(headroom) = week.headroom {
+                sheet.write_number(row, 5, workbook_number(headroom))?;
+            }
         }
     }
     Ok(())

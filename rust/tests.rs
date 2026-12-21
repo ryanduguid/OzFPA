@@ -339,6 +339,11 @@ fn invalid_forecasts_fail_before_output() {
         "facility_limit: -1",
         "headroom_buffer: 1",
         "headroom_buffer: .nan",
+        "opening_drawn: 1",
+        "opening_drawn: -1",
+        "facility_limit: 100\nopening_drawn: .nan",
+        "facility_draws: [{name: D, amount: 10, start_week: 1}]",
+        "facility_repayments: [{name: R, amount: 10, start_week: 1}]",
         "window_start: 0000-01-01",
         "receipts: [{name: ' ', amount: 1, start_week: 1}]",
         "receipts: [{name: A, amount: '1', start_week: 1}]",
@@ -427,6 +432,58 @@ receipts: [{name: A, amount: 2, start_week: 1, recurrence: monthly, anchor_date:
             format!("scenarios: [{{name: Late, receipts: [{{name: A, delay_weeks: {delay}}}]}}]");
         assert!(cash13(config, Some(&cases)).is_err());
     }
+}
+
+#[test]
+fn facility_draws_and_repayments_keep_cash_plus_unused_credit_constant() {
+    let config = "opening_cash: 100
+weeks: 3
+facility_limit: 500
+facility_draws: [{name: Line draw, amount: 200, start_week: 2}]
+facility_repayments: [{name: Line repay, amount: 80, start_week: 3}]";
+    let result = cash13(config, None).unwrap();
+    let cash: Vec<f64> = result.weekly.iter().map(|w| w.ending_cash).collect();
+    let drawn: Vec<Option<f64>> = result.weekly.iter().map(|w| w.drawn_balance).collect();
+    let avail: Vec<Option<f64>> = result.weekly.iter().map(|w| w.available_facility).collect();
+    let headroom: Vec<Option<f64>> = result.weekly.iter().map(|w| w.headroom).collect();
+    assert_eq!(cash, [100.0, 300.0, 220.0]);
+    assert_eq!(drawn, [Some(0.0), Some(200.0), Some(120.0)]);
+    assert_eq!(avail, [Some(500.0), Some(300.0), Some(380.0)]);
+    assert_eq!(headroom, [Some(600.0), Some(600.0), Some(600.0)]);
+    assert_eq!(
+        result.scenarios[0].facility.as_ref().unwrap().min_headroom,
+        600.0
+    );
+
+    // Divergent cash and headroom troughs: cash trough in week 2, headroom trough in week 1.
+    let split = "opening_cash: 100
+weeks: 2
+facility_limit: 500
+opening_drawn: 150
+headroom_buffer: 405
+receipts: [{name: Sales, amount: 10, start_week: 2}]
+disbursements: [{name: Bill, amount: 50, start_week: 1}]
+facility_draws: [{name: Draw, amount: 200, start_week: 1}]
+facility_repayments: [{name: Repay, amount: 200, start_week: 2}]";
+    let split_res = cash13(split, None).unwrap();
+    assert_eq!(split_res.scenarios[0].min_cash, 60.0);
+    assert_eq!(split_res.scenarios[0].min_week, 2);
+    let fac = split_res.scenarios[0].facility.as_ref().unwrap();
+    assert_eq!(fac.min_headroom, 400.0);
+    assert_eq!(fac.first_headroom_breach_week, Some(1));
+
+    // Over-repayment by a cent fails; exact full repayment with float drift clamps to 0.
+    let over = "opening_cash: 2000\nweeks: 1\nfacility_limit: 2000\nopening_drawn: 100\nfacility_repayments: [{name: Over, amount: 100.01, start_week: 1}]";
+    assert!(
+        cash13(over, None)
+            .unwrap_err()
+            .contains("exceed drawn balance in week 1")
+    );
+    let exact = "opening_cash: 2000\nweeks: 1\nfacility_limit: 2000\nopening_drawn: 1000.30\nfacility_repayments: [{name: A, amount: 1000.10, start_week: 1}, {name: B, amount: 0.20, start_week: 1}]";
+    assert_eq!(
+        cash13(exact, None).unwrap().weekly[0].drawn_balance,
+        Some(0.0)
+    );
 }
 
 fn run(args: &[&str]) -> std::process::Output {

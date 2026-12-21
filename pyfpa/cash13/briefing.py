@@ -60,11 +60,21 @@ def _money(value: float) -> str:
 
 def _require_whole_cents(cfg: Cash13Config) -> None:
     """Refuse sub-cent money inputs: ``_money`` rounds each figure on its own, so they would not foot."""
-    amounts = [("opening_cash", cfg.opening_cash), ("headroom_buffer", cfg.headroom_buffer)]
+    amounts = [
+        ("opening_cash", cfg.opening_cash),
+        ("opening_drawn", cfg.opening_drawn),
+        ("headroom_buffer", cfg.headroom_buffer),
+    ]
     if cfg.facility_limit is not None:
         amounts.append(("facility_limit", cfg.facility_limit))
+    flow_groups = (
+        ("receipts", cfg.receipts),
+        ("disbursements", cfg.disbursements),
+        ("facility_draws", cfg.facility_draws),
+        ("facility_repayments", cfg.facility_repayments),
+    )
     amounts += [(f"{kind} flow '{flow.name}' amount", flow.amount)
-                for kind, flows in (("receipts", cfg.receipts), ("disbursements", cfg.disbursements)) for flow in flows]
+                for kind, flows in flow_groups for flow in flows]
     for field, value in amounts:
         if round(value, 2) != value:
             raise ValueError(f"{field} is {value}; the briefing needs amounts to the cent")
@@ -119,6 +129,7 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
     _require_whole_cents(cfg)
     title = title if title.strip() else _TITLE
     facility = "headroom" in weekly.columns
+    debt = "drawn_balance" in weekly.columns
     # Amounts are right-aligned and never wrap; the sentence and the week lists may wrap.
     key = [
         ("Opening cash", _money(cfg.opening_cash), "num"),
@@ -127,16 +138,27 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
         ("Weeks below zero", _weeks(runway["negative_weeks"]), ""),
     ]
     if facility:
+        key.append(("Facility limit", _money(cfg.facility_limit or 0.0), "num"))
+        if debt:
+            key += [
+                ("Opening drawn debt", _money(cfg.opening_drawn), "num"),
+                (f"Closing drawn debt, end of week {cfg.weeks}", _money(float(weekly["drawn_balance"].iloc[-1])), "num"),
+            ]
         key += [
-            ("Facility limit", _money(cfg.facility_limit or 0.0), "num"),
             ("Lowest headroom", _money(runway["min_headroom"]), "num"),
             (f"Weeks headroom is below the {_money(cfg.headroom_buffer)} buffer",
              _weeks(runway["headroom_breach_weeks"]), ""),
         ]
-    columns = ["receipts", "disbursements", "net_cash", "ending_cash"] + (["headroom"] if facility else [])
+    columns = (
+        ["receipts", "disbursements", "net_cash", "ending_cash"]
+        + (["drawn_balance", "available_facility"] if debt else [])
+        + (["headroom"] if facility else [])
+    )
     headers = [("Week", False)] + ([("Starting", False)] if cfg.window_start is not None else []) + [
         (label, True) for label in ("Receipts", "Disbursements", "Net movement", "Closing cash")
-    ] + ([("Headroom", True)] if facility else []) + [("Note", False)]
+    ] + ([("Drawn debt", True), ("Available facility", True)] if debt else []) + (
+        [("Headroom", True)] if facility else []
+    ) + [("Note", False)]
     negative = set(runway["negative_weeks"])
     breach = set(runway.get("headroom_breach_weeks", []))
     rows = []
@@ -150,7 +172,12 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
         rows.append(f'<tr class="{css}">{cells}</tr>' if css else f"<tr>{cells}</tr>")
     summary = "".join(f"<tr>{_cell(label, tag='th', scope='row')}{_cell(value, css=kind)}</tr>"
                       for label, value, kind in key)
-    note = "<p>Closing cash is the raw position: the forecast draws nothing on the facility.</p>\n" if facility else ""
+    if debt:
+        note = "<p>Closing cash includes declared facility draws and repayments; headroom is closing cash plus unused facility credit.</p>\n"
+    elif facility:
+        note = "<p>Closing cash is the raw position: the forecast draws nothing on the facility.</p>\n"
+    else:
+        note = ""
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en-AU">\n<head>\n<meta charset="utf-8">\n'

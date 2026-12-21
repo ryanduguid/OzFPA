@@ -104,24 +104,37 @@ class Cash13Config(BaseModel):
     weeks: int = Field(default=13, ge=1, le=52)
     receipts: list[WeeklyFlow] = Field(default_factory=list)
     disbursements: list[WeeklyFlow] = Field(default_factory=list)
-    # A magnitude: the approved overdraft or facility limit. Capacity only; the
-    # forecast still draws nothing, so ending cash stays the raw position.
+    # A magnitude: the approved overdraft or facility limit. Without drawn debt
+    # or facility flows it models capacity only; with opening_drawn,
+    # facility_draws or facility_repayments it tracks drawn debt and unused
+    # credit separately.
     facility_limit: float | None = Field(default=None, ge=0)
+    opening_drawn: float = Field(default=0.0, ge=0)
     headroom_buffer: float = Field(default=0.0, ge=0)
+    facility_draws: list[WeeklyFlow] = Field(default_factory=list)
+    facility_repayments: list[WeeklyFlow] = Field(default_factory=list)
     # The first day of week 1: week n runs for 7 days from window_start plus
     # 7(n - 1) days, as gst_weekly_flows and settlement_weekly_flows count.
     # Monthly and quarterly flows need it to place their dates.
     window_start: date | None = None
 
+    @field_validator("opening_drawn", mode="before")
+    @classmethod
+    def _opening_drawn_number(cls, value: object) -> object:
+        return require_number(value, "opening_drawn")
+
     @model_validator(mode="after")
     def _buffer_needs_a_limit(self) -> Cash13Config:
-        if self.headroom_buffer > 0 and self.facility_limit is None:
-            raise ValueError("headroom_buffer needs a facility_limit")
+        if self.facility_limit is None:
+            if self.headroom_buffer > 0:
+                raise ValueError("headroom_buffer needs a facility_limit")
+            if self.opening_drawn > 0 or self.facility_draws or self.facility_repayments:
+                raise ValueError("opening_drawn, facility_draws and facility_repayments need a facility_limit")
         return self
 
     @model_validator(mode="after")
     def _dated_flows_need_a_window(self) -> Cash13Config:
-        flows = [*self.receipts, *self.disbursements]
+        flows = [*self.receipts, *self.disbursements, *self.facility_draws, *self.facility_repayments]
         if self.window_start is None and any(flow.anchor_date is not None for flow in flows):
             raise ValueError("monthly and quarterly flows need a window_start")
         return self

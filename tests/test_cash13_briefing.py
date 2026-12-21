@@ -318,3 +318,22 @@ def test_money_rounds_to_the_cent_without_a_negative_zero():
     assert _money(-0.004) == "$0.00"
     assert _money(-1234.5) == "-$1,234.50"
     assert _money(1234567.891) == "$1,234,567.89"
+
+
+def test_briefing_renders_drawn_debt_and_unused_credit_and_checks_cents(tmp_path, run_cli):
+    debt_yaml = (
+        "opening_cash: 100\nweeks: 3\nfacility_limit: 500\nopening_drawn: 150\nheadroom_buffer: 460\n"
+        "facility_draws:\n  - {name: Draw, amount: 200, start_week: 2}\n"
+        "facility_repayments:\n  - {name: Repay, amount: 80, start_week: 3}\n"
+    )
+    page = _page(run_cli, tmp_path, debt_yaml)
+    assert '<tr><th scope="row">Opening drawn debt</th><td class="num">$150.00</td></tr>' in page
+    assert '<tr><th scope="row">Closing drawn debt, end of week 3</th><td class="num">$270.00</td></tr>' in page
+    assert '<th scope="col" class="num">Drawn debt</th><th scope="col" class="num">Available facility</th>' in page
+    assert "Closing cash includes declared facility draws and repayments; headroom is closing cash plus unused facility credit." in page
+    bad_draw = (
+        "opening_cash: 100\nweeks: 2\nfacility_limit: 500\nopening_drawn: 0.125\n"
+    )
+    result, payload = _brief(run_cli, tmp_path, _config(tmp_path, bad_draw), tmp_path / "bad.html")
+    assert result.returncode == 1
+    assert payload["error"]["message"] == "opening_drawn is 0.125; the briefing needs amounts to the cent"

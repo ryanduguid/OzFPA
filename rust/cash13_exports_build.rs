@@ -371,7 +371,10 @@ fn finalize_export(
         receipts,
         disbursements,
         facility_limit: None,
+        opening_drawn: 0.0,
         headroom_buffer: 0.0,
+        facility_draws: Vec::new(),
+        facility_repayments: Vec::new(),
         window_start: Some(options.window_start),
     };
     Ok(Cash13TaxExport {
