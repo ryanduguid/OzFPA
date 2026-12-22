@@ -4,7 +4,8 @@ The `au-fpa-pack` crate projects weekly cash, estimates receipt dates, rolls
 forecasts forward and ranks actions for shortfalls. It runs without Python.
 The existing `pyfpa` imports and `openfpa` commands remain
 available to skills, workbook users and Python callers. The crate has its own
-command name so the 2 installations can share a directory.
+command name so the 2 installations can share a directory. Both implementations
+are maintained until a decision on which one stays.
 
 ## Cash planning and ledger checks
 
@@ -91,9 +92,11 @@ same checks. Opening balances must come from the day before the forecast.
 The first report column supplies that date. Flat files need an explicit
 date. A conflicting title or supplied date stops the import before writing.
 
-The native MCP server advertises the same two tools and protocol versions as
-the Python checkout. Tool schemas, reply data, derived YAML and workbook
-cells are compared directly. The server identifies its Cargo version and
+The native MCP server advertises 2 tools, `cash13_workbook` and
+`variance_summary`, and the same protocol versions as the Python checkout.
+Python also has `cash13_backtest`, which the native server lacks. For the
+2 shared tools, schemas, reply data, derived YAML and workbook cells are
+compared directly. The server identifies its Cargo version and
 uses native diagnostics. File access stays relative to the opened workspace.
 
 The workspace learning port covers `correction-record`, `correction-list`,
