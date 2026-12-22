@@ -52,9 +52,10 @@ def _checked_receivables(receivables: pd.DataFrame, weeks: int) -> pd.DataFrame:
     missing = {"invoice", "amount", "issued_on"} - set(receivables.columns)
     if missing:
         raise ValueError(f"receivables need columns invoice, amount and issued_on; missing {sorted(missing)}")
-    if receivables["invoice"].isna().any() or not all(str(v).strip() for v in receivables["invoice"]):
+    ids = receivables["invoice"].map(lambda v: str(v).strip())
+    if receivables["invoice"].isna().any() or not all(ids):
         raise ValueError("every receivable row needs an invoice identifier")
-    if receivables["invoice"].map(str).duplicated().any():
+    if ids.duplicated().any():
         raise ValueError("each invoice must appear once in receivables")
     amounts = pd.to_numeric(receivables["amount"], errors="coerce")
     if _any_bool(receivables["amount"]) or amounts.isna().any() or not (np.isfinite(amounts) & (amounts > 0)).all():

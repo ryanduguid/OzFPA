@@ -60,9 +60,10 @@ def _checked_bills(bills: pd.DataFrame) -> pd.DataFrame:
     missing = required - set(bills.columns)
     if missing:
         raise ValueError(f"bills need columns {sorted(required)}; missing {sorted(missing)}")
-    if bills["bill"].isna().any() or not all(str(v).strip() for v in bills["bill"]):
+    ids = bills["bill"].map(lambda v: str(v).strip())
+    if bills["bill"].isna().any() or not all(ids):
         raise ValueError("every bill row needs a bill identifier")
-    if bills["bill"].map(str).duplicated().any():
+    if ids.duplicated().any():
         raise ValueError("each bill must appear once")
     if bills["payee"].isna().any() or not all(isinstance(v, str) and v.strip() for v in bills["payee"]):
         raise ValueError("every bill row needs a payee name")
@@ -112,7 +113,11 @@ def _liquidity_safe(
         return False
     has_facility = "headroom" in weekly.columns
     liq_col = "headroom" if has_facility else "ending_cash"
-    liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0) if has_facility else max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
+    if has_facility:
+        auto_floor = float(cfg.min_cash) if cfg.auto_draw and cfg.min_cash is not None else 0.0
+        liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0, auto_floor)
+    else:
+        liq_floor = max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
     enforce_cash = has_facility and cfg.min_cash is not None and not cfg.auto_draw
     for week in range(discount_week, cfg.weeks + 1):
         delta = -net_payment if week < net_week else discount_amount
@@ -129,7 +134,12 @@ def evaluate_early_pay_discounts(
     *,
     annual_borrowing_rate: float,
 ) -> pd.DataFrame:
-    """Rank supplier early-pay discounts by net savings and verify weekly liquidity headroom."""
+    """Rank supplier early-pay discounts by net savings and verify weekly liquidity headroom.
+
+    Each bill is evaluated independently (not cumulatively) and assumes its full
+    amount is already scheduled in `cfg.disbursements` at `net_week` when due
+    inside the forecast window.
+    """
     if cfg.window_start is None:
         raise ValueError("evaluate_early_pay_discounts needs cfg.window_start")
     if isinstance(annual_borrowing_rate, bool) or not isinstance(annual_borrowing_rate, (int, float)):

@@ -81,6 +81,11 @@ def test_evaluate_discounts_respects_facility_headroom_and_cash_floor() -> None:
     out_ok = evaluate_early_pay_discounts(cfg_auto, bills, annual_borrowing_rate=0.08)
     assert bool(out_ok.at[0, "liquidity_safe"]) is True
     assert bool(out_ok.at[0, "recommend"]) is True
+    # Exhausted revolver with auto_draw=True still fails min_cash ($12k - $9.8k + $2k = $4.2k < $5k)
+    cfg_tight = _cfg(opening_cash=12_000.0, facility_limit=2_000.0, min_cash=5_000.0, auto_draw=True)
+    out_tight = evaluate_early_pay_discounts(cfg_tight, bills, annual_borrowing_rate=0.08)
+    assert bool(out_tight.at[0, "liquidity_safe"]) is False
+    assert bool(out_tight.at[0, "recommend"]) is False
     # Empty bills returns empty dataframe with exact columns
     empty = evaluate_early_pay_discounts(cfg_auto, bills.iloc[0:0], annual_borrowing_rate=0.08)
     assert empty.empty
