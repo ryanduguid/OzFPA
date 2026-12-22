@@ -78,11 +78,12 @@ exclude_also = ['if __name__ == "__main__":', 'if sys\.platform == "win32":']
 target-version = "py314"
 
 [tool.ruff.lint]
-# Pin the selection instead of inheriting it: blind except, pycodestyle errors,
-# Pyflakes and import sorting. Today this is ruff's default set plus "BLE" and
-# "I", but stating it means a ruff release cannot quietly add or drop a rule
-# from the merge gate.
-select = ["BLE", "E4", "E7", "E9", "F", "I"]
+# Pin the rules so a Ruff upgrade cannot silently change the merge gate.
+select = ["BLE", "E4", "E7", "E9", "F", "I", "RUF006", "S110", "S112", "C901"]
+
+[tool.ruff.lint.mccabe]
+# Lower the ceiling as the most complex existing functions are simplified.
+max-complexity = 33
 
 [tool.ruff.lint.per-file-ignores]
 # E402: these runners and their tests put the example or repository directory on
