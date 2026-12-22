@@ -23,6 +23,13 @@ minimum in `requires-python`; run lint and type checks in a Python 3.14 environm
 as CI does. Lint and the test lanes start together, so a lint failure does not hide a
 test result.
 
+## Documentation
+
+When adding a guide under `docs/`, link it from that folder’s `README.md`.
+Link each new folder’s index from its parent. Start at the
+[documentation index](docs/README.md) and follow the links to your guide.
+Run `release-policy check-docs-policy --repo .` to check the indexes and local links.
+
 ## The checks CI runs
 
 `ci-gates`, `public-fixtures-gates` and `codeql-gates` fail unless every job they cover
