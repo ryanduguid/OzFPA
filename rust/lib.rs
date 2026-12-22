@@ -5,6 +5,9 @@ mod actions;
 mod actuals;
 mod assumptions;
 mod bands;
+mod borrowing_base;
+#[cfg(test)]
+mod borrowing_base_tests;
 mod calendar;
 mod capital;
 mod cash13_exports;
@@ -31,6 +34,9 @@ mod dated;
 mod depreciation;
 mod depreciation_amount;
 mod depreciation_json;
+mod discounts;
+#[cfg(test)]
+mod discounts_tests;
 mod divestiture;
 mod divestiture_amount;
 mod driver_snapshot;
@@ -126,6 +132,10 @@ mod xero_report;
 pub use actions::{Action, risk_week_actions};
 pub use assumptions::{Assumption, AssumptionReport, model_assumptions};
 pub use bands::{BandSummary, CashFloorBands, DelayRange, Percentiles, WeekLow, cash_floor_bands};
+pub use borrowing_base::{
+    BorrowingBaseConfig, BorrowingBaseForecastWeek, BorrowingBaseWeek, ReceivableItem,
+    borrowing_base_forecast, borrowing_base_schedule,
+};
 pub use calendar::{
     FiscalSummary, complete_fy_summary_from_config, format_au_date, fy_half_label, fy_label,
     fy_month_range, fy_quarter_label, fy_summary, fy_summary_from_config, fy_year,
@@ -144,6 +154,9 @@ pub use collections::{Collection, Collections, Debtor, collections};
 pub use depreciation::{
     DepreciationEvidence, DepreciationMonth, MovementCheck, asset_movement, depreciation_schedule,
     load_depreciation_evidence,
+};
+pub use discounts::{
+    DiscountEvaluation, PayableBill, evaluate_early_pay_discounts, implied_annual_rate,
 };
 pub use divestiture::{DivestedForecast, ForecastCell, divest, net_debt_to_ebitda};
 pub use drivers::{
@@ -413,11 +426,11 @@ fn forecast_cases(
     ))
 }
 
-fn cent_round(x: f64) -> f64 {
+pub(crate) fn cent_round(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }
 
-fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
+pub(crate) fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
     if drawn.is_finite() && drawn < 0.0 {
         if (drawn * 100.0).round_ties_even() < 0.0 {
             return Err(format!(
@@ -440,7 +453,7 @@ impl Config {
         self.auto_draw || self.sweep_surplus
     }
 
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         weekly::window(self.weeks, self.window_start)?;
         magnitude(self.headroom_buffer, "headroom_buffer")?;
         magnitude(self.opening_drawn, "opening_drawn")?;
@@ -468,7 +481,12 @@ impl Config {
         Ok(())
     }
 
-    fn apply_policy(&self, mut balance: f64, mut drawn: f64, limit: f64) -> (f64, f64, f64, f64) {
+    pub(crate) fn apply_policy(
+        &self,
+        mut balance: f64,
+        mut drawn: f64,
+        limit: f64,
+    ) -> (f64, f64, f64, f64) {
         let (mut auto_draw, mut auto_repay) = (0.0, 0.0);
         if !balance.is_finite() || !drawn.is_finite() {
             return (balance, drawn, auto_draw, auto_repay);
@@ -502,7 +520,7 @@ impl Config {
         (balance, drawn, auto_draw, auto_repay)
     }
 
-    fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
+    pub(crate) fn project(&self, case: &Scenario) -> Result<Vec<Week>, String> {
         let receipts = totals(
             self,
             &self.receipts,
