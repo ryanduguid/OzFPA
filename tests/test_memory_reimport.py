@@ -11,9 +11,10 @@ from pyfpa.memory.reimport import compare_reimport
 
 
 def source(**changes):
-    return SourceRecord(**({"source_id": "xero", "kind": "local_file", "entity": "Demo",
-                           "location": "before.csv", "currency": "AUD",
-                           "extraction_method": "report export"} | changes))
+    return SourceRecord.model_validate({
+        "source_id": "xero", "kind": "local_file", "entity": "Demo",
+        "location": "before.csv", "currency": "AUD", "extraction_method": "report export",
+    } | changes)
 
 
 def test_identity_preserves_codes_tracking_and_leading_zeros():
