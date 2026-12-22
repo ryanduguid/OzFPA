@@ -8,11 +8,12 @@ checkout and the source data directory:
 python models/generated/close_handoff.py --output /local/demo/close-inputs
 ```
 
-From the Monthly Close Controls component in Accounting Review Pipeline:
+With `close-control` on your PATH from a
+[Monthly Close Controls release](https://github.com/ryanduguid/accounting-review-pipeline/releases):
 
 ```powershell
-uv run --locked close-control review --current /local/demo/close-inputs/current.csv --prior /local/demo/close-inputs/prior.csv --mapping /local/demo/close-inputs/mapping.csv --subledger /local/demo/close-inputs/subledger.csv --output /local/demo/close-pack
-uv run --locked close-control view --pack-dir /local/demo/close-pack
+close-control review --current /local/demo/close-inputs/current.csv --prior /local/demo/close-inputs/prior.csv --mapping /local/demo/close-inputs/mapping.csv --subledger /local/demo/close-inputs/subledger.csv --output /local/demo/close-pack
+close-control view --pack-dir /local/demo/close-pack
 ```
 
 The current trial balance uses the forecast's September balance sheet. Cash is
