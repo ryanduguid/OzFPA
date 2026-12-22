@@ -299,6 +299,10 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   and an optional `tolerance` (default 0.01) and returns `reconcile`'s lines,
   the lines outside tolerance, the line with the largest absolute variance and
   the net variance. A percentage against a zero actual is `null`.
+  `tolerance` is a proportion of the actual, not dollars: 0.01 is 1%, so 100,900
+  modelled against an actual of 100,000 is within the default. `openfpa reconcile-source`
+  is stricter: its `--tolerance` is also a proportion but defaults to 0, and its
+  `--abs-tolerance` defaults to 0.005 in currency units.
 
 A tool that refuses its arguments returns a result with `isError: true` and the
 reason, so the agent can correct the call. Register it with a client as a stdio

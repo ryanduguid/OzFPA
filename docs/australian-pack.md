@@ -55,9 +55,27 @@ data-access-recipe and industry-pack paths in CONTRIBUTING:
 
 Statutory rates are effective-dated YAML data files with official
 source URLs, verified at revenue offices (2026-08-20). Simplifications
-(grouping, QLD taper, WA diminishing threshold, surcharge tiers) are
-documented in the module docstrings. Not tax software: forecast-grade
-cash and P&L modelling only.
+(grouping, interstate apportionment, the VIC, QLD and WA deduction reductions
+and surcharge tiers) are documented in the module docstrings and the rate data
+notes. Not tax software: forecast-grade cash and P&L modelling only.
+
+Payroll tax is too low in 2 cases, because the forecast gives the full annual
+deduction in each jurisdiction:
+
+- Taxable wages in 2 or more jurisdictions other than SA and NT, where the
+  deduction should be apportioned. In 2026-27, $3 million in each of Queensland
+  and NSW forecasts $178,850 against $258,371.43.
+- Taxable wages in one state above $3 million in Victoria, $1.3 million in
+  Queensland or $1 million in WA, where the deduction reduces as wages rise. At
+  $6 million the forecast is 16.7% low in Victoria, 13.3% in WA and 12.5% in
+  Queensland.
+
+Tasmanian payroll tax is too high, because the forecast applies 6.1% to all
+wages above $1.25 million and the rate is 4% up to $2 million. At $1.6 million
+it forecasts $21,350 against $14,000.
+
+These invented examples count super in taxable wages. Recheck such forecasts
+with the state revenue office's calculator.
 
 SA uses a separate $1.5 million liability threshold and $600,000 deduction.
 The rate rises linearly from 0% to 4.95% across $1.5 million to $1.7 million

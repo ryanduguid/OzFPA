@@ -44,6 +44,27 @@ the funding decision stays with a person.
 [Australian scope and source dates](docs/australian-pack.md) ·
 [the case explained on the web](https://duguid.com.au/examples/profit-vs-cash-flow/)
 
+**Known issues in 0.19.0 (23 December 2026)**
+
+- **Payroll tax is too low** for an employer with taxable wages in 2 or more jurisdictions, and for a
+  single-state employer above $3 million in Victoria, $1.3 million in Queensland or $1 million
+  in WA. The forecast gives the full deduction in each state and does not reduce it as wages rise. In invented
+  2026-27 examples, $3 million of taxable wages (including super) in each of Queensland and NSW
+  forecasts $178,850 against $258,371.43, and $6 million in one state is 16.7% low in Victoria,
+  13.3% in WA and 12.5% in Queensland. Recheck those forecasts with the state revenue
+  office's calculator. Mixed wages that include SA or NT are refused.
+- **Tasmanian payroll tax is too high.** The forecast applies 6.1% to all wages above $1.25 million,
+  but the rate is 4% up to $2 million. Taxable wages of $1.6 million forecast $21,350 against $14,000.
+- **Super due dates are the latest possible** for paydays from 15 to 30 December 2026 (from
+  26 November for a first contribution with 20 business days), because the law does not settle
+  whether 24 and 31 December are business days. Plan for the fund to receive super by the
+  earlier date: for a payday on 18 December, 31 December rather than 5 January.
+- **Workbooks are replaced without asking.** `openfpa cash13` and the MCP `cash13_workbook` tool
+  overwrite an existing workbook of the same name. Use a new file name.
+- **The cash briefing and workbook omit the list of missing costs.** `cash13-from-export` does not
+  derive costs such as payroll and super, and only its YAML and JSON say so. Read the
+  assumptions at the top of the YAML before relying on either file.
+
 Run the [native cash planning commands](rust/README.md#reconcile-cash-plans)
 without Python. From a source checkout, `cargo run --locked --example utility_demo`
 reconciles the fictional invoice book and shows why the change in ledger
@@ -297,13 +318,13 @@ CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a
 It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
 
 **Does my data leave my computer?**
-No. The export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
+Not through OzFPA itself, but if an AI assistant calls the tools, that assistant's provider receives the inputs and results. Calculations run locally: the export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
 
 **What does it not do?**
 It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The [limits of the export step](docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.
 
 **Do I need desktop Excel to check the generated workbooks?**
-Yes, to verify live formula recalculation. Python generates the `.xlsx` workbooks without running Excel's calculation engine, so open them in desktop Excel with automatic calculation enabled before relying on calculated outputs.
+It depends on the workbook. The 13-week workbooks from `openfpa cash13` and `cash13_workbook` hold values, not formulas, so editing a cell changes nothing else: edit the YAML and build a new workbook. `openfpa model-export` and the Lumbridge and Harbour Light examples write formulas without running Excel's calculation engine, so open those in desktop Excel with automatic calculation enabled before relying on calculated outputs.
 
 **How does cross-client learning prevent client data leakage?**
 `pyfpa/portfolio` is default-deny. Mining and validation only propose candidates; nothing enters the shared library until a practitioner records an explicit `PromotionApproval` for that candidate. Read [SECURITY.md](SECURITY.md) and [`skills/fpa-portfolio-learn`](skills/fpa-portfolio-learn/SKILL.md) before promoting anything.
