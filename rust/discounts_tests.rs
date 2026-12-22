@@ -37,16 +37,18 @@ fn implied_apr_and_ranking_match_exact_discount_formula() {
     )
     .unwrap();
     let bills = vec![
-        bill("B1", "Small Supplier", 10_000.0, d(2026, 7, 6), 0.02),
+        bill("B1-B", "Small Supplier", 10_000.0, d(2026, 7, 6), 0.02),
+        bill("B1-A", "Tied Supplier", 10_000.0, d(2026, 7, 6), 0.02),
         bill("B2", "Big Supplier", 20_000.0, d(2026, 7, 6), 0.02),
         bill("B3-LOW", "Cheap Terms", 10_000.0, d(2026, 7, 6), 0.002),
     ];
     let ranked = evaluate_early_pay_discounts(&cfg, &bills, 0.08).unwrap();
     assert_eq!(ranked[0].bill, "B2");
-    assert_eq!(ranked[1].bill, "B1");
-    assert_eq!(ranked[2].bill, "B3-LOW");
+    assert_eq!(ranked[1].bill, "B1-A");
+    assert_eq!(ranked[2].bill, "B1-B");
+    assert_eq!(ranked[3].bill, "B3-LOW");
     assert!(ranked[0].recommend && ranked[0].liquidity_safe);
-    assert!(!ranked[2].recommend && ranked[2].net_saving < 0.0);
+    assert!(!ranked[3].recommend && ranked[3].net_saving < 0.0);
     assert_eq!(ranked[0].discount_amount, 400.0);
     assert_eq!(ranked[0].net_payment, 19_600.0);
     assert_eq!(ranked[0].implied_apr, 0.372449);
