@@ -53,6 +53,8 @@ the funding decision stays with a person.
   forecasts $178,850 against $258,371.43, and $6 million in one state is 16.7% low in Victoria,
   13.3% in WA and 12.5% in Queensland. Recheck those forecasts with the state revenue
   office's calculator. Mixed wages that include SA or NT are refused.
+- **Tasmanian payroll tax is too high.** The forecast applies 6.1% to all wages above $1.25 million,
+  but the rate is 4% up to $2 million. Taxable wages of $1.6 million forecast $21,350 against $14,000.
 - **Super due dates are the latest possible** for paydays from 15 to 30 December 2026 (from
   26 November for a first contribution with 20 business days), because the law does not settle
   whether 24 and 31 December are business days. Plan for the fund to receive super by the

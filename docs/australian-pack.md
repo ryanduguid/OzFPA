@@ -70,6 +70,10 @@ deduction in each jurisdiction:
   $6 million the forecast is 16.7% low in Victoria, 13.3% in WA and 12.5% in
   Queensland.
 
+Tasmanian payroll tax is too high, because the forecast applies 6.1% to all
+wages above $1.25 million and the rate is 4% up to $2 million. At $1.6 million
+it forecasts $21,350 against $14,000.
+
 These invented examples count super in taxable wages. Recheck such forecasts
 with the state revenue office's calculator.
 
