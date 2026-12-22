@@ -1,3 +1,13 @@
+# v0.19.0
+
+Released 22 December 2026. Includes PRs #471 and #472.
+
+Added:
+
+- Borrowing-base revolver capacity and AP early-payment discount evaluation across `pyfpa.cash13` and the native Rust `au-fpa-pack` crate (#471, #472):
+  - `pyfpa/cash13/borrowing_base.py` and `rust/borrowing_base.rs`: computes weekly eligible receivables (strictly under `max_ar_age_days`, default 90 days) and optional eligible inventory multiplied by advance rates (default 85% AR) less reserves, caps weekly revolver capacity at `min(facility_limit, borrowing_base)` across scheduled and auto-draw/surplus-sweep flows, and reports weekly `overadvance` and `overadvance_breach`.
+  - `pyfpa/cash13/discounts.py` and `rust/discounts.rs`: computes exact implied annualised prompt-payment rates (`d / (1 - d) * 365 / (net_days - discount_days)`), net dollar savings against a declared annual borrowing rate, and weekly cash/headroom liquidity-safety recommendations ranked by net savings.
+
 # v0.18.0
 
 Released 22 December 2026. Includes PR #469.
