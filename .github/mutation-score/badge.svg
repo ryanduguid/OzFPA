@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="471" height="22" viewBox="0 0 471 22" role="img" aria-label="Mutation score (AU calendar cases) 100.0% (4/4) · 2026-12-13 · 3681153f">
-  <title>Mutation score (AU calendar cases) 100.0% (4/4) · 2026-12-13 · 3681153f</title>
-  <clipPath id="b"><rect width="471" height="22" rx="4"/></clipPath>
+<svg xmlns="http://www.w3.org/2000/svg" width="318" height="22" viewBox="0 0 318 22" role="img" aria-label="Mutation score (AU calendar cases) · View report">
+  <title>Mutation score (AU calendar cases) · View report</title>
+  <clipPath id="b"><rect width="318" height="22" rx="4"/></clipPath>
   <g clip-path="url(#b)">
     <rect width="233" height="22" fill="#000000"/>
-    <rect x="233" width="238" height="22" fill="#66023C"/>
-    <rect x=".5" y=".5" width="470" height="21" rx="3.5" stroke="#E5E4E2" fill="none"/>
+    <rect x="233" width="85" height="22" fill="#66023C"/>
+    <rect x=".5" y=".5" width="317" height="21" rx="3.5" stroke="#E5E4E2" fill="none"/>
   </g>
   <g font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">
     <text x="116.5" y="15" fill="#E5E4E2" textLength="218" lengthAdjust="spacingAndGlyphs">Mutation score (AU calendar cases)</text>
-    <text x="352" y="15" fill="#E5E4E2" textLength="223" lengthAdjust="spacingAndGlyphs">100.0% (4/4) · 2026-12-13 · 3681153f</text>
+    <text x="275.5" y="15" fill="#E5E4E2" textLength="70" lengthAdjust="spacingAndGlyphs">View report</text>
   </g>
 </svg>
