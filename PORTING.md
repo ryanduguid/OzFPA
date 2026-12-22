@@ -204,6 +204,8 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | --- | --- |
 | `pyfpa/cash13/schemas.py` and `flows.py` | Checked inputs and the dates or weeks on which each flow falls |
 | `forecast.py` | Base weekly receipts, disbursements, net cash, closing balance and any headroom |
+| `borrowing_base.py` | Weekly eligible AR ageing, optional inventory advance, reserves, effective facility cap and overadvance detection |
+| `discounts.py` | Exact implied APR, net saving vs borrowing rate, weekly liquidity-floor checks and ranked early-pay recommendations |
 | `runway.py` and `scenarios.py` | Reusable adjusted inputs and ordered comparisons, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
 | `cash13/exports.py` and the Xero balance sheet reader | Weekly YAML from flat and report-style balance sheets and aged CSVs, including monthly or quarterly BAS, lodgment choices and separate opening PAYG withholding |
