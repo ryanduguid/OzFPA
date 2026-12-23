@@ -480,6 +480,22 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
     assert_eq!(fs::read_to_string(file("received.csv")).unwrap(), receipts);
     assert!(!file("cash.yaml").exists());
     fs::remove_file(file("cash.xlsx")).unwrap();
+    fs::write(file("cash.xlsx"), "an unrelated workbook").unwrap();
+    let entries = || fs::read_dir(dir.path()).unwrap().count();
+    let before = entries();
+    let refusal = call(json!({}));
+    assert_eq!(
+        refusal["result"]["content"][0]["text"],
+        "cash.xlsx already exists; pass overwrite: true to replace it",
+        "{refusal}"
+    );
+    assert_eq!(
+        fs::read(file("cash.xlsx")).unwrap(),
+        b"an unrelated workbook"
+    );
+    assert!(!file("cash.yaml").exists());
+    assert_eq!(entries(), before);
+    fs::remove_file(file("cash.xlsx")).unwrap();
     let response = call(json!({}));
     let result = &response["result"]["structuredContent"]["derived"];
     assert_eq!(

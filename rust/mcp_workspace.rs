@@ -11,7 +11,9 @@ use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 use same_file::Handle;
 use serde_json::value::RawValue;
 
-use crate::{mcp::string, python_text::quote, workbook_output::explain_no_hard_links};
+use crate::{
+    mcp::string, python_text::quote, workbook_output::explain_no_hard_links, xero_csv::file_error,
+};
 
 pub(crate) struct Workspace {
     root: PathBuf,
@@ -433,23 +435,22 @@ impl Staged {
 
     pub(crate) fn install_new(
         &self,
-        replace_workbook: impl FnOnce() -> io::Result<()>,
-    ) -> io::Result<()> {
-        let ours = Handle::from_file(self.temporary().open(PAYLOAD)?.into_std())?;
-        self.publish_new()?;
-        if let Err(error) = replace_workbook() {
-            // Concurrent tool calls can create YAML, but only a new .xlsx name
-            // can replace a file. Inspect the published file before removing it.
-            match self.remove_own_file(&ours) {
-                Ok(()) => return Err(error),
-                Err(rollback) => {
-                    return Err(io::Error::other(format!(
-                        "{error}. Could not remove the new config: {rollback}"
-                    )));
-                }
-            }
-        }
-        Ok(())
+        path: &Path,
+        publish_workbook: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let named = |error| file_error(path, error);
+        let staged = self.temporary().open(PAYLOAD).map_err(named)?;
+        let ours = Handle::from_file(staged.into_std()).map_err(named)?;
+        self.publish_new().map_err(named)?;
+        // Concurrent tool calls can create YAML, but only a new .xlsx name
+        // can replace a file. Inspect the published file before removing it.
+        publish_workbook().map_err(|error| match self.remove_own_file(&ours) {
+            Ok(()) => error,
+            Err(rollback) => format!(
+                "{error}. Could not remove the new config: {}",
+                named(rollback)
+            ),
+        })
     }
 
     fn remove_own_file(&self, ours: &Handle) -> io::Result<()> {

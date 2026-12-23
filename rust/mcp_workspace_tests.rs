@@ -119,7 +119,13 @@ fn unsuccessful_workbook_publication_removes_the_new_config() {
         .write_all(b"opening_cash: 10\n")
         .unwrap();
 
-    assert!(config.install_new(|| workbook.replace()).is_err());
+    assert!(
+        config
+            .install_new(Path::new("cash.yaml"), || {
+                workbook.replace().map_err(|error| error.to_string())
+            })
+            .is_err()
+    );
     assert!(!root.path().join("cash.yaml").exists());
     assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
     drop(config);
@@ -203,13 +209,12 @@ fn workbook_rollback_preserves_a_concurrent_replacement_and_reports_both_errors(
     let path = root.path().join("cash.yaml");
     let config = payload(&workspace, "cash.yaml", b"first");
     let error = config
-        .install_new(|| {
-            fs::rename(&path, root.path().join("old.yaml"))?;
-            fs::write(&path, b"second")?;
-            Err(io::Error::other("workbook unavailable"))
+        .install_new(Path::new("cash.yaml"), || {
+            fs::rename(&path, root.path().join("old.yaml")).unwrap();
+            fs::write(&path, b"second").unwrap();
+            Err("workbook unavailable".into())
         })
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
     assert!(
         error.contains("workbook unavailable") && error.contains("output changed"),
         "{error}"
@@ -224,12 +229,12 @@ fn workbook_rollback_accepts_an_already_removed_config() {
     let path = root.path().join("cash.yaml");
     let config = payload(&workspace, "cash.yaml", b"first");
     let error = config
-        .install_new(|| {
-            fs::remove_file(&path)?;
-            Err(io::Error::other("workbook unavailable"))
+        .install_new(Path::new("cash.yaml"), || {
+            fs::remove_file(&path).unwrap();
+            Err("workbook unavailable".into())
         })
         .unwrap_err();
-    assert_eq!(error.to_string(), "workbook unavailable");
+    assert_eq!(error, "workbook unavailable");
     assert!(!path.exists());
 }
 

@@ -465,6 +465,21 @@ mod tests {
     }
 
     #[test]
+    fn in_memory_export_refuses_a_folder_at_the_output_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("forecast.xlsx");
+        let kept = target.join("kept.txt");
+        fs::create_dir(&target).unwrap();
+        fs::write(&kept, "keep").unwrap();
+        assert_eq!(
+            cash13_to_excel("opening_cash: 500", None, &target).unwrap_err(),
+            "forecast.xlsx is not a regular file; choose another output path"
+        );
+        assert_eq!(fs::read_to_string(kept).unwrap(), "keep");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn workbook_cells_use_the_python_writers_precision() {
         assert_eq!(workbook_number(183914.22999999998), 183914.23);
         assert_eq!(workbook_number(0.000010100000000000001), 0.0000101);

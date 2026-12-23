@@ -20,7 +20,7 @@ use crate::{
     mcp_workspace::Workspace,
     python_text::{iso_date, quote},
     variance_summary,
-    workbook_output::{already_exists, check_archive},
+    workbook_output::{check_archive, publish_error},
     xero_csv::file_error,
 };
 
@@ -336,32 +336,21 @@ fn write_workbook_outputs(
     stage
         .check_inputs(protected)
         .map_err(|error| file_error(out, error))?;
-    if !overwrite
-        && workspace
-            .exists(out)
-            .map_err(|error| file_error(out, error))?
-    {
-        return Err(already_exists(out, "overwrite: true"));
-    }
+    let publish = || {
+        stage
+            .publish(overwrite)
+            .map_err(|error| publish_error(out, "overwrite: true", error))
+    };
     if let Source::Derived(export) = source {
         let yaml = export.yaml()?;
         let err = |e| file_error(config_path, e);
         let config = workspace.stage(config_path).map_err(err)?;
         let mut out_cfg = config.open().map_err(err)?;
         out_cfg.write_all(yaml.as_bytes()).map_err(err)?;
-        config
-            .install_new(|| {
-                stage
-                    .publish(overwrite)
-                    .map_err(|error| io::Error::other(file_error(out, error)))
-            })
-            .map_err(err)?;
+        config.install_new(config_path, publish)
     } else {
-        stage
-            .publish(overwrite)
-            .map_err(|error| file_error(out, error))?;
+        publish()
     }
-    Ok(())
 }
 
 pub(crate) fn workbook_summary(

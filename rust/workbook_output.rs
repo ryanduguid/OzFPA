@@ -14,7 +14,10 @@ use same_file::Handle;
 use serde::Serialize;
 use zip::{ZipArchive, result::ZipError};
 
-use crate::workbook::{SHEETS, build};
+use crate::{
+    workbook::{SHEETS, build},
+    xero_csv::file_error,
+};
 
 pub(crate) type ExportResult<T> = Result<T, Box<dyn Error>>;
 const SYMLINK_LIMIT: usize = 40;
@@ -202,7 +205,8 @@ pub(crate) fn existing_output(
         Err(error) => return Err(error.into()),
     };
     if !metadata.is_file() {
-        return Err("model export requires a regular destination file".into());
+        let name = path.file_name().unwrap_or_default().display();
+        return Err(format!("{name} is not a regular file; choose another output path").into());
     }
     if !inputs.is_empty() {
         #[cfg(unix)]
@@ -251,7 +255,15 @@ pub(crate) fn explain_no_hard_links(error: io::Error) -> io::Error {
     )
 }
 
-pub(crate) fn already_exists(path: &Path, option: &str) -> String {
+/// Name the output that could not be published, and the option that replaces it.
+pub(crate) fn publish_error(path: &Path, option: &str, error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => already_exists(path, option),
+        _ => file_error(path, error),
+    }
+}
+
+fn already_exists(path: &Path, option: &str) -> String {
     let name = path.file_name().unwrap_or_default().display();
     format!("{name} already exists; pass {option} to replace it")
 }
@@ -339,7 +351,10 @@ fn publish(
         // A file another process adds after the check is kept.
         tempfile::TempPath::try_from_path(staged)?
             .persist_noclobber(destination)
-            .map_err(|error| explain_no_hard_links(error.error))?;
+            .map_err(|error| {
+                let error = explain_no_hard_links(error.error);
+                publish_error(destination, "--overwrite", error)
+            })?;
     }
     Ok(())
 }

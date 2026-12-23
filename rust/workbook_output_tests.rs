@@ -59,7 +59,7 @@ fn ordinary_missing_output_paths_preserve_their_filename() {
     assert!(
         model_export(&config, &occupied, false)
             .unwrap_err()
-            .contains("regular destination file")
+            .contains("occupied.xlsx is not a regular file; choose another output path")
     );
     assert!(occupied.is_dir());
 }
@@ -131,6 +131,30 @@ fn a_file_created_after_staging_is_kept_without_overwrite() {
     );
     assert_eq!(fs::read(&target).unwrap(), b"another process");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+// The existence check follows links, so only publication meets a dangling one.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_created_after_staging_is_kept_without_overwrite() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("forecast.xlsx");
+    let prior = directory.path().join("prior.xlsx");
+    fs::write(&prior, b"prior workbook").unwrap();
+    let mut workbook = Workbook::new();
+    workbook.add_worksheet();
+    let result = publish(&target, &[], 1, false, |file| {
+        workbook.save_to_writer(file)?;
+        std::os::unix::fs::symlink("elsewhere.xlsx", &target)?;
+        Ok(())
+    });
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "forecast.xlsx already exists; pass --overwrite to replace it"
+    );
+    assert_eq!(fs::read_link(&target).unwrap(), Path::new("elsewhere.xlsx"));
+    assert_eq!(fs::read(&prior).unwrap(), b"prior workbook");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
 }
 
 #[test]
@@ -316,8 +340,12 @@ fn file_export_rejects_paths_that_cannot_be_written_to_the_receipt() {
 
 #[test]
 fn a_file_system_without_hard_links_is_named() {
-    let named = explain_no_hard_links(io::Error::from_raw_os_error(1)).to_string();
-    assert!(named.contains("does not support hard links"), "{named}");
+    let error = explain_no_hard_links(io::Error::from_raw_os_error(1));
+    let named = publish_error(Path::new("forecast.xlsx"), "--overwrite", error);
+    assert!(
+        named.starts_with("forecast.xlsx: this file system does not support hard links"),
+        "{named}"
+    );
     let taken = explain_no_hard_links(io::ErrorKind::AlreadyExists.into());
     assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
 }
