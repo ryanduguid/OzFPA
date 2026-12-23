@@ -1,3 +1,18 @@
+# v0.20.1
+
+Released 24 December 2026.
+
+Changed:
+
+- The Rust crate and `tools/driver-fetch` read and calculate dates with `jiff` 1.1.1 in place of `chrono`. Dates in
+  the crate's public types and arguments are now `jiff::civil::Date`, which holds years -9999 to 9999.
+- On Windows, the Rust `model-export` command dates its inputs in the time zone that the `TZ` environment variable
+  names, as it does on Linux and macOS. An empty or unknown `TZ` means UTC. It applies the daylight saving rules in
+  force when the file was saved.
+- The Rust `source-profile` command shows the stored number for a spreadsheet date after 31 December 9999.
+- A tax notice, super payment or supplier bill with a deadline after 31 December 9999 is refused with a message that
+  names its date.
+
 # v0.20.0
 
 Released 24 December 2026. Includes PRs #474-#481 and #483.
