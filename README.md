@@ -64,9 +64,13 @@ the funding decision stays with a person.
 - **Super due dates are the latest possible** for paydays from 15 to 30 December 2026 (from
   26 November for a first contribution with 20 business days), because the law does not settle
   whether 24 and 31 December are business days. Plan for the fund to receive super by the
-  earlier date: for a payday on 18 December, 31 December rather than 5 January.
-- **Workbooks are replaced without asking.** `openfpa cash13` and the MCP `cash13_workbook` tool
-  overwrite an existing workbook of the same name. Use a new file name.
+  earlier date: for a payday on 18 December, 31 December rather than 5 January. In 0.19.0 and
+  earlier the same fault affects paydays from 23 October to 2 November 2026 (from 6 October for
+  a first contribution), because of 3 November. The next release plans for the earliest possible
+  date and lists the later ones.
+- **Workbooks are replaced without asking.** In 0.19.0 and earlier, `openfpa cash13`,
+  `openfpa model-export` and the MCP `cash13_workbook` tool overwrite an existing workbook of the
+  same name. Use a new file name. The next release refuses unless you ask it to overwrite.
 - **The cash briefing and workbook omit the list of missing costs.** `cash13-from-export` does not
   derive costs such as payroll and super, and only its YAML and JSON say so. Read the
   assumptions at the top of the YAML before relying on either file.
@@ -191,7 +195,8 @@ or pass `"scenarios": "scenarios.yaml"` to `cash13_workbook`. A scenarios YAML
 file holds up to 8 named scenarios overriding existing flows, `extra_receipts`,
 `extra_payments` or `opening_cash`; OzFPA adds a `Scenarios` sheet beside
 `Forecast` and returns the base and each scenario with closing cash (`ending_cash`)
-and the lowest week (`min_week` and `min_cash`).
+and the lowest week (`min_week` and `min_cash`). After 0.19.0, an existing workbook is
+kept unless you pass `--overwrite`, or `"overwrite": true` through MCP.
 
 ### Backtest receipt timing
 

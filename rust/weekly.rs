@@ -138,6 +138,7 @@ pub(crate) fn adjusted(cfg: &Config, case: &Scenario) -> Result<Config, String> 
         sweep_surplus: cfg.sweep_surplus,
         min_liquidity: cfg.min_liquidity,
         window_start: cfg.window_start,
+        notes: cfg.notes.clone(),
     })
 }
 

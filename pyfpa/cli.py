@@ -542,6 +542,7 @@ def build_parser() -> JsonArgumentParser:
     )
     model_export_parser.add_argument("--config", required=True)
     model_export_parser.add_argument("--out", required=True)
+    model_export_parser.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
     model_export_parser.set_defaults(handler=command_model_export)
 
     cash13_export_parser = subparsers.add_parser(
@@ -582,6 +583,7 @@ def build_parser() -> JsonArgumentParser:
     cash13_parser.add_argument("--out", required=True)
     cash13_parser.add_argument(
         "--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
+    cash13_parser.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
     cash13_parser.set_defaults(handler=command_cash13)
 
     briefing_parser = subparsers.add_parser(

@@ -248,7 +248,39 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
     let data = &result["structuredContent"];
     assert_eq!(data["closing_cash"], 150.0, "{result}");
     assert_eq!(data["scenarios"].as_array().unwrap().len(), 2);
-    assert!(folder.join("book.xlsx").is_file());
+    let book = folder.join("book.xlsx");
+    assert!(book.is_file());
+
+    fs::write(&book, b"an unrelated workbook").unwrap();
+    let refusal = "book.xlsx already exists; pass overwrite: true to replace it";
+    for (args, reason) in [
+        (json!({"config":"saved.yaml","out":"book.xlsx"}), refusal),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","overwrite":false}),
+            refusal,
+        ),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","overwrite":"yes"}),
+            "overwrite must be a boolean",
+        ),
+    ] {
+        tool_error(workbook(args), reason);
+        assert_eq!(fs::read(&book).unwrap(), b"an unrelated workbook");
+    }
+    let replaced = workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true}));
+    assert_eq!(
+        replaced["structuredContent"]["closing_cash"], 150.0,
+        "{replaced}"
+    );
+    assert!(fs::read(&book).unwrap().starts_with(b"PK"));
+
+    fs::write(
+        folder.join("noted.yaml"),
+        "opening_cash: 1\nnotes: [Check super]\n",
+    )
+    .unwrap();
+    let noted = workbook(json!({"config":"noted.yaml","out":"noted.xlsx"}));
+    assert_eq!(noted["structuredContent"]["notes"], json!(["Check super"]));
 }
 
 #[test]
@@ -266,7 +298,9 @@ fn mcp_cli_recovers_and_preserves_the_actuals_order() {
     assert_eq!(output[0]["error"]["code"], -32700);
     assert_eq!(output[1]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(output[2]["result"]["resultType"], "complete");
-    assert_eq!(output[3]["result"]["tools"][0]["name"], "cash13_workbook");
+    let listed = &output[3]["result"]["tools"][0];
+    assert_eq!(listed["name"], "cash13_workbook");
+    assert_eq!(listed["annotations"]["destructiveHint"], true);
     let summary = &output[4]["result"]["structuredContent"];
     assert_eq!(summary["lines"][0]["line"], "z");
     assert_eq!(summary["largest_variance_line"], "z");
@@ -402,7 +436,7 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
     }
     fs::write(file("issued.csv"), &invoices).unwrap();
     fs::write(file("received.csv"), &receipts).unwrap();
-    let call = |change: Value| {
+    let call_to = |config: &str, change: Value| {
         let mut export = json!({
             "balance_sheet":"bank.csv","bank_accounts":["090"],"window_start":"2026-10-01",
             "balance_sheet_date":"2026-09-30","receivables":"open.csv","paid_invoices":"issued.csv",
@@ -416,9 +450,10 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
             .unwrap()
             .extend(change.as_object().unwrap().clone());
         let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
-            "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":export}}});
+            "name":"cash13_workbook","arguments":{"config":config,"out":"cash.xlsx","export":export}}});
         replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0)
     };
+    let call = |change| call_to("cash.yaml", change);
     for invalid in [
         json!({"loans":"loans.yaml"}),
         json!({"loans":[["Plant",10,"quarterly","2026-10-01",null]]}),
@@ -445,6 +480,21 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
     assert_eq!(refusal["result"]["isError"], true, "{refusal}");
     assert_eq!(fs::read_to_string(file("received.csv")).unwrap(), receipts);
     assert!(!file("cash.yaml").exists());
+    fs::remove_file(file("cash.xlsx")).unwrap();
+    fs::write(file("cash.xlsx"), "an unrelated workbook").unwrap();
+    let entries = || fs::read_dir(dir.path()).unwrap().count();
+    let before = entries();
+    let refusal = call_to("new/cash.yaml", json!({}));
+    assert_eq!(
+        refusal["result"]["content"][0]["text"],
+        "cash.xlsx already exists; pass overwrite: true to replace it",
+        "{refusal}"
+    );
+    assert_eq!(
+        fs::read(file("cash.xlsx")).unwrap(),
+        b"an unrelated workbook"
+    );
+    assert_eq!(entries(), before, "a refusal leaves no config folder");
     fs::remove_file(file("cash.xlsx")).unwrap();
     let response = call(json!({}));
     let result = &response["result"]["structuredContent"]["derived"];

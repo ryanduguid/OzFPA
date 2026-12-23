@@ -14,7 +14,10 @@ use same_file::Handle;
 use serde::Serialize;
 use zip::{ZipArchive, result::ZipError};
 
-use crate::workbook::{SHEETS, build};
+use crate::{
+    workbook::{SHEETS, build},
+    xero_csv::file_error,
+};
 
 pub(crate) type ExportResult<T> = Result<T, Box<dyn Error>>;
 const SYMLINK_LIMIT: usize = 40;
@@ -41,22 +44,24 @@ pub fn model_to_excel(
 ) -> Result<(), String> {
     let (mut workbook, _) = build(config, inputs_updated)?;
     let destination = destination(path.as_ref()).map_err(|error| error.to_string())?;
-    save_workbook(&mut workbook, &destination, &[]).map_err(|error| error.to_string())
+    save_workbook(&mut workbook, &destination, &[], true).map_err(|error| error.to_string())
 }
 
 /// Export an entity configuration file to an `.xlsx` destination.
 ///
 /// Stamp the workbook with the file's local modification date. Refuse output
 /// paths that identify the source, including symlinks and hard links.
+/// Refuse any other existing file unless `overwrite` is true.
 /// The paths recorded in the JSON receipt must be valid UTF-8.
 pub fn model_export(
     config: impl AsRef<Path>,
     path: impl AsRef<Path>,
+    overwrite: bool,
 ) -> Result<ModelExport, String> {
-    from_file(config.as_ref(), path.as_ref()).map_err(|error| error.to_string())
+    from_file(config.as_ref(), path.as_ref(), overwrite).map_err(|error| error.to_string())
 }
 
-fn from_file(config: &Path, path: &Path) -> ExportResult<ModelExport> {
+fn from_file(config: &Path, path: &Path, overwrite: bool) -> ExportResult<ModelExport> {
     let mut file = File::open(config).map_err(|error| format!("{}: {error}", config.display()))?;
     let mut yaml = String::new();
     file.read_to_string(&mut yaml)?;
@@ -76,9 +81,9 @@ fn from_file(config: &Path, path: &Path) -> ExportResult<ModelExport> {
         &input,
         "model export must not overwrite the source configuration",
     )];
-    existing_output(&destination, &sources)?;
+    check_output(&destination, &sources, overwrite)?;
     let (mut workbook, entity) = build(&yaml, Some(inputs_updated))?;
-    save_workbook(&mut workbook, &destination, &sources)?;
+    save_workbook(&mut workbook, &destination, &sources, overwrite)?;
     Ok(ModelExport {
         workbook_path: destination,
         sheets: SHEETS,
@@ -200,7 +205,8 @@ pub(crate) fn existing_output(
         Err(error) => return Err(error.into()),
     };
     if !metadata.is_file() {
-        return Err("model export requires a regular destination file".into());
+        let name = path.file_name().unwrap_or_default().display();
+        return Err(format!("{name} is not a regular file; choose another output path").into());
     }
     if !inputs.is_empty() {
         #[cfg(unix)]
@@ -217,6 +223,49 @@ pub(crate) fn existing_output(
         }
     }
     Ok(Some(metadata))
+}
+
+/// Refuse an existing output unless the caller asked to replace it.
+pub(crate) fn check_output(
+    path: &Path,
+    inputs: &[(&Handle, &str)],
+    overwrite: bool,
+) -> ExportResult<Option<fs::Metadata>> {
+    let existing = existing_output(path, inputs)?;
+    if existing.is_some() && !overwrite {
+        return Err(already_exists(path, "--overwrite").into());
+    }
+    Ok(existing)
+}
+
+/// Say why a new file could not be published on a file system without hard links.
+pub(crate) fn explain_no_hard_links(error: io::Error) -> io::Error {
+    // Unix reports EPERM (1). Windows reports ERROR_INVALID_FUNCTION (1) or
+    // ERROR_NOT_SUPPORTED (50).
+    let unsupported = error.kind() == io::ErrorKind::Unsupported
+        || error.raw_os_error() == Some(1)
+        || (cfg!(windows) && error.raw_os_error() == Some(50));
+    if !unsupported {
+        return error;
+    }
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this file system does not support hard links, so a new file cannot be saved without the risk of \
+         replacing another; save to a different drive, or allow the output to be overwritten",
+    )
+}
+
+/// Name the output that could not be published, and the option that replaces it.
+pub(crate) fn publish_error(path: &Path, option: &str, error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => already_exists(path, option),
+        _ => file_error(path, error),
+    }
+}
+
+pub(crate) fn already_exists(path: &Path, option: &str) -> String {
+    let name = path.file_name().unwrap_or_default().display();
+    format!("{name} already exists; pass {option} to replace it")
 }
 
 pub(crate) fn check_archive(file: &mut File, sheet_count: usize) -> ExportResult<()> {
@@ -255,17 +304,19 @@ pub(crate) fn save_workbook(
     workbook: &mut Workbook,
     destination: &Path,
     inputs: &[(&Handle, &str)],
+    overwrite: bool,
 ) -> ExportResult<()> {
     let sheets = workbook.worksheets().len();
-    replace(destination, inputs, sheets, |file| {
+    publish(destination, inputs, sheets, overwrite, |file| {
         Ok(workbook.save_to_writer(file)?)
     })
 }
 
-fn replace(
+fn publish(
     destination: &Path,
     inputs: &[(&Handle, &str)],
     sheets: usize,
+    overwrite: bool,
     write: impl FnOnce(&mut File) -> ExportResult<()>,
 ) -> ExportResult<()> {
     let mut builder = tempfile::Builder::new();
@@ -288,13 +339,23 @@ fn replace(
     write(&mut file)?;
     check_archive(&mut file, sheets)?;
     #[cfg(unix)]
-    if let Some(metadata) = existing_output(destination, inputs)? {
+    if let Some(metadata) = check_output(destination, inputs, overwrite)? {
         file.set_permissions(metadata.permissions())?;
     }
     #[cfg(not(unix))]
-    existing_output(destination, inputs)?;
+    check_output(destination, inputs, overwrite)?;
     drop(file);
-    fs::rename(staged, destination)?;
+    if overwrite {
+        fs::rename(staged, destination)?;
+    } else {
+        // A file another process adds after the check is kept.
+        tempfile::TempPath::try_from_path(staged)?
+            .persist_noclobber(destination)
+            .map_err(|error| {
+                let error = explain_no_hard_links(error.error);
+                publish_error(destination, "--overwrite", error)
+            })?;
+    }
     Ok(())
 }
 

@@ -303,5 +303,5 @@ fn cash13_exports_covers_bad_payroll_late_loans_and_non_utf8_workbook() {
 
     let cfg = dir.path().join("cfg.yaml");
     std::fs::write(&cfg, "opening_cash: 100\nweeks: 2\n").unwrap();
-    assert!(cash13_workbook(&cfg, dir.path().join(non_utf8_os(".xlsx")), None).is_err());
+    assert!(cash13_workbook(&cfg, dir.path().join(non_utf8_os(".xlsx")), None, false).is_err());
 }

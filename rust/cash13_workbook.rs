@@ -12,7 +12,7 @@ use same_file::Handle;
 use serde::Serialize;
 
 use crate::workbook_output::{
-    ExportResult, destination_with_missing_parents, existing_output, save_workbook,
+    ExportResult, check_output, destination_with_missing_parents, save_workbook,
 };
 use crate::{Facility, Forecast, MonthlyTable, Summary, cash13, monthly::month_start};
 
@@ -25,6 +25,9 @@ pub struct Cash13Workbook {
     pub runway: Cash13Runway,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scenarios: Option<Vec<Summary>>,
+    /// The configuration's notes, also on the workbook's Notes sheet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// Base cash trough and breach weeks, plus capacity when a facility is present.
@@ -52,14 +55,17 @@ impl From<&Summary> for Cash13Runway {
 
 /// Save a weekly cash forecast and, when supplied, its scenario comparison.
 ///
-/// File aliases of either input are refused. The JSON receipt requires a UTF-8
-/// resolved output path. Output directories are made after the forecast passes.
+/// File aliases of either input are refused, and so is any other existing file
+/// unless `overwrite` is true. The JSON receipt requires a UTF-8 resolved
+/// output path. Output directories are made after the forecast passes.
 pub fn cash13_workbook(
     config: impl AsRef<Path>,
     path: impl AsRef<Path>,
     scenarios: Option<&Path>,
+    overwrite: bool,
 ) -> Result<Cash13Workbook, String> {
-    from_files(config.as_ref(), path.as_ref(), scenarios).map_err(|error| error.to_string())
+    from_files(config.as_ref(), path.as_ref(), scenarios, overwrite)
+        .map_err(|error| error.to_string())
 }
 
 /// Save a weekly workbook from YAML already in memory.
@@ -73,7 +79,8 @@ pub fn cash13_to_excel(
 ) -> Result<(), String> {
     let forecast = cash13(config, scenarios)?;
     let destination = xlsx_destination(path.as_ref()).map_err(|error| error.to_string())?;
-    write(&forecast, scenarios.is_some(), &destination, &[]).map_err(|error| error.to_string())
+    write(&forecast, scenarios.is_some(), &destination, &[], true)
+        .map_err(|error| error.to_string())
 }
 
 /// Write a monthly forecast to an XLSX file, optionally with a Scenarios sheet.
@@ -102,7 +109,7 @@ fn monthly_export(
         check_scenarios(scenarios)?;
         scenarios_sheet(workbook.add_worksheet(), scenarios)?;
     }
-    save(&mut workbook, &destination, &[])
+    save(&mut workbook, &destination, &[], true)
 }
 
 fn monthly_sheet(sheet: &mut Worksheet, forecast: &MonthlyTable) -> ExportResult<()> {
@@ -211,6 +218,7 @@ fn from_files(
     config: &Path,
     path: &Path,
     scenarios: Option<&Path>,
+    overwrite: bool,
 ) -> ExportResult<Cash13Workbook> {
     let destination = xlsx_destination(path)?;
     if destination.to_str().is_none() {
@@ -225,10 +233,10 @@ fn from_files(
     if let Some((_, handle)) = &scenarios {
         inputs.push((handle, "the workbook must not overwrite the scenarios file"));
     }
-    existing_output(&destination, &inputs)?;
+    check_output(&destination, &inputs, overwrite)?;
     let has_scenarios = scenarios.is_some();
     let forecast = cash13(&config, scenarios.as_ref().map(|(yaml, _)| yaml.as_str()))?;
-    write(&forecast, has_scenarios, &destination, &inputs)?;
+    write(&forecast, has_scenarios, &destination, &inputs, overwrite)?;
     let base = &forecast.scenarios[0];
     Ok(Cash13Workbook {
         workbook_path: destination,
@@ -236,6 +244,7 @@ fn from_files(
         closing_cash: base.ending_cash,
         runway: base.into(),
         scenarios: has_scenarios.then_some(forecast.scenarios),
+        notes: forecast.notes,
     })
 }
 
@@ -244,21 +253,23 @@ fn write(
     has_scenarios: bool,
     destination: &Path,
     inputs: &[(&Handle, &str)],
+    overwrite: bool,
 ) -> ExportResult<()> {
     let mut workbook = build_workbook(forecast, has_scenarios)?;
-    save(&mut workbook, destination, inputs)
+    save(&mut workbook, destination, inputs, overwrite)
 }
 
 fn save(
     workbook: &mut Workbook,
     destination: &Path,
     inputs: &[(&Handle, &str)],
+    overwrite: bool,
 ) -> ExportResult<()> {
     let parent = destination
         .parent()
         .ok_or("the workbook needs an output directory")?;
     fs::create_dir_all(parent)?;
-    save_workbook(workbook, destination, inputs)
+    save_workbook(workbook, destination, inputs, overwrite)
 }
 
 pub(crate) fn build_workbook(
@@ -269,6 +280,14 @@ pub(crate) fn build_workbook(
     forecast_sheet(workbook.add_worksheet(), forecast)?;
     if has_scenarios {
         scenarios_sheet(workbook.add_worksheet(), &forecast.scenarios)?;
+    }
+    if !forecast.notes.is_empty() {
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("Notes")?;
+        sheet.write_string(0, 0, "note")?;
+        for (row, note) in (1..).zip(&forecast.notes) {
+            sheet.write_string(row, 0, note)?;
+        }
     }
     Ok(workbook)
 }
@@ -443,6 +462,21 @@ mod tests {
         let file = File::open(target).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
         assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
+    }
+
+    #[test]
+    fn in_memory_export_refuses_a_folder_at_the_output_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("forecast.xlsx");
+        let kept = target.join("kept.txt");
+        fs::create_dir(&target).unwrap();
+        fs::write(&kept, "keep").unwrap();
+        assert_eq!(
+            cash13_to_excel("opening_cash: 500", None, &target).unwrap_err(),
+            "forecast.xlsx is not a regular file; choose another output path"
+        );
+        assert_eq!(fs::read_to_string(kept).unwrap(), "keep");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]

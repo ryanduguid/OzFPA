@@ -372,6 +372,12 @@ def _payday_super_obligations(
             notes.append("20-business-day initial-contribution period applied.")
         if deadline.rejected_payment:
             notes.append("Rejected or returned payment does not extend the statutory due date.")
+        if deadline.later_possible_due_dates:
+            later = " or ".join(day.isoformat() for day in deadline.later_possible_due_dates)
+            notes.append(
+                f"This is the earliest possible due date. It could instead be {later}, because the law "
+                "does not settle whether every day counted is a business day."
+            )
         obligations.append(TaxObligation(
             TaxObligationType.PAYDAY_SUPER, entry.payday.isoformat(), deadline.due_date,
             deadline.due_date, cash_date, amount, "AU", deadline.as_at,

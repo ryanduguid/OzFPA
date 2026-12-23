@@ -38,6 +38,7 @@ def test_model_export_writes_xlsx_with_both_sheets(tmp_path, run_cli, existing, 
         str(config_path),
         "--out",
         str(out_path),
+        *(["--overwrite"] if existing else []),
     )
 
     assert result.returncode == 0
@@ -218,8 +219,8 @@ def test_failed_workbook_inspection_keeps_previous_export(tmp_path, run_cli, mon
 
     monkeypatch.setattr(reporting, "load_workbook", fail_read)
     result = run_cli("model-export", str(tmp_path), "--config",
-                     str(ROOT / "examples/ridgeline/config.yaml"), "--out", str(out_path))
+                     str(ROOT / "examples/ridgeline/config.yaml"), "--out", str(out_path), "--overwrite")
     assert result.returncode == 1
-    assert output_json(result)["error"]["type"] == "export_failed"
+    assert "cannot inspect workbook" in output_json(result)["error"]["message"]
     assert out_path.read_bytes() == b"previous report"
     assert set(tmp_path.iterdir()) == before

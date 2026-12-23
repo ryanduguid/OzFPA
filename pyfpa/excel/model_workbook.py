@@ -543,7 +543,7 @@ def _parts_check(total_row: int, parts: list[int], summed: bool) -> _RowTemplate
 
 
 def model_to_excel(
-    cfg: EntityConfig, path: str | Path, *, inputs_updated: date | None = None,
+    cfg: EntityConfig, path: str | Path, *, inputs_updated: date | None = None, overwrite: bool = True,
 ) -> None:
     """Compile an EntityConfig into a live-formula workbook at `path`.
 
@@ -555,7 +555,8 @@ def model_to_excel(
 
     The Python engine runs first and its ValueError propagates before anything is
     written, so the workbook never shows a forecast the engine refuses, such as
-    one whose balances imply negative receipts.
+    one whose balances imply negative receipts. An existing file is replaced
+    unless `overwrite` is false.
     """
     cfg = _validated_snapshot(cfg)
     if cfg.working_capital.collection_profile is not None:
@@ -589,7 +590,7 @@ def model_to_excel(
         ws_assump["D1"] = inputs_updated
         ws_assump["D1"].number_format = DATE_FORMAT
 
-    with staged_output(path) as staged:
+    with staged_output(path, overwrite=overwrite) as staged:
         with staged.open("wb") as stream:
             wb.save(stream)
         with staged.open("rb") as stream:

@@ -21,7 +21,7 @@ use std::{
 };
 
 const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIOS.yaml]
-       au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml]
+       au-fpa-pack cash13-workbook CONFIG.yaml OUTPUT.xlsx [--scenarios SCENARIOS.yaml] [--overwrite]
        au-fpa-pack cash13-decisions CONFIG.yaml --scenarios SCENARIOS.yaml
        au-fpa-pack opening-buffer CONFIG.yaml --floor AMOUNT
        au-fpa-pack manifest-write DIRECTORY [--unhashed RELATIVE_FILE]...
@@ -112,7 +112,7 @@ const USAGE: &str = "Usage: au-fpa-pack cash13 CONFIG.yaml [--scenarios SCENARIO
        au-fpa-pack forecast-review CONFIG.json
        au-fpa-pack figure-ties CONFIG.json
        au-fpa-pack model-assumptions CONFIG.yaml [--previous PREVIOUS.yaml]
-       au-fpa-pack model-export CONFIG.yaml OUTPUT.xlsx
+       au-fpa-pack model-export CONFIG.yaml OUTPUT.xlsx [--overwrite]
        au-fpa-pack divest CONFIG.json
        au-fpa-pack net-debt-to-ebitda CONFIG.json
        au-fpa-pack price-volume-mix CONFIG.yaml
@@ -171,6 +171,13 @@ fn option<'a>(args: &'a [OsString], name: &str) -> Result<Option<&'a Path>, &'st
         [] => Ok(None),
         [flag, file] if flag == name => Ok(Some(Path::new(file))),
         _ => Err(USAGE),
+    }
+}
+
+fn overwrite(args: &[OsString]) -> (&[OsString], bool) {
+    match args {
+        [flag, rest @ ..] | [rest @ .., flag] if flag == "--overwrite" => (rest, true),
+        _ => (args, false),
     }
 }
 
@@ -369,7 +376,10 @@ fn file_report(command: &str, args: &[OsString]) -> Report {
                 previous.as_deref(),
             )?)
         }
-        ("model-export", [config, output]) => json(au_fpa_pack::model_export(config, output)?),
+        ("model-export", [config, output, rest @ ..]) => match overwrite(rest) {
+            ([], replace) => json(au_fpa_pack::model_export(config, output, replace)?),
+            _ => Err(USAGE.into()),
+        },
         ("driver-snapshot", _) => driver_cli::run(args),
         _ => calculation(command, args),
     }

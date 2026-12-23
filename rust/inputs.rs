@@ -95,6 +95,14 @@ pub struct Config {
     pub min_liquidity: Option<f64>,
     #[serde(default, deserialize_with = "iso_date")]
     pub window_start: Option<NaiveDate>,
+    /// What the reader must check, such as a payment left out. The workbook
+    /// and command output repeat these.
+    #[serde(
+        default,
+        deserialize_with = "non_null",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub notes: Vec<String>,
 }
 
 pub fn horizon() -> usize {

@@ -83,6 +83,13 @@ fn add_super_and_payroll(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Re
             row.notes
                 .push_str(" Rejected or returned payment does not extend the statutory due date.");
         }
+        if !d.later_possible_due_dates.is_empty() {
+            row.notes.push_str(&format!(
+                " This is the earliest possible due date. It could instead be {}, because the law \
+                 does not settle whether every day counted is a business day.",
+                payday_super::alternatives(&d.later_possible_due_dates)
+            ));
+        }
         rows.push(row);
     }
     for entry in std::mem::take(&mut input.payroll_tax) {

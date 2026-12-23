@@ -394,7 +394,7 @@ def test_cli_cash13_refuses_bad_inputs_without_touching_existing_workbook(tmp_pa
         bad_scenarios.write_text(text, encoding="utf-8")
         res = run_cli(
             "cash13", str(tmp_path),
-            "--config", str(config_path), "--scenarios", str(bad_scenarios), "--out", str(existing),
+            "--config", str(config_path), "--scenarios", str(bad_scenarios), "--out", str(existing), "--overwrite",
         )
         assert res.returncode == 1
         assert json.loads(res.stdout)["error"]["type"] == "invalid_cash13"

@@ -126,6 +126,10 @@ class Cash13Config(BaseModel):
     # 7(n - 1) days, as gst_weekly_flows and settlement_weekly_flows count.
     # Monthly and quarterly flows need it to place their dates.
     window_start: date | None = None
+    # What the reader must check, such as a payment left out. The workbook,
+    # briefing and command output repeat these. Left out when empty: 0.19.0 and
+    # earlier refuse a configuration that has it.
+    notes: list[str] = Field(default_factory=list, exclude_if=lambda notes: not notes)
 
     @field_validator("opening_drawn", mode="before")
     @classmethod

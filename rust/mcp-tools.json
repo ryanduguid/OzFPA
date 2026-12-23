@@ -2,7 +2,7 @@
   {
     "name": "cash13_workbook",
     "title": "13-week cash flow workbook",
-    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 8 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions. The balance sheet must be as at the day before window_start: the date it prints, or balance_sheet_date for a flat file, which prints none.",
+    "description": "Build the 13-week direct-method cash flow from a Cash13Config YAML file and write it to an .xlsx workbook; returns the cash trough, closing cash and the weeks below zero. With scenarios (a YAML file of up to 8 named scenarios, each overriding flows, extra weekly receipts or payments and opening cash), also add a Scenarios sheet and return each scenario beside the base with its closing cash and lowest week. With export, first derive the config file (which must not exist yet) from a balance sheet export and optional aged receivables and payables exports, and return the derivation's assumptions. The balance sheet must be as at the day before window_start: the date it prints, or balance_sheet_date for a flat file, which prints none. An existing workbook at out is refused unless overwrite is true.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -224,6 +224,11 @@
         "scenarios": {
           "type": "string",
           "description": "Path relative to the server folder."
+        },
+        "overwrite": {
+          "type": "boolean",
+          "default": false,
+          "description": "Replace an existing workbook at out."
         }
       },
       "required": [
@@ -231,6 +236,11 @@
         "out"
       ],
       "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
     }
   },
   {
