@@ -96,6 +96,8 @@ assert_eq!(base.receipts[0].start_week, 2);
 au-fpa-pack cash13-workbook cash13.yaml cash13.xlsx --scenarios scenarios.yaml
 ```
 
+An existing workbook is refused. Add `--overwrite` to replace it.
+
 The workbook always includes Forecast. Supplying a scenarios file adds
 Scenarios, even when the file contains only an empty list. Scenario labels
 are text, missing breach weeks are blank and week lists appear in order.
@@ -352,8 +354,10 @@ Unknown arguments return a tool error before any workbook is written.
 Use paths relative to the workspace. The server holds the workspace open
 for the session and checks file identities before replacing a workbook.
 It prepares and verifies the workbook before publishing derived YAML
-and removes that YAML if workbook publication fails. Derived YAML requires
-a filesystem that supports hard links for exclusive publication.
+and removes that YAML if workbook publication fails. An existing workbook
+is refused unless you pass `overwrite: true`. Derived YAML, and a workbook
+written without `overwrite`, require a filesystem that supports hard links
+for exclusive publication.
 On Windows, staged files inherit the destination directory's permissions.
 The request limit is 8 MiB per line.
 
@@ -1154,7 +1158,8 @@ tabs. Open the workbook in an application that recalculates Excel formulas.
 The command runs the cash forecast before saving. It supports 1 to 120
 months with days-based receivables and inventory and the monthly tax
 approximation. It uses the native YAML scalar types and merge rules described
-above. A verified file replaces the destination atomically. The output
+above. An existing destination is refused unless you add `--overwrite`,
+and then a verified file replaces it atomically. The output
 cannot link to the configuration. The receipt records both paths as UTF-8.
 Expand home-directory shortcuts in your shell. Excel limits the debt checks
 to 255 instruments and each formula to 8,192 characters.

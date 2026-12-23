@@ -6,6 +6,7 @@ use std::{
 };
 
 use indexmap::IndexMap;
+use rust_xlsxwriter::Workbook;
 use same_file::Handle;
 use serde_json::{Value, json, value::RawValue};
 
@@ -19,7 +20,7 @@ use crate::{
     mcp_workspace::Workspace,
     python_text::{iso_date, quote},
     variance_summary,
-    workbook_output::check_archive,
+    workbook_output::{already_exists, check_archive},
     xero_csv::file_error,
 };
 
@@ -321,11 +322,10 @@ fn write_workbook_outputs(
     out: &Path,
     config_path: &Path,
     source: Source,
-    forecast: &crate::Forecast,
-    has_scenarios: bool,
+    mut xlsx: Workbook,
     protected: &Protected,
+    overwrite: bool,
 ) -> Result<(), String> {
-    let mut xlsx = build_workbook(forecast, has_scenarios).map_err(|error| error.to_string())?;
     let stage = workspace
         .stage(out)
         .map_err(|error| file_error(out, error))?;
@@ -336,15 +336,30 @@ fn write_workbook_outputs(
     stage
         .check_inputs(protected)
         .map_err(|error| file_error(out, error))?;
+    if !overwrite
+        && workspace
+            .exists(out)
+            .map_err(|error| file_error(out, error))?
+    {
+        return Err(already_exists(out, "overwrite: true"));
+    }
     if let Source::Derived(export) = source {
         let yaml = export.yaml()?;
         let err = |e| file_error(config_path, e);
         let config = workspace.stage(config_path).map_err(err)?;
         let mut out_cfg = config.open().map_err(err)?;
         out_cfg.write_all(yaml.as_bytes()).map_err(err)?;
-        config.install_new(|| stage.replace()).map_err(err)?;
+        config
+            .install_new(|| {
+                stage
+                    .publish(overwrite)
+                    .map_err(|error| io::Error::other(file_error(out, error)))
+            })
+            .map_err(err)?;
     } else {
-        stage.replace().map_err(|error| file_error(out, error))?;
+        stage
+            .publish(overwrite)
+            .map_err(|error| file_error(out, error))?;
     }
     Ok(())
 }
@@ -405,6 +420,11 @@ fn workbook_paths(
 
 fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
     let (config_path, out, scenarios_path) = workbook_paths(workspace, args)?;
+    let overwrite = match args.get("overwrite").map(|value| value.get()) {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => return Err("overwrite must be a boolean".into()),
+    };
     let config_message = "out must not overwrite the configuration";
     let scenarios_message = "out must not overwrite the scenarios file";
     let mut protected = Vec::new();
@@ -435,14 +455,15 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
         .transpose()?;
     let forecast = cash13_from_config(config, scenarios.as_deref())?;
     let result = workbook_summary(&out, &forecast, &source, scenarios.is_some())?;
+    let xlsx = build_workbook(&forecast, scenarios.is_some()).map_err(|error| error.to_string())?;
     write_workbook_outputs(
         workspace,
         &out,
         &config_path,
         source,
-        &forecast,
-        scenarios.is_some(),
+        xlsx,
         &protected,
+        overwrite,
     )?;
     Ok(result)
 }

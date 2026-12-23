@@ -27,6 +27,7 @@ pyfpa.model_to_excel(cfg, "model.xlsx")
 ```
 
 Or via CLI: `python3 -m pyfpa.cli model-export <company-root> --config config.yaml --out model.xlsx`.
+Add `--overwrite` to replace an existing workbook.
 
 The workbook has an Assumptions sheet (every driver a named, editable cell:
 growth, COGS pct, seasonality, DSO/DIO/DPO, debt, tax, D&A, capex) and a Model

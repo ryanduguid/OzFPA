@@ -1,3 +1,13 @@
+# Unreleased
+
+Fixed:
+
+- `openfpa cash13`, `openfpa model-export` and the MCP `cash13_workbook` tool no longer replace an existing workbook
+  without asking. They refuse it, name the option and leave the file as it was; pass `--overwrite`, or
+  `overwrite: true` through MCP, to replace it. The Rust `cash13-workbook` and `model-export` commands and MCP server
+  follow the same rule, and `cash13_workbook` and `model_export` in the crate take an `overwrite` argument. A file that
+  another process creates during the write is kept too. Scripts that rebuild a workbook at the same path need the option.
+
 # v0.19.0
 
 Released 22 December 2026. Includes PRs #471 and #472.

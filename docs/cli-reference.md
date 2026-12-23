@@ -230,14 +230,16 @@ asserts these flows.
 
 ### 13-week cash workbook and scenario compare
 
-`openfpa cash13 <folder> --config cash13.yaml --out cash13.xlsx [--scenarios scenarios.yaml]`
+`openfpa cash13 <folder> --config cash13.yaml --out cash13.xlsx [--scenarios scenarios.yaml] [--overwrite]`
 builds the 13-week forecast workbook (`Forecast` sheet) and emits JSON with
 `closing_cash` and `runway`. Pass `--scenarios` with a YAML file holding a
 top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `disbursements`, `add_receipts`, `add_disbursements`, `extra_receipts`,
 `extra_payments` or `opening_cash`) to add a `Scenarios` sheet and return
 `scenarios` comparing the base and each scenario side by side with
-`ending_cash` and `min_week`.
+`ending_cash` and `min_week`. An existing `--out` is refused as `invalid_cash13`
+unless `--overwrite` is passed. `model-export` follows the same rule and
+reports `export_failed`.
 
 ### 13-week cash briefing
 
@@ -291,7 +293,8 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   `extra_payments` or `opening_cash`), it adds a `Scenarios` sheet and returns
   `scenarios` side by side with closing cash (`ending_cash`) and the lowest
   week (`min_week` and `min_cash`). Each export and scenario path is confined
-  like `config`, and an existing `config` is never replaced.
+  like `config`, and an existing `config` is never replaced. An existing `out`
+  is refused unless `overwrite` is `true`.
 - `cash13_backtest` takes `paid_invoices` and `paid_receipts` CSV paths,
   `as_of_dates` (a list of `YYYY-MM-DD` cutoffs) and an optional `weeks`
   (1 to 52, default 13), and returns what `cash13-backtest` returns. It writes nothing.

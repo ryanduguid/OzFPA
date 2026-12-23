@@ -18,7 +18,7 @@ fn empty_required_parts_leave_prior_output_intact() {
         let mut workbook = Workbook::new();
         workbook.add_worksheet();
         crate::workbook_tests::edit_part(workbook, &staged, part, |_| Some(String::new()));
-        let result = replace(&target, &[], 1, |file| {
+        let result = publish(&target, &[], 1, true, |file| {
             io::copy(&mut File::open(&staged)?, file)?;
             Ok(())
         });
@@ -49,7 +49,7 @@ fn ordinary_missing_output_paths_preserve_their_filename() {
     fs::write(&config, include_str!("model.yaml")).unwrap();
     let wrong = root.join("statement.csv");
     assert!(
-        model_export(&config, &wrong)
+        model_export(&config, &wrong, false)
             .unwrap_err()
             .contains(".xlsx output path")
     );
@@ -57,7 +57,7 @@ fn ordinary_missing_output_paths_preserve_their_filename() {
     let occupied = root.join("occupied.xlsx");
     fs::create_dir(&occupied).unwrap();
     assert!(
-        model_export(&config, &occupied)
+        model_export(&config, &occupied, false)
             .unwrap_err()
             .contains("regular destination file")
     );
@@ -99,7 +99,7 @@ fn incomplete_workbook_leaves_existing_destination_and_link_intact() {
     fs::hard_link(&target, &hardlink).unwrap();
     let prior = fs::metadata(&target).unwrap().permissions();
     for fail_writer in [false, true] {
-        let result = replace(&target, &[], 3, |file| {
+        let result = publish(&target, &[], 3, true, |file| {
             file.write_all(b"partial output")?;
             if fail_writer {
                 return Err(io::Error::other("final write failed").into());
@@ -115,6 +115,25 @@ fn incomplete_workbook_leaves_existing_destination_and_link_intact() {
 }
 
 #[test]
+fn a_file_created_after_staging_is_kept_without_overwrite() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("forecast.xlsx");
+    let mut workbook = Workbook::new();
+    workbook.add_worksheet();
+    let result = publish(&target, &[], 1, false, |file| {
+        workbook.save_to_writer(file)?;
+        fs::write(&target, b"another process")?;
+        Ok(())
+    });
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "forecast.xlsx already exists; pass --overwrite to replace it"
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"another process");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn missing_worksheet_keeps_previous_workbook() {
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("forecast.xlsx");
@@ -122,7 +141,9 @@ fn missing_worksheet_keeps_previous_workbook() {
     let mut workbook = Workbook::new();
     workbook.add_worksheet();
 
-    let result = replace(&target, &[], 2, |file| Ok(workbook.save_to_writer(file)?));
+    let result = publish(&target, &[], 2, true, |file| {
+        Ok(workbook.save_to_writer(file)?)
+    });
     assert!(result.is_err());
     assert_eq!(fs::read(&target).unwrap(), b"prior workbook");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -143,7 +164,8 @@ fn replaces_unreadable_regular_workbook_and_preserves_permissions() {
     let mut workbook = Workbook::new();
     workbook.add_worksheet();
 
-    save_workbook(&mut workbook, &target, &[(&input, "would replace config")]).unwrap();
+    let inputs = [(&input, "would replace config")];
+    save_workbook(&mut workbook, &target, &inputs, true).unwrap();
     assert_eq!(
         fs::metadata(&target).unwrap().permissions().mode() & 0o777,
         0
@@ -169,7 +191,7 @@ fn replacement_rechecks_scenario_identity_after_staging() {
     let mut workbook = Workbook::new();
     workbook.add_worksheet();
 
-    let result = replace(&target, &inputs, 1, |file| {
+    let result = publish(&target, &inputs, 1, true, |file| {
         workbook.save_to_writer(file)?;
         fs::hard_link(&scenarios, &target)?;
         Ok(())
@@ -204,7 +226,7 @@ fn file_export_refuses_a_hard_link_to_the_input() {
     fs::write(&config, yaml).unwrap();
     fs::hard_link(&config, &destination).unwrap();
 
-    let error = model_export(&config, &destination).unwrap_err();
+    let error = model_export(&config, &destination, true).unwrap_err();
     assert!(error.contains("must not overwrite the source"));
     assert!(same_file::is_same_file(&config, &destination).unwrap());
     assert_eq!(fs::read_to_string(config).unwrap(), yaml);
@@ -279,7 +301,7 @@ fn file_export_rejects_paths_that_cannot_be_written_to_the_receipt() {
 
     for (source, output) in [(&invalid_config, &target), (&config, &link)] {
         assert!(
-            model_export(source, output)
+            model_export(source, output, true)
                 .unwrap_err()
                 .contains("UTF-8 paths")
         );

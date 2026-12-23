@@ -117,19 +117,21 @@ def _validate_excel_frame(frame: pd.DataFrame, *, nullable_columns: frozenset[st
 
 
 def forecast_to_excel(
-    forecast_df: pd.DataFrame, path: str | Path, comparison: pd.DataFrame | None = None
+    forecast_df: pd.DataFrame, path: str | Path, comparison: pd.DataFrame | None = None,
+    *, overwrite: bool = True,
 ) -> None:
     """Write a forecast DataFrame to an .xlsx workbook (sheet 'Forecast').
 
     A scenario `comparison` from `compare_scenarios` adds a 'Scenarios' sheet with one
-    row a scenario, each list of weeks written as comma-separated numbers."""
+    row a scenario, each list of weeks written as comma-separated numbers. An existing
+    file is replaced unless `overwrite` is false."""
     # The stream carries no suffix, so pandas always writes xlsx bytes.
     if Path(path).suffix.lower() != ".xlsx":
         raise ValueError(f"forecast_to_excel writes .xlsx only, not {Path(path).name}")
     _validate_excel_frame(forecast_df)
     if comparison is not None:
         _validate_excel_frame(comparison, nullable_columns=_NULLABLE_COMPARISON_COLUMNS)
-    with staged_output(path) as staged:
+    with staged_output(path, overwrite=overwrite) as staged:
         with staged.open("wb") as stream:
             if comparison is None:
                 forecast_df.to_excel(stream, sheet_name="Forecast")

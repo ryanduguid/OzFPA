@@ -11,6 +11,7 @@ from typing import cast
 import yaml
 
 from pyfpa.cli_helpers import _failure, _require_initialized, _root, _success
+from pyfpa.io.atomic import refuse_existing
 from pyfpa.memory.workspace import Workspace
 
 
@@ -52,9 +53,10 @@ def command_model_export(args: argparse.Namespace) -> int:
             raise ValueError("model export requires an .xlsx output path")
         if out_path.exists() and out_path.samefile(args.config):
             raise ValueError("model export must not overwrite the source configuration")
+        refuse_existing(out_path, args.overwrite)
         # The configuration file's own modification date is when the inputs last changed.
         inputs_updated = date.fromtimestamp(Path(args.config).stat().st_mtime)
-        model_to_excel(cfg, out_path, inputs_updated=inputs_updated)
+        model_to_excel(cfg, out_path, inputs_updated=inputs_updated, overwrite=args.overwrite)
     except Exception as exc:
         return _failure("model-export", root, "export_failed", str(exc))
     return _success(
@@ -117,11 +119,12 @@ def command_cash13(args: argparse.Namespace) -> int:
             raise ValueError("the workbook must not overwrite the configuration")
         if args.scenarios is not None and out.exists() and out.samefile(args.scenarios):
             raise ValueError("the workbook must not overwrite the scenarios file")
+        refuse_existing(out, args.overwrite)
         cfg = load_cash13_config(args.config)
         weekly = cash13_forecast(cfg)
         table = None if args.scenarios is None else compare_scenarios(cfg, load_cash13_scenarios(args.scenarios))
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table)
+        forecast_to_excel(weekly, out, table, overwrite=args.overwrite)
     except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as exc:
         return _failure("cash13", root, "invalid_cash13", str(exc))
     data = {"workbook_path": str(out), "weeks": cfg.weeks, "closing_cash": float(weekly["ending_cash"].iloc[-1]),
@@ -143,8 +146,7 @@ def command_cash13_briefing(args: argparse.Namespace) -> int:
     try:
         if out.suffix.lower() != ".html":
             raise ValueError("the briefing must be an .html path")
-        if out.exists() and not args.overwrite:
-            raise ValueError(f"{out.name} already exists; pass --overwrite to replace it")
+        refuse_existing(out, args.overwrite)
         if out.exists() and out.samefile(args.config):
             raise ValueError("the briefing must not overwrite the configuration")
         cfg = load_cash13_config(args.config)

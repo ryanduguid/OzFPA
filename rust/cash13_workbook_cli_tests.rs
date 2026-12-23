@@ -189,6 +189,7 @@ fn cash13_workbook_cli_preserves_inputs_and_prior_output_when_refusing() {
         "cash13-workbook",
         config_arg,
         output_arg,
+        "--overwrite",
         "--scenarios",
         scenario_arg,
     ]);
@@ -196,4 +197,39 @@ fn cash13_workbook_cli_preserves_inputs_and_prior_output_when_refusing() {
     assert!(output.stdout.is_empty() && !output.stderr.is_empty());
     assert_eq!(fs::read(&out).unwrap(), before);
     assert_eq!(fs::read_to_string(&config).unwrap(), CONFIG);
+}
+
+#[test]
+fn workbook_commands_keep_an_existing_file_unless_told_to_replace_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("inputs.yaml");
+    let out = folder.path().join("Client FS.xlsx");
+    fs::write(&config, CONFIG).unwrap();
+    for (command, source, sheet) in [
+        ("cash13-workbook", config.to_str().unwrap(), "Forecast"),
+        ("model-export", "rust/model.yaml", "Model"),
+    ] {
+        let arguments = [command, source, out.to_str().unwrap()];
+        let saved = |output: std::process::Output| {
+            assert!(output.status.success(), "{output:?}");
+            let workbook: Xlsx<_> = open_workbook(&out).unwrap();
+            assert!(workbook.sheet_names().iter().any(|name| name == sheet));
+        };
+        saved(run(&arguments));
+
+        fs::write(&out, b"an unrelated workbook").unwrap();
+        let refused = run(&arguments);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("Client FS.xlsx already exists; pass --overwrite to replace it"),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read(&out).unwrap(), b"an unrelated workbook");
+
+        saved(run(&[&arguments[..], &["--overwrite"]].concat()));
+        fs::remove_file(&out).unwrap();
+    }
+    let unknown = run(&["model-export", "rust/model.yaml", "new.xlsx", "--force"]);
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
 }

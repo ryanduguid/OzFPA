@@ -17,8 +17,11 @@ pub(crate) fn supports(command: &str) -> bool {
 pub(crate) fn run(command: &str, args: &[OsString]) -> Report {
     match (command, args) {
         ("cash13-workbook", [config, output, rest @ ..]) => {
+            let (rest, overwrite) = crate::overwrite(rest);
             let scenarios = crate::option(rest, "--scenarios")?;
-            json(au_fpa_pack::cash13_workbook(config, output, scenarios)?)
+            json(au_fpa_pack::cash13_workbook(
+                config, output, scenarios, overwrite,
+            )?)
         }
         ("cash13-decisions" | "opening-buffer", _) => weekly(command, args),
         ("quarter-close", _) => close(args),

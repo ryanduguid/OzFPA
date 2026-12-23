@@ -248,7 +248,31 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
     let data = &result["structuredContent"];
     assert_eq!(data["closing_cash"], 150.0, "{result}");
     assert_eq!(data["scenarios"].as_array().unwrap().len(), 2);
-    assert!(folder.join("book.xlsx").is_file());
+    let book = folder.join("book.xlsx");
+    assert!(book.is_file());
+
+    fs::write(&book, b"an unrelated workbook").unwrap();
+    let refusal = "book.xlsx already exists; pass overwrite: true to replace it";
+    for (args, reason) in [
+        (json!({"config":"saved.yaml","out":"book.xlsx"}), refusal),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","overwrite":false}),
+            refusal,
+        ),
+        (
+            json!({"config":"saved.yaml","out":"book.xlsx","overwrite":"yes"}),
+            "overwrite must be a boolean",
+        ),
+    ] {
+        tool_error(workbook(args), reason);
+        assert_eq!(fs::read(&book).unwrap(), b"an unrelated workbook");
+    }
+    let replaced = workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true}));
+    assert_eq!(
+        replaced["structuredContent"]["closing_cash"], 150.0,
+        "{replaced}"
+    );
+    assert!(fs::read(&book).unwrap().starts_with(b"PK"));
 }
 
 #[test]
@@ -266,7 +290,9 @@ fn mcp_cli_recovers_and_preserves_the_actuals_order() {
     assert_eq!(output[0]["error"]["code"], -32700);
     assert_eq!(output[1]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(output[2]["result"]["resultType"], "complete");
-    assert_eq!(output[3]["result"]["tools"][0]["name"], "cash13_workbook");
+    let listed = &output[3]["result"]["tools"][0];
+    assert_eq!(listed["name"], "cash13_workbook");
+    assert_eq!(listed["annotations"]["destructiveHint"], true);
     let summary = &output[4]["result"]["structuredContent"];
     assert_eq!(summary["lines"][0]["line"], "z");
     assert_eq!(summary["largest_variance_line"], "z");

@@ -25,6 +25,7 @@ from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
 from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
 from pyfpa.cash13.schemas import Cash13Config
+from pyfpa.io.atomic import refuse_existing
 from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
 from pyfpa.io.reporting import forecast_to_excel
 
@@ -165,11 +166,15 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     )
     if out == scenarios_path:
         raise ToolError("out must not overwrite the scenarios file")
+    overwrite = arguments.get("overwrite", False)
+    if not isinstance(overwrite, bool):
+        raise ToolError("overwrite must be a boolean")
     if "export" in arguments:
         cfg, derived = _derive_config(root, config, out, arguments["export"])
     else:
         derived = None
         cfg = load_cash13_config(config)
+    refuse_existing(out, overwrite, "overwrite: true")
     weekly = cash13_forecast(cfg)
     table = None if scenarios_path is None else compare_scenarios(cfg, load_cash13_scenarios(scenarios_path))
     if derived is not None:
@@ -177,7 +182,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         write_cash13_config(config, cfg, derived["assumptions"])
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table)
+        forecast_to_excel(weekly, out, table, overwrite=overwrite)
     except Exception:
         if derived is not None:
             config.unlink(missing_ok=True)
@@ -325,14 +330,20 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[
                 "not exist yet) from a balance sheet export and optional aged receivables "
                 "and payables exports, and return the derivation's assumptions. The balance sheet "
                 "must be as at the day before window_start: the date it prints, or balance_sheet_date "
-                "for a flat file, which prints none."
+                "for a flat file, which prints none. An existing workbook at out is refused unless "
+                "overwrite is true."
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": {"config": _PATH, "out": _PATH, "export": _EXPORT, "scenarios": _PATH},
+                "properties": {
+                    "config": _PATH, "out": _PATH, "export": _EXPORT, "scenarios": _PATH,
+                    "overwrite": {"type": "boolean", "default": False,
+                                  "description": "Replace an existing workbook at out."},
+                },
                 "required": ["config", "out"],
                 "additionalProperties": False,
             },
+            "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
         },
         _cash13_workbook,
     ),
