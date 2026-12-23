@@ -7,6 +7,8 @@ Fixed:
   `overwrite: true` through MCP, to replace it. The Rust `cash13-workbook` and `model-export` commands and MCP server
   follow the same rule, and `cash13_workbook` and `model_export` in the crate take an `overwrite` argument. A file that
   another process creates during the write is kept too. Scripts that rebuild a workbook at the same path need the option.
+- `cash13-briefing --overwrite` keeps the previous briefing if the write fails. A directory at the output path has its
+  own error.
 - Payday Super cash is planned for the earliest possible due date where the law does not settle whether 28 September,
   3 November, 24 December or 31 December 2026 is a business day, and the later possible dates are listed. A payday on
   18 December 2026 is now due on 31 December, possibly 4 or 5 January 2027, where it showed only 5 January. The due
@@ -14,7 +16,9 @@ Fixed:
   November and from 26 November to 30 December for a first contribution. Paydays from 16 to 25 September, or from 28
   August for a first contribution, keep their due date and now list a later one. BAS and other lodgment dates do not
   change. The payroll summary adds `unresolved_due_dates` and `PaydaySuperDeadline` adds `later_possible_due_dates`,
-  in Python and Rust. Every 2026-27 weekday payday is tested against the payday checker's calendar.
+  in Python and Rust. Super whose earliest due date falls before opening is treated as paid. Where a later date is
+  possible, the amount is listed for you to add if it is still unpaid. A new `notes` list in the forecast configuration
+  carries this to the command output, the MCP reply, the briefing and a Notes sheet in the workbook. Every 2026-27 weekday payday is tested against the payday checker's calendar.
 
 # v0.19.0
 

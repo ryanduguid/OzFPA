@@ -182,6 +182,9 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
         note = "<p>Closing cash is the raw position: the forecast draws nothing on the facility.</p>\n"
     else:
         note = ""
+    if cfg.notes:
+        items = "".join(f"<li>{escape(text)}</li>" for text in cfg.notes)
+        note += f"<h2>Check before relying on this forecast</h2>\n<ul>{items}</ul>\n"
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en-AU">\n<head>\n<meta charset="utf-8">\n'

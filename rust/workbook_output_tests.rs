@@ -313,3 +313,11 @@ fn file_export_rejects_paths_that_cannot_be_written_to_the_receipt() {
     );
     assert!(link.is_symlink());
 }
+
+#[test]
+fn a_file_system_without_hard_links_is_named() {
+    let named = explain_no_hard_links(io::Error::from_raw_os_error(1)).to_string();
+    assert!(named.contains("does not support hard links"), "{named}");
+    let taken = explain_no_hard_links(io::ErrorKind::AlreadyExists.into());
+    assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+}

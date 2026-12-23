@@ -25,6 +25,9 @@ pub struct Cash13Workbook {
     pub runway: Cash13Runway,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scenarios: Option<Vec<Summary>>,
+    /// The configuration's notes, also on the workbook's Notes sheet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// Base cash trough and breach weeks, plus capacity when a facility is present.
@@ -241,6 +244,7 @@ fn from_files(
         closing_cash: base.ending_cash,
         runway: base.into(),
         scenarios: has_scenarios.then_some(forecast.scenarios),
+        notes: forecast.notes,
     })
 }
 
@@ -276,6 +280,14 @@ pub(crate) fn build_workbook(
     forecast_sheet(workbook.add_worksheet(), forecast)?;
     if has_scenarios {
         scenarios_sheet(workbook.add_worksheet(), &forecast.scenarios)?;
+    }
+    if !forecast.notes.is_empty() {
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("Notes")?;
+        sheet.write_string(0, 0, "note")?;
+        for (row, note) in (1..).zip(&forecast.notes) {
+            sheet.write_string(row, 0, note)?;
+        }
     }
     Ok(workbook)
 }

@@ -81,6 +81,11 @@ pub(crate) struct SuperCalendar<'a> {
 }
 
 impl SuperCalendar<'_> {
+    pub(crate) fn unresolved_days(&self) -> u32 {
+        self.unresolved
+            .map_or(0, |days| u32::try_from(days.len()).expect("a short list"))
+    }
+
     /// Every date the `count`th business day after `day` could be, earliest first.
     fn possible_dates(&self, mut day: NaiveDate, count: u32) -> Result<Vec<NaiveDate>, String> {
         let mut dates = Vec::new();

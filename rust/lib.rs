@@ -306,6 +306,9 @@ use weekly::totals;
 pub struct Forecast {
     pub weekly: Vec<Week>,
     pub scenarios: Vec<Summary>,
+    /// The configuration's notes for the reader.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A week numbered from 1. Without debt or liquidity policy inputs, facility capacity never changes the cash balance.
@@ -421,6 +424,7 @@ fn forecast_cases(
         Forecast {
             weekly,
             scenarios: summaries,
+            notes: cfg.notes.clone(),
         },
         alternatives,
     ))

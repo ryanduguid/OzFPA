@@ -234,6 +234,23 @@ pub(crate) fn check_output(
     Ok(existing)
 }
 
+/// Say why a new file could not be published on a file system without hard links.
+pub(crate) fn explain_no_hard_links(error: io::Error) -> io::Error {
+    // Unix reports EPERM (1). Windows reports ERROR_INVALID_FUNCTION (1) or
+    // ERROR_NOT_SUPPORTED (50).
+    let unsupported = error.kind() == io::ErrorKind::Unsupported
+        || error.raw_os_error() == Some(1)
+        || (cfg!(windows) && error.raw_os_error() == Some(50));
+    if !unsupported {
+        return error;
+    }
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this file system does not support hard links, so a new file cannot be saved without the risk of \
+         replacing another; save to a different drive, or allow the output to be overwritten",
+    )
+}
+
 pub(crate) fn already_exists(path: &Path, option: &str) -> String {
     let name = path.file_name().unwrap_or_default().display();
     format!("{name} already exists; pass {option} to replace it")
@@ -322,7 +339,7 @@ fn publish(
         // A file another process adds after the check is kept.
         tempfile::TempPath::try_from_path(staged)?
             .persist_noclobber(destination)
-            .map_err(|error| error.error)?;
+            .map_err(|error| explain_no_hard_links(error.error))?;
     }
     Ok(())
 }

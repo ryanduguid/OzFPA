@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -12,9 +13,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+_NO_HARD_LINKS = {errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP}
+
 
 def refuse_existing(path: Path, overwrite: bool, option: str = "--overwrite") -> None:
     """Refuse an output file that exists unless the caller asked to replace it."""
+    if path.is_dir():
+        raise ValueError(f"{path.name} is a directory; name a file instead")
     if path.exists() and not overwrite:
         raise ValueError(f"{path.name} already exists; pass {option} to replace it")
 
@@ -33,12 +38,22 @@ def staged_output(path: str | Path, *, overwrite: bool = True) -> Iterator[Path]
         yield staged
         if os.name != "nt" and destination.exists():
             staged.chmod(stat.S_IMODE(destination.stat().st_mode))
-        if not overwrite:
-            # Exclusive create claims the name, so a file another process adds first is kept.
-            destination.open("xb").close()
-        try:
+        if overwrite:
             os.replace(staged, destination)
-        except OSError:
-            if not overwrite:
-                destination.unlink()
-            raise
+        else:
+            _publish_new(staged, destination)
+
+
+def _publish_new(staged: Path, destination: Path) -> None:
+    """Give the finished file its name in 1 step that refuses an existing file."""
+    # Only Windows refuses to rename over an existing file.
+    publish = os.rename if os.name == "nt" else os.link
+    try:
+        publish(staged, destination)
+    except OSError as exc:
+        if exc.errno in _NO_HARD_LINKS:
+            raise ValueError(
+                "this file system does not support hard links, so a new file cannot be saved without the risk of "
+                "replacing another; save to a different drive, or allow the output to be overwritten"
+            ) from exc
+        raise

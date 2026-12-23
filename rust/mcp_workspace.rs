@@ -11,7 +11,7 @@ use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 use same_file::Handle;
 use serde_json::value::RawValue;
 
-use crate::{mcp::string, python_text::quote};
+use crate::{mcp::string, python_text::quote, workbook_output::explain_no_hard_links};
 
 pub(crate) struct Workspace {
     root: PathBuf,
@@ -352,6 +352,7 @@ impl Staged {
     pub(crate) fn publish_new(&self) -> io::Result<()> {
         self.temporary()
             .hard_link(PAYLOAD, &self.parent, &self.name)
+            .map_err(explain_no_hard_links)
     }
 
     pub(crate) fn publish(&self, replace: bool) -> io::Result<()> {

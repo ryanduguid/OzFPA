@@ -390,6 +390,9 @@ pub(crate) fn workbook_summary(
         result["scenarios"] =
             serde_json::to_value(&forecast.scenarios).map_err(|error| error.to_string())?;
     }
+    if !forecast.notes.is_empty() {
+        result["notes"] = json!(forecast.notes);
+    }
     Ok(result)
 }
 

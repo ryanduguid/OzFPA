@@ -313,6 +313,12 @@ impl Cash13Export {
         }
         writeln!(yaml, "window_start: '{}'", self.receipt.window_start)
             .expect("writing to a string");
+        if !self.config.notes.is_empty() {
+            yaml.push_str("notes:\n");
+            for note in &self.config.notes {
+                writeln!(yaml, "- {}", yaml_label(note)).expect("writing to a string");
+            }
+        }
         Ok(yaml)
     }
 }

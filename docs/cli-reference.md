@@ -133,6 +133,9 @@ implements host-authenticated access. After the live path has its own
 fixture-backed tests and safe failure behaviour, register the recurring command
 with `entrypoint-register --kind connector`.
 
+`scorecard-render` rebuilds `.fpa/scorecard.md` from the snapshots and replaces
+the file without asking, so keep your own notes elsewhere.
+
 ### 13-week cash config from accounting exports
 
 `openfpa cash13-from-export` writes a Cash13Config YAML file from accounting
@@ -240,6 +243,12 @@ top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `ending_cash` and `min_week`. An existing `--out` is refused as `invalid_cash13`
 unless `--overwrite` is passed. `model-export` follows the same rule and
 reports `export_failed`.
+
+A configuration can hold `notes`, a list of things the reader must check. The
+command output, the MCP reply, the briefing and a `Notes` sheet repeat them.
+`cash13-from-export` adds one for each super payment it treats as paid before
+opening although the law may give it a due date inside the forecast. Add the
+amount as a payment if it is still unpaid.
 
 ### 13-week cash briefing
 

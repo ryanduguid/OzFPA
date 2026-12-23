@@ -233,3 +233,23 @@ fn workbook_commands_keep_an_existing_file_unless_told_to_replace_it() {
     let unknown = run(&["model-export", "rust/model.yaml", "new.xlsx", "--force"]);
     assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
 }
+
+#[test]
+fn notes_reach_the_command_output_and_the_workbook() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("inputs.yaml");
+    let out = folder.path().join("forecast.xlsx");
+    let note = "=Super treated as paid before opening";
+    fs::write(&config, format!("opening_cash: 100\nnotes: ['{note}']\n")).unwrap();
+    let saved = run(&[
+        "cash13-workbook",
+        config.to_str().unwrap(),
+        out.to_str().unwrap(),
+    ]);
+    assert!(saved.status.success(), "{saved:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(reply["notes"], serde_json::json!([note]));
+    let mut workbook: Xlsx<_> = open_workbook(&out).unwrap();
+    let sheet = workbook.worksheet_range("Notes").unwrap();
+    assert_eq!(sheet.get_value((1, 0)).unwrap().to_string(), note);
+}

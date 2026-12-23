@@ -273,6 +273,14 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
         "{replaced}"
     );
     assert!(fs::read(&book).unwrap().starts_with(b"PK"));
+
+    fs::write(
+        folder.join("noted.yaml"),
+        "opening_cash: 1\nnotes: [Check super]\n",
+    )
+    .unwrap();
+    let noted = workbook(json!({"config":"noted.yaml","out":"noted.xlsx"}));
+    assert_eq!(noted["structuredContent"]["notes"], json!(["Check super"]));
 }
 
 #[test]

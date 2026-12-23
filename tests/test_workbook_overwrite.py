@@ -1,5 +1,6 @@
 """An existing workbook is replaced only when the caller asks for it."""
 
+import errno
 import hashlib
 import os
 import shutil
@@ -91,12 +92,43 @@ def test_a_file_created_after_the_check_is_kept(tmp_path):
     assert list(tmp_path.iterdir()) == [out]
 
 
-def test_a_failed_move_leaves_no_empty_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code, error, message", [
+    (errno.EACCES, PermissionError, "in use"),
+    (errno.EPERM, ValueError, "this file system does not support hard links"),
+])
+def test_a_failed_publication_leaves_nothing_behind(tmp_path, monkeypatch, code, error, message):
     def fail(source, destination):
-        raise PermissionError("in use")
+        # The name must never hold an empty or partial file.
+        assert not Path(destination).exists()
+        raise OSError(code, "in use")
 
-    monkeypatch.setattr(os, "replace", fail)
-    with pytest.raises(PermissionError):
+    monkeypatch.setattr(os, "rename", fail)
+    monkeypatch.setattr(os, "link", fail)
+    with pytest.raises(error, match=message):
         with staged_output(tmp_path / "book.xlsx", overwrite=False) as staged:
             staged.write_bytes(b"ours")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_directory_at_the_output_path_is_refused_without_suggesting_overwrite(folder, run_cli):
+    assert run_cli("init", str(folder)).returncode == 0
+    (folder / "taken.xlsx").mkdir()
+    for flags in ([], ["--overwrite"]):
+        result = run_cli("cash13", str(folder), "--config", str(folder / "cash13.yaml"),
+                         "--out", str(folder / "taken.xlsx"), *flags)
+        assert output_json(result)["error"]["message"] == "taken.xlsx is a directory; name a file instead"
+
+
+def test_a_failed_briefing_keeps_the_previous_one(folder, run_cli, monkeypatch):
+    assert run_cli("init", str(folder)).returncode == 0
+    out = folder / "briefing.html"
+    out.write_bytes(b"previous briefing")
+
+    def fail(self, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", fail)
+    result = run_cli("cash13-briefing", str(folder), "--config", str(folder / "cash13.yaml"),
+                     "--out", str(out), "--overwrite")
+    assert result.returncode == 1
+    assert out.read_bytes() == b"previous briefing"

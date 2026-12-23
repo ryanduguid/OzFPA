@@ -380,6 +380,12 @@ fn finalize_export(
         sweep_surplus: false,
         min_liquidity: None,
         window_start: Some(options.window_start),
+        notes: payroll.as_ref().map_or_else(Vec::new, |summary| {
+            schedules::paid_before_opening_notes(
+                &summary.unresolved_due_dates,
+                options.window_start,
+            )
+        }),
     };
     Ok(Cash13TaxExport {
         weekly: Cash13Export { config, receipt },

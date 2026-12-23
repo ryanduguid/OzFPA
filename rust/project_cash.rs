@@ -108,6 +108,7 @@ pub fn project_cash(evidence: &str, csv: &str) -> Result<Json, String> {
         sweep_surplus: false,
         min_liquidity: None,
         window_start: None,
+        notes: Vec::new(),
     };
     let outside = schedule(csv, start, &mut cfg)?;
     let forecast = cash13_from_config(&cfg, None)?;

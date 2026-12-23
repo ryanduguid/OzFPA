@@ -12,7 +12,8 @@ PAYG withholding is generated only for paydays on or after ``window_start`` so
 opening PAYGW liabilities are never double-counted.
 
 Where the law does not settle a super due date, cash is planned for the earliest
-possible date and the summary and assumptions list the later ones.
+possible date and the summary and assumptions list the later ones. A payday whose
+earliest date has passed by opening is left out as already paid, and listed.
 
 Loan schedules generate dated one-off ``WeeklyFlow`` entries in
 ``[window_start, window_end)`` anchored to ``first_payment_date`` without
@@ -264,7 +265,8 @@ def _super_payday_lower_bound(
     kind: PaydaySuperKind,
     cal: AuBusinessCalendar,
 ) -> date:
-    """Earliest payday that could still produce an in-window super cash date under statutory rules."""
+    """Earliest payday that could still have an in-window super date on any reading of the unresolved days."""
+    unresolved_days = len(load_super_guarantee_data()["unresolved_business_days"])
     sg_data = load_super_guarantee_data()
     payday_super_from: date = sg_data["payday_super_from"]
     reviewed_from: date = load_public_holidays()["reviewed_from"]
@@ -273,12 +275,12 @@ def _super_payday_lower_bound(
             return payday_super_from
         return max(
             payday_super_from,
-            cal.subtract_business_days(window_start, PAYDAY_SUPER_INITIAL_BUSINESS_DAYS),
+            cal.subtract_business_days(window_start, PAYDAY_SUPER_INITIAL_BUSINESS_DAYS + unresolved_days),
         )
     last_quarterly_due = super_due_rule(cal)(payday_super_from - timedelta(days=1))
     if window_start > last_quarterly_due:
         usual_days = int(sg_data["usual_period_business_days"])
-        return max(payday_super_from, cal.subtract_business_days(window_start, usual_days))
+        return max(payday_super_from, cal.subtract_business_days(window_start, usual_days + unresolved_days))
     candidate = reviewed_from
     while super_due_rule(cal)(candidate) < window_start:
         candidate = _add_months(candidate, 3)
@@ -353,7 +355,16 @@ def _super_flows(
             clearing_house_business_days=schedule.clearing_house_business_days,
             calendar=cal,
         )
-        if not (window_start <= deadline.cash_initiation_date < window_end):
+        later = deadline.later_possible_due_dates
+        paid_before_opening = deadline.cash_initiation_date < window_start
+        if later and later[-1] >= window_start and deadline.cash_initiation_date < window_end:
+            unresolved.append({
+                "schedule": schedule.name, "payday": payday.isoformat(), "amount": schedule.super_guarantee,
+                "due_date": deadline.due_date.isoformat(),
+                "later_possible_due_dates": [day.isoformat() for day in later],
+                "treated_as_paid_before_opening": paid_before_opening,
+            })
+        if paid_before_opening or deadline.cash_initiation_date >= window_end:
             continue
         events.append(SettlementEvent(
             "super_guarantee", pd.Period(payday, freq="M"), payday,
@@ -364,11 +375,6 @@ def _super_flows(
             breach_risks.append({
                 "schedule": schedule.name, "payday": payday.isoformat(),
                 "due_date": deadline.due_date.isoformat(), "expected_receipt_date": str(deadline.expected_receipt_date),
-            })
-        if deadline.later_possible_due_dates:
-            unresolved.append({
-                "schedule": schedule.name, "payday": payday.isoformat(), "due_date": deadline.due_date.isoformat(),
-                "later_possible_due_dates": [day.isoformat() for day in deadline.later_possible_due_dates],
             })
         flows.append(WeeklyFlow(
             name=f"{schedule.name} super guarantee (payday {payday.isoformat()}, due {deadline.due_date.isoformat()})",
@@ -423,10 +429,11 @@ def _payroll_assumptions(
             f"Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for "
             f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the due date shown."
         )
-    if unresolved:
+    planned = [item for item in unresolved if not item["treated_as_paid_before_opening"]]
+    if planned:
         affected = ", ".join(
             f"{item['schedule']} payday {item['payday']} (due {item['due_date']}, "
-            f"possibly {' or '.join(item['later_possible_due_dates'])})" for item in unresolved
+            f"possibly {' or '.join(item['later_possible_due_dates'])})" for item in planned
         )
         assumptions.append(
             "Unresolved super due dates: the law does not settle whether every day counted is a business day, so "
@@ -440,6 +447,17 @@ def _payroll_assumptions(
             "even if quarterly super settles inside the forecast."
         )
     return assumptions
+
+
+def paid_before_opening_notes(unresolved: Sequence[Mapping[str, Any]], window_start: date) -> list[str]:
+    """A sentence for each super payment left out as already paid, though the law may give it a later due date."""
+    return [
+        f"Super treated as paid before opening: {item['schedule']} payday {item['payday']}, "
+        f"{Decimal(str(item['amount'])):.2f} (due {item['due_date']}, possibly "
+        f"{' or '.join(item['later_possible_due_dates'])}). This forecast leaves it out. "
+        f"If it is still unpaid on {window_start.isoformat()}, add it as a payment."
+        for item in unresolved if item["treated_as_paid_before_opening"]
+    ]
 
 
 def _paygw_disbursements(paygw_by_due: Mapping[date, Decimal], window_start: date) -> tuple[list[WeeklyFlow], Decimal]:
@@ -496,6 +514,7 @@ def payroll_schedule_flows(
     flows.extend(paygw_flows)
     assumptions = _payroll_assumptions(
         len(schedules), net_wages_total, super_total, paygw_total, breach_risks, unresolved, pre_review_omitted)
+    assumptions += paid_before_opening_notes(unresolved, window_start)
     return flows, {
         "schedules": len(schedules), "events": len(events), "net_wages_total": float(net_wages_total),
         "super_guarantee_total": float(super_total), "payg_withholding_total": float(paygw_total),

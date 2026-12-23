@@ -53,6 +53,7 @@ from pyfpa.cash13.schedules import (
     load_loan_schedules,
     load_payroll_schedules,
     loan_schedule_flows,
+    paid_before_opening_notes,
     parse_loan_schedules,
     parse_payroll_schedules,
     payroll_schedule_flows,
@@ -703,7 +704,9 @@ def cash13_config_from_exports(
 
     assumptions.append(_not_derived_assumption(has_payroll=payroll is not None, has_loans=loans is not None))
     config = Cash13Config(opening_cash=opening_cash, weeks=weeks, window_start=window_start,
-                          receipts=receipts, disbursements=disbursements)
+                          receipts=receipts, disbursements=disbursements,
+                          notes=[] if payroll_summary is None
+                          else paid_before_opening_notes(payroll_summary["unresolved_due_dates"], window_start))
     summary: dict[str, Any] = {
         "opening_cash": opening_cash,
         "window_start": window_start.isoformat(),

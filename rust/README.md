@@ -1032,6 +1032,9 @@ moves forecast cash to its own date. A rejection without resubmission keeps
 the planned cash date and flags a risk with no expected receipt date.
 Where the law does not settle whether a day is a business day, `due_date` is
 the earliest possible date and `later_possible_due_dates` lists the others.
+`cash13-from-export` leaves out super whose cash date falls before opening. If
+a later date is possible, it lists the amount in the configuration's `notes`,
+which the workbook and the command output repeat.
 Both commands use the bundled holidays for super unless you supply
 `calendar` with `reviewed_from`, `reviewed_until` and a list of `holidays`.
 That override affects only super. Check the dates and assumptions against
