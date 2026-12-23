@@ -54,13 +54,11 @@ impl<F: FnMut(Date) -> Result<Date, String>> Dates<'_, F> {
                 self.due.get_mut(component).expect("due rule checked")(day)?
             };
             let offset = self.early.get(component).copied().unwrap_or(0);
-            let cash = crate::calendar::sub_days(
-                due,
-                i64::try_from(offset)
-                    .map_err(|_| "payroll cash date is outside years 1 to 9999")?,
-            )
-            .filter(|date| (1..=9999).contains(&date.year()))
-            .ok_or("payroll cash date is outside years 1 to 9999")?;
+            let cash = i64::try_from(offset)
+                .ok()
+                .and_then(|days| crate::calendar::sub_days(due, days))
+                .filter(|date| (1..=9999).contains(&date.year()))
+                .ok_or("payroll cash date is outside years 1 to 9999")?;
             let event = PayrollEvent {
                 component: component.into(),
                 source_period: period.into(),

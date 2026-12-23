@@ -249,7 +249,8 @@ fn payroll_nominal(
     }
     .unwrap_or(rule.monthly_day);
     let mut due = Date::new(following.year(), following.month(), day)
-        .map_err(|_| "invalid bundled payroll tax due day")?;
+        .ok()
+        .ok_or("invalid bundled payroll tax due day")?;
     while rule.moves(month, due) {
         due += 1.days();
     }
