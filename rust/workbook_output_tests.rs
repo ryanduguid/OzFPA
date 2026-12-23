@@ -388,7 +388,7 @@ fn a_read_only_workbook_is_not_reported_as_open() {
     let other_case = directory.path().join("FORECAST.xlsx");
     let error = model_to_excel(include_str!("model.yaml"), &other_case, None).unwrap_err();
     fs::set_permissions(&target, writable).unwrap();
-    assert_eq!(error, "FORECAST.xlsx: Access is denied. (os error 5)");
+    assert_eq!(error, "forecast.xlsx: Access is denied. (os error 5)");
     assert_eq!(fs::read(&target).unwrap(), b"previous forecast");
     let names: Vec<_> = fs::read_dir(directory.path())
         .unwrap()

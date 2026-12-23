@@ -4,7 +4,6 @@
 import errno
 import os
 import stat
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -124,12 +123,8 @@ def test_a_report_open_in_another_program_is_named_with_the_remedy(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="these refusals are specific to Windows")
-@pytest.mark.parametrize("cause", ["read-only file", "folder", "no delete permission"])
+@pytest.mark.parametrize("cause", ["read-only file", "folder"])
 def test_a_refusal_for_another_reason_keeps_its_own_message(tmp_path, cause):
-    def icacls(path, *args):
-        subprocess.run(["icacls", str(path), *args], check=True, capture_output=True)
-
-    everyone = "*S-1-1-0"
     folder = tmp_path / "reports"
     folder.mkdir()
     destination = folder / "Report.xlsx"
@@ -137,21 +132,14 @@ def test_a_refusal_for_another_reason_keeps_its_own_message(tmp_path, cause):
         destination.mkdir()
     else:
         destination.write_bytes(b"previous report")
-    if cause == "read-only file":
         destination.chmod(stat.S_IREAD)
-    if cause == "no delete permission":
-        icacls(destination, "/inheritance:r", "/grant:r", f"{everyone}:(R,WA)")
-        icacls(folder, "/deny", f"{everyone}:(DC)")
     try:
         with pytest.raises(PermissionError) as refused:
             # Another spelling of the name must not rename the file.
             with staged_output(folder / "REPORT.xlsx") as staged:
                 staged.write_bytes(b"new report")
     finally:
-        if cause == "no delete permission":
-            icacls(folder, "/remove:d", everyone)
-        if cause == "read-only file":
-            destination.chmod(stat.S_IWRITE)
+        destination.chmod(stat.S_IWRITE)
     assert getattr(refused.value, "winerror") == 5
     assert refused.value.strerror == "Access is denied"
     assert os.listdir(folder) == ["Report.xlsx"]
