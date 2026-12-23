@@ -273,6 +273,38 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
         "{replaced}"
     );
     assert!(fs::read(&book).unwrap().starts_with(b"PK"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let before = fs::read(&book).unwrap();
+        let entries = || fs::read_dir(folder).unwrap().count();
+        let count = entries();
+        // Share reading and writing but not deletion, as Excel does.
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&book)
+            .unwrap();
+        tool_error(
+            workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true})),
+            "book.xlsx: Access is denied. (os error 5) If the file is open in Excel or another program, close it and try again.",
+        );
+        drop(open);
+        let writable = fs::metadata(&book).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&book, read_only).unwrap();
+        let refused = workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true}));
+        fs::set_permissions(&book, writable).unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["content"][0]["text"],
+            "book.xlsx: Access is denied. (os error 5)"
+        );
+        assert_eq!(fs::read(&book).unwrap(), before);
+        assert_eq!(entries(), count);
+    }
 
     fs::write(
         folder.join("noted.yaml"),
@@ -598,4 +630,78 @@ fn mcp_cli_publishes_one_complete_config_when_processes_compete() {
         if first_ok { 3 } else { 5 }
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn overwriting_a_workbook_keeps_a_mode_that_refuses_reading() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("saved.yaml"), "opening_cash: 100\n").unwrap();
+    let book = dir.path().join("book.xlsx");
+    let server = au_fpa_pack::McpServer::open(dir.path()).unwrap();
+    for mode in [0o200, 0o000] {
+        fs::write(&book, b"previous workbook").unwrap();
+        fs::set_permissions(&book, fs::Permissions::from_mode(mode)).unwrap();
+        let args = json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true});
+        let result = tool(&server, "cash13_workbook", args);
+        assert!(result.get("structuredContent").is_some(), "{result}");
+        let kept = fs::metadata(&book).unwrap().permissions().mode();
+        assert_eq!(kept & 0o777, mode);
+        fs::set_permissions(&book, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(fs::read(&book).unwrap().starts_with(b"PK"));
+    }
+}
+
+/// Call the workbook tool and check that `name` was created in the workspace folder itself.
+///
+/// The folder has a permission that Windows passes to files created directly in it, but not to files in its
+/// subfolders. A hard link keeps the permissions of the file staged in a subfolder, so it lacks this one.
+#[cfg(windows)]
+fn assert_created_without_a_hard_link(args: Value, name: &str) {
+    const GUESTS: &str = "*S-1-5-32-546";
+    let dir = tempfile::tempdir().unwrap();
+    let icacls = |path: &Path, args: &[&str]| {
+        let result = Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8_lossy(&result.stdout).into_owned()
+    };
+    icacls(dir.path(), &["/grant", &format!("{GUESTS}:(OI)(NP)(R)")]);
+    fs::write(dir.path().join("saved.yaml"), "opening_cash: 100\n").unwrap();
+    fs::write(
+        dir.path().join("balance.csv"),
+        "Account,30 Sep 2026\nCash,100\n",
+    )
+    .unwrap();
+    let server = au_fpa_pack::McpServer::open(dir.path()).unwrap();
+    let result = tool(&server, "cash13_workbook", args);
+    assert!(result.get("structuredContent").is_some(), "{result}");
+    // The listing names the file only when it holds the permission.
+    let listed = icacls(&dir.path().join(name), &["/findsid", GUESTS]);
+    assert!(listed.contains(name), "{name} is a hard link: {listed}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_new_workbook_is_not_a_hard_link() {
+    assert_created_without_a_hard_link(
+        json!({"config":"saved.yaml","out":"book.xlsx"}),
+        "book.xlsx",
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_new_config_is_not_a_hard_link() {
+    assert_created_without_a_hard_link(
+        json!({"config":"cash.yaml","out":"cash.xlsx","export":{
+            "balance_sheet":"balance.csv","balance_sheet_date":"2026-09-30",
+            "bank_accounts":["Cash"],"window_start":"2026-10-01"}}),
+        "cash.yaml",
+    );
 }

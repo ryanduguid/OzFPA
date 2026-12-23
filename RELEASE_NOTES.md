@@ -11,6 +11,9 @@ Fixed:
   `overwrite: true` through MCP, to replace it. The Rust `cash13-workbook` and `model-export` commands and MCP server
   follow the same rule, and `cash13_workbook` and `model_export` in the crate take an `overwrite` argument. A file that
   another process creates during the write is kept too. Scripts that rebuild a workbook at the same path need the option.
+- On Windows, the Rust MCP server could fail with 'Access is denied' when `cash13_workbook` replaced a workbook it had
+  created moments earlier. It no longer leaves the new file in that state. A workbook that is open in Excel still cannot
+  be replaced; the Rust and Python errors now name the file and say to close it and try again.
 - `cash13-briefing --overwrite` keeps the previous briefing if the write fails. A directory at the output path has its
   own error.
 - Payday Super cash is planned for the earliest possible due date where the law does not settle whether 28 September,

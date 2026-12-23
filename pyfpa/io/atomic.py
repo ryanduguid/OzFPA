@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -39,9 +41,38 @@ def staged_output(path: str | Path, *, overwrite: bool = True) -> Iterator[Path]
         if os.name != "nt" and destination.exists():
             staged.chmod(stat.S_IMODE(destination.stat().st_mode))
         if overwrite:
-            os.replace(staged, destination)
+            _replace(staged, destination)
         else:
             _publish_new(staged, destination)
+
+
+def _replace(staged: Path, destination: Path) -> None:
+    """Replace the previous file, and say what to do when a program has it open."""
+    try:
+        os.replace(staged, destination)
+    except PermissionError as exc:
+        if sys.platform == "win32":
+            if _in_use(destination):
+                advice = "If the file is open in Excel or another program, close it and try again."
+                message = f"{destination.name}: {exc.strerror}. {advice}"
+                raise PermissionError(exc.errno, message, None, exc.winerror) from exc
+        raise
+
+
+if sys.platform == "win32":
+
+    def _in_use(path: Path) -> bool:
+        """Say whether a program has the file open without letting others replace it."""
+        from pyfpa.memory.workspace_writes import _close_handle, _create_file
+
+        # Windows also reports 'Access is denied' for a read-only file, a folder or a missing permission.
+        # Opening the file for deletion (DELETE, 0x10000) with all sharing (7) tells them apart. It changes nothing.
+        # A rename onto itself could change the case of the name.
+        handle = _create_file(str(path), 0x10000, 7, None, 3, 0, None)
+        if handle == ctypes.c_void_p(-1).value:
+            return ctypes.get_last_error() == 32  # ERROR_SHARING_VIOLATION
+        _close_handle(handle)
+        return False
 
 
 def _publish_new(staged: Path, destination: Path) -> None:

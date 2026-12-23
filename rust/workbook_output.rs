@@ -255,6 +255,27 @@ pub(crate) fn explain_no_hard_links(error: io::Error) -> io::Error {
     )
 }
 
+/// The Windows access right that a replacement needs on the previous file.
+#[cfg(windows)]
+pub(crate) const DELETE: u32 = 0x0001_0000;
+
+/// Say what to do when Windows refuses to replace a file that a program has open.
+///
+/// Windows also reports 'Access is denied' for a read-only file or a missing permission. `opened` is the result of
+/// opening the previous file with only [DELETE] access and all sharing, which tells them apart and changes nothing.
+/// A rename onto itself could change the case of the name.
+#[cfg(windows)]
+pub(crate) fn explain_open_file<T>(error: io::Error, opened: io::Result<T>) -> io::Error {
+    const SHARING_VIOLATION: i32 = 32;
+    if opened.err().and_then(|error| error.raw_os_error()) != Some(SHARING_VIOLATION) {
+        return error;
+    }
+    io::Error::new(
+        error.kind(),
+        format!("{error} If the file is open in Excel or another program, close it and try again."),
+    )
+}
+
 /// Name the output that could not be published, and the option that replaces it.
 pub(crate) fn publish_error(path: &Path, option: &str, error: io::Error) -> String {
     match error.kind() {
@@ -346,7 +367,16 @@ fn publish(
     check_output(destination, inputs, overwrite)?;
     drop(file);
     if overwrite {
-        fs::rename(staged, destination)?;
+        let renamed = fs::rename(staged, destination);
+        #[cfg(windows)]
+        let renamed = renamed.map_err(|error| {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            let opened = File::options().access_mode(DELETE).open(destination);
+            let name = destination.file_name().unwrap_or_default();
+            file_error(name.as_ref(), explain_open_file(error, opened))
+        });
+        renamed?;
     } else {
         // A file another process adds after the check is kept.
         tempfile::TempPath::try_from_path(staged)?

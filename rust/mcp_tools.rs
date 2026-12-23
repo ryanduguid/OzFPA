@@ -337,6 +337,14 @@ fn write_workbook_outputs(
         .check_inputs(protected)
         .map_err(|error| file_error(out, error))?;
     let publish = || {
+        #[cfg(windows)]
+        if !overwrite {
+            // A hard link can block a later replacement on Windows.
+            return stage
+                .publish_at(&workspace.folder(out), false)
+                .map(drop)
+                .map_err(|error| publish_error(out, "overwrite: true", error));
+        }
         stage
             .publish(overwrite)
             .map_err(|error| publish_error(out, "overwrite: true", error))
@@ -351,7 +359,7 @@ fn write_workbook_outputs(
         let config = workspace.stage(config_path).map_err(err)?;
         let mut out_cfg = config.open().map_err(err)?;
         out_cfg.write_all(yaml.as_bytes()).map_err(err)?;
-        config.install_new(config_path, publish)
+        config.install_new(&workspace.folder(config_path), config_path, publish)
     } else {
         publish()
     }
