@@ -253,3 +253,33 @@ fn notes_reach_the_command_output_and_the_workbook() {
     let sheet = workbook.worksheet_range("Notes").unwrap();
     assert_eq!(sheet.get_value((1, 0)).unwrap().to_string(), note);
 }
+
+#[test]
+fn costs_that_are_not_derived_reach_the_workbook() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    fs::write(file("balance.csv"), "Code,Account,Amount\n090,Bank,5000\n").unwrap();
+    let derived = run(&[
+        "cash13-from-export",
+        "--balance-sheet",
+        &file("balance.csv"),
+        "--balance-sheet-date",
+        "2026-09-30",
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-10-01",
+        "--out",
+        &file("cash.yaml"),
+    ]);
+    assert!(derived.status.success(), "{derived:?}");
+    let saved = run(&["cash13-workbook", &file("cash.yaml"), &file("cash.xlsx")]);
+    assert!(saved.status.success(), "{saved:?}");
+    let mut workbook: Xlsx<_> = open_workbook(file("cash.xlsx")).unwrap();
+    let sheet = workbook.worksheet_range("Notes").unwrap();
+    assert_eq!(
+        sheet.get_value((1, 0)).unwrap().to_string(),
+        "Payroll, super guarantee and other recurring costs are not derived: these exports do not date them, so add \
+         them to the config before relying on the forecast."
+    );
+}

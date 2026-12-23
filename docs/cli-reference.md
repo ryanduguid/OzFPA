@@ -248,7 +248,8 @@ A configuration can hold `notes`, a list of things the reader must check. The
 command output, the MCP reply, the briefing and a `Notes` sheet repeat them.
 `cash13-from-export` adds one for each super payment it treats as paid before
 opening although the law may give it a due date inside the forecast. Add the
-amount as a payment if it is still unpaid.
+amount as a payment if it is still unpaid. Its last note says which recurring
+costs are not derived. Delete that note once the configuration includes them.
 
 ### 13-week cash briefing
 

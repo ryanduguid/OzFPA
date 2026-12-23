@@ -886,6 +886,24 @@ def test_payroll_and_loans_integration_and_dynamic_not_derived_assumptions(tmp_p
     assert sum_both["assumptions"][-1].startswith("Other unscheduled recurring costs")
 
 
+def test_the_costs_that_are_not_derived_reach_the_briefing_and_the_workbook(tmp_path, run_cli):
+    missing = (
+        "Payroll, super guarantee and other recurring costs are not derived: these exports do not date them, so add "
+        "them to the config before relying on the forecast."
+    )
+    (tmp_path / "balance.csv").write_text("Code,Account,Amount\n090,Bank,5000\n", encoding="utf-8")
+    derived = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(tmp_path / "balance.csv"), "--bank-account", "090",
+        "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30", "--out", str(tmp_path / "cash.yaml"))
+    assert json.loads(derived.stdout)["data"]["assumptions"][-1] == missing
+    config = ("--config", str(tmp_path / "cash.yaml"))
+    assert run_cli("cash13", str(tmp_path), *config, "--out", str(tmp_path / "a.xlsx")).returncode == 0
+    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", missing]
+    assert run_cli("cash13-briefing", str(tmp_path), *config, "--out", str(tmp_path / "a.html")).returncode == 0
+    assert f"<li>{missing}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
+
+
+
 def test_cli_cash13_from_export_with_new_flags_and_bad_yaml(tmp_path, run_cli):
     payroll_yaml = tmp_path / "payroll.yaml"
     payroll_yaml.write_text(

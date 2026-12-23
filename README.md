@@ -44,9 +44,8 @@ the funding decision stays with a person.
 [Australian scope and source dates](docs/australian-pack.md) ·
 [the case explained on the web](https://duguid.com.au/examples/profit-vs-cash-flow/)
 
-The cash briefing and workbook omit the list of missing costs. `cash13-from-export` does not
-derive costs such as payroll and super, and only its YAML and JSON say so. Read the
-assumptions at the top of the YAML before relying on either file.
+`cash13-from-export` does not derive every recurring cost, and the YAML it writes makes the
+cash briefing and workbook say which ones are missing.
 
 Run the [native cash planning commands](rust/README.md#reconcile-cash-plans)
 without Python. From a source checkout, `cargo run --locked --example utility_demo`
