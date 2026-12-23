@@ -44,36 +44,8 @@ the funding decision stays with a person.
 [Australian scope and source dates](docs/australian-pack.md) ·
 [the case explained on the web](https://duguid.com.au/examples/profit-vs-cash-flow/)
 
-**Known issues in 0.19.0 and earlier (23 December 2026)**
-
-- **Payroll tax is too low** for an employer with taxable wages in 2 or more jurisdictions, and for a
-  single-state employer above $3 million in Victoria, $1.3 million in Queensland or $1 million
-  in WA. The forecast gives the full deduction in each state and does not reduce it as wages rise. In invented
-  2026-27 examples, $3 million of taxable wages (including super) in each of Queensland and NSW
-  forecasts $178,850 against $258,371.43, and $6 million in one state is 16.7% low in Victoria,
-  13.3% in WA and 12.5% in Queensland. Recheck those forecasts with the state revenue
-  office's calculator. Mixed wages that include SA or NT are refused. ACT wages above $20 million
-  ($50 million before July 2026) and NT wages from $100 million (from July 2026) are also too low,
-  because their further rates are missing. Before 0.17.0 the forecast also kept the full NT deduction
-  as wages rose and did not refuse mixed NT wages: in 0.16.0, NT at $6 million gives $192,500 against $288,750.
-  The next release corrects the Victorian, Queensland and WA forecasts, and refuses those ACT and NT wages and
-  wages in 2 or more jurisdictions above the lowest threshold among them.
-- **Tasmanian payroll tax is too high.** The forecast applies 6.1% to all wages above $1.25 million,
-  but the rate is 4% up to $2 million. Taxable wages of $1.6 million forecast $21,350 against $14,000.
-  The next release fixes this.
-- **Super due dates are the latest possible** for paydays from 15 to 30 December 2026 (from
-  26 November for a first contribution with 20 business days), because the law does not settle
-  whether 24 and 31 December are business days. Plan for the fund to receive super by the
-  earlier date: for a payday on 18 December, 31 December rather than 5 January. In 0.19.0 and
-  earlier the same fault affects paydays from 23 October to 2 November 2026 (from 6 October for
-  a first contribution), because of 3 November. The next release plans for the earliest possible
-  date and lists the later ones.
-- **Workbooks are replaced without asking.** In 0.19.0 and earlier, `openfpa cash13`,
-  `openfpa model-export` and the MCP `cash13_workbook` tool overwrite an existing workbook of the
-  same name. Use a new file name. The next release refuses unless you ask it to overwrite.
-- **The cash briefing and workbook omit the list of missing costs.** `cash13-from-export` does not
-  derive costs such as payroll and super, and only its YAML and JSON say so. Read the
-  assumptions at the top of the YAML before relying on either file.
+`cash13-from-export` does not derive every recurring cost, and the YAML it writes makes the
+cash briefing and workbook say which ones are missing.
 
 Run the [native cash planning commands](rust/README.md#reconcile-cash-plans)
 without Python. From a source checkout, `cargo run --locked --example utility_demo`
@@ -147,13 +119,13 @@ On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.19.0`. Configure the client's command
+`python -m pip install au-fpa-pack==0.20.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.19.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.20.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
 `2025-11-25`. Versions 0.9.0 and later also answer revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
@@ -195,7 +167,7 @@ or pass `"scenarios": "scenarios.yaml"` to `cash13_workbook`. A scenarios YAML
 file holds up to 8 named scenarios overriding existing flows, `extra_receipts`,
 `extra_payments` or `opening_cash`; OzFPA adds a `Scenarios` sheet beside
 `Forecast` and returns the base and each scenario with closing cash (`ending_cash`)
-and the lowest week (`min_week` and `min_cash`). After 0.19.0, an existing workbook is
+and the lowest week (`min_week` and `min_cash`). From 0.20.0, an existing workbook is
 kept unless you pass `--overwrite`, or `"overwrite": true` through MCP.
 
 ### Backtest receipt timing
@@ -347,7 +319,7 @@ It depends on the workbook. The 13-week workbooks from `openfpa cash13` and `cas
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.
 
 **What does the export step not derive?**
-Payroll, super guarantee and other recurring costs; add them to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
+Payroll and super guarantee unless you pass `--payroll`, loan repayments unless you pass `--loans`, and any other recurring cost. Add those to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
 
 **Is OzFPA financial or tax advice?**
 No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).

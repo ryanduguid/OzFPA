@@ -180,8 +180,9 @@ Nothing is guessed. A missing or repeated field, a blank cell (such as a title
 or total row), an amount due that is not above 0 (apply credit notes first), a
 number repeated for one contact, an unreadable date or an account the balance sheet does not
 hold is refused: an export error names the file, line and value, and a balance
-sheet error names the account. Payroll, super guarantee and
-other recurring costs are not derived. The YAML opens with a comment listing
+sheet error names the account. Payroll and super guarantee are
+derived only with `--payroll`, and loan repayments only with `--loans`. Other recurring
+costs are not derived. The YAML opens with a comment listing
 each assumption made, and the JSON summary returns the same sentences in
 `assumptions`. An existing output file is never replaced.
 
@@ -206,7 +207,8 @@ It reads what the files say and nothing else. It infers:
   adjusted.
 
 It does not derive, and the YAML must be edited to hold: payroll and super
-guarantee, loan and lease repayments (a loan on the balance sheet is not read),
+guarantee unless you pass `--payroll`, loan and lease repayments unless you pass
+`--loans` (a loan on the balance sheet is not read),
 income tax and PAYG instalments not held in a named BAS account, owner
 drawings, capital purchases, and sales or purchases not yet invoiced. The
 config accepts recurring flows for these (`recurrence`, `end_week`), and
@@ -248,7 +250,8 @@ A configuration can hold `notes`, a list of things the reader must check. The
 command output, the MCP reply, the briefing and a `Notes` sheet repeat them.
 `cash13-from-export` adds one for each super payment it treats as paid before
 opening although the law may give it a due date inside the forecast. Add the
-amount as a payment if it is still unpaid.
+amount as a payment if it is still unpaid. Its last note says which recurring
+costs are not derived. Delete that note once the configuration includes them.
 
 ### 13-week cash briefing
 

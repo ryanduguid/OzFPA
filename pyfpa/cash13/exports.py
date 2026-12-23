@@ -705,8 +705,8 @@ def cash13_config_from_exports(
     assumptions.append(_not_derived_assumption(has_payroll=payroll is not None, has_loans=loans is not None))
     config = Cash13Config(opening_cash=opening_cash, weeks=weeks, window_start=window_start,
                           receipts=receipts, disbursements=disbursements,
-                          notes=[] if payroll_summary is None
-                          else paid_before_opening_notes(payroll_summary["unresolved_due_dates"], window_start))
+                          notes=[*([] if payroll_summary is None else paid_before_opening_notes(
+                              payroll_summary["unresolved_due_dates"], window_start)), assumptions[-1]])
     summary: dict[str, Any] = {
         "opening_cash": opening_cash,
         "window_start": window_start.isoformat(),

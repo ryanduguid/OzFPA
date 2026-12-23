@@ -97,12 +97,7 @@ against $242,500 on the year's $5 million. The Python forecast warns when a
 financial year's tax differs by more than 1% from tax on the same wages spread
 evenly over the months forecast. Budget for that adjustment separately.
 
-Releases up to 0.19.0 omit all of these rules and apply 6.1% to all Tasmanian
-wages above $1.25 million. They refuse mixed wages only where SA or NT is one of
-the jurisdictions. Releases before 0.17.0 also keep the full NT deduction as
-wages rise and do not refuse mixed NT wages: in 0.16.0, NT at $6 million gives
-$192,500 against $288,750. Recheck their forecasts with the state revenue office's
-calculator.
+These rules apply from 0.20.0.
 
 SA uses a separate $1.5 million liability threshold and $600,000 deduction.
 The rate rises linearly from 0% to 4.95% across $1.5 million to $1.7 million
