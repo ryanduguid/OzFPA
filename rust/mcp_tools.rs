@@ -20,7 +20,7 @@ use crate::{
     mcp_workspace::Workspace,
     python_text::{iso_date, quote},
     variance_summary,
-    workbook_output::{check_archive, publish_error},
+    workbook_output::{already_exists, check_archive, publish_error},
     xero_csv::file_error,
 };
 
@@ -342,6 +342,10 @@ fn write_workbook_outputs(
             .map_err(|error| publish_error(out, "overwrite: true", error))
     };
     if let Source::Derived(export) = source {
+        // Refuse before writing the configuration; `publish` checks again.
+        if !overwrite && workspace.exists(out).unwrap_or(false) {
+            return Err(already_exists(out, "overwrite: true"));
+        }
         let yaml = export.yaml()?;
         let err = |e| file_error(config_path, e);
         let config = workspace.stage(config_path).map_err(err)?;

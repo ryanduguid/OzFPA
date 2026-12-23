@@ -436,7 +436,7 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
     }
     fs::write(file("issued.csv"), &invoices).unwrap();
     fs::write(file("received.csv"), &receipts).unwrap();
-    let call = |change: Value| {
+    let call_to = |config: &str, change: Value| {
         let mut export = json!({
             "balance_sheet":"bank.csv","bank_accounts":["090"],"window_start":"2026-10-01",
             "balance_sheet_date":"2026-09-30","receivables":"open.csv","paid_invoices":"issued.csv",
@@ -450,9 +450,10 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
             .unwrap()
             .extend(change.as_object().unwrap().clone());
         let request = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
-            "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":export}}});
+            "name":"cash13_workbook","arguments":{"config":config,"out":"cash.xlsx","export":export}}});
         replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0)
     };
+    let call = |change| call_to("cash.yaml", change);
     for invalid in [
         json!({"loans":"loans.yaml"}),
         json!({"loans":[["Plant",10,"quarterly","2026-10-01",null]]}),
@@ -483,7 +484,7 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
     fs::write(file("cash.xlsx"), "an unrelated workbook").unwrap();
     let entries = || fs::read_dir(dir.path()).unwrap().count();
     let before = entries();
-    let refusal = call(json!({}));
+    let refusal = call_to("new/cash.yaml", json!({}));
     assert_eq!(
         refusal["result"]["content"][0]["text"],
         "cash.xlsx already exists; pass overwrite: true to replace it",
@@ -493,8 +494,7 @@ fn workbook_cash_inputs_share_the_export_and_protect_history() {
         fs::read(file("cash.xlsx")).unwrap(),
         b"an unrelated workbook"
     );
-    assert!(!file("cash.yaml").exists());
-    assert_eq!(entries(), before);
+    assert_eq!(entries(), before, "a refusal leaves no config folder");
     fs::remove_file(file("cash.xlsx")).unwrap();
     let response = call(json!({}));
     let result = &response["result"]["structuredContent"]["derived"];

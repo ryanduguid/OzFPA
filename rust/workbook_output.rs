@@ -263,7 +263,7 @@ pub(crate) fn publish_error(path: &Path, option: &str, error: io::Error) -> Stri
     }
 }
 
-fn already_exists(path: &Path, option: &str) -> String {
+pub(crate) fn already_exists(path: &Path, option: &str) -> String {
     let name = path.file_name().unwrap_or_default().display();
     format!("{name} already exists; pass {option} to replace it")
 }
