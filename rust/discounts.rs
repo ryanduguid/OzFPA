@@ -11,7 +11,10 @@ use std::collections::HashSet;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::{Config, Week, cent_round, inputs::Scenario};
+use crate::{
+    Config, Week, cent_round,
+    inputs::{Scenario, spaced_date},
+};
 
 /// One supplier bill offering an early-payment discount.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,6 +22,7 @@ pub struct PayableBill {
     pub bill: String,
     pub payee: String,
     pub amount: f64,
+    #[serde(deserialize_with = "spaced_date")]
     pub issued_on: Date,
     pub discount_rate: f64,
     pub discount_days: u32,
@@ -152,10 +156,16 @@ fn evaluate_bill(
     cfg: &Config,
     annual_borrowing_rate: f64,
 ) -> Result<DiscountEvaluation, String> {
-    let disc_due = crate::calendar::add_days(bill.issued_on, i64::from(bill.discount_days))
-        .ok_or("discount_due_on date overflow")?;
-    let net_due = crate::calendar::add_days(bill.issued_on, i64::from(bill.net_days))
-        .ok_or("net_due_on date overflow")?;
+    let due = |field: &str, days: u32| {
+        crate::calendar::add_days(bill.issued_on, i64::from(days)).ok_or_else(|| {
+            format!(
+                "{field} date overflow: {days} days after {} is past 9999-12-31",
+                bill.issued_on
+            )
+        })
+    };
+    let disc_due = due("discount_due_on", bill.discount_days)?;
+    let net_due = due("net_due_on", bill.net_days)?;
     let disc_week = week_of(disc_due, start);
     let net_week = week_of(net_due, start);
     let days_acc = bill.net_days - bill.discount_days;

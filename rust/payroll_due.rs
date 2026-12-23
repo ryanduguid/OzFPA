@@ -7,7 +7,7 @@ use jiff::{
     ToSpan,
     civil::{Date, Weekday},
 };
-use serde::{Deserialize, Deserializer, de};
+use serde::Deserialize;
 
 use crate::gst::{Channel, Cycle, activity_statement_nominal};
 use crate::inputs::{date, parse};
@@ -58,10 +58,7 @@ impl PayrollHolidayCalendar {
 impl PayrollBusinessCalendar for PayrollHolidayCalendar {
     fn add_business_days(&self, mut day: Date, mut count: u32) -> Result<Date, String> {
         while count > 0 {
-            day = day
-                .tomorrow()
-                .ok()
-                .ok_or("super due date is outside the calendar")?;
+            day = following_day(day)?;
             if self.is_business_day(day)? {
                 count -= 1;
             }
@@ -75,6 +72,12 @@ impl PayrollBusinessCalendar for PayrollHolidayCalendar {
         }
         Ok(())
     }
+}
+
+/// Refuse the day after 9999-12-31, which no calendar here can cover.
+pub(crate) fn following_day(day: Date) -> Result<Date, String> {
+    day.tomorrow()
+        .map_err(|_| format!("the day after {day} falls outside the reviewed super calendar"))
 }
 
 fn month_start(day: Date) -> Date {
@@ -164,54 +167,36 @@ struct PayrollTaxDates {
     monthly_day: i8,
     december_day: Option<i8>,
     june_day: Option<i8>,
-    #[serde(deserialize_with = "weekend_days")]
-    weekend_days_moved: Vec<Weekday>,
-    #[serde(default, deserialize_with = "optional_weekend_days")]
-    june_weekend_days_moved: Option<Vec<Weekday>>,
+    weekend_days_moved: Vec<WeekendDay>,
+    june_weekend_days_moved: Option<Vec<WeekendDay>>,
     #[serde(default)]
     dated: BTreeMap<String, Date>,
 }
 
-fn parse_weekday(name: &str) -> Result<Weekday, String> {
-    match name {
-        "Monday" => Ok(Weekday::Monday),
-        "Tuesday" => Ok(Weekday::Tuesday),
-        "Wednesday" => Ok(Weekday::Wednesday),
-        "Thursday" => Ok(Weekday::Thursday),
-        "Friday" => Ok(Weekday::Friday),
-        "Saturday" => Ok(Weekday::Saturday),
-        "Sunday" => Ok(Weekday::Sunday),
-        _ => Err(format!("unknown weekday {name:?}")),
+#[derive(Clone, Copy, Deserialize)]
+enum WeekendDay {
+    Saturday,
+    Sunday,
+}
+
+impl WeekendDay {
+    fn falls_on(self, day: Date) -> bool {
+        day.weekday()
+            == match self {
+                Self::Saturday => Weekday::Saturday,
+                Self::Sunday => Weekday::Sunday,
+            }
     }
 }
 
-fn weekend_days<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<Weekday>, D::Error> {
-    Vec::<String>::deserialize(input)?
-        .into_iter()
-        .map(|name| parse_weekday(&name).map_err(de::Error::custom))
-        .collect()
-}
-
-fn optional_weekend_days<'de, D: Deserializer<'de>>(
-    input: D,
-) -> Result<Option<Vec<Weekday>>, D::Error> {
-    Option::<Vec<String>>::deserialize(input)?
-        .map(|days| {
-            days.into_iter()
-                .map(|name| parse_weekday(&name).map_err(de::Error::custom))
-                .collect()
-        })
-        .transpose()
-}
-
 impl PayrollTaxDates {
-    fn weekend(&self, month: Date) -> &[Weekday] {
-        if month.month() == 6
-            && let Some(days) = &self.june_weekend_days_moved
-        {
-            return days;
-        }
-        &self.weekend_days_moved
+    /// Whether a date for the obligation month moves because of the weekend day it falls on.
+    fn moves(&self, month: Date, due: Date) -> bool {
+        let days = match &self.june_weekend_days_moved {
+            Some(days) if month.month() == 6 => days,
+            _ => &self.weekend_days_moved,
+        };
+        days.iter().any(|day| day.falls_on(due))
     }
 }
 
@@ -263,10 +248,9 @@ fn payroll_nominal(
         _ => None,
     }
     .unwrap_or(rule.monthly_day);
-    let weekend = rule.weekend(month);
     let mut due = Date::new(following.year(), following.month(), day)
         .map_err(|_| "invalid bundled payroll tax due day")?;
-    while weekend.contains(&due.weekday()) {
+    while rule.moves(month, due) {
         due += 1.days();
     }
     Ok(due)
@@ -308,9 +292,7 @@ pub(crate) fn payroll_dates(
     let mut due = nominal;
     loop {
         let holiday = reviewed_holiday(due)?;
-        if !rule.weekend(month).contains(&due.weekday())
-            && !holiday.is_some_and(|label| applies(label, state))
-        {
+        if !rule.moves(month, due) && !holiday.is_some_and(|label| applies(label, state)) {
             return Ok((nominal, due, reviewed, &rule.source_url));
         }
         due += 1.days();

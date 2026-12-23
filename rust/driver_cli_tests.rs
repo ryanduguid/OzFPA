@@ -90,8 +90,28 @@ fn the_command_refuses_without_writing() {
         (abs.to_vec(), "ambiguous ABS dimensions"),
         (with(&abs, &["REGION=AUS=X"]), "no ABS observations match"),
         (
+            with(&rba[..2], &["none.csv", "+2026-08-28", "out"]),
+            "retrieved date must be YYYY-MM-DD, not '+2026-08-28'",
+        ),
+        (
+            with(&rba[..2], &["none.csv", "-2026-02-29", "out"]),
+            "retrieved date must be YYYY-MM-DD, not '-2026-02-29'",
+        ),
+        (
             with(&rba[..3], &["0000-01-01", "out"]),
             "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..3], &["-2026-01-01", "out"]),
+            "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..3], &["+12026-01-01", "out"]),
+            "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..2], &["none.csv", "-2026-01-01", "out"]),
+            "none.csv",
         ),
         (
             with(&["rba", "twi"], &rba[2..]),

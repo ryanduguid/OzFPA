@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bigdecimal::{BigDecimal, Zero};
 use indexmap::IndexMap;
-use jiff::{ToSpan, civil::Date};
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 use yaml_serde::Value;
 
@@ -21,9 +21,7 @@ fn following(end: Date) -> Check<Date> {
     end.tomorrow()
         .ok()
         .filter(|d| d.day() == 1)
-        .and_then(|d| d.checked_add(1.months()).ok())
-        .and_then(|d| d.yesterday().ok())
-        .filter(|d| d.year() <= 9999)
+        .map(Date::last_of_month)
         .ok_or("Expected a month end with a valid next month")
 }
 

@@ -348,7 +348,7 @@ fn library_dates_must_fit_the_iso_calendar() {
     assert!(
         generate(&[], &mut rules)
             .unwrap_err()
-            .contains("due date is outside")
+            .contains("cash date is outside")
     );
     payroll[0].gross_wages = 1.0;
     payroll[0].payroll_tax = 0.0;

@@ -10,7 +10,7 @@ use crate::entity::fraction;
 use crate::gst::{Channel, Cycle, activity_statement_nominal, quarter_label};
 use crate::inputs::{date, magnitude, non_null, parse};
 use crate::monthly::{month_start, months};
-use crate::tax_dates::next_business_day;
+use crate::tax_dates::{next_business_day, three_weeks_after};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,8 +95,7 @@ fn quarter_instalment(
             format!("notified_amounts has no amount for the quarter ending {key}")
         })?;
         if notice.notified_on > month.last_of_month() {
-            nominal = crate::calendar::add_days(notice.notified_on, 21)
-                .ok_or("PAYG instalment due date is outside the calendar")?;
+            nominal = three_weeks_after(notice.notified_on)?;
             due_date = next_business_day(nominal)?;
         }
         notice.amount

@@ -46,6 +46,11 @@ pub(crate) fn reviewed_holiday(day: Date) -> Result<Option<&'static str>, String
     Ok(calendar.holidays.get(&day).map(String::as_str))
 }
 
+pub(crate) fn three_weeks_after(day: Date) -> Result<Date, String> {
+    crate::calendar::add_days(day, 21)
+        .ok_or_else(|| format!("21 days after {day} falls outside reviewed holidays"))
+}
+
 pub(crate) fn next_business_day(mut day: Date) -> Result<Date, String> {
     while day.weekday().to_monday_one_offset() > 5 || holidays().holidays.contains_key(&day) {
         day += 1.days();

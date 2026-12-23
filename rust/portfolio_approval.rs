@@ -23,7 +23,7 @@ use sha2::Sha256;
 use super::PriorCandidate;
 use super::SkillCandidate;
 use super::client_root;
-use crate::python_text::float_text;
+use crate::python_text::{date_fields, float_text};
 use crate::workspace_storage;
 use crate::workspace_storage::WorkspaceStorage;
 
@@ -168,10 +168,10 @@ fn require_non_blank(value: &str, field: &str) -> Result<(), String> {
 
 fn validate_iso_date(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    let valid = trimmed
-        .parse::<jiff::civil::Date>()
-        .is_ok_and(|day| (1..=9999).contains(&day.year()) && day.to_string() == trimmed);
-    if !valid {
+    let space_before_hyphen = trimmed
+        .split('-')
+        .any(|part| part.ends_with(char::is_whitespace));
+    if trimmed.len() != 10 || space_before_hyphen || date_fields(trimmed).is_err() {
         return Err(format!("reviewed_on must be an ISO date: {raw:?}"));
     }
     Ok(trimmed.to_owned())
@@ -562,16 +562,26 @@ mod unit_tests {
     }
 
     #[test]
-    fn validate_iso_date_rejects_signed_spaced_and_year_zero_inputs() {
-        assert_eq!(validate_iso_date("2026-01-01").unwrap(), "2026-01-01");
-        for bad in [
-            "+2026-1-1",
+    fn reviewed_on_keeps_its_accepted_dates_and_refusals() {
+        for good in [
+            "2026-01-01",
+            "+2026-4-29",
             "+026-01-01",
             "-026-01-01",
             "2026- 1-01",
             "2026-01- 1",
             "2026-\t1-01",
             "0000-01-01",
+        ] {
+            assert_eq!(validate_iso_date(&format!(" {good}\n")).unwrap(), good);
+        }
+        for bad in [
+            "2026-1-1",
+            "+2026-1-1",
+            "2026-02-29",
+            "2026 -1-01",
+            "2026/01/01",
+            "",
         ] {
             assert!(validate_iso_date(bad).is_err(), "{bad:?}");
         }

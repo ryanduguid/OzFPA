@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::inputs::{date, iso_date, magnitude, parse};
-use crate::tax_dates::{TaxPayment, next_business_day};
+use crate::tax_dates::{TaxPayment, next_business_day, three_weeks_after};
 
 type Program = BTreeMap<i32, BTreeMap<String, Date>>;
 
@@ -124,7 +124,7 @@ pub fn individual_trust_tax_schedule(config: &str) -> Result<Vec<TaxPayment>, St
             Some(notice) if input.lodged_on <= next_business_day(lodgment)? => lodgment.max(notice),
             _ => lodgment,
         };
-        crate::calendar::add_days(base, 21).ok_or("income tax due date is outside the calendar")?
+        three_weeks_after(base)?
     };
     payment(input.income_year, input.amount, nominal)
 }

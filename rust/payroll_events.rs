@@ -53,9 +53,6 @@ impl<F: FnMut(Date) -> Result<Date, String>> Dates<'_, F> {
             } else {
                 self.due.get_mut(component).expect("due rule checked")(day)?
             };
-            if !(1..=9999).contains(&due.year()) {
-                return Err("payroll due date is outside years 1 to 9999".into());
-            }
             let offset = self.early.get(component).copied().unwrap_or(0);
             let cash = crate::calendar::sub_days(
                 due,

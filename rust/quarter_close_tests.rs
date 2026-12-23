@@ -234,3 +234,26 @@ fn late_errors_never_leave_a_partial_review_pack() {
     assert!(quarter_archive(&zero, &path).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn the_last_quarter_with_a_following_month_still_closes() {
+    let mut text = quarter().to_string();
+    // The same books with their 4 month ends moved to the end of the calendar.
+    for (from, to) in [
+        ("2027-01-", "9999-12-"),
+        ("2026-12-31", "9999-11-30"),
+        ("2026-12-", "9999-11-"),
+        ("2026-11-", "9999-10-"),
+        ("9999-10-30\":{", "9999-10-31\":{"),
+        ("2026-10-31", "9999-09-30"),
+        ("2026-10-", "9999-09-"),
+        ("2026-09-30", "9999-08-31"),
+        ("2026-09-", "9999-08-"),
+    ] {
+        text = text.replace(from, to);
+    }
+    let periods = quarter_close(&text).unwrap();
+    assert_eq!(periods[0]["forecast_horizon"], "9999-09-30");
+    assert_eq!(periods[3]["forecast_horizon"], "9999-12-31");
+    assert_eq!(periods[3]["predicted_month_end_cash"], "1040.00");
+}

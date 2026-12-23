@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::inputs::{date, iso_date, parse};
 use crate::payroll_due::{
-    PayrollBusinessCalendar, PayrollHolidayCalendar, super_dates, unresolved_business_days,
+    PayrollBusinessCalendar, PayrollHolidayCalendar, following_day, super_dates,
+    unresolved_business_days,
 };
 use crate::tax_dates::holidays;
 
@@ -92,10 +93,7 @@ impl SuperCalendar<'_> {
         // Business days still to count, under each reading of the unresolved days.
         let mut remaining = BTreeSet::from([count]);
         while !remaining.is_empty() {
-            day = day
-                .tomorrow()
-                .ok()
-                .ok_or("super due date is outside the calendar")?;
+            day = following_day(day)?;
             if !self.dates.is_business_day(day)? {
                 continue;
             }

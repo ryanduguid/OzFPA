@@ -187,9 +187,6 @@ fn calendar(start: Date, count: usize) -> Result<(usize, Vec<String>), String> {
         let day = start
             .checked_add((offset as i64).months())
             .map_err(|_| "forecast extends past 9999-12")?;
-        if day.year() > 9999 {
-            return Err("forecast extends past 9999-12".into());
-        }
         months.push(format!("{:04}-{:02}", day.year(), day.month()));
     }
     Ok(((start.month() - 1) as usize, months))

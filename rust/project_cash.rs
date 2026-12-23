@@ -87,7 +87,7 @@ pub fn project_cash(evidence: &str, csv: &str) -> Result<Json, String> {
     let start = day(&doc, "as_at")?
         .tomorrow()
         .ok()
-        .ok_or("Invalid projection start")?;
+        .ok_or("window_start outside calendar")?;
     validate_date(start)?;
     let mut cfg = Config {
         opening_cash: cash(text(&doc, "cash_to_date")?)?,

@@ -6,9 +6,10 @@ use std::sync::LazyLock;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::inputs::{date, magnitude, name, parse};
+use crate::inputs::{date, magnitude, name, parse, reviewed_until};
 use crate::monthly::month_start;
 use crate::payroll_events::PayrollMonth;
+use crate::python_text::date_text;
 
 const MONTHS: f64 = 12.0;
 
@@ -73,6 +74,7 @@ impl Default for PayrollAssumptions {
 /// A table with an optional last reviewed date. A missing or empty override uses the packaged table.
 #[derive(Debug, Deserialize)]
 pub struct PayrollRateTable<T> {
+    #[serde(default, deserialize_with = "reviewed_until")]
     pub reviewed_until: Option<Date>,
     #[serde(alias = "schedule", alias = "jurisdictions")]
     pub entries: Vec<T>,
@@ -246,7 +248,8 @@ fn effective<T>(
 ) -> Result<&T, String> {
     if let Some(until) = table.reviewed_until.filter(|until| day > *until) {
         return Err(format!(
-            "the schedule was verified only to {until}; re-verify it against its sources and extend reviewed_until before forecasting {day}"
+            "the schedule was verified only to {}; re-verify it against its sources and extend reviewed_until before forecasting {day}",
+            date_text((until.year().into(), until.month(), until.day()))
         ));
     }
     // For equal dates the Python lookup keeps the first supplied row.

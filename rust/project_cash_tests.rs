@@ -90,11 +90,16 @@ fn a_matching_digest_does_not_clear_invalid_cash_assumptions() {
     for (key, value) in [
         ("currency", "USD"),
         ("cash_to_date", "NaN"),
-        ("as_at", "9999-12-31"),
         ("contract_id", ""),
     ] {
         let mut doc = evidence(CSV);
         doc[key] = json!(value);
         assert!(project_cash(&doc.to_string(), CSV).is_err());
     }
+    let mut doc = evidence(CSV);
+    doc["as_at"] = json!("9999-12-31");
+    assert_eq!(
+        project_cash(&doc.to_string(), CSV).unwrap_err(),
+        "window_start outside calendar"
+    );
 }

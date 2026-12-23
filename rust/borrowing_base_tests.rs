@@ -176,3 +176,56 @@ fn borrowing_base_validation_rejects_bad_receivables_overflow_and_over_repay() {
         .push(Flow::once("TooMuch".into(), 25_000.0, 1));
     assert!(borrowing_base_forecast(&over_repay, &[], &ok, None).is_err());
 }
+
+#[test]
+fn issued_on_keeps_its_accepted_dates_and_refusals() {
+    let read = |issued_on: &str| {
+        serde_json::from_value::<ReceivableItem>(serde_json::json!({
+            "invoice": "A", "amount": 1.0, "issued_on": issued_on, "week": null,
+        }))
+        .map(|item| item.issued_on)
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(read("2027-6-30"), Ok(d(2027, 6, 30)));
+    for (text, message) in [
+        ("20270630", "input contains invalid characters"),
+        ("2027-06-30T00:00:00", "trailing input"),
+        ("2027-06-31", "input is out of range"),
+        // Too late for the calendar to hold.
+        (
+            "+10000-01-01",
+            "+10000-01-01 is outside years -9999 to 9999",
+        ),
+    ] {
+        assert_eq!(read(text), Err(message.to_owned()));
+    }
+}
+
+#[test]
+fn schedule_ages_receivables_past_the_last_calendar_day() {
+    let cfg =
+        load_cash13_config("opening_cash: 10000\nweeks: 5\nwindow_start: 9999-12-01").unwrap();
+    let receivables = [
+        ar_item("A", 1_000.0, d(9999, 9, 30), None),
+        ar_item("B", 200.0, d(9999, 12, 31), None),
+        ar_item("C", 30.0, d(9999, 12, 10), Some(4)),
+        ar_item("D", 4.0, d(9999, 10, 7), None),
+    ];
+    let schedule =
+        borrowing_base_schedule(&cfg, &receivables, &BorrowingBaseConfig::default(), None).unwrap();
+    let ageing: Vec<_> = schedule
+        .iter()
+        .map(|row| (row.eligible_ar, row.ineligible_ar))
+        .collect();
+    // Week 5 ends on the fourth day of year 10000.
+    assert_eq!(
+        ageing,
+        [
+            (1_004.0, 0.0),
+            (1_034.0, 0.0),
+            (1_034.0, 0.0),
+            (1_004.0, 0.0),
+            (204.0, 1_000.0),
+        ]
+    );
+}

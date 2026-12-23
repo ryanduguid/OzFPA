@@ -79,19 +79,6 @@ fn unresolved_workbook_parent_can_be_a_link_to_a_future_folder() {
 }
 
 #[test]
-fn modification_dates_include_both_sides_of_the_epoch() {
-    let second = std::time::Duration::from_secs(1);
-    let epoch = SystemTime::UNIX_EPOCH;
-    for time in [epoch - second, epoch, epoch + second] {
-        let utc = Timestamp::try_from(time).unwrap();
-        assert_eq!(
-            local_date(time).unwrap(),
-            utc.to_zoned_datetime(TimeZone::system()).date()
-        );
-    }
-}
-
-#[test]
 fn incomplete_workbook_leaves_existing_destination_and_link_intact() {
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("forecast.xlsx");

@@ -1,11 +1,13 @@
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{collections::BTreeMap, fmt, ops::RangeInclusive};
 
 use jiff::civil::Date;
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{DeserializeOwned, Error},
+    de::{DeserializeOwned, Error, Visitor},
 };
 use yaml_serde::Value;
+
+use crate::python_text::{DateFields, date_fields, date_text, to_date};
 
 // Deserialising a tagged week key can erase the tag and overwrite a payment.
 fn tagged(value: &Value) -> bool {
@@ -64,6 +66,59 @@ pub fn parse_date(text: &str) -> Result<Date, &'static str> {
         return Err(invalid);
     }
     Ok(day)
+}
+
+struct SpacedDate(DateFields);
+
+impl<'de> Deserialize<'de> for SpacedDate {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Text;
+
+        impl Visitor<'_> for Text {
+            type Value = SpacedDate;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a formatted date string")
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<SpacedDate, E> {
+                date_fields(text).map(SpacedDate).map_err(E::custom)
+            }
+        }
+
+        input.deserialize_str(Text)
+    }
+}
+
+impl SpacedDate {
+    fn held(self) -> Result<Date, String> {
+        to_date(self.0)
+            .ok_or_else(|| format!("{} is outside years -9999 to 9999", date_text(self.0)))
+    }
+}
+
+/// Read a date in the spellings `date_fields` accepts, such as `2027-6-30`.
+pub(crate) fn spaced_date<'de, D: Deserializer<'de>>(input: D) -> Result<Date, D::Error> {
+    SpacedDate::deserialize(input)?
+        .held()
+        .map_err(D::Error::custom)
+}
+
+/// Read an optional last reviewed date as `spaced_date` does. One after 9999
+/// covers every month that a forecast can name, as the last day of 9999 does.
+pub(crate) fn reviewed_until<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Date>, D::Error> {
+    Option::<SpacedDate>::deserialize(input)?
+        .map(|day| {
+            if day.0.0 > 9999 {
+                Ok(Date::MAX)
+            } else {
+                day.held()
+            }
+        })
+        .transpose()
+        .map_err(D::Error::custom)
 }
 
 #[derive(Debug, Deserialize, Serialize)]

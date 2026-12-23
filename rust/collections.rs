@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::civil::Date;
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::dated::{Event, cents, dollars};
@@ -172,10 +172,9 @@ impl Input {
     ) -> f64 {
         let mut changes = Vec::new();
         for invoice in &account.invoices {
-            let moved = crate::calendar::sub_days(invoice.expected, i64::from(days)).map_or_else(
-                || invoice.due.max(self.window_start),
-                |d| d.max(invoice.due).max(self.window_start),
-            );
+            let moved = (invoice.expected - i64::from(days).days())
+                .max(invoice.due)
+                .max(self.window_start);
             if moved == invoice.expected || invoice.cents == 0 {
                 continue;
             }

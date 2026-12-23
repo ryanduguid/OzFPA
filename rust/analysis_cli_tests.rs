@@ -357,3 +357,52 @@ fn command_reads_both_files_and_reports_errors_without_partial_json() {
         assert!(!result.stderr.is_empty());
     }
 }
+
+#[test]
+fn monthly_export_dates_its_inputs_in_the_zone_that_tz_names() {
+    use std::time::{Duration, SystemTime};
+
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("model.yaml");
+    std::fs::write(&config, include_str!("model.yaml")).unwrap();
+    // Seconds from 1970-01-01T00:00:00Z, the zone and the date there.
+    for (index, (seconds, zone, expected)) in [
+        (-1_i64, "UTC", "1969-12-31"),
+        (0, "UTC", "1970-01-01"),
+        // 2026-07-01T14:00:00Z
+        (1_782_914_400, "UTC", "2026-07-01"),
+        (1_782_914_400, "Australia/Sydney", "2026-07-02"),
+        // 2026-07-01T03:00:00Z
+        (1_782_874_800, "America/New_York", "2026-06-30"),
+        // 1979-03-04T13:30:00Z: daylight saving had ended that morning.
+        (289_402_200, "Australia/Sydney", "1979-03-04"),
+        // 2000-09-24T13:30:00Z: daylight saving began in August for the Olympics.
+        (969_802_200, "Australia/Sydney", "2000-09-25"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let distance = Duration::from_secs(seconds.unsigned_abs());
+        let modified = if seconds < 0 {
+            SystemTime::UNIX_EPOCH - distance
+        } else {
+            SystemTime::UNIX_EPOCH + distance
+        };
+        std::fs::File::options()
+            .write(true)
+            .open(&config)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"))
+            .arg("model-export")
+            .arg(&config)
+            .arg(folder.path().join(format!("{index}.xlsx")))
+            .env("TZ", zone)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["inputs_updated"], expected, "{seconds} {zone}");
+    }
+}
