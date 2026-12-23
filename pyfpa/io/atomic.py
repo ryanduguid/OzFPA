@@ -39,9 +39,23 @@ def staged_output(path: str | Path, *, overwrite: bool = True) -> Iterator[Path]
         if os.name != "nt" and destination.exists():
             staged.chmod(stat.S_IMODE(destination.stat().st_mode))
         if overwrite:
-            os.replace(staged, destination)
+            _replace(staged, destination)
         else:
             _publish_new(staged, destination)
+
+
+def _replace(staged: Path, destination: Path) -> None:
+    """Replace the previous file, and say what to do when a program has it open."""
+    try:
+        os.replace(staged, destination)
+    except PermissionError as exc:
+        # ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION, which only Windows reports.
+        if getattr(exc, "winerror", None) not in (5, 32):
+            raise
+        raise PermissionError(
+            f"{destination.name}: {exc.strerror}. "
+            "If the file is open in Excel or another program, close it and try again."
+        ) from exc
 
 
 def _publish_new(staged: Path, destination: Path) -> None:

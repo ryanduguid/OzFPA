@@ -11,6 +11,8 @@ use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 use same_file::Handle;
 use serde_json::value::RawValue;
 
+#[cfg(windows)]
+use crate::workbook_output::explain_open_file;
 use crate::{
     mcp::string, python_text::quote, workbook_output::explain_no_hard_links, xero_csv::file_error,
 };
@@ -151,6 +153,13 @@ impl Workspace {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    /// Name the folder that holds a path already resolved by [Self::path].
+    pub(crate) fn folder(&self, path: &Path) -> PathBuf {
+        let mut folder = self.root.join(path);
+        folder.pop();
+        folder
     }
 
     pub(crate) fn stage(&self, path: &Path) -> io::Result<Staged> {
@@ -360,7 +369,10 @@ impl Staged {
     pub(crate) fn publish(&self, replace: bool) -> io::Result<()> {
         if replace {
             self.target()?;
-            self.temporary().rename(PAYLOAD, &self.parent, &self.name)
+            let renamed = self.temporary().rename(PAYLOAD, &self.parent, &self.name);
+            #[cfg(windows)]
+            let renamed = renamed.map_err(explain_open_file);
+            renamed
         } else {
             self.publish_new()
         }
@@ -417,7 +429,7 @@ impl Staged {
         error
     }
 
-    fn publish_at(&self, _directory: &Path, replace: bool) -> io::Result<Handle> {
+    pub(crate) fn publish_at(&self, _directory: &Path, replace: bool) -> io::Result<Handle> {
         let staged = self.temporary().open(PAYLOAD)?;
         #[cfg(windows)]
         if !replace {
@@ -435,13 +447,12 @@ impl Staged {
 
     pub(crate) fn install_new(
         &self,
+        directory: &Path,
         path: &Path,
         publish_workbook: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
         let named = |error| file_error(path, error);
-        let staged = self.temporary().open(PAYLOAD).map_err(named)?;
-        let ours = Handle::from_file(staged.into_std()).map_err(named)?;
-        self.publish_new().map_err(named)?;
+        let ours = self.publish_at(directory, false).map_err(named)?;
         // Concurrent tool calls can create YAML, but only a new .xlsx name
         // can replace a file. Inspect the published file before removing it.
         publish_workbook().map_err(|error| match self.remove_own_file(&ours) {

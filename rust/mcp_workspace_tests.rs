@@ -121,7 +121,7 @@ fn unsuccessful_workbook_publication_removes_the_new_config() {
 
     assert!(
         config
-            .install_new(Path::new("cash.yaml"), || {
+            .install_new(root.path(), Path::new("cash.yaml"), || {
                 workbook.replace().map_err(|error| error.to_string())
             })
             .is_err()
@@ -209,7 +209,7 @@ fn workbook_rollback_preserves_a_concurrent_replacement_and_reports_both_errors(
     let path = root.path().join("cash.yaml");
     let config = payload(&workspace, "cash.yaml", b"first");
     let error = config
-        .install_new(Path::new("cash.yaml"), || {
+        .install_new(root.path(), Path::new("cash.yaml"), || {
             fs::rename(&path, root.path().join("old.yaml")).unwrap();
             fs::write(&path, b"second").unwrap();
             Err("workbook unavailable".into())
@@ -229,7 +229,7 @@ fn workbook_rollback_accepts_an_already_removed_config() {
     let path = root.path().join("cash.yaml");
     let config = payload(&workspace, "cash.yaml", b"first");
     let error = config
-        .install_new(Path::new("cash.yaml"), || {
+        .install_new(root.path(), Path::new("cash.yaml"), || {
             fs::remove_file(&path).unwrap();
             Err("workbook unavailable".into())
         })

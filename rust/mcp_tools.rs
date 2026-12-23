@@ -338,7 +338,8 @@ fn write_workbook_outputs(
         .map_err(|error| file_error(out, error))?;
     let publish = || {
         stage
-            .publish(overwrite)
+            .publish_at(&workspace.folder(out), overwrite)
+            .map(drop)
             .map_err(|error| publish_error(out, "overwrite: true", error))
     };
     if let Source::Derived(export) = source {
@@ -351,7 +352,7 @@ fn write_workbook_outputs(
         let config = workspace.stage(config_path).map_err(err)?;
         let mut out_cfg = config.open().map_err(err)?;
         out_cfg.write_all(yaml.as_bytes()).map_err(err)?;
-        config.install_new(config_path, publish)
+        config.install_new(&workspace.folder(config_path), config_path, publish)
     } else {
         publish()
     }

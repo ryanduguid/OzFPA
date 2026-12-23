@@ -273,6 +273,29 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
         "{replaced}"
     );
     assert!(fs::read(&book).unwrap().starts_with(b"PK"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let before = fs::read(&book).unwrap();
+        let entries = || fs::read_dir(folder).unwrap().count();
+        let count = entries();
+        // Share reading and writing but not deletion, as Excel does.
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&book)
+            .unwrap();
+        let start = std::time::Instant::now();
+        tool_error(
+            workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true})),
+            "book.xlsx: Access is denied. (os error 5) If the file is open in Excel or another program, close it and try again.",
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        drop(open);
+        assert_eq!(fs::read(&book).unwrap(), before);
+        assert_eq!(entries(), count);
+    }
 
     fs::write(
         folder.join("noted.yaml"),

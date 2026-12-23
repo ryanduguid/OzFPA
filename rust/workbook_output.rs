@@ -255,6 +255,19 @@ pub(crate) fn explain_no_hard_links(error: io::Error) -> io::Error {
     )
 }
 
+/// Say what to do when Windows refuses to replace a file that a program has open.
+#[cfg(windows)]
+pub(crate) fn explain_open_file(error: io::Error) -> io::Error {
+    // ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32).
+    if !matches!(error.raw_os_error(), Some(5 | 32)) {
+        return error;
+    }
+    io::Error::new(
+        error.kind(),
+        format!("{error} If the file is open in Excel or another program, close it and try again."),
+    )
+}
+
 /// Name the output that could not be published, and the option that replaces it.
 pub(crate) fn publish_error(path: &Path, option: &str, error: io::Error) -> String {
     match error.kind() {
@@ -346,7 +359,13 @@ fn publish(
     check_output(destination, inputs, overwrite)?;
     drop(file);
     if overwrite {
-        fs::rename(staged, destination)?;
+        let renamed = fs::rename(staged, destination);
+        #[cfg(windows)]
+        let renamed = renamed.map_err(|error| {
+            let name = destination.file_name().unwrap_or_default();
+            file_error(name.as_ref(), explain_open_file(error))
+        });
+        renamed?;
     } else {
         // A file another process adds after the check is kept.
         tempfile::TempPath::try_from_path(staged)?

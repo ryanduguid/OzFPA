@@ -349,3 +349,29 @@ fn a_file_system_without_hard_links_is_named() {
     let taken = explain_no_hard_links(io::ErrorKind::AlreadyExists.into());
     assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
 }
+
+#[cfg(windows)]
+#[test]
+fn a_workbook_open_in_another_program_is_kept_and_named_with_the_remedy() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("forecast.xlsx");
+    fs::write(&target, b"previous forecast").unwrap();
+    // Share reading and writing but not deletion, as Excel does.
+    let open = File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&target)
+        .unwrap();
+    let error = model_to_excel(include_str!("model.yaml"), &target, None).unwrap_err();
+    drop(open);
+    assert_eq!(
+        error,
+        "forecast.xlsx: Access is denied. (os error 5) If the file is open in Excel or another program, close it and try again."
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"previous forecast");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    let missing = explain_open_file(io::ErrorKind::NotFound.into());
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+}

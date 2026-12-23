@@ -103,6 +103,25 @@ def test_failed_replacement_preserves_previous_report(tmp_path, monkeypatch, exp
     assert list(tmp_path.iterdir()) == [destination]
 
 
+def test_a_report_open_in_another_program_is_named_with_the_remedy(tmp_path, monkeypatch):
+    destination = tmp_path / "report.xlsx"
+    destination.write_bytes(b"previous report")
+
+    def refuse(source, target):
+        error = PermissionError(13, "Access is denied")
+        error.winerror = 5
+        raise error
+
+    if os.name != "nt":
+        monkeypatch.setattr("pyfpa.io.atomic.os.replace", refuse)
+    # Windows opens the file here without delete sharing, as Excel does.
+    with destination.open("rb"):
+        with pytest.raises(PermissionError, match=r"^report\.xlsx: Access is denied\. If the file is open .* close it and try again\.$"):
+            export_forecast(destination)
+    assert destination.read_bytes() == b"previous report"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
 def test_forecast_refuses_non_xlsx_destination(tmp_path):
     destination = tmp_path / "report.ods"
     with pytest.raises(ValueError, match=r"\.xlsx only"):
