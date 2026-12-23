@@ -334,14 +334,11 @@ same final rounding as Python's `math.fsum`.
 Two checks are stricter than Python 0.9.0. Both implementations here check
 the receipts calculated by the collection profile. A fall in net receivables
 can include a bad debt and would overstate cash collected. Both also stop if
-income to date or a carried loss becomes non-finite. Earlier results involving
-negative opening receivables or extremely large losses may need checking.
+income to date or a carried loss becomes non-finite.
 
 The monthly payroll calculation in both implementations groups events by
 obligation and cash month. It counts only items still unpaid at the start
-and keeps that opening balance for the statements. Python 0.9.0 could lose
-a small liability when subtracting lifetime totals or reversing the first
-month. Recheck those forecasts if amounts differed greatly in size.
+and keeps that opening balance for the statements.
 
 Both implementations check statement movements and reject material
 differences in profit subtotals, GST cash, cash flows, debt, fixed assets, income tax movements
@@ -365,10 +362,8 @@ Both weekly and monthly scores use the same signed error and weight rules.
 
 To measure a monthly collection profile, Rust groups each receipt by the
 number of calendar months since issue. Both languages now check the signed
-balance of each invoice before accepting its history. Python 0.9.0 could
-miss an overpayment by rounding the receipts before subtracting the invoice.
-Recheck profiles and weekly predictions based on payments of very different
-sizes. Each invoice needs a payment even if its value is below half a cent.
+balance of each invoice before accepting its history.
+Each invoice needs a payment even if its value is below half a cent.
 
 To place an invoice, Rust sorts settlement times once for each customer and
 once for the pool. Two binary searches suffice to find the eligible samples.
@@ -428,8 +423,7 @@ reader, the fiscal summary accepts numbers already converted by its caller.
 For single-period controls both implementations compare the original
 decimal postings with the parsed expected amount before rounding. This
 keeps an exact half-cent difference inside the default limit even on large
-balances. It also rejects differences just outside the limit that previously
-rounded away. Recheck saved controls, especially those with zero tolerance.
+balances. It also rejects differences just outside the limit.
 The [command notes](rust/README.md) explain the precision of returned values.
 
 The formula check in both source implementations recognises numeric table
