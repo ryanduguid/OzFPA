@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde_json::value::RawValue;
 
 use crate::{
@@ -17,19 +17,19 @@ use crate::{
 fn python_text_covers_iso_dates_quotes_and_tiny_floats() {
     assert_eq!(
         python_text::iso_date("2026-W01-1"),
-        NaiveDate::from_ymd_opt(2025, 12, 29)
+        Date::new(2025, 12, 29).ok()
     );
     assert_eq!(
         python_text::iso_date("2026-W01"),
-        NaiveDate::from_ymd_opt(2025, 12, 29)
+        Date::new(2025, 12, 29).ok()
     );
     assert_eq!(
         python_text::iso_date("2026W01"),
-        NaiveDate::from_ymd_opt(2025, 12, 29)
+        Date::new(2025, 12, 29).ok()
     );
     assert_eq!(
         python_text::iso_date("20260115"),
-        NaiveDate::from_ymd_opt(2026, 1, 15)
+        Date::new(2026, 1, 15).ok()
     );
     assert_eq!(python_text::iso_date("not-a-date"), None);
     assert_eq!(python_text::iso_date("2026-01-15-extra"), None);
@@ -224,9 +224,9 @@ fn cash13_exports_covers_labels_and_validation() {
     std::fs::write(&bs, "Code,Account,Amount\n100,Bank,1000\n200,Bank,500\n").unwrap();
     let opts = Cash13ExportOptions {
         balance_sheet: &bs,
-        balance_sheet_date: NaiveDate::from_ymd_opt(2026, 6, 30),
+        balance_sheet_date: Date::new(2026, 6, 30).ok(),
         bank_accounts: &[],
-        window_start: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        window_start: Date::new(2026, 7, 1).unwrap(),
         receivables: None,
         payables: None,
         bas_accounts: &[],
@@ -243,9 +243,9 @@ fn cash13_exports_covers_labels_and_validation() {
 
     let opts_weeks = Cash13ExportOptions {
         balance_sheet: &bs,
-        balance_sheet_date: NaiveDate::from_ymd_opt(2026, 6, 30),
+        balance_sheet_date: Date::new(2026, 6, 30).ok(),
         bank_accounts: &["100"],
-        window_start: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        window_start: Date::new(2026, 7, 1).unwrap(),
         receivables: None,
         payables: None,
         bas_accounts: &[],
@@ -262,9 +262,9 @@ fn cash13_exports_covers_labels_and_validation() {
 
     let opts_ambig = Cash13ExportOptions {
         balance_sheet: &bs,
-        balance_sheet_date: NaiveDate::from_ymd_opt(2026, 6, 30),
+        balance_sheet_date: Date::new(2026, 6, 30).ok(),
         bank_accounts: &["Bank"],
-        window_start: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        window_start: Date::new(2026, 7, 1).unwrap(),
         receivables: None,
         payables: None,
         bas_accounts: &[],
@@ -281,9 +281,9 @@ fn cash13_exports_covers_labels_and_validation() {
 
     let opts_hist = Cash13ExportOptions {
         balance_sheet: &bs,
-        balance_sheet_date: NaiveDate::from_ymd_opt(2026, 6, 30),
+        balance_sheet_date: Date::new(2026, 6, 30).ok(),
         bank_accounts: &["100"],
-        window_start: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        window_start: Date::new(2026, 7, 1).unwrap(),
         receivables: None,
         payables: None,
         bas_accounts: &[],

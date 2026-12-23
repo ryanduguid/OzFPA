@@ -2,8 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bigdecimal::{BigDecimal, Zero};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 use yaml_serde::Value;
 
@@ -14,11 +14,11 @@ use crate::{
     restricted_cash,
 };
 
-pub(super) type Events<'a> = BTreeMap<NaiveDate, Vec<(Option<&'a str>, BigDecimal)>>;
+pub(super) type Events<'a> = BTreeMap<Date, Vec<(Option<&'a str>, BigDecimal)>>;
 
 struct Period {
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
 }
 
 fn validate_source(plan: &Value, source: &Value) -> Check<()> {
@@ -58,7 +58,7 @@ impl Period {
         validate_source(plan, source)?;
         let start = day(plan, "start")?;
         let end = day(plan, "end")?;
-        if start > end || day(source, "ledger_end")?.succ_opt() != Some(start) {
+        if start > end || day(source, "ledger_end")?.tomorrow().ok() != Some(start) {
             return Err("Forecast must begin immediately after the workpaper period");
         }
         rows(source, "findings")?;
@@ -70,11 +70,7 @@ impl Period {
         Ok(Self { start, end })
     }
 
-    fn event<'a>(
-        &self,
-        row: &'a Value,
-        ids: &mut BTreeSet<&'a str>,
-    ) -> Check<(NaiveDate, BigDecimal)> {
+    fn event<'a>(&self, row: &'a Value, ids: &mut BTreeSet<&'a str>) -> Check<(Date, BigDecimal)> {
         if !ids.insert(text(row, "id")?) {
             return Err("Cash events require unique IDs");
         }

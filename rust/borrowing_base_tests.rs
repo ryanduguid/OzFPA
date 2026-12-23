@@ -1,12 +1,12 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::{
     BorrowingBaseConfig, Config, Flow, ReceivableItem, borrowing_base_forecast,
     borrowing_base_schedule, load_cash13_config,
 };
 
-fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
 }
 
 fn base_cfg() -> Config {
@@ -21,7 +21,7 @@ fn base_cfg() -> Config {
     .unwrap()
 }
 
-fn ar_item(inv: &str, amount: f64, issued: NaiveDate, week: Option<usize>) -> ReceivableItem {
+fn ar_item(inv: &str, amount: f64, issued: Date, week: Option<usize>) -> ReceivableItem {
     ReceivableItem {
         invoice: inv.into(),
         amount,

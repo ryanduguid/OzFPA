@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use caseless::default_case_fold_str;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use regex::Regex;
 
 use crate::inputs::space;
@@ -133,7 +133,7 @@ static PERIOD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Parse a day only after checking the English Xero period grammar.
-pub(crate) fn printed_day(heading: &str) -> Option<NaiveDate> {
+pub(crate) fn printed_day(heading: &str) -> Option<Date> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
@@ -146,7 +146,7 @@ pub(crate) fn printed_day(heading: &str) -> Option<NaiveDate> {
     if year == 0 {
         return None;
     }
-    NaiveDate::from_ymd_opt(year, index as u32 + 1, digits(day).parse().ok()?)
+    Date::new(year, (index + 1) as i8, digits(day).parse().ok()?).ok()
 }
 
 fn check_title_date(rows: &[Row], heading: &str, path: &Path) -> Result<(), String> {

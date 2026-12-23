@@ -210,10 +210,7 @@ fn monthly_workbook_keeps_types_dates_and_scenario_labels_as_text() {
     let Data::DateTime(day) = &sheet[(1, 0)] else {
         panic!("missing date")
     };
-    assert_eq!(
-        day.as_datetime().unwrap().to_string(),
-        "2026-07-01 00:00:00"
-    );
+    assert_eq!(day.to_ymd_hms_milli(), (2026, 7, 1, 0, 0, 0, 0));
     assert_eq!(
         book.worksheet_range("Scenarios").unwrap()[(1, 0)],
         Data::String("#N/A".into())

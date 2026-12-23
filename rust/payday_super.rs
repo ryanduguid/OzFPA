@@ -5,7 +5,7 @@ use std::{
     sync::LazyLock,
 };
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{date, iso_date, parse};
@@ -26,7 +26,7 @@ pub enum PaydaySuperKind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Terms {
     #[serde(deserialize_with = "date")]
-    payday: NaiveDate,
+    payday: Date,
     #[serde(default)]
     kind: PaydaySuperKind,
     #[serde(default)]
@@ -34,9 +34,9 @@ pub(crate) struct Terms {
     #[serde(default)]
     rejected_payment: bool,
     #[serde(default, deserialize_with = "iso_date")]
-    returned_on: Option<NaiveDate>,
+    returned_on: Option<Date>,
     #[serde(default, deserialize_with = "iso_date")]
-    resubmitted_on: Option<NaiveDate>,
+    resubmitted_on: Option<Date>,
 }
 
 #[derive(Deserialize)]
@@ -55,21 +55,21 @@ struct Request {
 /// settles the date or the caller supplied the calendar.
 #[derive(Debug, Serialize)]
 pub struct PaydaySuperDeadline {
-    pub payday: NaiveDate,
+    pub payday: Date,
     pub kind: PaydaySuperKind,
-    pub due_date: NaiveDate,
-    pub cash_initiation_date: NaiveDate,
+    pub due_date: Date,
+    pub cash_initiation_date: Date,
     pub business_days: u32,
     pub receipt_requirement: &'static str,
     pub rejected_payment: bool,
-    pub returned_on: Option<NaiveDate>,
-    pub resubmitted_on: Option<NaiveDate>,
-    pub expected_receipt_date: Option<NaiveDate>,
+    pub returned_on: Option<Date>,
+    pub resubmitted_on: Option<Date>,
+    pub expected_receipt_date: Option<Date>,
     pub statutory_breach_risk: bool,
-    pub as_at: NaiveDate,
+    pub as_at: Date,
     pub source_citation: &'static str,
     pub source_url: &'static str,
-    pub later_possible_due_dates: Vec<NaiveDate>,
+    pub later_possible_due_dates: Vec<Date>,
 }
 
 /// Holidays for super, with the days whose status the law does not settle.
@@ -77,7 +77,7 @@ pub struct PaydaySuperDeadline {
 #[derive(Clone, Copy)]
 pub(crate) struct SuperCalendar<'a> {
     pub(crate) dates: &'a PayrollHolidayCalendar,
-    unresolved: Option<&'a BTreeMap<NaiveDate, String>>,
+    unresolved: Option<&'a BTreeMap<Date, String>>,
 }
 
 impl SuperCalendar<'_> {
@@ -87,13 +87,14 @@ impl SuperCalendar<'_> {
     }
 
     /// Every date the `count`th business day after `day` could be, earliest first.
-    fn possible_dates(&self, mut day: NaiveDate, count: u32) -> Result<Vec<NaiveDate>, String> {
+    fn possible_dates(&self, mut day: Date, count: u32) -> Result<Vec<Date>, String> {
         let mut dates = Vec::new();
         // Business days still to count, under each reading of the unresolved days.
         let mut remaining = BTreeSet::from([count]);
         while !remaining.is_empty() {
             day = day
-                .succ_opt()
+                .tomorrow()
+                .ok()
                 .ok_or("super due date is outside the calendar")?;
             if !self.dates.is_business_day(day)? {
                 continue;
@@ -138,7 +139,7 @@ pub(crate) fn calendar(
 
 impl Terms {
     pub(crate) fn scheduled(
-        payday: NaiveDate,
+        payday: Date,
         kind: PaydaySuperKind,
         clearing_house_business_days: u32,
     ) -> Self {
@@ -226,15 +227,15 @@ impl Terms {
 }
 
 fn initiation_date(
-    due_date: NaiveDate,
-    payday: NaiveDate,
+    due_date: Date,
+    payday: Date,
     lag: u32,
     calendar: &PayrollHolidayCalendar,
-) -> Result<NaiveDate, String> {
+) -> Result<Date, String> {
     let mut day = due_date;
     let mut remaining = lag;
     while remaining > 0 && day > payday {
-        day = day.pred_opt().ok_or("cash date outside calendar")?;
+        day = day.yesterday().ok().ok_or("cash date outside calendar")?;
         if calendar.is_business_day(day)? {
             remaining -= 1;
         }
@@ -243,8 +244,8 @@ fn initiation_date(
 }
 
 /// Join later possible dates for a note: `2027-01-04 or 2027-01-05`.
-pub(crate) fn alternatives(dates: &[NaiveDate]) -> String {
-    let dates: Vec<_> = dates.iter().map(NaiveDate::to_string).collect();
+pub(crate) fn alternatives(dates: &[Date]) -> String {
+    let dates: Vec<_> = dates.iter().map(Date::to_string).collect();
     dates.join(" or ")
 }
 

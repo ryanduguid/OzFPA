@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, io, path::Path};
 
 use bigdecimal::{BigDecimal, Zero};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Serialize;
 
 use super::{amount, decimal, read_aged};
@@ -74,7 +74,7 @@ fn positive(value: &str) -> Result<f64, &'static str> {
         .ok_or("amount must be finite and positive")
 }
 
-fn invoice(id: &str, customer: &str, issued_on: NaiveDate, due: NaiveDate, amount: f64) -> Invoice {
+fn invoice(id: &str, customer: &str, issued_on: Date, due: Date, amount: f64) -> Invoice {
     Invoice {
         invoice: Id::Text(id.into()),
         customer: customer.into(),
@@ -183,7 +183,7 @@ pub(super) fn predict(
     open: &Path,
     paid: &Path,
     received: &Path,
-    start: NaiveDate,
+    start: Date,
     weeks: usize,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
     assumptions: &mut Vec<String>,

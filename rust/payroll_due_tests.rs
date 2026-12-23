@@ -6,13 +6,13 @@ use au_fpa_pack::{
     PayrollDueRules, PayrollHolidayCalendar, payroll_tax_due_date, settlement_events_from_config,
     super_guarantee_due_date,
 };
-use chrono::{Days, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde_json::{Value, json};
 
 const SAMPLE: &str = include_str!("payroll-due-rules.yaml");
 
-fn day(input: &str) -> NaiveDate {
-    NaiveDate::parse_from_str(input, "%Y-%m-%d").unwrap()
+fn day(input: &str) -> Date {
+    input.parse().unwrap()
 }
 
 #[test]
@@ -63,11 +63,11 @@ fn super_checks_calendar_coverage_for_every_counted_day() {
 
     struct CalendarWithoutCoverage;
     impl PayrollBusinessCalendar for CalendarWithoutCoverage {
-        fn add_business_days(&self, day: NaiveDate, _: u32) -> Result<NaiveDate, String> {
-            Ok(day + Days::new(1))
+        fn add_business_days(&self, day: Date, _: u32) -> Result<Date, String> {
+            Ok(day + (1).days())
         }
 
-        fn check_horizon(&self, day: NaiveDate) -> Result<(), String> {
+        fn check_horizon(&self, day: Date) -> Result<(), String> {
             Err(format!("missing coverage for {day}"))
         }
     }

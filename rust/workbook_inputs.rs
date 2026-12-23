@@ -1,20 +1,20 @@
 //! Named assumptions and their saved Excel formats.
 
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError, column_number_to_name};
 
 use super::{CHECK_STATUS, INPUT_COLOUR, SHEETS};
 use crate::entity::{DebtKind, Entity, ExpenseKind};
 
-fn header(inputs_updated: Option<NaiveDate>) -> Result<Worksheet, XlsxError> {
+fn header(inputs_updated: Option<Date>) -> Result<Worksheet, XlsxError> {
     let mut sheet = Worksheet::new();
     sheet.set_name(SHEETS[0])?.set_formula_result_default("");
     sheet.write_string(0, 0, SHEETS[0])?;
     sheet.write_formula_with_format(0, 1, CHECK_STATUS, &Format::new().set_bold())?;
     sheet.write_string(0, 2, "Inputs last updated")?;
     if let Some(date) = inputs_updated {
-        let epoch = NaiveDate::from_ymd_opt(1899, 12, 30).expect("valid Excel epoch");
-        let days = (date - epoch).num_days();
+        let epoch = Date::new(1899, 12, 30).expect("valid Excel epoch");
+        let days = i64::from((date - epoch).get_days());
         // Excel counts its fictitious 29 February 1900 as a day.
         let serial = days - i64::from((1..=60).contains(&days));
         if !(1..=9999).contains(&date.year()) {
@@ -97,7 +97,7 @@ pub(super) fn assumptions(
     workbook: &mut Workbook,
     cfg: &Entity,
     [dso, dio, dpo]: [f64; 3],
-    inputs_updated: Option<NaiveDate>,
+    inputs_updated: Option<Date>,
 ) -> Result<Vec<u32>, XlsxError> {
     let mut inputs = Inputs {
         workbook,

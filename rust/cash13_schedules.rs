@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use bigdecimal::{BigDecimal, Zero};
-use chrono::{Datelike, Days, NaiveDate};
+use jiff::civil::Date;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{Error, IntoDeserializer},
@@ -29,11 +29,11 @@ fn choice<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D:
     T::deserialize(String::deserialize(de)?.into_deserializer())
 }
 
-fn day<'de, D: Deserializer<'de>>(de: D) -> Result<NaiveDate, D::Error> {
+fn day<'de, D: Deserializer<'de>>(de: D) -> Result<Date, D::Error> {
     parse_date(String::deserialize(de)?.trim_matches(space)).map_err(D::Error::custom)
 }
 
-fn end_day<'de, D: Deserializer<'de>>(de: D) -> Result<Option<NaiveDate>, D::Error> {
+fn end_day<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Date>, D::Error> {
     Option::<String>::deserialize(de)?
         .map(|s| parse_date(s.trim_matches(space)))
         .transpose()
@@ -52,9 +52,9 @@ pub(crate) struct Payroll {
     #[serde(deserialize_with = "choice")]
     cadence: Recurrence,
     #[serde(deserialize_with = "day")]
-    first_payday: NaiveDate,
+    first_payday: Date,
     #[serde(default, deserialize_with = "end_day")]
-    end_date: Option<NaiveDate>,
+    end_date: Option<Date>,
     #[serde(default)]
     clearing_house_business_days: u32,
     #[serde(default, deserialize_with = "choice")]
@@ -70,9 +70,9 @@ pub(crate) struct Loan {
     #[serde(deserialize_with = "choice")]
     recurrence: Recurrence,
     #[serde(deserialize_with = "day")]
-    first_payment_date: NaiveDate,
+    first_payment_date: Date,
     #[serde(default, deserialize_with = "end_day")]
-    end_date: Option<NaiveDate>,
+    end_date: Option<Date>,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,9 +85,9 @@ pub struct LoanSummary {
 #[derive(Debug, Serialize)]
 pub struct BreachRisk {
     pub schedule: String,
-    pub payday: NaiveDate,
-    pub due_date: NaiveDate,
-    pub expected_receipt_date: NaiveDate,
+    pub payday: Date,
+    pub due_date: Date,
+    pub expected_receipt_date: Date,
 }
 
 /// A super contribution whose due date the law does not settle. Cash is planned
@@ -96,10 +96,10 @@ pub struct BreachRisk {
 #[derive(Debug, Serialize)]
 pub struct UnresolvedDueDate {
     pub schedule: String,
-    pub payday: NaiveDate,
+    pub payday: Date,
     pub amount: f64,
-    pub due_date: NaiveDate,
-    pub later_possible_due_dates: Vec<NaiveDate>,
+    pub due_date: Date,
+    pub later_possible_due_dates: Vec<Date>,
     pub treated_as_paid_before_opening: bool,
 }
 
@@ -117,16 +117,16 @@ pub struct PayrollSummary {
 
 // Jump to the window even when a schedule has run for many years. The end date is inclusive.
 fn dates(
-    first: NaiveDate,
+    first: Date,
     cadence: &Recurrence,
-    lower: NaiveDate,
-    end: NaiveDate,
-    until: Option<NaiveDate>,
-) -> Result<Vec<NaiveDate>, String> {
+    lower: Date,
+    end: Date,
+    until: Option<Date>,
+) -> Result<Vec<Date>, String> {
     if until.is_some_and(|date| date < first) {
         return Err("end_date must be on or after the first payment".into());
     }
-    let inside = |date: &NaiveDate| *date < end && until.is_none_or(|last| *date <= last);
+    let inside = |date: &Date| *date < end && until.is_none_or(|last| *date <= last);
     match cadence {
         Recurrence::Monthly | Recurrence::Quarterly => {
             let months = if *cadence == Recurrence::Monthly {
@@ -144,28 +144,34 @@ fn dates(
             } else {
                 14
             };
-            let n = (lower - first).num_days().max(0) as u64;
-            let from = first.checked_add_days(Days::new(n.div_ceil(step) * step));
-            Ok(
-                std::iter::successors(from, |d| d.checked_add_days(Days::new(step)))
-                    .take_while(inside)
-                    .collect(),
-            )
+            let n = (lower - first).get_days().max(0) as u64;
+            let from = i64::try_from(n.div_ceil(step) * step)
+                .ok()
+                .and_then(|d| crate::calendar::add_days(first, d));
+            Ok(std::iter::successors(from, |d| {
+                i64::try_from(step)
+                    .ok()
+                    .and_then(|s| crate::calendar::add_days(*d, s))
+            })
+            .take_while(inside)
+            .collect())
         }
         Recurrence::Once => Err("a schedule needs a recurring cadence".into()),
     }
 }
 
-fn end(start: NaiveDate, weeks: usize) -> Result<NaiveDate, String> {
-    start
-        .checked_add_days(Days::new(7 * weeks as u64))
+fn end(start: Date, weeks: usize) -> Result<Date, String> {
+    i64::try_from(weeks)
+        .ok()
+        .and_then(|w| w.checked_mul(7))
+        .and_then(|d| crate::calendar::add_days(start, d))
         .filter(|d| d.year() <= 9999)
         .ok_or_else(|| "forecast ends outside the calendar".into())
 }
 
 pub(super) fn loans(
     schedules: &[Loan],
-    start: NaiveDate,
+    start: Date,
     weeks: usize,
     flows: &mut Vec<Flow>,
     assumptions: &mut Vec<String>,
@@ -213,7 +219,7 @@ pub(super) fn loans(
 }
 
 // A payday before opening can still have an in-window super cash date.
-fn lookback(start: NaiveDate, initial: bool, cal: SuperCalendar<'_>) -> Result<NaiveDate, String> {
+fn lookback(start: Date, initial: bool, cal: SuperCalendar<'_>) -> Result<Date, String> {
     let (transition, mut days) = payday_terms(initial);
     // The unresolved days might not count, so look back past all of them.
     days += cal.unresolved_days();
@@ -223,7 +229,7 @@ fn lookback(start: NaiveDate, initial: bool, cal: SuperCalendar<'_>) -> Result<N
     }
     if !initial
         && start
-            <= super_guarantee_due_date(transition.pred_opt().expect("reviewed transition"), cal)?
+            <= super_guarantee_due_date(transition.yesterday().expect("reviewed transition"), cal)?
     {
         let mut dates = calendar_dates(cal.reviewed_from, cal.reviewed_from, 3);
         loop {
@@ -235,7 +241,7 @@ fn lookback(start: NaiveDate, initial: bool, cal: SuperCalendar<'_>) -> Result<N
     }
     let mut date = start;
     while days > 0 && date > transition {
-        date = date.pred_opt().expect("after transition");
+        date = date.yesterday().expect("after transition");
         if cal.is_business_day(date)? {
             days -= 1;
         }
@@ -270,12 +276,12 @@ impl Payroll {
 }
 
 struct PayrollState<'a> {
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
     weeks: usize,
     cal: SuperCalendar<'static>,
     flows: &'a mut Vec<Flow>,
-    by_due: BTreeMap<NaiveDate, BigDecimal>,
+    by_due: BTreeMap<Date, BigDecimal>,
     risks: Vec<BreachRisk>,
     unresolved: Vec<UnresolvedDueDate>,
     omitted: Vec<&'a str>,
@@ -395,7 +401,7 @@ impl<'a> PayrollState<'a> {
 /// may give it a later due date.
 pub(super) fn paid_before_opening_notes(
     unresolved: &[UnresolvedDueDate],
-    start: NaiveDate,
+    start: Date,
 ) -> Vec<String> {
     unresolved
         .iter()
@@ -420,7 +426,7 @@ fn append_payroll_assumptions(
     super_total: BigDecimal,
     withheld: BigDecimal,
     omitted: &[&str],
-    reviewed_from: NaiveDate,
+    reviewed_from: Date,
     assumptions: &mut Vec<String>,
 ) {
     assumptions.push(format!(
@@ -525,7 +531,7 @@ impl PayrollState<'_> {
 
 pub(super) fn payroll(
     schedules: &[Payroll],
-    start: NaiveDate,
+    start: Date,
     weeks: usize,
     tax: &Cash13TaxOptions,
     flows: &mut Vec<Flow>,

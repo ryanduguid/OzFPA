@@ -1,6 +1,6 @@
 //! Check that each closed week carries the same cash balance into the next.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::inputs::{Config, parse_date};
@@ -68,14 +68,14 @@ pub(crate) struct Actual {
 pub(crate) fn reconcile<'a>(
     cfg: &Config,
     actuals: impl ExactSizeIterator<Item = (&'a String, &'a Actual)>,
-) -> Result<(NaiveDate, f64), String> {
+) -> Result<(Date, f64), String> {
     if !(1..=cfg.weeks).contains(&actuals.len()) {
         return Err("supply one or more closed weeks inside the forecast".into());
     }
     let start = cfg.window_start.ok_or("actuals need window_start")?;
     let mut balance = Amount::Float(cfg.opening_cash);
     for (i, (label, row)) in actuals.enumerate() {
-        if (parse_date(label)? - start).num_days() != 7 * i as i64 {
+        if i64::from((parse_date(label)? - start).get_days()) != 7 * i as i64 {
             return Err(format!(
                 "expected consecutive actuals from {start}, got {label}"
             ));

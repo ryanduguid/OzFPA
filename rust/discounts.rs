@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{Days, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::{Config, Week, cent_round, inputs::Scenario};
@@ -19,7 +19,7 @@ pub struct PayableBill {
     pub bill: String,
     pub payee: String,
     pub amount: f64,
-    pub issued_on: NaiveDate,
+    pub issued_on: Date,
     pub discount_rate: f64,
     pub discount_days: u32,
     pub net_days: u32,
@@ -31,8 +31,8 @@ pub struct DiscountEvaluation {
     pub bill: String,
     pub payee: String,
     pub amount: f64,
-    pub discount_due_on: NaiveDate,
-    pub net_due_on: NaiveDate,
+    pub discount_due_on: Date,
+    pub net_due_on: Date,
     pub discount_week: i64,
     pub net_week: i64,
     pub days_accelerated: u32,
@@ -81,8 +81,8 @@ fn validate_bills(bills: &[PayableBill]) -> Result<(), String> {
     Ok(())
 }
 
-fn week_of(target: NaiveDate, start: NaiveDate) -> i64 {
-    (target - start).num_days().div_euclid(7) + 1
+fn week_of(target: Date, start: Date) -> i64 {
+    i64::from((target - start).get_days()).div_euclid(7) + 1
 }
 
 fn liquidity_floor(cfg: &Config, has_facility: bool) -> f64 {
@@ -147,18 +147,14 @@ fn round6(x: f64) -> f64 {
 
 fn evaluate_bill(
     bill: &PayableBill,
-    start: NaiveDate,
+    start: Date,
     weekly: &[Week],
     cfg: &Config,
     annual_borrowing_rate: f64,
 ) -> Result<DiscountEvaluation, String> {
-    let disc_due = bill
-        .issued_on
-        .checked_add_days(Days::new(u64::from(bill.discount_days)))
+    let disc_due = crate::calendar::add_days(bill.issued_on, i64::from(bill.discount_days))
         .ok_or("discount_due_on date overflow")?;
-    let net_due = bill
-        .issued_on
-        .checked_add_days(Days::new(u64::from(bill.net_days)))
+    let net_due = crate::calendar::add_days(bill.issued_on, i64::from(bill.net_days))
         .ok_or("net_due_on date overflow")?;
     let disc_week = week_of(disc_due, start);
     let net_week = week_of(net_due, start);

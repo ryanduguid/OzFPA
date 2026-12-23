@@ -251,7 +251,7 @@ fn export_paths(
 
 fn export_window(
     export: &Fields<'_>,
-) -> Result<(chrono::NaiveDate, Option<chrono::NaiveDate>, usize), String> {
+) -> Result<(jiff::civil::Date, Option<jiff::civil::Date>, usize), String> {
     let date = |key: &str| {
         string(export.get(key).copied())
             .as_deref()

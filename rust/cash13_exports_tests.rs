@@ -1,6 +1,7 @@
 use std::{fs, sync::Barrier, thread};
 
 use super::*;
+use jiff::ToSpan;
 use serde_json::{Value, json};
 
 fn scheduled(
@@ -10,7 +11,7 @@ fn scheduled(
     loans: Value,
     tax: &Cash13TaxOptions,
 ) -> Result<Cash13TaxExport, String> {
-    let start: NaiveDate = start.parse().unwrap();
+    let start: Date = start.parse().unwrap();
     let inputs = Supplements {
         payroll: if payroll.is_null() {
             None
@@ -27,7 +28,7 @@ fn scheduled(
     from_exports(
         Cash13ExportOptions {
             window_start: start,
-            balance_sheet_date: start.pred_opt(),
+            balance_sheet_date: start.yesterday().ok(),
             weeks,
             ..options(Path::new("balance.csv"))
         },
@@ -425,9 +426,9 @@ fn loan_dates_jump_to_the_window_without_losing_the_original_day() {
 fn options(balance_sheet: &Path) -> Cash13ExportOptions<'_> {
     Cash13ExportOptions {
         balance_sheet,
-        balance_sheet_date: NaiveDate::from_ymd_opt(2026, 12, 31),
+        balance_sheet_date: Date::new(2026, 12, 31).ok(),
         bank_accounts: &["090"],
-        window_start: NaiveDate::from_ymd_opt(2027, 1, 1).unwrap(),
+        window_start: Date::new(2027, 1, 1).unwrap(),
         receivables: None,
         payables: None,
         bas_accounts: &[],
@@ -466,7 +467,7 @@ fn history_counts_settled_invoices_not_instalments_and_conditions_on_lateness() 
     let aged = "A,open,01/11/2026,22/12/2026,500\n";
     for (i, late) in [9, 10, 11, 12, 30, 40, 10, 50].into_iter().enumerate() {
         let customer = if i == 6 { "B" } else { "A" };
-        let date = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap() + chrono::Days::new(late);
+        let date = Date::new(2026, 8, 1).unwrap() + (late as i64).days();
         invoices.push_str(&format!("00{i},{customer},2026-07-01,2026-08-01,60\n"));
         if i == 0 {
             for _ in 0..6 {
@@ -582,10 +583,10 @@ fn malformed_history_is_refused_before_the_cutoff_filter() {
 fn opening_cash_requires_the_day_before_the_window_and_records_its_source() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("balance.csv");
-    let leap_day = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+    let leap_day = Date::new(2024, 2, 29).unwrap();
     let import = |balance_sheet_date| {
         cash13_config_from_exports(Cash13ExportOptions {
-            window_start: leap_day.succ_opt().unwrap(),
+            window_start: leap_day.tomorrow().ok().unwrap(),
             balance_sheet_date,
             ..options(&path)
         })
@@ -597,7 +598,7 @@ fn opening_cash_requires_the_day_before_the_window_and_records_its_source() {
             .contains("give balance_sheet_date")
     );
     assert!(
-        import(leap_day.pred_opt())
+        import(leap_day.yesterday().ok())
             .unwrap_err()
             .contains("needs balances as at 2024-02-29")
     );
@@ -656,7 +657,7 @@ fn report_uses_first_period_and_rolls_both_sides_of_bas() {
         .unwrap();
         let bas: &crate::Cash13ExportBas = import.receipt().bas.as_ref().unwrap();
         assert_eq!(bas.quarter_end.to_string(), "2026-12-31");
-        assert_eq!(bas.due_date, NaiveDate::from_ymd_opt(2027, 3, 2).unwrap());
+        assert_eq!(bas.due_date, Date::new(2027, 3, 2).unwrap());
         assert_eq!((bas.amount, bas.week), (payable, Some(9)));
         let config = dir.path().join(format!("{key}.yaml"));
         import.write_config(&config).unwrap();
@@ -800,8 +801,8 @@ fn opening_tax_assumptions_cover_nil_refunds_and_later_settlements() {
     );
     let err = cash13_config_from_exports_with_tax(
         Cash13ExportOptions {
-            balance_sheet_date: NaiveDate::from_ymd_opt(2026, 12, 29),
-            window_start: NaiveDate::from_ymd_opt(2026, 12, 30).unwrap(),
+            balance_sheet_date: Date::new(2026, 12, 29).ok(),
+            window_start: Date::new(2026, 12, 30).unwrap(),
             bas_accounts: &["820"],
             ..options(&path)
         },
@@ -830,8 +831,8 @@ fn quarterly_channels_and_deferred_withholding_use_the_existing_calendar() {
         };
         let result = cash13_config_from_exports_with_tax(
             Cash13ExportOptions {
-                balance_sheet_date: NaiveDate::from_ymd_opt(2026, 9, 30),
-                window_start: NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
+                balance_sheet_date: Date::new(2026, 9, 30).ok(),
+                window_start: Date::new(2026, 10, 1).unwrap(),
                 bas_accounts: &["820"],
                 ..options(&path)
             },

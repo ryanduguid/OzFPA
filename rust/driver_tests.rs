@@ -3,8 +3,8 @@ use au_fpa_pack::{
     SkipReason::{InvalidPeriod, InvalidValue, MissingValue},
     abs_series, rba_series,
 };
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
 const F1: &str = "\u{feff}F1 INTEREST RATES AND YIELDS \u{2013} MONEY MARKET,,,
 Title,Cash Rate Target,Other
@@ -29,8 +29,8 @@ Series ID,FXRUSD,FXRTWI
 
 const TWI: &str = "Title,A\nSeries ID,FXRTWI\n";
 
-fn day() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 8, 28).unwrap()
+fn day() -> Date {
+    Date::new(2026, 8, 28).unwrap()
 }
 
 fn rba(name: &str, csv: &str) -> Result<DriverSeries, String> {

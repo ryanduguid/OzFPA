@@ -2,8 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bigdecimal::{BigDecimal, Zero};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 use yaml_serde::Value;
 
@@ -40,7 +40,7 @@ fn settlement(original: &BigDecimal, settled: &BigDecimal) -> Check<()> {
     Ok(())
 }
 
-fn validate(row: &Value, cutoff: NaiveDate) -> Check<Line<'_>> {
+fn validate(row: &Value, cutoff: Date) -> Check<Line<'_>> {
     let original = money(row, "original")?;
     let settled = money(row, "settled")?;
     let outstanding = money(row, "outstanding")?;
@@ -67,7 +67,7 @@ fn validate(row: &Value, cutoff: NaiveDate) -> Check<Line<'_>> {
     })
 }
 
-fn book<'a>(input: &'a Value, cutoff: NaiveDate, payable: bool) -> Check<Book<'a>> {
+fn book<'a>(input: &'a Value, cutoff: Date, payable: bool) -> Check<Book<'a>> {
     let mut keys = INVOICE.to_vec();
     if payable {
         keys.push("supplier_id");
@@ -156,7 +156,7 @@ pub fn invoice_cash(input: &str) -> Check<Json> {
     }))
 }
 
-fn payment(row: &Value, cutoff: NaiveDate, seen: &mut BTreeSet<String>) -> Check<BigDecimal> {
+fn payment(row: &Value, cutoff: Date, seen: &mut BTreeSet<String>) -> Check<BigDecimal> {
     fields(
         row,
         &["id", "invoice_id", "date", "amount", "approved", "evidence"],
@@ -175,7 +175,7 @@ fn payment(row: &Value, cutoff: NaiveDate, seen: &mut BTreeSet<String>) -> Check
     Ok(value)
 }
 
-fn planned(book: &Book<'_>, doc: &Value, cutoff: NaiveDate) -> Check<(Vec<Json>, BigDecimal)> {
+fn planned(book: &Book<'_>, doc: &Value, cutoff: Date) -> Check<(Vec<Json>, BigDecimal)> {
     let mut seen = BTreeSet::new();
     let mut paid = BTreeMap::<&str, BigDecimal>::new();
     let mut payments = Vec::new();

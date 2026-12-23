@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use calamine::Data;
-use chrono::Timelike;
 
 use crate::python_text::float_text;
 
@@ -46,26 +45,12 @@ pub(super) fn excel_cell(data: &Data) -> Cell<'_> {
         Data::Int(value) => Cell::Integer(*value),
         Data::Float(value) => Cell::Float(*value),
         Data::Bool(value) => Cell::Bool(*value),
-        Data::DateTime(value) if value.is_duration() => {
-            value.as_duration().map_or(Cell::Empty, |duration| {
-                Cell::Temporal(TemporalKind::Duration, duration_label(duration))
-            })
-        }
-        Data::DateTime(value) => value.as_datetime().map_or(Cell::Empty, |date| {
-            let (kind, mut text) = if (0.0..1.0).contains(&value.as_f64()) {
-                (TemporalKind::Time, date.format("%H:%M:%S").to_string())
-            } else {
-                (
-                    TemporalKind::DateTime,
-                    date.format("%Y-%m-%d %H:%M:%S").to_string(),
-                )
-            };
-            if date.nanosecond() != 0 {
-                use std::fmt::Write;
-                write!(text, ".{:06}", date.nanosecond() / 1_000).expect("writing to String");
-            }
-            Cell::Temporal(kind, text)
-        }),
+        Data::DateTime(value) if value.is_duration() => duration_millis(value.as_f64())
+            .map_or(Cell::Empty, |millis| {
+                Cell::Temporal(TemporalKind::Duration, duration_label(millis))
+            }),
+        Data::DateTime(value) => excel_datetime_label(value)
+            .map_or(Cell::Empty, |(kind, text)| Cell::Temporal(kind, text)),
         Data::DateTimeIso(text) => {
             if text.contains(['T', ' ']) {
                 Cell::Temporal(TemporalKind::DateTime, text.replacen('T', " ", 1))
@@ -79,10 +64,48 @@ pub(super) fn excel_cell(data: &Data) -> Cell<'_> {
     }
 }
 
-fn duration_label(duration: chrono::TimeDelta) -> String {
+fn duration_millis(raw: f64) -> Option<i64> {
+    if !raw.is_finite() {
+        return None;
+    }
+    let scaled = (raw * 86_400_000.0).round();
+    (scaled >= i64::MIN as f64 && scaled < 9_223_372_036_854_775_808.0).then_some(scaled as i64)
+}
+
+fn excel_datetime_label(value: &calamine::ExcelDateTime) -> Option<(TemporalKind, String)> {
     use std::fmt::Write;
 
-    let millis = duration.num_milliseconds();
+    let raw = value.as_f64();
+    if !(0.0..2_958_466.0).contains(&raw) {
+        return None;
+    }
+    let (year, month, day, hour, minute, second, milli) = value.to_ymd_hms_milli();
+    // Map Excel's fictitious 29 February 1900 serial to 28 February to match calamine's prior serial conversion.
+    let (month, day) = if (year, month, day) == (1900, 2, 29) {
+        (2, 28)
+    } else {
+        (month, day)
+    };
+    let (kind, mut text) = if (0.0..1.0).contains(&raw) {
+        (
+            TemporalKind::Time,
+            format!("{hour:02}:{minute:02}:{second:02}"),
+        )
+    } else {
+        (
+            TemporalKind::DateTime,
+            format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"),
+        )
+    };
+    if milli != 0 {
+        write!(text, ".{:06}", u32::from(milli) * 1_000).expect("writing to String");
+    }
+    Some((kind, text))
+}
+
+fn duration_label(millis: i64) -> String {
+    use std::fmt::Write;
+
     let days = millis.div_euclid(86_400_000);
     let rest = millis.rem_euclid(86_400_000);
     let mut label = if days == 0 {

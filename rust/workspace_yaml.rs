@@ -1,7 +1,7 @@
 //! Interpret existing Python workspace YAML without changing its quoted values.
 
 use crate::cash13_exports::yaml_label;
-use chrono::{NaiveDate, NaiveTime};
+use jiff::civil::{Date, Time};
 use regex::Regex;
 use saphyr_parser::{Event, Parser, ScalarStyle, Span};
 use serde::{Deserialize, Deserializer, de};
@@ -102,17 +102,22 @@ fn yaml_timestamp(value: &str, explicit: bool) -> Result<bool, String> {
     if !explicit && parts.get(4).is_none() && value.len() != 10 {
         return Ok(false);
     }
-    let year = parts[1].parse().expect("four decimal digits");
+    let year: i16 = parts[1].parse().expect("four decimal digits");
     let number = |index| {
-        parts.get(index).map_or(0, |part| {
-            part.as_str().parse::<u32>().expect("decimal digits")
+        parts.get(index).map_or(0_i32, |part| {
+            part.as_str().parse::<i32>().expect("decimal digits")
         })
     };
-    if year == 0
-        || NaiveDate::from_ymd_opt(year, number(2), number(3)).is_none()
-        || NaiveTime::from_hms_opt(number(4), number(5), number(6)).is_none()
-        || number(7) * 60 + number(8) >= 24 * 60
-    {
+    let part_i8 = |index| i8::try_from(number(index)).ok();
+    let valid_date = year != 0
+        && part_i8(2)
+            .zip(part_i8(3))
+            .is_some_and(|(m, d)| Date::new(year, m, d).is_ok());
+    let valid_time = part_i8(4)
+        .zip(part_i8(5))
+        .zip(part_i8(6))
+        .is_some_and(|((h, m), s)| Time::new(h, m, s, 0).is_ok());
+    if !valid_date || !valid_time || number(7) * 60 + number(8) >= 24 * 60 {
         return Err(invalid());
     }
     Ok(true)

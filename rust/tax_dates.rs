@@ -2,32 +2,32 @@
 
 use std::{collections::BTreeMap, sync::LazyLock};
 
-use chrono::{Datelike, Days, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{Flow, date};
 
 #[derive(Deserialize)]
 pub(crate) struct Due {
-    month: u32,
-    day: u32,
+    month: i8,
+    day: i8,
 }
 
 impl Due {
-    pub fn in_year(&self, year: i32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(year, self.month, self.day).expect("bundled due date")
+    pub fn in_year(&self, year: i16) -> Date {
+        Date::new(year, self.month, self.day).expect("bundled due date")
     }
 
-    pub fn after(&self, period: NaiveDate) -> NaiveDate {
-        self.in_year(period.year() + i32::from(self.month < period.month()))
+    pub fn after(&self, period: Date) -> Date {
+        self.in_year(period.year() + i16::from(self.month < period.month()))
     }
 }
 
 #[derive(Deserialize)]
 pub(crate) struct Holidays {
-    pub reviewed_from: NaiveDate,
-    pub reviewed_until: NaiveDate,
-    pub holidays: BTreeMap<NaiveDate, String>,
+    pub reviewed_from: Date,
+    pub reviewed_until: Date,
+    pub holidays: BTreeMap<Date, String>,
 }
 
 pub(crate) fn holidays() -> &'static Holidays {
@@ -38,7 +38,7 @@ pub(crate) fn holidays() -> &'static Holidays {
     &HOLIDAYS
 }
 
-pub(crate) fn reviewed_holiday(day: NaiveDate) -> Result<Option<&'static str>, String> {
+pub(crate) fn reviewed_holiday(day: Date) -> Result<Option<&'static str>, String> {
     let calendar = holidays();
     if !(calendar.reviewed_from..=calendar.reviewed_until).contains(&day) {
         return Err(format!("{day} falls outside reviewed holidays"));
@@ -46,9 +46,9 @@ pub(crate) fn reviewed_holiday(day: NaiveDate) -> Result<Option<&'static str>, S
     Ok(calendar.holidays.get(&day).map(String::as_str))
 }
 
-pub(crate) fn next_business_day(mut day: NaiveDate) -> Result<NaiveDate, String> {
-    while day.weekday().number_from_monday() > 5 || holidays().holidays.contains_key(&day) {
-        day = day + Days::new(1);
+pub(crate) fn next_business_day(mut day: Date) -> Result<Date, String> {
+    while day.weekday().to_monday_one_offset() > 5 || holidays().holidays.contains_key(&day) {
+        day += 1.days();
     }
     reviewed_holiday(day)?;
     Ok(day)
@@ -60,16 +60,16 @@ pub(crate) fn next_business_day(mut day: NaiveDate) -> Result<NaiveDate, String>
 pub struct TaxPayment {
     pub period_label: String,
     #[serde(deserialize_with = "date")]
-    pub nominal_due_date: NaiveDate,
+    pub nominal_due_date: Date,
     #[serde(deserialize_with = "date")]
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     pub amount: f64,
 }
 
 impl TaxPayment {
     pub(crate) fn scheduled(
         period_label: String,
-        nominal_due_date: NaiveDate,
+        nominal_due_date: Date,
         amount: f64,
     ) -> Result<Self, String> {
         Ok(Self {

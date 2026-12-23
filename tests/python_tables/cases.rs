@@ -7,7 +7,7 @@ mod payroll;
 mod random;
 mod tax;
 
-use chrono::{Days, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use rand_mt::Mt;
 use serde_json::{Value, json};
 
@@ -108,7 +108,7 @@ fn current(rows: &mut Vec<Value>) {
 
 fn delays(rows: &mut Vec<Value>) {
     let mut rng = random::generator(501);
-    let start = NaiveDate::from_ymd_opt(2026, 1, 29).unwrap();
+    let start = Date::new(2026, 1, 29).unwrap();
     let amounts = [0., 0.001, 0.005, 1.005, 2.015, 12.375, 1000., 1e-9];
     // Detect double rounding if integer cents become a float before division.
     rows.push(json!(["cash-floor-bands", {
@@ -119,7 +119,7 @@ fn delays(rows: &mut Vec<Value>) {
     for days in 1..=42 {
         let mut events = Vec::new();
         for i in 0..days % 15 {
-            let date = start + Days::new(index(&mut rng, days + 2) as u64);
+            let date = start + (index(&mut rng, days + 2) as i64).days();
             let receipts = pick(&mut rng, &amounts);
             events.push(json!({
                 "id": format!("event-{i}"), "date": date.to_string(),
@@ -145,7 +145,7 @@ fn delays(rows: &mut Vec<Value>) {
         let runs = [1, 9, 20, 103][days % 4];
         rows.push(json!(["cash-floor-bands", {
             "opening_cash": opening, "window_start": start.to_string(),
-            "window_end": (start + Days::new(days as u64 - 1)).to_string(),
+            "window_end": (start + (days as i64 - 1).days()).to_string(),
             "events": events, "delays": rules, "seed": seed,
             "runs": runs, "buffer": pick(&mut rng, &amounts)
         }, null]));
@@ -154,19 +154,19 @@ fn delays(rows: &mut Vec<Value>) {
 
 fn collections(rows: &mut Vec<Value>) {
     let mut rng = random::generator(97);
-    let start = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+    let start = Date::new(2026, 3, 1).unwrap();
     for count in 0..24 {
         let mut events = vec![json!({"id": "rent", "receipts": 0, "payments": 30})];
         let mut invoices = Vec::new();
         for i in 0..count {
             let id = format!("sale-{i}");
-            let date = start + Days::new(index(&mut rng, 18) as u64);
+            let date = start + (index(&mut rng, 18) as i64).days();
             events.push(json!({
                 "id": id, "date": date.to_string(),
                 "receipts": pick(&mut rng, &[0.001, 1.005, 12.375, 45.25, 1000.0]), "payments": 0
             }));
             let debtor = pick(&mut rng, &["West", "East", " east ", "É"]);
-            let due = start - Days::new(6) + Days::new(index(&mut rng, 24) as u64);
+            let due = start - 6.days() + (index(&mut rng, 24) as i64).days();
             invoices.push(json!({"id": id, "debtor": debtor, "due_date": due.to_string()}));
         }
         for i in (1..invoices.len()).rev() {
@@ -181,7 +181,7 @@ fn collections(rows: &mut Vec<Value>) {
 
 fn actions(rows: &mut Vec<Value>) {
     let mut rng = random::generator(57);
-    let start = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+    let start = Date::new(2026, 3, 2).unwrap();
     for count in 0..32 {
         let mut cfg = json!({
             "window_start": start.to_string(), "weeks": 8, "opening_cash": -125.25,
@@ -198,7 +198,7 @@ fn actions(rows: &mut Vec<Value>) {
             let amount = pick(&mut rng, &[0.001, 1.125, 2.675, 32.75, 100.0]);
             let week = index(&mut rng, 8) + 1;
             let invoice = index(&mut rng, 2) == 0;
-            let due = start - Days::new(21) + Days::new(index(&mut rng, 92) as u64);
+            let due = start - 21.days() + (index(&mut rng, 92) as i64).days();
             let placed = !invoice || index(&mut rng, 5) != 0;
             let mut row =
                 json!({"amount":amount, "due_on":due.to_string(), "week":placed.then_some(week)});
@@ -225,15 +225,15 @@ fn actions(rows: &mut Vec<Value>) {
     }
 }
 
-fn history(rng: &mut Mt, n: usize, start: NaiveDate) -> Value {
+fn history(rng: &mut Mt, n: usize, start: Date) -> Value {
     let mut invoices = Vec::new();
     let mut receipts = Vec::new();
     let mut open = Vec::new();
     for i in 0..n {
         let customer = pick(rng, &["East", "East", "West"]);
         let id = format!("paid-{i}");
-        let issue = start - Days::new(120);
-        let paid = issue + Days::new(index(rng, 90) as u64);
+        let issue = start - (120).days();
+        let paid = issue + (index(rng, 90) as i64).days();
         invoices.push(
             json!({"invoice":id,"customer":customer,"issued_on":issue.to_string(),"amount":20}),
         );
@@ -243,7 +243,7 @@ fn history(rng: &mut Mt, n: usize, start: NaiveDate) -> Value {
     }
     for i in 0..12 {
         let customer = pick(rng, &["East", "New", "West"]);
-        let issue = start - Days::new(index(rng, 85) as u64);
+        let issue = start - (index(rng, 85) as i64).days();
         open.push(json!({"invoice":format!("open-{i}"),"customer":customer,
             "issued_on":issue.to_string(),"amount": i as f64 + 10.25}));
     }
@@ -251,7 +251,7 @@ fn history(rng: &mut Mt, n: usize, start: NaiveDate) -> Value {
         "invoices":invoices,"receipts":receipts,"open_invoices":open})
 }
 
-fn closed_weeks(case: &Value, start: NaiveDate, count: usize) -> Value {
+fn closed_weeks(case: &Value, start: Date, count: usize) -> Value {
     let mut closed = case.clone();
     let map = closed.as_object_mut().unwrap();
     map.remove("window_start");
@@ -267,7 +267,7 @@ fn closed_weeks(case: &Value, start: NaiveDate, count: usize) -> Value {
         ]
     });
     for i in 0..count {
-        let day = start + Days::new(7 * i as u64);
+        let day = start + (7 * i as i64).days();
         closed["actuals_by_week"][day.to_string()] = json!({
             "receipts":10.25,"disbursements":12.25,"ending_cash":48.0-2.0*i as f64
         });
@@ -286,7 +286,7 @@ fn closed_weeks(case: &Value, start: NaiveDate, count: usize) -> Value {
 
 fn receipts(rows: &mut Vec<Value>) {
     let mut rng = random::generator(93);
-    let start = NaiveDate::from_ymd_opt(2024, 2, 26).unwrap();
+    let start = Date::new(2024, 2, 26).unwrap();
     for n in 1..=24 {
         let case = history(&mut rng, n * 2, start);
         let mut closed = closed_weeks(&case, start, 1 + n % 8);
@@ -348,14 +348,14 @@ fn weekly_score_boundaries(rows: &mut Vec<Value>) {
 
 fn weekly_scores(rows: &mut Vec<Value>) {
     let mut rng = random::generator(108);
-    let start = NaiveDate::from_ymd_opt(2025, 7, 1).unwrap();
+    let start = Date::new(2025, 7, 1).unwrap();
     for count in 1..=52 {
         let mut receipts = Vec::new();
         let mut costs = Vec::new();
         let mut actuals = json!({});
         let mut balance = -100000.25;
         for i in 0..count {
-            let day = start + Days::new(7 * i as u64);
+            let day = start + (7 * i as i64).days();
             let sale = (index(&mut rng, 10000) + 1) as f64 / 100.;
             let paid = (index(&mut rng, 2000) + 1) as f64 / 100.;
             receipts.push(json!({"name":"Sale", "amount":sale*1.03,"start_week":i+1}));

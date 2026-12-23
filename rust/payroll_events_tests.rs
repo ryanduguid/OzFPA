@@ -4,7 +4,7 @@ use au_fpa_pack::{
     PayrollEvent, PayrollMonth, RolePayment, Withholding, monthly_settlement, settlement_events,
     settlement_events_from_config, settlement_weekly_flows,
 };
-use chrono::{Days, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = include_str!("payroll-events.yaml");
@@ -13,7 +13,7 @@ fn fixture() -> Value {
     yaml_serde::from_str(EXAMPLE).unwrap()
 }
 
-fn day(text: &str) -> NaiveDate {
+fn day(text: &str) -> Date {
     text.parse().unwrap()
 }
 
@@ -276,7 +276,7 @@ fn library_calls_the_caller_supplied_due_rule_for_month_end() {
     let mut obligations = Vec::new();
     let mut rules = BTreeMap::from([("payroll_tax".into(), |obligation| {
         obligations.push(obligation);
-        Ok(obligation + Days::new(12))
+        Ok(obligation + (12).days())
     })]);
     let early = BTreeMap::from([("payroll_tax".into(), 2)]);
     let events = settlement_events(
@@ -328,10 +328,10 @@ fn library_dates_must_fit_the_iso_calendar() {
         payroll_tax: 1.0,
         workers_comp: 0.0,
     }];
-    let outside = NaiveDate::from_ymd_opt(10000, 1, 1).unwrap();
+    let outside = Date::new(0, 1, 1).unwrap();
     let mut rules = BTreeMap::from([("payroll_tax".into(), |_| Ok(outside))]);
     let early = BTreeMap::from([("payroll_tax".into(), 1)]);
-    let generate = |paydays: &[NaiveDate], rules: &mut BTreeMap<String, _>| {
+    let generate = |paydays: &[Date], rules: &mut BTreeMap<String, _>| {
         settlement_events(
             &payroll,
             paydays,

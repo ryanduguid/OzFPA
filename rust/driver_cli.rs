@@ -3,8 +3,8 @@
 use std::ffi::OsString;
 
 use au_fpa_pack::{abs_series, rba_series};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
 use crate::{Report, USAGE, python_text::quote, read};
 
@@ -33,9 +33,9 @@ pub(crate) fn run(args: &[OsString]) -> Report {
     }
     let dimensions = dimensions(selection)?;
     let day = retrieved
-        .parse::<NaiveDate>()
+        .parse::<Date>()
         .ok()
-        .filter(|day| day.to_string() == retrieved)
+        .filter(|day| retrieved.len() == 10 && day.to_string() == retrieved)
         .ok_or_else(|| {
             format!(
                 "retrieved date must be YYYY-MM-DD, not {}",

@@ -1,6 +1,6 @@
 //! Emit the same live formulas as the Python monthly workbook.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError, column_number_to_name};
 use serde::Deserialize;
 
@@ -23,7 +23,7 @@ const EXCEL_FORMULA_LENGTH: usize = 8192;
 
 pub(crate) fn build(
     config: &str,
-    inputs_updated: Option<NaiveDate>,
+    inputs_updated: Option<Date>,
 ) -> Result<(Workbook, String), String> {
     let mut cfg = Entity::deserialize(&model_yaml(config)?).map_err(|error| error.to_string())?;
     let (first_month, months) = cfg.check_assumptions()?;
@@ -50,7 +50,7 @@ fn render(
     first_month: usize,
     months: &[String],
     days: [f64; 3],
-    inputs_updated: Option<NaiveDate>,
+    inputs_updated: Option<Date>,
 ) -> Result<Workbook, XlsxError> {
     let mut workbook = Workbook::new();
     let season_rows = inputs::assumptions(&mut workbook, cfg, days, inputs_updated)?;

@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, sync::LazyLock};
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::civil::Date;
 use num_bigint::BigUint;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
@@ -33,11 +33,11 @@ enum Frequency {
 }
 
 impl Frequency {
-    fn instalment_on(&self, first: NaiveDate, offset: u32) -> Result<NaiveDate, String> {
+    fn instalment_on(&self, first: Date, offset: u32) -> Result<Date, String> {
         let day = match self {
-            Self::Weekly => first.checked_add_days(Days::new(7 * u64::from(offset))),
-            Self::Fortnightly => first.checked_add_days(Days::new(14 * u64::from(offset))),
-            Self::Monthly => first.checked_add_months(Months::new(offset)),
+            Self::Weekly => crate::calendar::add_days(first, 7 * i64::from(offset)),
+            Self::Fortnightly => crate::calendar::add_days(first, 14 * i64::from(offset)),
+            Self::Monthly => crate::calendar::add_months(first, i64::from(offset)),
         };
         day.filter(|day| day.year() <= 9999)
             .ok_or_else(|| "instalment date outside calendar".into())
@@ -49,13 +49,13 @@ impl Frequency {
 struct Terms {
     amount_owed: Value,
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    due_date: Date,
     upfront: Value,
     #[serde(deserialize_with = "date")]
-    upfront_on: NaiveDate,
+    upfront_on: Date,
     instalment: Value,
     #[serde(deserialize_with = "date")]
-    first_instalment_on: NaiveDate,
+    first_instalment_on: Date,
     #[serde(default)]
     frequency: Frequency,
 }
@@ -137,7 +137,7 @@ fn displayed_balance(owed: &BigUint, gic: &BigUint, paid: &BigUint) -> f64 {
 #[derive(Deserialize)]
 struct GicRate {
     #[serde(rename = "from", deserialize_with = "date")]
-    effective_from: NaiveDate,
+    effective_from: Date,
     #[serde(deserialize_with = "daily_rates")]
     rate: [BigUint; 2],
 }
@@ -157,12 +157,12 @@ fn daily_rates<'de, D: Deserializer<'de>>(input: D) -> Result<[BigUint; 2], D::E
 #[derive(Deserialize)]
 struct GicTable {
     #[serde(deserialize_with = "date")]
-    reviewed_until: NaiveDate,
+    reviewed_until: Date,
     schedule: Vec<GicRate>,
 }
 
 impl GicTable {
-    fn rate(&self, day: NaiveDate) -> Result<&BigUint, String> {
+    fn rate(&self, day: Date) -> Result<&BigUint, String> {
         if day > self.reviewed_until {
             return Err(format!(
                 "the schedule was verified only to {}; re-verify it against its sources and extend reviewed_until before forecasting {day}",
@@ -176,7 +176,7 @@ impl GicTable {
             .checked_sub(1)
             .map(|index| &self.schedule[index])
             .ok_or_else(|| format!("no rate effective on {day}"))?;
-        let leap = NaiveDate::from_ymd_opt(day.year(), 2, 29).is_some();
+        let leap = Date::new(day.year(), 2, 29).is_ok();
         Ok(&rate.rate[usize::from(leap)])
     }
 }
@@ -194,7 +194,7 @@ static GIC: LazyLock<GicTable> = LazyLock::new(|| {
 pub struct PlanPayment {
     pub period_label: String,
     #[serde(deserialize_with = "date")]
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     pub amount: f64,
     pub gic_accrued: f64,
     pub closing_balance: f64,
@@ -252,7 +252,7 @@ fn apply_payment(
 
 fn plan_payment_row(
     number: u32,
-    day: NaiveDate,
+    day: Date,
     payment: &BigUint,
     owed: &BigUint,
     gic_so_far: &BigUint,
@@ -273,7 +273,7 @@ fn plan_payment_row(
 }
 
 fn accrue_gic(
-    day: NaiveDate,
+    day: Date,
     scale: &BigUint,
     balance: &mut BigUint,
     gic: &mut BigUint,
@@ -341,7 +341,10 @@ fn plan_rows(
                 .instalment_on(terms.first_instalment_on, number)?;
             number += 1;
         }
-        day = day.succ_opt().ok_or("payment plan date outside calendar")?;
+        day = day
+            .tomorrow()
+            .ok()
+            .ok_or("payment plan date outside calendar")?;
     }
 }
 
@@ -349,7 +352,7 @@ fn plan_rows(
 #[serde(deny_unknown_fields)]
 struct WeeklyInput {
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(deserialize_with = "non_null")]

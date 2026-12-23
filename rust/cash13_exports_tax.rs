@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use bigdecimal::{BigDecimal, RoundingMode, Zero};
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 
 use crate::{
     Flow, PaygDueRule, PaygWithholder,
@@ -149,7 +149,7 @@ impl Cash13TaxOptions {
         })
     }
 
-    fn bas_when(&self, day: NaiveDate, due_date: NaiveDate) -> String {
+    fn bas_when(&self, day: Date, due_date: Date) -> String {
         match (self.bas_cycle, self.lodgment_channel) {
             (Cycle::Monthly, _) if self.december_agent_date && day.month() == 12 => {
                 format!("December agent due date {due_date}")
@@ -167,8 +167,8 @@ impl Cash13TaxOptions {
         &self,
         keys: &[&str],
         amount: f64,
-        day: NaiveDate,
-        start: NaiveDate,
+        day: Date,
+        start: Date,
         weeks: usize,
     ) -> Result<(Cash13ExportTax, String), String> {
         let monthly = self.bas_cycle == Cycle::Monthly;
@@ -177,13 +177,13 @@ impl Cash13TaxOptions {
         } else {
             (Cash13TaxPeriod::QuarterEnd(day), "quarter", "")
         };
-        if start.day() != 1 || (!monthly && !day.month().is_multiple_of(3)) {
+        if start.day() != 1 || (!monthly && !(day.month() as u8).is_multiple_of(3)) {
             return Err(format!(
                 "{prefix}BAS accounts need a balance sheet at a {unit} end; {day} is not one, so its BAS balance would mix 2 {unit}s"
             ));
         }
         let nominal = activity_statement_nominal(
-            day.with_day(1).unwrap(),
+            day.first_of_month(),
             self.bas_cycle,
             self.lodgment_channel,
             self.december_agent_date,
@@ -215,8 +215,8 @@ impl Cash13TaxOptions {
         rows: &[XeroRow],
         banks: &Accounts<'_>,
         bas: &Accounts<'_>,
-        day: NaiveDate,
-        start: NaiveDate,
+        day: Date,
+        start: Date,
         weeks: usize,
     ) -> Result<(Cash13ExportTax, String), String> {
         let rule = self
@@ -256,9 +256,9 @@ impl Cash13TaxOptions {
 
 pub(super) fn balance_date_origin(
     heading: &str,
-    supplied: Option<NaiveDate>,
-    required: NaiveDate,
-    window_start: NaiveDate,
+    supplied: Option<Date>,
+    required: Date,
+    window_start: Date,
 ) -> Result<&'static str, String> {
     let (stated, origin) = if heading.is_empty() {
         let day = supplied.ok_or_else(|| format!(

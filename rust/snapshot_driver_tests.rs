@@ -1,11 +1,11 @@
 use std::{fs, path::Path, thread};
 
 use au_fpa_pack::{DriverSeries, SkipReason, SkippedObservation, rba_series};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
 fn edge_series() -> DriverSeries {
-    let retrieved = NaiveDate::from_ymd_opt(2026, 8, 28).unwrap();
+    let retrieved = Date::new(2026, 8, 28).unwrap();
     let table = "Title,Cash Rate Target\nSeries ID,FIRMMCRTD";
     let mut series = rba_series("cash_rate_target", table, retrieved).unwrap();
     series.units = "\u{e9} \"q\" \\ \n\u{7f} \u{1f600}".into();
@@ -109,8 +109,10 @@ fn invalid_snapshots_create_nothing() {
         );
     }
     let mut series = edge_series();
-    series.retrieved = chrono::NaiveDate::from_ymd_opt(10000, 1, 1).unwrap();
+    // jiff::civil::Date represents years -9999..=9999; year 10000 cannot be constructed.
+    series.retrieved = Date::new(0, 1, 1).unwrap();
     assert!(series.save_snapshot(&dir).is_err());
+    assert!(Date::new(10_000, 1, 1).is_err());
     assert!(!dir.exists());
 }
 

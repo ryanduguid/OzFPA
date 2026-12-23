@@ -5,8 +5,8 @@ use std::{
 };
 
 use au_fpa_pack::{abs_series, rba_series};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
 const RBA: &str = "Title,Cash Rate Target\nSeries ID,FIRMMCRTD\n27-Feb-2026,3.85\n";
 const ABS: &str = "TIME_PERIOD,REGION,OBS_VALUE\n2026-Q1,AUS,4.0\n2026-Q2,NSW,3.0\n";
@@ -30,7 +30,7 @@ fn run(folder: &Path, args: &[&str]) -> Output {
 #[test]
 fn the_command_saves_the_snapshot_the_library_writes() {
     let folder = folder();
-    let day = NaiveDate::from_ymd_opt(2026, 8, 28).unwrap();
+    let day = Date::new(2026, 8, 28).unwrap();
     let library = folder.path().join("library");
     let region = IndexMap::from([("REGION".into(), "NSW".into())]);
     let rba = rba_series("cash_rate_target", RBA, day).unwrap();

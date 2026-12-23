@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{Days, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::{Config, cent_round, next_drawn, weekly::totals};
@@ -61,7 +61,7 @@ impl BorrowingBaseConfig {
 pub struct ReceivableItem {
     pub invoice: String,
     pub amount: f64,
-    pub issued_on: NaiveDate,
+    pub issued_on: Date,
     pub week: Option<usize>,
 }
 
@@ -161,15 +161,15 @@ pub fn borrowing_base_schedule(
     let mut rows = Vec::with_capacity(cfg.weeks);
     for week in 1..=cfg.weeks {
         let offset = u64::try_from(7 * week - 1).expect("positive week offset");
-        let as_of = start
-            .checked_add_days(Days::new(offset))
-            .expect("validated window_start plus forecast horizon fits NaiveDate");
+        let as_of =
+            crate::calendar::add_days(start, i64::try_from(offset).expect("week offset fits i64"))
+                .expect("validated window_start plus forecast horizon fits Date");
         let (mut eligible, mut ineligible) = (0.0, 0.0);
         for item in receivables {
             if item.issued_on > as_of || item.week.is_some_and(|w| w <= week) {
                 continue;
             }
-            if (as_of - item.issued_on).num_days() < max_age {
+            if i64::from((as_of - item.issued_on).get_days()) < max_age {
                 eligible += item.amount;
             } else {
                 ineligible += item.amount;

@@ -2,7 +2,7 @@ use std::{collections::HashSet, io, path::Path};
 
 use bigdecimal::{BigDecimal, Zero};
 use caseless::default_case_fold_str;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::{
     Flow,
@@ -83,7 +83,7 @@ fn aged_columns(
     Ok((columns, issued))
 }
 
-fn due_date(text: &str, location: &str) -> Result<NaiveDate, String> {
+fn due_date(text: &str, location: &str) -> Result<Date, String> {
     parse_due_date(text).ok_or_else(|| {
         format!(
             "{location}: due date {} is not YYYY-MM-DD or DD/MM/YYYY",
@@ -92,7 +92,7 @@ fn due_date(text: &str, location: &str) -> Result<NaiveDate, String> {
     })
 }
 
-fn parse_due_date(text: &str) -> Option<NaiveDate> {
+fn parse_due_date(text: &str) -> Option<Date> {
     let separator = if text.contains('/') { '/' } else { '-' };
     let (first, rest) = text.split_once(separator)?;
     let (month, last) = rest.split_once(separator)?;
@@ -127,7 +127,12 @@ fn parse_due_date(text: &str) -> Option<NaiveDate> {
         }
         _ => return None,
     };
-    NaiveDate::from_ymd_opt(year, month.parse().ok()?, day)
+    Date::new(
+        i16::try_from(year).ok()?,
+        month.parse().ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()
 }
 
 fn parse_aged_cells<'a>(
@@ -169,7 +174,7 @@ fn parse_aged_dates(
     due_text: &str,
     issued_text: Option<&str>,
     location: &str,
-) -> Result<(NaiveDate, Option<NaiveDate>), String> {
+) -> Result<(Date, Option<Date>), String> {
     let due = due_date(due_text, location)?;
     let issued = issued_text
         .map(|text| {
@@ -211,7 +216,7 @@ pub(super) fn read_aged(
     path: &Path,
     require_issued: bool,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
-    mut add: impl FnMut(&str, &str, NaiveDate, Option<NaiveDate>, f64),
+    mut add: impl FnMut(&str, &str, Date, Option<Date>, f64),
 ) -> Result<usize, String> {
     let text = read(path).map_err(|error| xero_csv::file_error(path, error))?;
     let rows = xero_csv::parse(path, &text, true)?;
@@ -258,7 +263,7 @@ pub(super) fn read_aged(
 
 pub(super) fn aged_flows(
     path: Option<&Path>,
-    start: NaiveDate,
+    start: Date,
     weeks: usize,
     kind: &str,
     verb: &str,

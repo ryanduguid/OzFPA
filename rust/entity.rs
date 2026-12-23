@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use caseless::default_case_fold_str;
-use chrono::{Datelike, Months, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::capital::WorkingCapital;
@@ -170,7 +170,7 @@ impl Channel {
     }
 }
 
-fn forecast_start(first: &str, count: usize) -> Result<NaiveDate, String> {
+fn forecast_start(first: &str, count: usize) -> Result<Date, String> {
     if !(1..=120).contains(&count) {
         return Err("supply 1 to 120 months".into());
     }
@@ -181,20 +181,22 @@ pub(crate) fn periods(first: &str, count: usize) -> Result<(usize, Vec<String>),
     calendar(forecast_start(first, count)?, count)
 }
 
-fn calendar(start: NaiveDate, count: usize) -> Result<(usize, Vec<String>), String> {
+fn calendar(start: Date, count: usize) -> Result<(usize, Vec<String>), String> {
     let mut months = Vec::with_capacity(count);
     for offset in 0..count {
-        let day = start + Months::new(offset as u32);
+        let day = start
+            .checked_add((offset as i64).months())
+            .map_err(|_| "forecast extends past 9999-12")?;
         if day.year() > 9999 {
             return Err("forecast extends past 9999-12".into());
         }
-        months.push(day.format("%Y-%m").to_string());
+        months.push(format!("{:04}-{:02}", day.year(), day.month()));
     }
-    Ok((start.month0() as usize, months))
+    Ok(((start.month() - 1) as usize, months))
 }
 
 impl Entity {
-    fn start(&self) -> Result<NaiveDate, String> {
+    fn start(&self) -> Result<Date, String> {
         if self.channels.is_empty() {
             return Err("supply at least one channel".into());
         }
@@ -227,7 +229,7 @@ impl Entity {
 
     fn validate(
         &mut self,
-        start: NaiveDate,
+        start: Date,
         seasonality: impl Fn(&mut Channel) -> Result<(), String>,
     ) -> Result<(), String> {
         self.check_opening()?;
@@ -282,7 +284,7 @@ impl Entity {
         magnitude(opening.nol, "nol")
     }
 
-    fn check_tax(&self, start: NaiveDate) -> Result<(), String> {
+    fn check_tax(&self, start: Date) -> Result<(), String> {
         fraction(self.tax_rate, "tax_rate")?;
         if let Some(tax) = &self.income_tax {
             if start.month() != 7 {

@@ -5,7 +5,7 @@ use au_fpa_pack::{
     fy_summary_from_config, fy_year, read_pl_csv, reconcile_from_config,
     variance_summary_from_config,
 };
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 
 #[test]
@@ -21,7 +21,7 @@ fn fiscal_dates_keep_july_first_even_in_a_leap_year() {
         assert_eq!(fy_quarter_label(day), format!("Q{} FY2024", i / 3 + 1));
     }
     assert_eq!(
-        format_au_date(NaiveDate::from_ymd_opt(2024, 2, 29).unwrap()),
+        format_au_date(Date::new(2024, 2, 29).unwrap()),
         "29/02/2024"
     );
     assert_eq!(fy_month_range(2).unwrap()[0], "0001-07");

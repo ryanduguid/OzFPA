@@ -1,4 +1,5 @@
 use au_fpa_pack::weekly_actuals_score;
+use jiff::ToSpan;
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = include_str!("score.yaml");
@@ -166,7 +167,7 @@ fn combined_flow_rounding_matches_the_two_python_reductions() {
     let mut flows = Vec::new();
     let mut balance = 1000.;
     for i in 0..19 {
-        let start = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() + chrono::Days::new(i * 7);
+        let start = jiff::civil::Date::new(2026, 1, 1).unwrap() + (i * 7).days();
         let amount = if i == 0 { 1e16 } else { 1. };
         balance += amount;
         labels[start.to_string()] =

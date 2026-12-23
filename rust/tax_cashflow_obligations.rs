@@ -1,5 +1,3 @@
-use chrono::Datelike;
-
 use crate::gst;
 use crate::monthly::month_start;
 use crate::payday_super::{self, PaydaySuperKind};
@@ -141,7 +139,7 @@ fn add_fbt(input: &mut Input, rows: &mut Vec<TaxObligation>) -> Result<(), Strin
     }
     for entry in std::mem::take(&mut input.fbt_instalments) {
         let month = month_start(&entry.quarter_end)?;
-        if !month.month().is_multiple_of(3) {
+        if !(month.month() as u8).is_multiple_of(3) {
             return Err("fbt_instalment quarter_end must end a quarter".into());
         }
         let cycle = instalment_cycle(

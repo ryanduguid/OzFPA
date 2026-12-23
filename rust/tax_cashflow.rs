@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
 
@@ -104,7 +104,7 @@ fn payable<'de, D: Deserializer<'de>>(input: D) -> Result<TaxCash, D::Error> {
 #[serde(deny_unknown_fields)]
 struct Withholding {
     #[serde(deserialize_with = "date")]
-    payday: NaiveDate,
+    payday: Date,
     #[serde(deserialize_with = "payable")]
     amount: TaxCash,
     #[serde(default = "medium")]
@@ -205,12 +205,12 @@ struct Input {
 pub struct TaxObligation {
     pub obligation_type: &'static str,
     pub period_label: String,
-    pub nominal_due_date: NaiveDate,
-    pub due_date: NaiveDate,
-    pub cash_date: NaiveDate,
+    pub nominal_due_date: Date,
+    pub due_date: Date,
+    pub cash_date: Date,
     pub amount: TaxCash,
     pub jurisdiction: String,
-    pub as_at: NaiveDate,
+    pub as_at: Date,
     pub source_citation: &'static str,
     pub source_url: &'static str,
     pub statutory_breach_risk: bool,
@@ -280,10 +280,10 @@ impl TaxObligation {
     fn new(
         (obligation_type, source_citation, source_url): Source,
         period_label: String,
-        nominal_due_date: NaiveDate,
-        due_date: NaiveDate,
+        nominal_due_date: Date,
+        due_date: Date,
         amount: TaxCash,
-        as_at: NaiveDate,
+        as_at: Date,
     ) -> Self {
         Self {
             obligation_type,
@@ -301,7 +301,7 @@ impl TaxObligation {
         }
     }
 
-    fn order(&self) -> (NaiveDate, NaiveDate, &str, &str, &str) {
+    fn order(&self) -> (Date, Date, &str, &str, &str) {
         (
             self.due_date,
             self.cash_date,
@@ -346,7 +346,7 @@ fn bucket_obligations(
     let mut unmapped = Vec::new();
     let mut buckets = TaxBuckets::new();
     for item in obligations {
-        let month = item.cash_date.format("%Y-%m").to_string();
+        let month = format!("{:04}-{:02}", item.cash_date.year(), item.cash_date.month());
         if operating.contains_key(&month) {
             let amount = buckets
                 .entry(month)

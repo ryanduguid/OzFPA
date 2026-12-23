@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 use crate::inputs::{date, magnitude, non_null, parse, parse_date};
@@ -35,12 +35,12 @@ struct Dates<'a, F> {
     early: &'a BTreeMap<String, u64>,
 }
 
-impl<F: FnMut(NaiveDate) -> Result<NaiveDate, String>> Dates<'_, F> {
+impl<F: FnMut(Date) -> Result<Date, String>> Dates<'_, F> {
     fn append(
         &mut self,
         events: &mut Vec<PayrollEvent>,
         period: &str,
-        day: NaiveDate,
+        day: Date,
         components: &[&str],
         amounts: &[f64],
     ) -> Result<(), String> {
@@ -53,14 +53,17 @@ impl<F: FnMut(NaiveDate) -> Result<NaiveDate, String>> Dates<'_, F> {
             } else {
                 self.due.get_mut(component).expect("due rule checked")(day)?
             };
-            let offset = self.early.get(component).copied().unwrap_or(0);
-            let cash = due
-                .checked_sub_days(Days::new(offset))
-                .filter(|date| (1..=9999).contains(&date.year()))
-                .ok_or("payroll cash date is outside years 1 to 9999")?;
             if !(1..=9999).contains(&due.year()) {
                 return Err("payroll due date is outside years 1 to 9999".into());
             }
+            let offset = self.early.get(component).copied().unwrap_or(0);
+            let cash = crate::calendar::sub_days(
+                due,
+                i64::try_from(offset)
+                    .map_err(|_| "payroll cash date is outside years 1 to 9999")?,
+            )
+            .filter(|date| (1..=9999).contains(&date.year()))
+            .ok_or("payroll cash date is outside years 1 to 9999")?;
             let event = PayrollEvent {
                 component: component.into(),
                 source_period: period.into(),
@@ -76,7 +79,7 @@ impl<F: FnMut(NaiveDate) -> Result<NaiveDate, String>> Dates<'_, F> {
     }
 }
 
-fn declared_paydays(paydays: &[NaiveDate]) -> Result<BTreeSet<NaiveDate>, String> {
+fn declared_paydays(paydays: &[Date]) -> Result<BTreeSet<Date>, String> {
     let days: BTreeSet<_> = paydays.iter().copied().collect();
     if days.len() != paydays.len() {
         return Err("paydays are repeated".into());
@@ -88,13 +91,13 @@ fn declared_paydays(paydays: &[NaiveDate]) -> Result<BTreeSet<NaiveDate>, String
 }
 
 fn by_month(
-    months: &[NaiveDate],
-    paydays: &BTreeSet<NaiveDate>,
-) -> Result<BTreeMap<NaiveDate, Vec<NaiveDate>>, String> {
+    months: &[Date],
+    paydays: &BTreeSet<Date>,
+) -> Result<BTreeMap<Date, Vec<Date>>, String> {
     let mut groups: BTreeMap<_, Vec<_>> = months.iter().map(|&month| (month, Vec::new())).collect();
     for &day in paydays {
         groups
-            .get_mut(&day.with_day(1).expect("first day of month"))
+            .get_mut(&day.first_of_month())
             .ok_or_else(|| format!("payday {day} falls outside the payroll months"))?
             .push(day);
     }
@@ -106,7 +109,7 @@ impl PayrollMonth {
         &self,
         rate: f64,
         roles: Option<&RolePayments>,
-        days: &[NaiveDate],
+        days: &[Date],
     ) -> Result<[f64; COMPONENTS.len()], String> {
         let gross = self.gross_wages + self.bonuses;
         let (net, withholding) = if let Some(roles) = roles {
@@ -157,11 +160,11 @@ fn payday_shares(
     Ok(shares)
 }
 
-fn month_events<F: FnMut(NaiveDate) -> Result<NaiveDate, String>>(
+fn month_events<F: FnMut(Date) -> Result<Date, String>>(
     events: &mut Vec<PayrollEvent>,
     row: &PayrollMonth,
-    month: NaiveDate,
-    days: &[NaiveDate],
+    month: Date,
+    days: &[Date],
     rate: f64,
     roles: Option<&RolePayments>,
     dates: &mut Dates<'_, F>,
@@ -197,7 +200,7 @@ fn month_events<F: FnMut(NaiveDate) -> Result<NaiveDate, String>>(
             &at_payday,
         )?;
     }
-    let end = month + Months::new(1) - Days::new(1);
+    let end = month.last_of_month();
     dates.append(
         events,
         &row.source_period,
@@ -210,9 +213,9 @@ fn month_events<F: FnMut(NaiveDate) -> Result<NaiveDate, String>>(
 /// Generate events in payroll row order, with paydays sorted within each row.
 /// Callers provide due rules for paid costs other than net wages, which fall
 /// due on the payday. An optional offset moves a payment earlier by whole days.
-pub fn settlement_events<F: FnMut(NaiveDate) -> Result<NaiveDate, String>>(
+pub fn settlement_events<F: FnMut(Date) -> Result<Date, String>>(
     payroll: &[PayrollMonth],
-    paydays: &[NaiveDate],
+    paydays: &[Date],
     withholding: Withholding<'_>,
     due_rules: &mut BTreeMap<String, F>,
     pay_days_before_due: &BTreeMap<String, u64>,
@@ -262,9 +265,9 @@ pub fn settlement_events<F: FnMut(NaiveDate) -> Result<NaiveDate, String>>(
 struct DueDate {
     component: String,
     #[serde(deserialize_with = "date")]
-    obligation_date: NaiveDate,
+    obligation_date: Date,
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    due_date: Date,
 }
 
 #[derive(Deserialize)]
@@ -273,7 +276,7 @@ struct Input {
     #[serde(deserialize_with = "non_null")]
     payroll: Vec<PayrollMonth>,
     #[serde(deserialize_with = "decode_paydays")]
-    paydays: Vec<NaiveDate>,
+    paydays: Vec<Date>,
     payg_withholding_rate_assumption: Option<f64>,
     role_withholding: Option<Vec<RolePayment>>,
     #[serde(default, deserialize_with = "non_null")]
@@ -284,7 +287,7 @@ struct Input {
     pay_days_before_due: BTreeMap<String, u64>,
 }
 
-fn decode_paydays<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<NaiveDate>, D::Error> {
+fn decode_paydays<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<Date>, D::Error> {
     let days: Vec<String> = non_null(input)?;
     days.iter()
         .map(|day| parse_date(day).map_err(D::Error::custom))
@@ -294,8 +297,8 @@ fn decode_paydays<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<NaiveDate>,
 fn collect_due_dates(
     due_dates: Vec<DueDate>,
     policies: &PayrollDueRules,
-) -> Result<BTreeMap<String, BTreeMap<NaiveDate, NaiveDate>>, String> {
-    let mut dates: BTreeMap<String, BTreeMap<NaiveDate, NaiveDate>> = BTreeMap::new();
+) -> Result<BTreeMap<String, BTreeMap<Date, Date>>, String> {
+    let mut dates: BTreeMap<String, BTreeMap<Date, Date>> = BTreeMap::new();
     for row in due_dates {
         let component = row.component;
         let previous = dates

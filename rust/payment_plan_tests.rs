@@ -96,7 +96,7 @@ fn reject_invalid_rates_and_handle_fortnightly_dates() {
         );
     }
     let first = "2026-12-18".parse().unwrap();
-    let next = "2027-01-01".parse::<NaiveDate>().unwrap();
+    let next = "2027-01-01".parse::<Date>().unwrap();
     assert_eq!(
         Frequency::Fortnightly.instalment_on(first, 1).unwrap(),
         next

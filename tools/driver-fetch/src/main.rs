@@ -24,9 +24,8 @@ use au_fpa_pack::RBA_BASE;
 use au_fpa_pack::RBA_SERIES;
 use au_fpa_pack::abs_series;
 use au_fpa_pack::rba_series;
-use chrono::NaiveDate;
-use chrono::Utc;
 use indexmap::IndexMap;
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Serialize;
 
 const USER_AGENT: &str = "au-fpa-pack (github.com/ryanduguid/OzFPA)";
@@ -176,7 +175,7 @@ fn fetch_all(
     options: &CliOptions,
     fetcher: &dyn HttpFetcher,
     abs_api_key: Option<&str>,
-    retrieved: NaiveDate,
+    retrieved: Date,
 ) -> SnapshotReport {
     let mut report = SnapshotReport::default();
     for &(name, (table_csv, _series_id)) in RBA_SERIES {
@@ -202,7 +201,7 @@ fn fetch_abs_all(
     options: &CliOptions,
     fetcher: &dyn HttpFetcher,
     abs_api_key: Option<&str>,
-    retrieved: NaiveDate,
+    retrieved: Date,
     report: &mut SnapshotReport,
 ) {
     let Some(key) = abs_api_key.filter(|value| !value.is_empty()) else {
@@ -238,7 +237,7 @@ fn run(
     args: &[OsString],
     fetcher: &dyn HttpFetcher,
     abs_api_key: Option<&str>,
-    retrieved: NaiveDate,
+    retrieved: Date,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
@@ -275,7 +274,7 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let fetcher = LiveFetcher::new();
     let api_key = env::var("ABS_API_KEY").ok();
-    let retrieved = Utc::now().date_naive();
+    let retrieved = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
     run(
         &args,
         &fetcher,

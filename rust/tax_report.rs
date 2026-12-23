@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::capital::{PreciseSum, precise_sum};
@@ -16,9 +16,9 @@ struct Scheduled {
     #[serde(alias = "quarter")]
     period_label: String,
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    due_date: Date,
     #[serde(default, deserialize_with = "iso_date")]
-    nominal_due_date: Option<NaiveDate>,
+    nominal_due_date: Option<Date>,
     amount: f64,
 }
 
@@ -40,11 +40,11 @@ struct ReportInput {
 /// A payment or refund listed by due date, obligation and period.
 #[derive(Debug, Serialize)]
 pub struct TaxRow {
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     pub obligation: &'static str,
     pub period: String,
     pub amount: f64,
-    pub nominal_due_date: Option<NaiveDate>,
+    pub nominal_due_date: Option<Date>,
 }
 
 fn add_payroll_tax_rows(events: &[PayrollEvent], report: &mut Vec<TaxRow>) -> Result<(), String> {
@@ -115,7 +115,7 @@ pub fn tax_report(config: &str) -> Result<Vec<TaxRow>, String> {
 #[derive(Deserialize)]
 struct Payment {
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    due_date: Date,
     amount: f64,
 }
 
@@ -157,7 +157,7 @@ pub fn payments_by_month(config: &str) -> Result<BTreeMap<String, f64>, String> 
     let mut totals = BTreeMap::<_, Vec<f64>>::new();
     for row in input.schedule {
         finite(row.amount, "tax payment")?;
-        let key = row.due_date.format("%Y-%m").to_string();
+        let key = format!("{:04}-{:02}", row.due_date.year(), row.due_date.month());
         totals.entry(key).or_default().push(row.amount);
     }
     totals

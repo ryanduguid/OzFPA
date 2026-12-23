@@ -1,7 +1,7 @@
 use crate::{
     Flow, Recurrence, apply_scenario, cash13, cash13_from_config, expand_flow, load_cash13_config,
 };
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 const BASE: &str = r#"
 opening_cash: 100
@@ -72,7 +72,7 @@ receipts: [{name: Fee, amount: 42, start_week: 1, recurrence: monthly, anchor_da
     )
     .unwrap();
     let flow = &result.receipts[0];
-    assert_eq!(flow.anchor_date, NaiveDate::from_ymd_opt(2024, 1, 31));
+    assert_eq!(flow.anchor_date, Date::new(2024, 1, 31).ok());
     assert_eq!(flow.start_week, 2);
     let amounts = expand_flow(flow, result.weeks, result.window_start).unwrap();
     assert_eq!(amounts, [0., 0., 0., 0., 42., 0., 0., 0., 42., 0., 0., 0.]);
@@ -111,11 +111,11 @@ fn typed_inputs_check_dates_and_week_limits_before_expanding() {
         assert!(expand_flow(&flow, weeks, None).is_err());
     }
     let mut cfg = load_cash13_config("opening_cash: -20").unwrap();
-    cfg.window_start = NaiveDate::from_ymd_opt(0, 12, 31);
+    cfg.window_start = Date::new(0, 12, 31).ok();
     assert!(cash13_from_config(&cfg, None).is_err());
-    flow.anchor_date = NaiveDate::from_ymd_opt(10000, 1, 1);
+    flow.anchor_date = Date::new(0, 1, 1).ok();
     flow.recurrence = Recurrence::Quarterly;
-    assert!(expand_flow(&flow, 52, NaiveDate::from_ymd_opt(9999, 12, 31)).is_err());
+    assert!(expand_flow(&flow, 52, Date::new(9999, 12, 31).ok()).is_err());
     cfg.window_start = None;
     cfg.opening_cash = f64::INFINITY;
     assert!(apply_scenario(&cfg, "name: Good\nopening_cash: 1").is_err());

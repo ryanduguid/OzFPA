@@ -1,7 +1,7 @@
 use std::{io, path::Path};
 
 use bigdecimal::BigDecimal;
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 
 use crate::{
     Config, Flow, PaygWithholder,
@@ -94,7 +94,7 @@ fn validate_export_inputs<'a>(
     options: &Cash13ExportOptions<'a>,
     tax: &Cash13TaxOptions,
     extra: &Supplements<'a>,
-) -> Result<(NaiveDate, Option<HistoryPaths<'a>>), String> {
+) -> Result<(Date, Option<HistoryPaths<'a>>), String> {
     if options.bank_accounts.is_empty() {
         return Err("name at least one bank account in the balance sheet export".into());
     }
@@ -122,7 +122,8 @@ fn validate_export_inputs<'a>(
     };
     let balance_date = options
         .window_start
-        .pred_opt()
+        .yesterday()
+        .ok()
         .filter(|day| day.year() >= 1 && options.window_start.year() <= 9999)
         .ok_or("window_start must have a prior day in years 1 to 9999")?;
     Ok((balance_date, history))
@@ -133,7 +134,7 @@ fn add_opening_tax(
     banks: &Accounts<'_>,
     options: &Cash13ExportOptions<'_>,
     tax: &Cash13TaxOptions,
-    balance_date: NaiveDate,
+    balance_date: Date,
     flows: (&mut Vec<Flow>, &mut Vec<Flow>, &mut Vec<String>),
 ) -> Result<(Option<Cash13ExportTax>, Option<Cash13ExportTax>), String> {
     let (receipts, disbursements, assumptions) = flows;
@@ -210,7 +211,7 @@ fn append_unscheduled_assumptions(
 
 fn build_export_receipt(
     opening_cash: f64,
-    window_start: NaiveDate,
+    window_start: Date,
     weeks: usize,
     receipts: &[Flow],
     disbursements: &[Flow],
@@ -311,7 +312,7 @@ fn add_supplements(
 
 fn opening_assumptions(
     options: &Cash13ExportOptions<'_>,
-    balance_date: NaiveDate,
+    balance_date: Date,
     origin: &str,
 ) -> Vec<String> {
     vec![

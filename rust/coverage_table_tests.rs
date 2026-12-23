@@ -42,6 +42,31 @@ fn table_cells_covers_excel_variants_and_durations() {
             .header()
             .starts_with("2 days, 0:00:00.")
     );
+    let non_finite_duration = ExcelDateTime::new(f64::NAN, ExcelDateTimeType::TimeDelta, false);
+    assert!(matches!(
+        excel_cell(&Data::DateTime(non_finite_duration)),
+        Cell::Empty
+    ));
+    let serial_60 = ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false);
+    assert_eq!(
+        excel_cell(&Data::DateTime(serial_60)).header(),
+        "1900-02-28 00:00:00"
+    );
+    let epoch_1904 = ExcelDateTime::new(1.5, ExcelDateTimeType::DateTime, true);
+    assert_eq!(
+        excel_cell(&Data::DateTime(epoch_1904)).header(),
+        "1904-01-02 12:00:00"
+    );
+    let time_with_ms =
+        ExcelDateTime::new(0.25 + 0.25 / 86_400.0, ExcelDateTimeType::DateTime, false);
+    assert_eq!(
+        excel_cell(&Data::DateTime(time_with_ms)).header(),
+        "06:00:00.250000"
+    );
+    for invalid in [-1.0, f64::NAN, 1e20] {
+        let bad = ExcelDateTime::new(invalid, ExcelDateTimeType::DateTime, false);
+        assert!(matches!(excel_cell(&Data::DateTime(bad)), Cell::Empty));
+    }
 }
 
 #[test]

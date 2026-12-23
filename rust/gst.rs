@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::capital::check_gap;
@@ -69,13 +69,13 @@ impl Default for Assumptions {
 
 #[derive(Deserialize)]
 struct Rules {
-    reviewed_until: NaiveDate,
+    reviewed_until: Date,
     gst_rate: f64,
     quarterly_due: BTreeMap<String, Due>,
     monthly_due_day: u32,
     online_concession_days: u64,
     online_concession_quarters: Vec<String>,
-    agent_quarterly_due: BTreeMap<String, NaiveDate>,
+    agent_quarterly_due: BTreeMap<String, Date>,
     december_agent_due: Due,
 }
 
@@ -87,50 +87,51 @@ fn rules() -> &'static Rules {
     &RULES
 }
 
-pub(crate) fn reviewed_until() -> NaiveDate {
+pub(crate) fn reviewed_until() -> Date {
     rules().reviewed_until
 }
 
-pub(crate) fn quarter_label(month: NaiveDate) -> String {
+pub(crate) fn quarter_label(month: Date) -> String {
     let (year, quarter) = crate::calendar::financial_quarter(month);
     format!("{year}Q{quarter}")
 }
 
 // Callers supply the first day of a month, at quarter end for quarterly rules.
 pub(crate) fn activity_statement_nominal(
-    month: NaiveDate,
+    month: Date,
     cycle: Cycle,
     channel: Channel,
     december_agent_date: bool,
-) -> Result<NaiveDate, String> {
+) -> Result<Date, String> {
     let rules = rules();
-    let next = month + Months::new(1);
-    if next - Days::new(1) > rules.reviewed_until {
+    if month.last_of_month() > rules.reviewed_until {
         return Err(format!(
-            "BAS period {} exceeds reviewed dates",
-            month.format("%Y-%m")
+            "BAS period {:04}-{:02} exceeds reviewed dates",
+            month.year(),
+            month.month()
         ));
     }
+    let next = month + (1).months();
     if cycle == Cycle::Monthly {
         return Ok(if december_agent_date && month.month() == 12 {
             rules.december_agent_due.after(month)
         } else {
-            next.with_day(rules.monthly_due_day)
+            Date::new(next.year(), next.month(), rules.monthly_due_day as i8)
                 .expect("bundled monthly due day")
         });
     }
     if channel == Channel::Agent {
-        let key = month.format("%Y-%m").to_string();
+        let key = format!("{:04}-{:02}", month.year(), month.month());
         return rules
             .agent_quarterly_due
             .get(&key)
             .copied()
             .ok_or_else(|| format!("no recorded agent date for {key}"));
     }
-    let key = month.format("%m").to_string();
+    let key = format!("{:02}", month.month());
     let mut day = rules.quarterly_due[&key].after(month);
     if channel == Channel::Online && rules.online_concession_quarters.contains(&key) {
-        day = day + Days::new(rules.online_concession_days);
+        day += (rules.online_concession_days as i64).days();
     }
     Ok(day)
 }
@@ -178,14 +179,14 @@ impl Calendar {
         })
     }
 
-    pub fn post(&mut self, month: NaiveDate, net: f64) -> Result<Option<BasPayment>, String> {
+    pub fn post(&mut self, month: Date, net: f64) -> Result<Option<BasPayment>, String> {
         finite(net, "net GST")?;
         self.pending.push(net);
         let m = month.month();
         let period_label = if self.gst.bas_cycle == Cycle::Monthly {
-            month.format("%Y-%m").to_string()
+            format!("{:04}-{:02}", month.year(), month.month())
         } else {
-            if !m.is_multiple_of(3) {
+            if !(m as u8).is_multiple_of(3) {
                 return Ok(None);
             }
             quarter_label(month)
@@ -228,7 +229,7 @@ pub(crate) fn schedule(
         if next.is_some_and(|expected| month != expected) {
             return Err(format!("missing GST month before {key}"));
         }
-        next = Some(month + Months::new(1));
+        next = crate::calendar::add_months(month, 1);
         if let Some(payment) = calendar.post(month, net)? {
             payments.push(payment);
         }
@@ -268,7 +269,7 @@ pub fn monthly_gst(config: &str) -> Result<BTreeMap<String, GstMonth>, String> {
 #[serde(deny_unknown_fields)]
 struct WeeklyInput {
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(deserialize_with = "non_null")]

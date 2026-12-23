@@ -83,9 +83,10 @@ fn modification_dates_include_both_sides_of_the_epoch() {
     let second = std::time::Duration::from_secs(1);
     let epoch = SystemTime::UNIX_EPOCH;
     for time in [epoch - second, epoch, epoch + second] {
+        let utc = Timestamp::try_from(time).unwrap();
         assert_eq!(
             local_date(time).unwrap(),
-            DateTime::<Local>::from(time).date_naive()
+            utc.to_zoned_datetime(TimeZone::system()).date()
         );
     }
 }

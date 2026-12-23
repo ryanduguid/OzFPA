@@ -3,12 +3,12 @@ use super::run;
 #[test]
 fn monthly_exports_distinguish_real_dates_around_excels_fictitious_leap_day() {
     use calamine::{Data, Reader, Xlsx, open_workbook};
-    use chrono::NaiveDate;
+    use jiff::civil::Date;
 
     let folder = tempfile::tempdir().unwrap();
     let target = folder.path().join("dated.xlsx");
     let export = |year, month, day| {
-        let date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let date = Date::new(year, month, day).unwrap();
         au_fpa_pack::model_to_excel(include_str!("model.yaml"), &target, Some(date))
     };
     for (month, day, serial) in [(2, 28, 59.0), (3, 1, 61.0)] {
@@ -21,11 +21,11 @@ fn monthly_exports_distinguish_real_dates_around_excels_fictitious_leap_day() {
         assert_eq!(date.as_f64(), serial);
     }
     let saved = std::fs::read(&target).unwrap();
-    for year in [0, 10_000] {
-        let error = export(year, 1, 1).unwrap_err();
-        assert!(error.contains("input date is out of range"), "{error}");
-        assert_eq!(std::fs::read(&target).unwrap(), saved);
-    }
+    // jiff::civil::Date represents years -9999..=9999; year 10000 cannot be constructed.
+    let error = export(0, 1, 1).unwrap_err();
+    assert!(error.contains("input date is out of range"), "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), saved);
+    assert!(Date::new(10_000, 1, 1).is_err());
 }
 
 #[test]

@@ -14,7 +14,6 @@ use std::io;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
 use regex::Regex;
 use serde::Deserialize;
 use serde::Serialize;
@@ -169,7 +168,10 @@ fn require_non_blank(value: &str, field: &str) -> Result<(), String> {
 
 fn validate_iso_date(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.len() != 10 || NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_err() {
+    let valid = trimmed
+        .parse::<jiff::civil::Date>()
+        .is_ok_and(|day| (1..=9999).contains(&day.year()) && day.to_string() == trimmed);
+    if !valid {
         return Err(format!("reviewed_on must be an ISO date: {raw:?}"));
     }
     Ok(trimmed.to_owned())
@@ -557,5 +559,21 @@ mod unit_tests {
         assert_eq!(strip_windows_prefix("/tmp/work"), "/tmp/work");
         assert!(path_err(Path::new("a"), Err::<(), _>("fail")).is_err());
         assert!(named_err("b", Err::<(), _>("fail")).is_err());
+    }
+
+    #[test]
+    fn validate_iso_date_rejects_signed_spaced_and_year_zero_inputs() {
+        assert_eq!(validate_iso_date("2026-01-01").unwrap(), "2026-01-01");
+        for bad in [
+            "+2026-1-1",
+            "+026-01-01",
+            "-026-01-01",
+            "2026- 1-01",
+            "2026-01- 1",
+            "2026-\t1-01",
+            "0000-01-01",
+        ] {
+            assert!(validate_iso_date(bad).is_err(), "{bad:?}");
+        }
     }
 }

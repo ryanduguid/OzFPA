@@ -61,8 +61,8 @@ fn rba_responses() -> HashMap<String, Result<String, String>> {
     ])
 }
 
-fn sample_date() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 12, 18).expect("valid date")
+fn sample_date() -> Date {
+    Date::new(2026, 12, 18).expect("valid date")
 }
 
 #[test]

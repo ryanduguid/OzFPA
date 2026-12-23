@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::Week;
@@ -45,7 +45,7 @@ pub struct Score {
 /// Individual weekly scores and one score for the combined closed period.
 #[derive(Debug, Serialize)]
 pub struct WeeklyScore {
-    pub as_at: NaiveDate,
+    pub as_at: Date,
     pub per_week: BTreeMap<usize, Score>,
     pub overall: Score,
 }

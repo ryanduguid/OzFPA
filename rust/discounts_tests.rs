@@ -1,12 +1,12 @@
-use chrono::NaiveDate;
+use jiff::{ToSpan, civil::Date};
 
 use crate::{PayableBill, evaluate_early_pay_discounts, implied_annual_rate, load_cash13_config};
 
-fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
 }
 
-fn bill(id: &str, payee: &str, amount: f64, issued: NaiveDate, rate: f64) -> PayableBill {
+fn bill(id: &str, payee: &str, amount: f64, issued: Date, rate: f64) -> PayableBill {
     PayableBill {
         bill: id.into(),
         payee: payee.into(),
@@ -147,7 +147,7 @@ fn discount_validation_rejects_bad_inputs_and_handles_empty_and_no_facility_floo
 fn discount_rejects_date_overflow() {
     let cfg = load_cash13_config("opening_cash: 1000\nweeks: 2\nwindow_start: 2026-07-06").unwrap();
     let base = bill("B1", "Payee", 100.0, d(2026, 7, 6), 0.02);
-    for issued in [NaiveDate::MAX, NaiveDate::MAX - chrono::Days::new(15)] {
+    for issued in [Date::MAX, Date::MAX - 15.days()] {
         let set = [PayableBill {
             issued_on: issued,
             ..base.clone()

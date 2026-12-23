@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bigdecimal::ToPrimitive;
-use chrono::{Datelike, Months};
+use jiff::ToSpan;
 use num_bigint::BigInt;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -290,9 +290,10 @@ fn configured_months(input: &ReviewConfig<'_>) -> Result<Vec<String>, String> {
     (0..input.horizon_months)
         .map(|offset| {
             start
-                .checked_add_months(Months::new(offset))
+                .checked_add(i64::from(offset).months())
+                .ok()
                 .filter(|date| (1..=9999).contains(&date.year()))
-                .map(|date| date.format("%Y-%m").to_string())
+                .map(|date| format!("{:04}-{:02}", date.year(), date.month()))
                 .ok_or_else(|| {
                     "the configured forecast months are outside the supported range".into()
                 })

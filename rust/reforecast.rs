@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Datelike, Days, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::actuals::{Actual, reconcile};
@@ -26,8 +26,8 @@ pub struct InvoiceChange {
     pub customer: String,
     pub amount_before: Option<f64>,
     pub amount_after: Option<f64>,
-    pub expected_before: Option<NaiveDate>,
-    pub expected_after: Option<NaiveDate>,
+    pub expected_before: Option<Date>,
+    pub expected_after: Option<Date>,
     pub change: &'static str,
 }
 
@@ -43,11 +43,7 @@ pub struct Reforecast {
 
 // Equal scheduled receipts can coexist. Consume the first exact match for
 // each placed invoice and preserve the order of all other receipts.
-fn remove_predictions(
-    cfg: &mut Config,
-    old: &[Prediction],
-    start: NaiveDate,
-) -> Result<(), String> {
+fn remove_predictions(cfg: &mut Config, old: &[Prediction], start: Date) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut needed = BTreeMap::new();
     for row in old {
@@ -170,10 +166,15 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
     }
     cfg.project(&Scenario::default())?;
     let closed = input.actuals_by_week.len() as u64;
-    let next = start
-        .checked_add_days(Days::new(7 * closed))
-        .filter(|d| d.year() <= 9999)
-        .ok_or("rolled window outside calendar")?;
+    let next = crate::calendar::add_days(
+        start,
+        i64::try_from(closed)
+            .ok()
+            .and_then(|c| c.checked_mul(7))
+            .ok_or("rolled window outside calendar")?,
+    )
+    .filter(|d| d.year() <= 9999)
+    .ok_or("rolled window outside calendar")?;
     remove_predictions(&mut cfg, &input.predicted, start)?;
     roll(&mut cfg.receipts, closed);
     roll(&mut cfg.disbursements, closed);

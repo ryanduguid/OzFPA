@@ -239,8 +239,8 @@ pub fn decompose_price_inflation(
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
     use indexmap::IndexMap;
+    use jiff::civil::Date;
     use num_bigint::BigInt;
 
     use super::*;
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn abs_awote_ppi_base_period_and_snapshot_roundtrip() {
-        let day = NaiveDate::from_ymd_opt(2026, 12, 18).expect("date");
+        let day = Date::new(2026, 12, 18).expect("date");
         let csv = "TIME_PERIOD,REGION,OBS_VALUE,UNIT_MEASURE,REFERENCE BASE PERIOD\n\
                    2025S2,AUS,2010.0,AUD,Sep 2025 = 100.0\n\
                    2026-S1,AUS,2050.5,AUD,Sep 2025 = 100.0\n\
