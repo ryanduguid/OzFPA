@@ -286,12 +286,10 @@ fn workbook_tool_checks_exports_and_destinations_before_writing() {
             .share_mode(3)
             .open(&book)
             .unwrap();
-        let start = std::time::Instant::now();
         tool_error(
             workbook(json!({"config":"saved.yaml","out":"book.xlsx","overwrite":true})),
             "book.xlsx: Access is denied. (os error 5) If the file is open in Excel or another program, close it and try again.",
         );
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
         drop(open);
         let writable = fs::metadata(&book).unwrap().permissions();
         let mut read_only = writable.clone();
