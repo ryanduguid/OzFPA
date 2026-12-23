@@ -28,6 +28,7 @@ from pyfpa.cash13.schedules import (
     parse_payroll_schedules,
     payroll_schedule_flows,
 )
+from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.io.reporting import forecast_to_excel
 from tests.conftest import call_mcp_tool
 
@@ -141,6 +142,11 @@ def test_super_left_out_at_opening_is_shown_in_every_output(tmp_path, run_cli, p
     assert reply["structuredContent"]["notes"] == [note]
     assert note in reply["structuredContent"]["derived"]["assumptions"]
     assert [row[0] for row in load_workbook(tmp_path / "b.xlsx")["Notes"].values] == ["note", note]
+
+
+def test_a_configuration_without_notes_stays_readable_by_older_versions():
+    assert "notes" not in Cash13Config(opening_cash=1).model_dump()
+    assert Cash13Config(opening_cash=1, notes=["Check"]).model_dump()["notes"] == ["Check"]
 
 
 def test_workbook_notes_are_text(tmp_path):
