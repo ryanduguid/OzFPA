@@ -71,7 +71,7 @@ def test_au_business_calendar_excludes_weekends_and_any_state_public_holiday() -
     assert cal.is_business_day(date(2026, 12, 25)) is False
     assert cal.is_business_day(date(2026, 8, 3)) is False  # Picnic Day (NT)
     assert cal.is_business_day(date(2026, 10, 5)) is False  # Labour Day (ACT, NSW, SA); King's Birthday (QLD)
-    assert cal.is_business_day(date(2026, 11, 3)) is False  # Melbourne Cup (VIC)
+    assert cal.is_business_day(date(2026, 11, 3)) is True  # Melbourne Cup (VIC): unresolved, so counted for super
 
     assert cal.add_business_days(date(2026, 7, 1), 0) == date(2026, 7, 1)
     assert cal.add_business_days(date(2026, 7, 1), 7) == date(2026, 7, 10)

@@ -11,9 +11,9 @@ use serde::{
 
 use super::{Cash13TaxOptions, amount, decimal, two_places};
 use crate::{
-    Flow, PaydaySuperKind, PayrollHolidayCalendar,
+    Flow, PaydaySuperKind,
     inputs::{Recurrence, calendar_dates, magnitude, name, parse_date, space, window_week},
-    payday_super::{Terms, calendar},
+    payday_super::{SuperCalendar, Terms, alternatives, calendar},
     payroll_due::payday_terms,
     super_guarantee_due_date,
 };
@@ -90,6 +90,16 @@ pub struct BreachRisk {
     pub expected_receipt_date: NaiveDate,
 }
 
+/// A super contribution whose due date the law does not settle. Cash is planned
+/// for `due_date`, the earliest possible.
+#[derive(Debug, Serialize)]
+pub struct UnresolvedDueDate {
+    pub schedule: String,
+    pub payday: NaiveDate,
+    pub due_date: NaiveDate,
+    pub later_possible_due_dates: Vec<NaiveDate>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PayrollSummary {
     pub schedules: usize,
@@ -99,6 +109,7 @@ pub struct PayrollSummary {
     pub payg_withholding_total: f64,
     pub statutory_breach_risk: bool,
     pub breach_risk_events: Vec<BreachRisk>,
+    pub unresolved_due_dates: Vec<UnresolvedDueDate>,
 }
 
 // Jump to the window even when a schedule has run for many years. The end date is inclusive.
@@ -199,11 +210,8 @@ pub(super) fn loans(
 }
 
 // A payday before opening can still have an in-window super cash date.
-fn lookback(
-    start: NaiveDate,
-    initial: bool,
-    cal: &PayrollHolidayCalendar,
-) -> Result<NaiveDate, String> {
+fn lookback(start: NaiveDate, initial: bool, cal: SuperCalendar<'_>) -> Result<NaiveDate, String> {
+    let cal = cal.dates;
     let (transition, mut days) = payday_terms(initial);
     if initial && start < transition {
         return Ok(transition);
@@ -260,10 +268,11 @@ struct PayrollState<'a> {
     start: NaiveDate,
     end: NaiveDate,
     weeks: usize,
-    cal: &'a PayrollHolidayCalendar,
+    cal: SuperCalendar<'static>,
     flows: &'a mut Vec<Flow>,
     by_due: BTreeMap<NaiveDate, BigDecimal>,
     risks: Vec<BreachRisk>,
+    unresolved: Vec<UnresolvedDueDate>,
     omitted: Vec<&'a str>,
     wages: BigDecimal,
     super_total: BigDecimal,
@@ -278,7 +287,7 @@ impl<'a> PayrollState<'a> {
             kind == PaydaySuperKind::InitialContribution,
             self.cal,
         )?;
-        if lower == self.cal.reviewed_from && schedule.first_payday < lower {
+        if lower == self.cal.dates.reviewed_from && schedule.first_payday < lower {
             self.omitted.push(schedule.name.as_str());
         }
         for payday in dates(
@@ -303,6 +312,14 @@ impl<'a> PayrollState<'a> {
                     expected_receipt_date: deadline
                         .expected_receipt_date
                         .expect("scheduled contribution"),
+                });
+            }
+            if !deadline.later_possible_due_dates.is_empty() {
+                self.unresolved.push(UnresolvedDueDate {
+                    schedule: schedule.name.clone(),
+                    payday,
+                    due_date,
+                    later_possible_due_dates: deadline.later_possible_due_dates,
                 });
             }
             self.flows.push(Flow::once(
@@ -397,7 +414,27 @@ fn append_payroll_assumptions(
             .join(", ");
         assumptions.push(format!(
             "Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for \
-             {affected}; cash initiation is floored at payday, so fund receipt is expected after the statutory due date."));
+             {affected}; cash initiation is floored at payday, so fund receipt is expected after the due date shown."));
+    }
+    if !summary.unresolved_due_dates.is_empty() {
+        let affected = summary
+            .unresolved_due_dates
+            .iter()
+            .map(|item| {
+                format!(
+                    "{} payday {} (due {}, possibly {})",
+                    item.schedule,
+                    item.payday,
+                    item.due_date,
+                    alternatives(&item.later_possible_due_dates)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        assumptions.push(format!(
+            "Unresolved super due dates: the law does not settle whether every day counted is a business day, so \
+             cash is planned for the earliest possible due date of {affected}."
+        ));
     }
     if !omitted.is_empty() {
         assumptions.push(format!(
@@ -432,6 +469,7 @@ impl PayrollState<'_> {
             payg_withholding_total: amount(&withheld, "withholding")?,
             statutory_breach_risk: !self.risks.is_empty(),
             breach_risk_events: self.risks,
+            unresolved_due_dates: self.unresolved,
         };
         append_payroll_assumptions(
             &summary,
@@ -439,7 +477,7 @@ impl PayrollState<'_> {
             self.super_total,
             withheld,
             &self.omitted,
-            self.cal.reviewed_from,
+            self.cal.dates.reviewed_from,
             assumptions,
         );
         Ok(summary)
@@ -463,6 +501,7 @@ pub(super) fn payroll(
         flows,
         by_due: BTreeMap::new(),
         risks: Vec::new(),
+        unresolved: Vec::new(),
         omitted: Vec::new(),
         wages: BigDecimal::zero(),
         super_total: BigDecimal::zero(),

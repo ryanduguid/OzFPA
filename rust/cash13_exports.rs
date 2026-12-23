@@ -41,7 +41,7 @@ pub use build::{
     cash13_config_from_exports_with_tax,
 };
 pub use history::ReceivablesPrediction;
-pub use schedules::{BreachRisk, LoanSummary, PayrollSummary};
+pub use schedules::{BreachRisk, LoanSummary, PayrollSummary, UnresolvedDueDate};
 
 /// Optional schedule lists (YAML) and completed invoice history (CSV).
 #[derive(Default)]

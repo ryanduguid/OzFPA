@@ -46,3 +46,23 @@ quarterly_due:
   "06": { month: 7, day: 28 }
 payday_super_from: 2026-07-01
 usual_period_business_days: 7
+
+# Weekdays the law does not settle as business days, for super only. Section
+# 6(1) excludes 'a public holiday for the whole of' a State, the ACT or the NT.
+# It does not say whether that covers an evening holiday, or a statewide
+# holiday that part of the State replaces with a local one. The ATO's Payday
+# Super page (last updated 29 September 2026, read 2026-12-23) gives the same
+# definition and lists no dates. Its lodgment table (read 2026-12-23) lists all 4
+# as public holidays. BAS and other lodgment dates follow public_holidays.yaml,
+# which explains its own treatment of 28 September. Super counts each day as a
+# business day, which gives the earliest possible due date, and reports the
+# later dates. The list and reasons are those of payday-super-checker 1.0.1 (its
+# business_days.json, read 2026-12-23, records s 6(1) as read on 2026-12-07).
+# https://www.legislation.gov.au/C2004A04402/latest/text
+# https://www.ato.gov.au/businesses-and-organisations/super-for-employers/paying-super-on-payday/payment-deadlines-for-payday-super
+# https://www.ato.gov.au/tax-and-super-professionals/for-tax-professionals/prepare-and-lodge/registered-agent-lodgment-program/lodgment-and-payment-dates-on-weekends-or-public-holidays
+unresolved_business_days:
+  2026-09-28: King's Birthday (WA), replaced by a local holiday in part of the State
+  2026-11-03: Melbourne Cup Day (VIC), replaced by a local holiday in part of the State
+  2026-12-24: Christmas Eve (NT, QLD, SA), from the evening only
+  2026-12-31: New Year's Eve (NT, SA), from the evening only

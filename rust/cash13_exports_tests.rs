@@ -218,6 +218,55 @@ fn initial_super_lag_and_calendar_review_are_disclosed() {
 }
 
 #[test]
+fn unresolved_super_dates_are_planned_early_and_disclosed() {
+    let run = |end: &str| {
+        let payroll = json!([{
+            "name":"Staff","net_wages":0,"super_guarantee":750,"cadence":"weekly",
+            "first_payday":"2026-12-11","end_date":end
+        }]);
+        scheduled(
+            "2026-12-21",
+            3,
+            payroll,
+            Value::Null,
+            &Cash13TaxOptions::default(),
+        )
+        .unwrap()
+    };
+    let export = run("2026-12-18");
+    let flow = &export.config().disbursements[1];
+    assert_eq!(
+        flow.name,
+        "Staff super guarantee (payday 2026-12-18, due 2026-12-31)"
+    );
+    assert_eq!(flow.start_week, 2);
+    let disclosed = |export: &Cash13TaxExport| {
+        export.receipt().assumptions.iter().any(|text| {
+            text.contains(
+                "Staff payday 2026-12-18 (due 2026-12-31, possibly 2027-01-04 or 2027-01-05)",
+            )
+        })
+    };
+    assert!(disclosed(&export));
+    let summary = serde_json::to_value(export.full_receipt().payroll.unwrap()).unwrap();
+    assert_eq!(
+        summary["unresolved_due_dates"],
+        json!([{"schedule":"Staff","payday":"2026-12-18","due_date":"2026-12-31",
+            "later_possible_due_dates":["2027-01-04","2027-01-05"]}])
+    );
+    let settled = run("2026-12-11");
+    assert!(!disclosed(&settled));
+    assert!(
+        settled
+            .full_receipt()
+            .payroll
+            .unwrap()
+            .unresolved_due_dates
+            .is_empty()
+    );
+}
+
+#[test]
 fn super_uses_the_initiation_date_even_when_the_fund_receives_cash_in_the_window() {
     let payroll = json!([{
         "name":"Early","net_wages":100,"super_guarantee":15,"cadence":"weekly",

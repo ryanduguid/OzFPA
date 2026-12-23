@@ -91,12 +91,18 @@ struct SuperRules {
     payday_super_from: NaiveDate,
     usual_period_business_days: u32,
     quarterly_due: BTreeMap<String, Due>,
+    unresolved_business_days: BTreeMap<NaiveDate, String>,
 }
 
 static SUPER: LazyLock<SuperRules> = LazyLock::new(|| {
     parse(include_str!("../pyfpa/au/data/super_guarantee.yaml"))
         .expect("bundled super guarantee dates")
 });
+
+/// Weekdays the law does not settle as business days, for super only.
+pub(crate) fn unresolved_business_days() -> &'static BTreeMap<NaiveDate, String> {
+    &SUPER.unresolved_business_days
+}
 
 pub(crate) fn payday_terms(initial: bool) -> (NaiveDate, u32) {
     (

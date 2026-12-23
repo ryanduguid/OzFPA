@@ -11,6 +11,9 @@ cash initiation date falls inside ``[window_start, window_end)``; forecast
 PAYG withholding is generated only for paydays on or after ``window_start`` so
 opening PAYGW liabilities are never double-counted.
 
+Where the law does not settle a super due date, cash is planned for the earliest
+possible date and the summary and assumptions list the later ones.
+
 Loan schedules generate dated one-off ``WeeklyFlow`` entries in
 ``[window_start, window_end)`` anchored to ``first_payment_date`` without
 public-holiday shifting.
@@ -331,7 +334,7 @@ def _super_flows(
     window_start: date,
     window_end: date,
     cal: AuBusinessCalendar,
-) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]], bool]:
+) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]], list[dict[str, Any]], bool]:
     lower = _super_payday_lower_bound(window_start, schedule.payday_super_kind, cal)
     reviewed_from: date = load_public_holidays()["reviewed_from"]
     clamped_pre_review = lower == reviewed_from and schedule.first_payday < reviewed_from
@@ -342,6 +345,7 @@ def _super_flows(
     flows: list[WeeklyFlow] = []
     total = Decimal(0)
     breach_risks: list[dict[str, str]] = []
+    unresolved: list[dict[str, Any]] = []
     for payday in super_paydays:
         deadline = payday_super_deadline(
             payday,
@@ -361,12 +365,17 @@ def _super_flows(
                 "schedule": schedule.name, "payday": payday.isoformat(),
                 "due_date": deadline.due_date.isoformat(), "expected_receipt_date": str(deadline.expected_receipt_date),
             })
+        if deadline.later_possible_due_dates:
+            unresolved.append({
+                "schedule": schedule.name, "payday": payday.isoformat(), "due_date": deadline.due_date.isoformat(),
+                "later_possible_due_dates": [day.isoformat() for day in deadline.later_possible_due_dates],
+            })
         flows.append(WeeklyFlow(
             name=f"{schedule.name} super guarantee (payday {payday.isoformat()}, due {deadline.due_date.isoformat()})",
             amount=schedule.super_guarantee,
             start_week=(deadline.cash_initiation_date - window_start).days // 7 + 1,
         ))
-    return events, flows, total, breach_risks, clamped_pre_review
+    return events, flows, total, breach_risks, unresolved, clamped_pre_review
 
 
 def _paygw_events(
@@ -394,6 +403,7 @@ def _payroll_assumptions(
     super_total: Decimal,
     paygw_total: Decimal,
     breach_risks: Sequence[Mapping[str, str]],
+    unresolved: Sequence[Mapping[str, Any]],
     pre_review_omitted: Sequence[str],
 ) -> list[str]:
     assumptions = [
@@ -411,7 +421,16 @@ def _payroll_assumptions(
         )
         assumptions.append(
             f"Statutory breach risk: clearing_house_business_days exceeds the available Payday Super period for "
-            f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the statutory due date."
+            f"{affected}; cash initiation is floored at payday, so fund receipt is expected after the due date shown."
+        )
+    if unresolved:
+        affected = ", ".join(
+            f"{item['schedule']} payday {item['payday']} (due {item['due_date']}, "
+            f"possibly {' or '.join(item['later_possible_due_dates'])})" for item in unresolved
+        )
+        assumptions.append(
+            "Unresolved super due dates: the law does not settle whether every day counted is a business day, so "
+            f"cash is planned for the earliest possible due date of {affected}."
         )
     if pre_review_omitted:
         reviewed_from: date = load_public_holidays()["reviewed_from"]
@@ -453,6 +472,7 @@ def payroll_schedule_flows(
     paygw_by_due: dict[date, Decimal] = {}
     net_wages_total, super_total = Decimal(0), Decimal(0)
     breach_risks: list[dict[str, str]] = []
+    unresolved: list[dict[str, Any]] = []
     pre_review_omitted: list[str] = []
     for schedule in schedules:
         in_window = scheduled_dates(schedule.first_payday, schedule.cadence, window_start, window_end, end_date=schedule.end_date)
@@ -462,22 +482,25 @@ def payroll_schedule_flows(
             flows.extend(w_flows)
             net_wages_total += w_total
         if schedule.super_guarantee > 0:
-            s_events, s_flows, s_total, s_risks, clamped = _super_flows(schedule, window_start, window_end, cal)
+            s_events, s_flows, s_total, s_risks, s_unresolved, clamped = _super_flows(schedule, window_start, window_end, cal)
             events.extend(s_events)
             flows.extend(s_flows)
             super_total += s_total
             breach_risks.extend(s_risks)
+            unresolved.extend(s_unresolved)
             if clamped:
                 pre_review_omitted.append(schedule.name)
         if schedule.payg_withholding > 0 and paygw_rule is not None:
             events.extend(_paygw_events(schedule, in_window, window_start, window_end, paygw_rule, paygw_by_due))
     paygw_flows, paygw_total = _paygw_disbursements(paygw_by_due, window_start)
     flows.extend(paygw_flows)
-    assumptions = _payroll_assumptions(len(schedules), net_wages_total, super_total, paygw_total, breach_risks, pre_review_omitted)
+    assumptions = _payroll_assumptions(
+        len(schedules), net_wages_total, super_total, paygw_total, breach_risks, unresolved, pre_review_omitted)
     return flows, {
         "schedules": len(schedules), "events": len(events), "net_wages_total": float(net_wages_total),
         "super_guarantee_total": float(super_total), "payg_withholding_total": float(paygw_total),
         "statutory_breach_risk": bool(breach_risks), "breach_risk_events": breach_risks,
+        "unresolved_due_dates": unresolved,
     }, assumptions
 
 

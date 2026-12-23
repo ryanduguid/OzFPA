@@ -1,12 +1,17 @@
 //! Separate the fund receipt deadline from the day cash leaves the employer.
 
-use std::sync::LazyLock;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{date, iso_date, parse};
-use crate::payroll_due::{PayrollBusinessCalendar, PayrollHolidayCalendar, super_dates};
+use crate::payroll_due::{
+    PayrollBusinessCalendar, PayrollHolidayCalendar, super_dates, unresolved_business_days,
+};
 use crate::tax_dates::holidays;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -44,6 +49,10 @@ struct Request {
 
 /// A rejected payment keeps its original deadline. An unresolved return
 /// has no expected receipt and is always flagged.
+///
+/// `due_date` is the earliest date the law could require, and the cash and
+/// breach fields follow it. `later_possible_due_dates` is empty when the law
+/// settles the date or the caller supplied the calendar.
 #[derive(Debug, Serialize)]
 pub struct PaydaySuperDeadline {
     pub payday: NaiveDate,
@@ -60,22 +69,66 @@ pub struct PaydaySuperDeadline {
     pub as_at: NaiveDate,
     pub source_citation: &'static str,
     pub source_url: &'static str,
+    pub later_possible_due_dates: Vec<NaiveDate>,
+}
+
+/// Holidays for super, with the days whose status the law does not settle.
+/// `dates` counts those days as business days, which gives the earliest due date.
+#[derive(Clone, Copy)]
+pub(crate) struct SuperCalendar<'a> {
+    pub(crate) dates: &'a PayrollHolidayCalendar,
+    unresolved: Option<&'a BTreeMap<NaiveDate, String>>,
+}
+
+impl SuperCalendar<'_> {
+    /// Every date the `count`th business day after `day` could be, earliest first.
+    fn possible_dates(&self, mut day: NaiveDate, count: u32) -> Result<Vec<NaiveDate>, String> {
+        let mut dates = Vec::new();
+        // Business days still to count, under each reading of the unresolved days.
+        let mut remaining = BTreeSet::from([count]);
+        while !remaining.is_empty() {
+            day = day
+                .succ_opt()
+                .ok_or("super due date is outside the calendar")?;
+            if !self.dates.is_business_day(day)? {
+                continue;
+            }
+            let mut counted: BTreeSet<_> = remaining.iter().map(|left| left - 1).collect();
+            if counted.remove(&0) {
+                dates.push(day);
+            }
+            if self.unresolved.is_some_and(|days| days.contains_key(&day)) {
+                remaining.append(&mut counted);
+            } else {
+                remaining = counted;
+            }
+        }
+        Ok(dates)
+    }
 }
 
 pub(crate) fn calendar(
     custom: Option<&PayrollHolidayCalendar>,
-) -> Result<&PayrollHolidayCalendar, String> {
+) -> Result<SuperCalendar<'_>, String> {
     static NATIONAL: LazyLock<PayrollHolidayCalendar> = LazyLock::new(|| {
         let dates = holidays();
         PayrollHolidayCalendar {
             reviewed_from: dates.reviewed_from,
             reviewed_until: dates.reviewed_until,
-            holidays: dates.holidays.keys().copied().collect(),
+            holidays: dates
+                .holidays
+                .keys()
+                .filter(|day| !unresolved_business_days().contains_key(day))
+                .copied()
+                .collect(),
         }
     });
-    let calendar = custom.unwrap_or(&NATIONAL);
-    calendar.validate()?;
-    Ok(calendar)
+    let dates = custom.unwrap_or(&NATIONAL);
+    dates.validate()?;
+    Ok(SuperCalendar {
+        dates,
+        unresolved: custom.is_none().then(unresolved_business_days),
+    })
 }
 
 impl Terms {
@@ -110,9 +163,10 @@ impl Terms {
 
     pub(crate) fn deadline(
         self,
-        calendar: &PayrollHolidayCalendar,
+        super_calendar: SuperCalendar<'_>,
     ) -> Result<PaydaySuperDeadline, String> {
         self.validate_rejection()?;
+        let calendar = super_calendar.dates;
         let Self {
             payday,
             kind,
@@ -138,6 +192,13 @@ impl Terms {
         if let Some(day) = expected_receipt_date {
             calendar.check_horizon(day)?;
         }
+        let later_possible_due_dates = if business_days == 0 {
+            Vec::new()
+        } else {
+            super_calendar
+                .possible_dates(payday, business_days)?
+                .split_off(1)
+        };
         let (source_citation, source_url) = super_source(business_days);
         Ok(PaydaySuperDeadline {
             payday,
@@ -154,6 +215,7 @@ impl Terms {
             as_at,
             source_citation,
             source_url,
+            later_possible_due_dates,
         })
     }
 }
@@ -173,6 +235,12 @@ fn initiation_date(
         }
     }
     Ok(day)
+}
+
+/// Join later possible dates for a note: `2027-01-04 or 2027-01-05`.
+pub(crate) fn alternatives(dates: &[NaiveDate]) -> String {
+    let dates: Vec<_> = dates.iter().map(NaiveDate::to_string).collect();
+    dates.join(" or ")
 }
 
 fn super_source(business_days: u32) -> (&'static str, &'static str) {

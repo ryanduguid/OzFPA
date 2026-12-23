@@ -58,7 +58,10 @@ the funding decision stays with a person.
 - **Super due dates are the latest possible** for paydays from 15 to 30 December 2026 (from
   26 November for a first contribution with 20 business days), because the law does not settle
   whether 24 and 31 December are business days. Plan for the fund to receive super by the
-  earlier date: for a payday on 18 December, 31 December rather than 5 January.
+  earlier date: for a payday on 18 December, 31 December rather than 5 January. In 0.19.0 and
+  earlier the same fault affects paydays from 23 October to 2 November 2026 (from 6 October for
+  a first contribution), because of 3 November. The next release plans for the earliest possible
+  date and lists the later ones.
 - **Workbooks are replaced without asking.** In 0.19.0 and earlier, `openfpa cash13`,
   `openfpa model-export` and the MCP `cash13_workbook` tool overwrite an existing workbook of the
   same name. Use a new file name. The next release refuses unless you ask it to overwrite.

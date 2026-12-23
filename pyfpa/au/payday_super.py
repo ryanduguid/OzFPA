@@ -10,6 +10,11 @@ contribution for a new employee or new complying fund), excluding weekends and
 public holidays applying across the whole of any Australian state or territory
 (Superannuation Guarantee (Administration) Act 1992, s 6(1)).
 
+The law does not settle whether 4 weekdays in 2026 are business days
+(``unresolved_business_days`` in ``super_guarantee.yaml``). A deadline whose
+period includes one uses the earliest possible date, so cash is never planned
+late, and lists the later possible dates.
+
 A rejected or returned payment does not satisfy the statutory receipt
 requirement and does not extend the statutory due date.
 """
@@ -54,10 +59,12 @@ def _require_non_negative_int(value: int, name: str) -> None:
 
 
 class AuBusinessCalendar:
-    """Australian business-day calendar backed by ``public_holidays.yaml``.
+    """Australian business-day calendar for super, backed by ``public_holidays.yaml``.
 
     Excludes weekends and any public holiday applying across the whole of any
     Australian state or territory (ITAA 1997 s 995-1; SGAA 1992 s 6(1)).
+    Counts the days in ``unresolved_business_days`` as business days, which gives
+    the earliest date super can fall due. ATO lodgment dates do not use this calendar.
     Fails closed when a queried day falls outside the verified holiday span.
     """
 
@@ -65,7 +72,8 @@ class AuBusinessCalendar:
         raw = load_public_holidays()
         self._reviewed_from: date = raw["reviewed_from"]
         self._reviewed_until: date = raw["reviewed_until"]
-        self._holidays: dict[date, str] = dict(raw["holidays"])
+        self._unresolved = frozenset(load_super_guarantee_data()["unresolved_business_days"])
+        self._holidays = frozenset(raw["holidays"]) - self._unresolved
 
     def is_business_day(self, day: date) -> bool:
         """Return True when ``day`` is a national Australian business day."""
@@ -83,6 +91,21 @@ class AuBusinessCalendar:
                 remaining -= 1
         require_holidays_reviewed(current)
         return current
+
+    def _possible_due_dates(self, payday: date, n: int) -> tuple[date, ...]:
+        """Every date the ``n``-th business day after ``payday`` could be, earliest first."""
+        dates = []
+        current = payday
+        remaining = {n}  # Business days still to count, under each reading of the unresolved days.
+        while remaining:
+            current += timedelta(days=1)
+            if not self.is_business_day(current):
+                continue
+            counted = {days - 1 for days in remaining}
+            if 0 in counted:
+                dates.append(current)
+            remaining = (counted | remaining if current in self._unresolved else counted) - {0}
+        return tuple(dates)
 
     def subtract_business_days(self, d: date, n: int) -> date:
         """Return the ``n``-th business day before ``d``, not counting ``d``."""
@@ -108,7 +131,12 @@ class AuBusinessCalendar:
 
 @dataclass(frozen=True)
 class PaydaySuperDeadline:
-    """Statutory super guarantee fund-receipt deadline and payment timing."""
+    """Statutory super guarantee fund-receipt deadline and payment timing.
+
+    ``due_date`` is the earliest date the law could require, and the cash and
+    breach fields follow it. ``later_possible_due_dates`` is empty when the law
+    settles the date or the caller supplied the calendar.
+    """
 
     payday: date
     kind: PaydaySuperKind
@@ -124,6 +152,7 @@ class PaydaySuperDeadline:
     as_at: date
     source_citation: str
     source_url: str
+    later_possible_due_dates: tuple[date, ...] = ()
 
 
 def _validate_payday_super_inputs(
@@ -236,6 +265,9 @@ def payday_super_deadline(
     expected_receipt_date, breach_risk = _resolve_expected_receipt(
         due, cash_initiation_date, clearing_house_business_days, rejected_payment, resubmitted_on, cal
     )
+    later: tuple[date, ...] = ()
+    if business_days and isinstance(cal, AuBusinessCalendar):
+        later = cal._possible_due_dates(payday, business_days)[1:]
     return PaydaySuperDeadline(
         payday=payday,
         kind=resolved_kind,
@@ -251,6 +283,7 @@ def payday_super_deadline(
         as_at=reviewed_until,
         source_citation=citation,
         source_url=source_url,
+        later_possible_due_dates=later,
     )
 
 

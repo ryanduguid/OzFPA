@@ -290,3 +290,57 @@ fn rejects_ambiguous_money_missing_months_and_invalid_obligations() {
         assert!(overlay(&format!("{MONTH}\n{field}")).is_err(), "{field}");
     }
 }
+
+// Due dates payday-super-checker 1.0.1 reported for every 2026-27 weekday payday.
+#[test]
+fn every_2026_27_weekday_payday_matches_the_payday_checker() {
+    let table = include_str!("../tests/fixtures/payday-super-due-dates-2026-27.csv");
+    let mut rows = 0;
+    for line in table.lines().skip(1) {
+        let cells: Vec<_> = line.split(',').collect();
+        for (kind, expected) in [("usual", cells[1]), ("initial_contribution", cells[2])] {
+            let d = deadline(&format!("payday: {}\nkind: {kind}", cells[0])).unwrap();
+            let dates: Vec<_> = std::iter::once(&d.due_date)
+                .chain(&d.later_possible_due_dates)
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(dates.join(" "), expected, "{} {kind}", cells[0]);
+            assert_eq!(d.cash_initiation_date, d.due_date);
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 261);
+}
+
+#[test]
+fn unresolved_days_plan_cash_early_and_keep_the_later_dates() {
+    let d = deadline("payday: 2026-12-18\nclearing_house_business_days: 2").unwrap();
+    assert_eq!(d.due_date.to_string(), "2026-12-31");
+    assert_eq!(d.cash_initiation_date.to_string(), "2026-12-29");
+    assert_eq!(d.expected_receipt_date, Some(d.due_date));
+    assert!(!d.statutory_breach_risk);
+    let later: Vec<_> = d
+        .later_possible_due_dates
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(later, ["2027-01-04", "2027-01-05"]);
+
+    let supplied = deadline(
+        "payday: 2026-12-18\ncalendar: {reviewed_from: 2026-07-01, reviewed_until: 2027-06-30, holidays: []}",
+    )
+    .unwrap();
+    assert_eq!(supplied.due_date.to_string(), "2026-12-29");
+    assert!(supplied.later_possible_due_dates.is_empty());
+
+    let result = overlay(
+        "operating_cashflow: {2026-12: 0, 2027-01: 0}\npayday_super: [{payday: 2026-12-18, amount: 750}]",
+    )
+    .unwrap();
+    let row = &result.obligations[0];
+    assert_eq!(row.cash_date.to_string(), "2026-12-31");
+    assert!(row.notes.ends_with(
+        "This is the earliest possible due date. It could instead be 2027-01-04 or 2027-01-05, because the law \
+         does not settle whether every day counted is a business day."
+    ));
+}
