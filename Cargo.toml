@@ -17,6 +17,7 @@ include = [
     "/pyfpa/au/data/individual_trust_tax.yaml",
     "/pyfpa/au/data/super_guarantee.yaml", "/pyfpa/au/data/payroll_tax.yaml",
     "/pyfpa/au/fixtures/depreciation-evidence-*.json",
+    "/tests/fixtures/payroll_tax_worksheets.json",
 ]
 
 [lib]

@@ -1,13 +1,30 @@
 # Copyright 2026 Ryan Duguid
 # SPDX-License-Identifier: Apache-2.0
 
+import json
+from itertools import combinations
+from pathlib import Path
 from sys import float_info
 
 import pandas as pd
 import pytest
 
+from pyfpa.au.calendar import fy_month_range
 from pyfpa.au.payroll import PayrollAssumptions, Role, payroll_forecast
-from pyfpa.au.rates import PayrollTaxEntry, RateEntry
+from pyfpa.au.rates import JURISDICTIONS, PayrollTaxEntry, RateEntry
+
+WORKSHEETS = json.loads(
+    (Path(__file__).parent / "fixtures" / "payroll_tax_worksheets.json").read_text(encoding="utf-8")
+)["results"]
+
+
+def _team(annual_taxable_wages, jurisdiction, **window):
+    # Ten employees keep each salary below the SG cap; 1.12 removes the 12% super.
+    return [
+        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12,
+             jurisdiction=jurisdiction, **window)
+        for i in range(10)
+    ]
 
 
 def test_single_role_gross_and_super(months):
@@ -125,10 +142,10 @@ def test_rate_ramp_survives_an_overflowing_annual_run_rate(
 
 def test_sa_interstate_payroll_requires_apportionment(months):
     roles = [
-        Role(name="Adelaide", annual_salary=150000, jurisdiction="SA"),
-        Role(name="Sydney", annual_salary=150000, jurisdiction="NSW"),
+        Role(name="Adelaide", annual_salary=1500000, jurisdiction="SA"),
+        Role(name="Sydney", annual_salary=1500000, jurisdiction="NSW"),
     ]
-    with pytest.raises(ValueError, match="SA interstate payroll tax"):
+    with pytest.raises(ValueError, match="interstate payroll tax .*NSW, SA"):
         payroll_forecast(roles, months)
     # An explicit no-payroll-tax forecast still supplies the other on-costs.
     frame = payroll_forecast(roles, months, PayrollAssumptions(payroll_tax_registered=False))
@@ -144,7 +161,7 @@ def test_staggered_sa_interstate_payroll_requires_apportionment(months, first, s
         Role(name="Second half", annual_salary=2000000, jurisdiction=second,
              start_month="2027-01"),
     ]
-    with pytest.raises(ValueError, match="SA interstate payroll tax"):
+    with pytest.raises(ValueError, match="interstate payroll tax .*NSW, SA"):
         payroll_forecast(roles, months)
     frame = payroll_forecast(roles, months, PayrollAssumptions(payroll_tax_registered=False))
     assert frame["payroll_tax"].sum() == 0.0
@@ -183,7 +200,7 @@ def test_nt_interstate_and_part_year_boundaries(months, first, second):
         Role(name="First half", annual_salary=2000000, jurisdiction=first, end_month="2026-12"),
         Role(name="Second half", annual_salary=2000000, jurisdiction=second, start_month="2027-01"),
     ]
-    with pytest.raises(ValueError, match="NT interstate payroll tax"):
+    with pytest.raises(ValueError, match="interstate payroll tax .*NSW, NT"):
         payroll_forecast(staggered, months)
     unregistered = payroll_forecast(
         staggered, months, PayrollAssumptions(payroll_tax_registered=False)
@@ -232,6 +249,143 @@ def test_nt_deduction_taper_survives_overflowing_annual_run_rate(
         payroll_tax_table=[PayrollTaxEntry.model_validate(entry)],
     )
     assert frame.iloc[0]["payroll_tax"] == pytest.approx(expected, rel=1e-14)
+
+
+@pytest.mark.parametrize(
+    "case", WORKSHEETS, ids=lambda case: f"{case['jurisdiction']}-{case['annual_wages']}"
+)
+def test_steady_forecast_equals_the_annual_worksheet_to_the_cent(months, case):
+    frame = payroll_forecast(_team(case["annual_wages"], case["jurisdiction"]), months)
+    assert f"{frame['payroll_tax'].sum():.2f}" == case["total"]
+
+
+def test_worksheets_cover_every_jurisdiction_and_wage_level():
+    assert {(case["jurisdiction"], case["annual_wages"]) for case in WORKSHEETS} == {
+        (state, wages)
+        for state in JURISDICTIONS
+        for wages in (1_100_000, 1_600_000, 4_000_000, 6_000_000, 8_000_000, 11_000_000)
+    }
+
+
+@pytest.mark.parametrize(
+    ("jurisdiction", "annual_taxable_wages", "annual_tax"),
+    [
+        # Vic: full $1m deduction to $3m, then 50 cents less per dollar to $5m.
+        ("VIC", 3_000_000, 97_000.00),
+        ("VIC", 3_000_012, 97_000.87),
+        ("VIC", 5_000_000, 242_500.00),
+        # Vic: surcharges of 1% above $10m and 2% above $100m.
+        ("VIC", 10_000_000, 485_000.00),
+        ("VIC", 101_000_000, 5_818_500.00),
+        # Qld: 4.75% up to and including $6.5m, 4.95% on all wages above it.
+        ("QLD", 6_500_000, 282_285.71),
+        ("QLD", 6_500_012, 294_172.11),
+        ("QLD", 10_400_000, 515_800.00),
+        # Qld: levy of 0.25% above $10m and another 0.5% above $100m.
+        ("QLD", 101_000_000, 5_232_000.00),
+        ("WA", 1_200_000, 12_692.31),
+        ("WA", 7_500_000, 412_500.00),
+        # Tas: 4% from $1.25m to $2m, 6.1% above.
+        ("TAS", 1_250_000, 0.00),
+        ("TAS", 2_000_000, 30_000.00),
+        ("TAS", 2_000_012, 30_000.73),
+    ],
+)
+def test_deduction_and_rate_boundaries(months, jurisdiction, annual_taxable_wages, annual_tax):
+    frame = payroll_forecast(_team(annual_taxable_wages, jurisdiction), months)
+    assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
+
+
+@pytest.mark.parametrize("pair", list(combinations(JURISDICTIONS, 2)), ids="-".join)
+def test_wages_in_two_jurisdictions_are_refused(months, pair):
+    first, second = pair
+    message = f"interstate payroll tax .*{', '.join(sorted(pair))}.*apportion"
+    for roles in (
+        _team(3_000_000, first) + _team(3_000_000, second),
+        # Moving between jurisdictions part-way through is refused too.
+        _team(3_000_000, first, end_month="2026-12") + _team(3_000_000, second, start_month="2027-01"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            payroll_forecast(roles, months)
+
+
+@pytest.mark.parametrize(
+    ("jurisdiction", "fy", "limit", "annual_tax"),
+    [
+        # ACT Revenue Office: the 6.75% rate stops at $20m from 1 July 2026; the surcharge
+        # started above $50m in 2025-26.
+        ("ACT", 2027, 20_000_000, 1_231_875.00),
+        ("ACT", 2026, 50_000_000, 3_288_000.00),
+        # Territory Revenue Office: 6.5% applies to $100m or more from 1 July 2026.
+        ("NT", 2027, 99_999_999, 5_499_999.95),
+    ],
+)
+def test_wages_above_an_unmodelled_rate_are_refused(jurisdiction, fy, limit, annual_tax):
+    frame = payroll_forecast(_team(limit, jurisdiction), fy_month_range(fy))
+    assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
+    with pytest.raises(ValueError, match=f"{jurisdiction} payroll tax on annual wages above"):
+        payroll_forecast(_team(limit + 1, jurisdiction), fy_month_range(fy))
+
+
+def test_nt_wages_from_100m_are_modelled_before_the_higher_rate_started():
+    frame = payroll_forecast(_team(120_000_000, "NT"), fy_month_range(2026))
+    assert frame["payroll_tax"].sum() == pytest.approx(6_600_000.00, abs=0.01)
+
+
+def test_small_interstate_wages_bear_no_tax_up_to_the_lowest_threshold(months):
+    # WA's $1m threshold is lower than Queensland's $1.3m.
+    frame = payroll_forecast(_team(500_000, "WA") + _team(500_000, "QLD"), months)
+    assert frame["payroll_tax"].sum() == 0.0
+    with pytest.raises(ValueError, match="QLD, WA pass .1,000,000 a year in 2026-07.*removes payroll"):
+        payroll_forecast(_team(500_000, "WA") + _team(500_012, "QLD"), months)
+
+
+def test_an_unpaid_role_in_another_jurisdiction_is_not_interstate_wages(months):
+    roles = _team(4_000_000, "NSW") + [Role(name="Vacancy", annual_salary=0, jurisdiction="VIC")]
+    assert payroll_forecast(roles, months)["payroll_tax"].sum() == pytest.approx(152_600.00, abs=0.01)
+
+
+def test_one_month_above_the_lowest_threshold_refuses_an_interstate_forecast(months):
+    small = _team(300_000, "WA") + _team(300_000, "QLD", end_month="2026-09")
+    grown = small + _team(2_000_000, "WA", start_month="2027-06")
+    assert payroll_forecast(small, months)["payroll_tax"].sum() == 0.0
+    with pytest.raises(ValueError, match="in 2027-06"):
+        payroll_forecast(grown, months)
+
+
+@pytest.mark.parametrize(
+    ("jurisdiction", "first", "extra", "forecast", "spread_evenly"),
+    [
+        ("VIC", 2_000_000, 6_000_000, "218,250.00", "242,500.00"),
+        ("QLD", 4_000_000, 4_000_000, "262,800.00", "255,142.86"),
+    ],
+)
+def test_uneven_wages_warn_that_the_annual_return_will_differ(
+    months, jurisdiction, first, extra, forecast, spread_evenly
+):
+    roles = _team(first, jurisdiction) + _team(extra, jurisdiction, start_month="2027-01")
+    with pytest.warns(UserWarning, match=rf"{jurisdiction} .*FY2027.*{forecast}.*{spread_evenly}"):
+        frame = payroll_forecast(roles, months)
+    assert f"{frame['payroll_tax'].sum():,.2f}" == forecast
+
+
+@pytest.mark.filterwarnings("error")
+def test_steady_or_linear_wages_do_not_warn(months):
+    payroll_forecast(_team(4_000_000, "VIC"), months)
+    payroll_forecast(_team(4_000_000, "VIC", start_month="2027-01"), months)
+    payroll_forecast(_team(4_000_000, "NSW") + _team(4_000_000, "NSW", start_month="2027-01"), months)
+
+
+@pytest.mark.filterwarnings("ignore:QLD wages vary")
+def test_uneven_wages_do_not_add_up_to_the_annual_worksheet(months):
+    # $4m in the first half and $8m a year in the second is $6m of Queensland wages. Each month
+    # is taxed at its own annual rate: half of $146,571.43 plus half of $379,028.57.
+    roles = _team(4_000_000, "QLD") + _team(4_000_000, "QLD", start_month="2027-01")
+    frame = payroll_forecast(roles, months)
+    assert frame["payroll_tax"].iloc[0] * 12 == pytest.approx(146_571.43, abs=0.01)
+    assert frame["payroll_tax"].iloc[-1] * 12 == pytest.approx(379_028.57, abs=0.01)
+    assert frame["payroll_tax"].sum() == pytest.approx(262_800.00, abs=0.01)
+    assert frame["payroll_tax"].sum() != pytest.approx(255_142.86, abs=1)
 
 
 def test_above_threshold_pays_payroll_tax(months):

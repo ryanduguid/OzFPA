@@ -10,4 +10,5 @@ roles:
     start_month: "2026-08"
     end_month: "2026-09"
     contractor: true
+    jurisdiction: VIC
     sg_eligible: true
