@@ -179,7 +179,7 @@ fn append_unscheduled_assumptions(
     has_paygw: bool,
     has_payroll: bool,
     has_loans: bool,
-) {
+) -> String {
     if !has_bas {
         assumptions.insert(
             bas_assumption,
@@ -204,9 +204,9 @@ fn append_unscheduled_assumptions(
             "Other unscheduled recurring costs (such as rent, utilities and subscriptions) are not derived: add them"
         }
     };
-    assumptions.push(format!(
-        "{missing} to the config before relying on the forecast."
-    ));
+    let missing = format!("{missing} to the config before relying on the forecast.");
+    assumptions.push(missing.clone());
+    missing
 }
 
 fn build_export_receipt(
@@ -349,7 +349,7 @@ fn finalize_export(
         || payroll
             .as_ref()
             .is_some_and(|p| p.payg_withholding_total > 0.0);
-    append_unscheduled_assumptions(
+    let missing = append_unscheduled_assumptions(
         &mut assumptions,
         bas_assumption,
         bas.is_some(),
@@ -366,6 +366,10 @@ fn finalize_export(
         &bas,
         assumptions,
     )?;
+    let mut notes = payroll.as_ref().map_or_else(Vec::new, |summary| {
+        schedules::paid_before_opening_notes(&summary.unresolved_due_dates, options.window_start)
+    });
+    notes.push(missing);
     let config = Config {
         opening_cash,
         weeks: options.weeks,
@@ -381,12 +385,7 @@ fn finalize_export(
         sweep_surplus: false,
         min_liquidity: None,
         window_start: Some(options.window_start),
-        notes: payroll.as_ref().map_or_else(Vec::new, |summary| {
-            schedules::paid_before_opening_notes(
-                &summary.unresolved_due_dates,
-                options.window_start,
-            )
-        }),
+        notes,
     };
     Ok(Cash13TaxExport {
         weekly: Cash13Export { config, receipt },

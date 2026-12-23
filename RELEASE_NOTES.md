@@ -1,4 +1,6 @@
-# Unreleased
+# v0.20.0
+
+Released 24 December 2026. Includes PRs #474-#481 and #483.
 
 Fixed:
 
@@ -26,6 +28,7 @@ Fixed:
   in Python and Rust. Super whose earliest due date falls before opening is treated as paid. Where a later date is
   possible, the amount is listed for you to add if it is still unpaid. A new `notes` list in the forecast configuration
   carries this to the command output, the MCP reply, the briefing and a Notes sheet in the workbook. Every 2026-27 weekday payday is tested against the payday checker's calendar.
+- A YAML from `cash13-from-export` lists the recurring costs it does not derive in `notes`, so the forecasts built from it say so. Releases up to 0.19.0 cannot read a configuration that has `notes`.
 
 Changed:
 

@@ -256,7 +256,9 @@ fn unresolved_super_dates_are_planned_early_and_disclosed() {
             "later_possible_due_dates":["2027-01-04","2027-01-05"],
             "treated_as_paid_before_opening":false}])
     );
-    assert!(export.config().notes.is_empty());
+    let missing = "Loan repayments and other unscheduled recurring costs are not derived: add them to the config \
+                   before relying on the forecast.";
+    assert_eq!(export.config().notes, [missing]);
     let settled = run("2026-12-11");
     assert!(!disclosed(&settled));
     assert!(
@@ -315,7 +317,9 @@ fn super_left_out_at_opening_is_listed_and_kept_in_the_config() {
         assert!(item.treated_as_paid_before_opening);
         assert_eq!(item.amount, 750.0);
         let saved = crate::load_cash13_config(&export.yaml().unwrap()).unwrap();
-        assert_eq!(saved.notes, [note]);
+        let missing = "Loan repayments and other unscheduled recurring costs are not derived: add them to the config \
+                       before relying on the forecast.";
+        assert_eq!(saved.notes, [note.as_str(), missing]);
     }
 }
 
