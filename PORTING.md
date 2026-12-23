@@ -342,8 +342,8 @@ and keeps that opening balance for the statements.
 
 Both implementations check statement movements and reject material
 differences in profit subtotals, GST cash, cash flows, debt, fixed assets, income tax movements
-and balance sheet totals. Python 0.9.0 can return a table in some of
-these cases. Rust also checks that channel and expense totals, loan
+and balance sheet totals.
+Rust also checks that channel and expense totals, loan
 payments and debt totals retain the individual amounts within the same
 tolerance. The comparison suite checks each
 reported field against the Python tables on shared inputs. It uses the
@@ -428,8 +428,7 @@ The [command notes](rust/README.md) explain the precision of returned values.
 
 The formula check in both source implementations recognises numeric table
 headings, Unicode names, quoted sheet names, Excel errors, signed array
-entries and percentage powers. Python 0.11.0 can report different literals
-in these cases. Custom allowed constants match either sign in both sources.
+entries and percentage powers. Custom allowed constants match either sign in both sources.
 
 Run `uv run --locked --extra dev cargo test --locked --release --test python_tables checkout -- --ignored`.
 Rust generates the cases and sends them to Python in one batch for the
