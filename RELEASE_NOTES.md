@@ -1,4 +1,6 @@
-# Unreleased
+# v0.20.0
+
+Released 24 December 2026. Includes PRs #474-#481 and #483.
 
 Fixed:
 
