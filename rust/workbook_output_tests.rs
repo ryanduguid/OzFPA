@@ -372,6 +372,27 @@ fn a_workbook_open_in_another_program_is_kept_and_named_with_the_remedy() {
     );
     assert_eq!(fs::read(&target).unwrap(), b"previous forecast");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    let missing = explain_open_file(io::ErrorKind::NotFound.into());
-    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_read_only_workbook_is_not_reported_as_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("forecast.xlsx");
+    fs::write(&target, b"previous forecast").unwrap();
+    let writable = fs::metadata(&target).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&target, read_only).unwrap();
+    // Another spelling of the name must not rename the file.
+    let other_case = directory.path().join("FORECAST.xlsx");
+    let error = model_to_excel(include_str!("model.yaml"), &other_case, None).unwrap_err();
+    fs::set_permissions(&target, writable).unwrap();
+    assert_eq!(error, "FORECAST.xlsx: Access is denied. (os error 5)");
+    assert_eq!(fs::read(&target).unwrap(), b"previous forecast");
+    let names: Vec<_> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["forecast.xlsx"]);
 }

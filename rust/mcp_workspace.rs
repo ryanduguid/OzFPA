@@ -12,7 +12,7 @@ use same_file::Handle;
 use serde_json::value::RawValue;
 
 #[cfg(windows)]
-use crate::workbook_output::explain_open_file;
+use crate::workbook_output::{DELETE, explain_open_file};
 use crate::{
     mcp::string, python_text::quote, workbook_output::explain_no_hard_links, xero_csv::file_error,
 };
@@ -371,7 +371,13 @@ impl Staged {
             self.target()?;
             let renamed = self.temporary().rename(PAYLOAD, &self.parent, &self.name);
             #[cfg(windows)]
-            let renamed = renamed.map_err(explain_open_file);
+            let renamed = renamed.map_err(|error| {
+                use cap_std::fs::OpenOptionsExt;
+
+                let mut options = OpenOptions::new();
+                options.access_mode(DELETE).follow(FollowSymlinks::No);
+                explain_open_file(error, self.parent.open_with(&self.name, &options))
+            });
             renamed
         } else {
             self.publish_new()

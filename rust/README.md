@@ -355,9 +355,9 @@ Use paths relative to the workspace. The server holds the workspace open
 for the session and checks file identities before replacing a workbook.
 It prepares and verifies the workbook before publishing derived YAML
 and removes that YAML if workbook publication fails. An existing workbook
-is refused unless you pass `overwrite: true`. Derived YAML, and a workbook
-written without `overwrite`, require a filesystem that supports hard links
-for exclusive publication.
+is refused unless you pass `overwrite: true`. On Linux and macOS, derived YAML
+and a workbook written without `overwrite` require a filesystem that supports
+hard links for exclusive publication. Windows uses an exclusive rename instead.
 On Windows, staged files inherit the destination directory's permissions.
 The request limit is 8 MiB per line.
 

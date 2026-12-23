@@ -1,8 +1,11 @@
 # Copyright 2026 Ryan Duguid
 # SPDX-License-Identifier: Apache-2.0
 
+import errno
 import os
 import stat
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -11,6 +14,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from pyfpa.excel.model_workbook import model_to_excel
+from pyfpa.io.atomic import staged_output
 from pyfpa.io.reporting import forecast_to_excel
 
 REPO = Path(__file__).resolve().parents[1]
@@ -103,24 +107,55 @@ def test_failed_replacement_preserves_previous_report(tmp_path, monkeypatch, exp
     assert list(tmp_path.iterdir()) == [destination]
 
 
-def test_a_report_open_in_another_program_is_named_with_the_remedy(tmp_path, monkeypatch):
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to replace an open file")
+def test_a_report_open_in_another_program_is_named_with_the_remedy(tmp_path):
     destination = tmp_path / "report.xlsx"
     destination.write_bytes(b"previous report")
-
-    class AccessDenied(PermissionError):
-        winerror = 5
-
-    def refuse(source, target):
-        raise AccessDenied(13, "Access is denied")
-
-    if os.name != "nt":
-        monkeypatch.setattr("pyfpa.io.atomic.os.replace", refuse)
     # Windows opens the file here without delete sharing, as Excel does.
     with destination.open("rb"):
-        with pytest.raises(PermissionError, match=r"^report\.xlsx: Access is denied\. If the file is open .* close it and try again\.$"):
+        with pytest.raises(PermissionError) as refused:
             export_forecast(destination)
+    assert refused.value.strerror == (
+        "report.xlsx: Access is denied. If the file is open in Excel or another program, close it and try again."
+    )
+    assert (refused.value.errno, getattr(refused.value, "winerror")) == (errno.EACCES, 5)
     assert destination.read_bytes() == b"previous report"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="these refusals are specific to Windows")
+@pytest.mark.parametrize("cause", ["read-only file", "folder", "no delete permission"])
+def test_a_refusal_for_another_reason_keeps_its_own_message(tmp_path, cause):
+    def icacls(path, *args):
+        subprocess.run(["icacls", str(path), *args], check=True, capture_output=True)
+
+    everyone = "*S-1-1-0"
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    destination = folder / "Report.xlsx"
+    if cause == "folder":
+        destination.mkdir()
+    else:
+        destination.write_bytes(b"previous report")
+    if cause == "read-only file":
+        destination.chmod(stat.S_IREAD)
+    if cause == "no delete permission":
+        icacls(destination, "/inheritance:r", "/grant:r", f"{everyone}:(R,WA)")
+        icacls(folder, "/deny", f"{everyone}:(DC)")
+    try:
+        with pytest.raises(PermissionError) as refused:
+            # Another spelling of the name must not rename the file.
+            with staged_output(folder / "REPORT.xlsx") as staged:
+                staged.write_bytes(b"new report")
+    finally:
+        if cause == "no delete permission":
+            icacls(folder, "/remove:d", everyone)
+        if cause == "read-only file":
+            destination.chmod(stat.S_IWRITE)
+    assert getattr(refused.value, "winerror") == 5
+    assert refused.value.strerror == "Access is denied"
+    assert os.listdir(folder) == ["Report.xlsx"]
+    assert destination.is_dir() or destination.read_bytes() == b"previous report"
 
 
 def test_forecast_refuses_non_xlsx_destination(tmp_path):

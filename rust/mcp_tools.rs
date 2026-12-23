@@ -337,9 +337,16 @@ fn write_workbook_outputs(
         .check_inputs(protected)
         .map_err(|error| file_error(out, error))?;
     let publish = || {
+        #[cfg(windows)]
+        if !overwrite {
+            // A hard link can block a later replacement on Windows.
+            return stage
+                .publish_at(&workspace.folder(out), false)
+                .map(drop)
+                .map_err(|error| publish_error(out, "overwrite: true", error));
+        }
         stage
-            .publish_at(&workspace.folder(out), overwrite)
-            .map(drop)
+            .publish(overwrite)
             .map_err(|error| publish_error(out, "overwrite: true", error))
     };
     if let Source::Derived(export) = source {
