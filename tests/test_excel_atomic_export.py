@@ -107,10 +107,11 @@ def test_a_report_open_in_another_program_is_named_with_the_remedy(tmp_path, mon
     destination = tmp_path / "report.xlsx"
     destination.write_bytes(b"previous report")
 
+    class AccessDenied(PermissionError):
+        winerror = 5
+
     def refuse(source, target):
-        error = PermissionError(13, "Access is denied")
-        error.winerror = 5
-        raise error
+        raise AccessDenied(13, "Access is denied")
 
     if os.name != "nt":
         monkeypatch.setattr("pyfpa.io.atomic.os.replace", refuse)
