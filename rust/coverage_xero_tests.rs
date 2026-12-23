@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::{
     Cash13ExportFiles, Cash13ExportOptions, Cash13TaxOptions, MappingRule, SourceRecord,
@@ -132,8 +132,8 @@ fn xero_reimport_covers_bad_identity_and_unchanged_mapped_account() {
 fn export_opts<'a>(
     bs: &'a std::path::Path,
     ar: Option<&'a std::path::Path>,
-    start: NaiveDate,
-    bs_date: NaiveDate,
+    start: Date,
+    bs_date: Date,
     weeks: usize,
 ) -> Cash13ExportOptions<'a> {
     Cash13ExportOptions {
@@ -158,8 +158,8 @@ fn cash13_exports_write_config_covers_unicode_paths_and_save_errors() {
     let opts = export_opts(
         &bs,
         Some(&ar),
-        NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
-        NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
+        Date::new(2026, 7, 1).unwrap(),
+        Date::new(2026, 6, 30).unwrap(),
         4,
     );
     let export = cash13_config_from_export_files(
@@ -201,8 +201,8 @@ fn cash13_exports_covers_bad_aged_dates() {
     let dir = tempfile::tempdir().unwrap();
     let bs = dir.path().join("bs.csv");
     std::fs::write(&bs, "Code,Account,Amount\n100,Bank,1000\n").unwrap();
-    let start = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
-    let bs_date = NaiveDate::from_ymd_opt(2026, 6, 30).unwrap();
+    let start = Date::new(2026, 7, 1).unwrap();
+    let bs_date = Date::new(2026, 6, 30).unwrap();
     for bad_date in ["01/ab/2026", "01/07/0000", "123/07/2026", "99/07/2026"] {
         let bad_ar = dir.path().join("bad_ar.csv");
         std::fs::write(
@@ -242,8 +242,8 @@ fn cash13_exports_covers_paid_history_blank_rows() {
         "invoice,received_on,amount\n , , \nI1,2026-05-20,100\n",
     )
     .unwrap();
-    let start = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
-    let bs_date = NaiveDate::from_ymd_opt(2026, 6, 30).unwrap();
+    let start = Date::new(2026, 7, 1).unwrap();
+    let bs_date = Date::new(2026, 6, 30).unwrap();
     let files_hist = Cash13ExportFiles {
         paid_invoices: Some(inv),
         paid_receipts: Some(rec),
@@ -262,8 +262,8 @@ fn cash13_exports_covers_bad_payroll_late_loans_and_non_utf8_workbook() {
     let dir = tempfile::tempdir().unwrap();
     let bs = dir.path().join("bs.csv");
     std::fs::write(&bs, "Code,Account,Amount\n100,Bank,1000\n").unwrap();
-    let start = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
-    let bs_date = NaiveDate::from_ymd_opt(2026, 6, 30).unwrap();
+    let start = Date::new(2026, 7, 1).unwrap();
+    let bs_date = Date::new(2026, 6, 30).unwrap();
 
     let bad_payroll = dir.path().join("payroll.yaml");
     std::fs::write(&bad_payroll, "not_valid: [").unwrap();
@@ -289,8 +289,8 @@ fn cash13_exports_covers_bad_payroll_late_loans_and_non_utf8_workbook() {
     let late = export_opts(
         &bs,
         None,
-        NaiveDate::from_ymd_opt(9999, 12, 25).unwrap(),
-        NaiveDate::from_ymd_opt(9999, 12, 24).unwrap(),
+        Date::new(9999, 12, 25).unwrap(),
+        Date::new(9999, 12, 24).unwrap(),
         2,
     );
     let files_loans = Cash13ExportFiles {

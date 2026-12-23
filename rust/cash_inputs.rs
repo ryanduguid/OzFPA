@@ -1,6 +1,6 @@
 //! The cash planning examples exchange decimal strings and dated JSON records.
 use bigdecimal::BigDecimal;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use yaml_serde::Value;
 
 use crate::inputs::parse_date;
@@ -30,7 +30,7 @@ pub(super) fn text<'a>(row: &'a Value, field: &str) -> Check<&'a str> {
         .ok_or("Expected non-blank text")
 }
 
-pub(super) fn day(row: &Value, field: &str) -> Check<NaiveDate> {
+pub(super) fn day(row: &Value, field: &str) -> Check<Date> {
     parse_date(text(row, field)?)
 }
 

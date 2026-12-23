@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{Datelike, NaiveDate};
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, DeserializeOwned, IntoDeserializer, MapAccess, SeqAccess, Visitor},
@@ -171,7 +171,7 @@ pub(crate) fn skip_reason<'de, D: Deserializer<'de>>(input: D) -> Result<SkipRea
     SkipReason::deserialize(String::deserialize(input)?.into_deserializer())
 }
 
-pub(crate) fn retrieved_date<'de, D: Deserializer<'de>>(input: D) -> Result<NaiveDate, D::Error> {
+pub(crate) fn retrieved_date<'de, D: Deserializer<'de>>(input: D) -> Result<Date, D::Error> {
     let text = String::deserialize(input)?;
     let day = if text.len() == 10 {
         calendar_day(&text).flatten()

@@ -1,7 +1,7 @@
 //! Opening and end-of-day balances. Same-day movements are netted.
 use bigdecimal::BigDecimal;
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 use yaml_serde::Value;
 
@@ -30,7 +30,7 @@ struct Position<'a> {
     min_bank: BigDecimal,
     min_available: BigDecimal,
     minima: Funds<'a>,
-    first: Option<NaiveDate>,
+    first: Option<Date>,
     timeline: Vec<Json>,
 }
 
@@ -52,7 +52,7 @@ impl<'a> Position<'a> {
         })
     }
 
-    fn record(&mut self, date: NaiveDate, basis: &str) {
+    fn record(&mut self, date: Date, basis: &str) {
         let free = available(&self.bank, &self.funds);
         let mut deficits = Vec::new();
         for (&key, value) in &self.funds {
@@ -100,8 +100,8 @@ impl<'a> Position<'a> {
 pub(super) fn liquidity(
     plan: &Value,
     mut events: Events<'_>,
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
     forecast: &Json,
 ) -> Check<Json> {
     let mut balances = Position::opening(plan)?;

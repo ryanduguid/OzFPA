@@ -1,6 +1,6 @@
 //! Dated postings shared by the daily cash calculations.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Deserialize;
 
@@ -11,14 +11,14 @@ use crate::inputs::{date, magnitude};
 pub struct Event {
     pub id: String,
     #[serde(deserialize_with = "date")]
-    pub date: NaiveDate,
+    pub date: Date,
     pub receipts: f64,
     pub payments: f64,
 }
 
 impl Event {
-    pub fn dated_amount(&self, start: NaiveDate) -> Result<(usize, i128), String> {
-        let day = usize::try_from((self.date - start).num_days())
+    pub fn dated_amount(&self, start: Date) -> Result<(usize, i128), String> {
+        let day = usize::try_from((self.date - start).get_days())
             .map_err(|_| format!("{} precedes window_start", self.id))?;
         magnitude(self.receipts, "receipts")?;
         magnitude(self.payments, "payments")?;

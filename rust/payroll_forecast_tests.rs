@@ -471,3 +471,65 @@ fn nt_taper_validates_rate_and_survives_overflow() {
         assert!((rows[0].payroll.payroll_tax / expected - 1.0).abs() < 1e-14);
     }
 }
+
+#[test]
+fn reviewed_until_keeps_its_accepted_dates_and_refusals() {
+    let forecast = |table: &str, reviewed_until: &str| {
+        let (sg, tax) = if table == "sg_table" {
+            (reviewed_until, "2027-06-30")
+        } else {
+            ("2027-06-30", reviewed_until)
+        };
+        payroll_forecast_from_config(&format!(
+            "months: ['2026-07', '2026-08']
+roles: [{{name: Planner, annual_salary: 144000, jurisdiction: VIC}}]
+sg_table: {{reviewed_until: {sg}, entries: [{{from: 2020-07-01, rate: 0.12}}]}}
+payroll_tax_table: {{reviewed_until: {tax}, entries: [{{jurisdiction: VIC, from: 2020-07-01, rate: 0.05, annual_threshold: 1000}}]}}"
+        ))
+    };
+    for table in ["sg_table", "payroll_tax_table"] {
+        for text in [
+            "2027-06-30",
+            "2027-6-30",
+            "' 2027 - 06- 30 '",
+            "+2027-6-30",
+            "+12026-07-01",
+            "+262142-12-31",
+            "null",
+        ] {
+            assert_eq!(forecast(table, text).unwrap().len(), 2, "{table} {text}");
+        }
+        for (text, message) in [
+            ("2026-7-1", "verified only to 2026-07-01;"),
+            ("'26-07-01'", "verified only to 0026-07-01;"),
+            ("'-2026-07-01'", "verified only to -2026-07-01;"),
+            ("'20270630'", "input contains invalid characters"),
+            ("'2027/06/30'", "input contains invalid characters"),
+            ("'2027-x'", "input contains invalid characters"),
+            ("2027-06-30T00:00:00", "trailing input"),
+            ("2027-06-31", "input is out of range"),
+            ("2027-02-29", "input is out of range"),
+            ("2027-13-01", "input is out of range"),
+            ("2027-00-10", "input is out of range"),
+            ("2027-12-32", "input is out of range"),
+            ("'2026-182'", "input is out of range"),
+            ("'+262143-01-01'", "input is out of range"),
+            ("'+99999999999999999999-01-01'", "input is out of range"),
+            ("''", "premature end of input"),
+            ("'2027-06'", "premature end of input"),
+            ("'2027-06-'", "premature end of input"),
+            (
+                "20270630",
+                "invalid type: integer `20270630`, expected a formatted date string",
+            ),
+            // Too early for the calendar to hold.
+            (
+                "'-12026-07-01'",
+                "-12026-07-01 is outside years -9999 to 9999",
+            ),
+        ] {
+            let error = forecast(table, text).unwrap_err();
+            assert!(error.contains(message), "{table} {text}: {error}");
+        }
+    }
+}

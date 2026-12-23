@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::capital::precise_sum;
@@ -10,14 +10,14 @@ use crate::entity::fraction;
 use crate::gst::{Channel, Cycle, activity_statement_nominal, quarter_label};
 use crate::inputs::{date, magnitude, non_null, parse};
 use crate::monthly::{month_start, months};
-use crate::tax_dates::next_business_day;
+use crate::tax_dates::{next_business_day, three_weeks_after};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Notice {
     amount: f64,
     #[serde(deserialize_with = "date")]
-    notified_on: NaiveDate,
+    notified_on: Date,
 }
 
 #[derive(Deserialize)]
@@ -39,7 +39,7 @@ pub(crate) struct Input {
 #[derive(Debug, Serialize)]
 pub struct PaygInstalment {
     pub quarter: String,
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     pub amount: f64,
 }
 
@@ -79,12 +79,12 @@ pub(crate) fn instalment_cycle(
 
 fn quarter_instalment(
     key: &str,
-    month: NaiveDate,
+    month: Date,
     income: [f64; 3],
     cycle: Cycle,
     input: &Input,
     notices: &mut BTreeMap<String, Notice>,
-) -> Result<(NaiveDate, PaygInstalment), String> {
+) -> Result<(Date, PaygInstalment), String> {
     let mut nominal =
         activity_statement_nominal(month, cycle, input.channel, input.december_agent_date)?;
     let mut due_date = next_business_day(nominal)?;
@@ -94,8 +94,8 @@ fn quarter_instalment(
         let notice = notices.remove(key).ok_or_else(|| {
             format!("notified_amounts has no amount for the quarter ending {key}")
         })?;
-        if notice.notified_on > month + Months::new(1) - Days::new(1) {
-            nominal = notice.notified_on + Days::new(21);
+        if notice.notified_on > month.last_of_month() {
+            nominal = three_weeks_after(notice.notified_on)?;
             due_date = next_business_day(nominal)?;
         }
         notice.amount
@@ -128,7 +128,7 @@ fn validate_input(input: &Input, default_deferred: Option<bool>) -> Result<Cycle
         .keys()
         .next()
         .ok_or("instalment_income needs at least one month")?;
-    if !month_start(first)?.month0().is_multiple_of(3) {
+    if !((month_start(first)?.month() - 1) as u32).is_multiple_of(3) {
         return Err("instalment_income must start at the beginning of a quarter".into());
     }
     months(&input.instalment_income, true)?;
@@ -138,7 +138,7 @@ fn validate_input(input: &Input, default_deferred: Option<bool>) -> Result<Cycle
 pub(crate) fn schedule(
     mut input: Input,
     default_deferred: Option<bool>,
-) -> Result<Vec<(NaiveDate, PaygInstalment)>, String> {
+) -> Result<Vec<(Date, PaygInstalment)>, String> {
     let cycle = validate_input(&input, default_deferred)?;
     let mut income = [0.0; 3];
     let mut notices = input.notified_amounts.take().unwrap_or_default();
@@ -146,7 +146,7 @@ pub(crate) fn schedule(
     for (key, &value) in &input.instalment_income {
         magnitude(value, "instalment income")?;
         let month = month_start(key)?;
-        let index = (month.month0() % 3) as usize;
+        let index = (((month.month() - 1) as u32) % 3) as usize;
         income[index] = value;
         if index != 2 {
             continue;

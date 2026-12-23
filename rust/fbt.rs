@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::entity::finite;
@@ -12,7 +12,7 @@ use crate::tax_dates::{Due, TaxFlows, TaxPayment};
 
 #[derive(Deserialize)]
 struct Rules {
-    reviewed_until: NaiveDate,
+    reviewed_until: Date,
     return_due: Due,
     agent_due: Due,
 }
@@ -39,14 +39,14 @@ pub fn fbt_schedule(config: &str) -> Result<Vec<TaxPayment>, String> {
     )?])
 }
 
-pub(crate) fn return_date(year: i32, channel: Channel) -> Result<(NaiveDate, NaiveDate), String> {
+pub(crate) fn return_date(year: i32, channel: Channel) -> Result<(Date, Date), String> {
     if !(1..=9999).contains(&year) {
         return Err("fbt_year must be in years 1 to 9999".into());
     }
     static RULES: LazyLock<Rules> = LazyLock::new(|| {
         yaml_serde::from_str(include_str!("../pyfpa/au/data/fbt.yaml")).expect("bundled FBT rules")
     });
-    let year_end = NaiveDate::from_ymd_opt(year, 3, 31).expect("checked year");
+    let year_end = Date::new(year as i16, 3, 31).expect("checked year");
     if year_end > RULES.reviewed_until {
         return Err(format!("FBT year {year} exceeds reviewed dates"));
     }
@@ -55,20 +55,20 @@ pub(crate) fn return_date(year: i32, channel: Channel) -> Result<(NaiveDate, Nai
     } else {
         &RULES.return_due
     };
-    Ok((rule.in_year(year), RULES.reviewed_until))
+    Ok((rule.in_year(year as i16), RULES.reviewed_until))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WeeklyInput {
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(deserialize_with = "non_null")]
     schedule: Vec<TaxPayment>,
     #[serde(default, deserialize_with = "iso_date")]
-    expected_receipt_on: Option<NaiveDate>,
+    expected_receipt_on: Option<Date>,
 }
 
 /// Place FBT payments on their due dates. Refunds enter the weekly forecast

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{Config, Flow, date, name, non_null, parse};
@@ -25,7 +25,7 @@ struct Invoice {
     customer: String,
     amount: f64,
     #[serde(deserialize_with = "date")]
-    due_on: NaiveDate,
+    due_on: Date,
     week: Option<usize>,
 }
 
@@ -70,7 +70,7 @@ struct Bill {
     payee: String,
     amount: f64,
     #[serde(deserialize_with = "date")]
-    due_on: NaiveDate,
+    due_on: Date,
     week: usize,
 }
 
@@ -178,7 +178,7 @@ fn match_flows(
 }
 
 impl Input {
-    fn candidates(self, start: NaiveDate) -> Vec<Candidate> {
+    fn candidates(self, start: Date) -> Vec<Candidate> {
         let mut rows = Vec::new();
         for row in self.receivables {
             if let Some(week) = row.week
@@ -204,7 +204,7 @@ impl Input {
             week,
         } in self.payables
         {
-            let days = (due_on - start).num_days();
+            let days = i64::from((due_on - start).get_days());
             if days >= (7 * week) as i64 {
                 let due_week = days as usize / 7 + 1;
                 rows.push(Candidate {

@@ -2,32 +2,53 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, NaiveDate};
 use indexmap::IndexMap;
+use jiff::{Span, civil::Date};
 use yaml_serde::Value;
 
 use crate::{
     MonthlyTable, capital::PreciseSum, entity::periods, inputs::parse_mapping, monthly::month_start,
 };
 
-pub fn fy_year(day: NaiveDate) -> i32 {
-    day.year() + i32::from(day.month() > 6)
+pub(crate) fn add_days(day: Date, days: i64) -> Option<Date> {
+    Span::new()
+        .try_days(days)
+        .ok()
+        .and_then(|span| day.checked_add(span).ok())
 }
 
-pub(crate) fn financial_quarter(day: NaiveDate) -> (i32, u32) {
-    (fy_year(day), (day.month() + 5) % 12 / 3 + 1)
+pub(crate) fn sub_days(day: Date, days: i64) -> Option<Date> {
+    Span::new()
+        .try_days(days)
+        .ok()
+        .and_then(|span| day.checked_sub(span).ok())
 }
 
-pub fn fy_label(day: NaiveDate) -> String {
+pub(crate) fn add_months(day: Date, months: i64) -> Option<Date> {
+    Span::new()
+        .try_months(months)
+        .ok()
+        .and_then(|span| day.checked_add(span).ok())
+}
+
+pub fn fy_year(day: Date) -> i32 {
+    i32::from(day.year()) + i32::from(day.month() > 6)
+}
+
+pub(crate) fn financial_quarter(day: Date) -> (i32, u32) {
+    (fy_year(day), ((day.month() + 5) % 12 / 3 + 1) as u32)
+}
+
+pub fn fy_label(day: Date) -> String {
     format!("FY{}", fy_year(day))
 }
 
-pub fn fy_quarter_label(day: NaiveDate) -> String {
+pub fn fy_quarter_label(day: Date) -> String {
     let (year, quarter) = financial_quarter(day);
     format!("Q{quarter} FY{year}")
 }
 
-pub fn fy_half_label(day: NaiveDate) -> String {
+pub fn fy_half_label(day: Date) -> String {
     let half = if day.month() > 6 { 1 } else { 2 };
     format!("{half}H {}", fy_label(day))
 }
@@ -40,8 +61,8 @@ pub fn fy_month_range(year: i32) -> Result<Vec<String>, String> {
     periods(&format!("{:04}-07", year - 1), 12).map(|(_, months)| months)
 }
 
-pub fn format_au_date(day: NaiveDate) -> String {
-    day.format("%d/%m/%Y").to_string()
+pub fn format_au_date(day: Date) -> String {
+    format!("{:02}/{:02}/{:04}", day.day(), day.month(), day.year())
 }
 
 /// Group labels in calendar order, with a total for each supplied line.

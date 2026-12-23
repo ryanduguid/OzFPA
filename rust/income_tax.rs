@@ -2,24 +2,24 @@
 
 use std::{collections::BTreeMap, sync::LazyLock};
 
-use chrono::{Days, NaiveDate};
+use jiff::civil::Date;
 use serde::Deserialize;
 
 use crate::inputs::{date, iso_date, magnitude, parse};
-use crate::tax_dates::{TaxPayment, next_business_day};
+use crate::tax_dates::{TaxPayment, next_business_day, three_weeks_after};
 
-type Program = BTreeMap<i32, BTreeMap<String, NaiveDate>>;
+type Program = BTreeMap<i32, BTreeMap<String, Date>>;
 
 #[derive(Deserialize)]
 struct CompanyDates {
-    reviewed_until: NaiveDate,
+    reviewed_until: Date,
     payment_due: Program,
 }
 
 #[derive(Deserialize)]
 struct Staggered {
-    lodged_by: NaiveDate,
-    pay_on: NaiveDate,
+    lodged_by: Date,
+    pay_on: Date,
 }
 
 #[derive(Deserialize)]
@@ -43,9 +43,9 @@ struct IndividualInput {
     amount: f64,
     category: String,
     #[serde(deserialize_with = "date")]
-    lodged_on: NaiveDate,
+    lodged_on: Date,
     #[serde(default, deserialize_with = "iso_date")]
-    notice_given_on: Option<NaiveDate>,
+    notice_given_on: Option<Date>,
 }
 
 #[derive(Deserialize)]
@@ -54,10 +54,10 @@ struct DatedInput {
     income_year: i32,
     amount: f64,
     #[serde(deserialize_with = "date")]
-    nominal_due_date: NaiveDate,
+    nominal_due_date: Date,
 }
 
-fn payment(year: i32, amount: f64, nominal: NaiveDate) -> Result<Vec<TaxPayment>, String> {
+fn payment(year: i32, amount: f64, nominal: Date) -> Result<Vec<TaxPayment>, String> {
     if !(1..=9999).contains(&year) {
         return Err("income_year must be in years 1 to 9999".into());
     }
@@ -66,7 +66,7 @@ fn payment(year: i32, amount: f64, nominal: NaiveDate) -> Result<Vec<TaxPayment>
     Ok(vec![TaxPayment::scheduled(label, nominal, amount)?])
 }
 
-fn program_date(program: &Program, year: i32, category: &str) -> Result<NaiveDate, String> {
+fn program_date(program: &Program, year: i32, category: &str) -> Result<Date, String> {
     program
         .get(&year)
         .ok_or_else(|| {
@@ -85,7 +85,7 @@ pub fn company_tax_schedule(config: &str) -> Result<Vec<TaxPayment>, String> {
     payment(input.income_year, input.amount, nominal)
 }
 
-pub(crate) fn company_date(year: i32, category: &str) -> Result<(NaiveDate, NaiveDate), String> {
+pub(crate) fn company_date(year: i32, category: &str) -> Result<(Date, Date), String> {
     static DATES: LazyLock<CompanyDates> = LazyLock::new(|| {
         yaml_serde::from_str(include_str!("../pyfpa/au/data/company_tax.yaml"))
             .expect("bundled company income tax dates")
@@ -124,7 +124,7 @@ pub fn individual_trust_tax_schedule(config: &str) -> Result<Vec<TaxPayment>, St
             Some(notice) if input.lodged_on <= next_business_day(lodgment)? => lodgment.max(notice),
             _ => lodgment,
         };
-        base + Days::new(21)
+        three_weeks_after(base)?
     };
     payment(input.income_year, input.amount, nominal)
 }

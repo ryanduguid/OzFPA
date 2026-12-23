@@ -149,3 +149,21 @@ fn duplicate_groups_refine_until_the_last_column() {
     assert_eq!(result.duplicate_rows, 2);
     assert_eq!(result.empty_by_column["c"], 2);
 }
+
+#[test]
+fn dates_outside_the_excel_calendar_are_neither_blank_nor_duplicates() {
+    let date = rust_xlsxwriter::Format::new().set_num_format("yyyy-mm-dd");
+    for serials in [[-1.0, -2.0, 3.0], [2_958_466.0, 2_958_467.0, 45_000.0]] {
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet();
+        sheet.write_string(0, 0, "Date").unwrap();
+        for (row, serial) in (1..).zip(serials) {
+            sheet
+                .write_number_with_format(row, 0, serial, &date)
+                .unwrap();
+        }
+        let profile = profile(&mut book);
+        assert_eq!(profile.empty_by_column["Date"], 0, "{serials:?}");
+        assert_eq!(profile.duplicate_rows, 0, "{serials:?}");
+    }
+}

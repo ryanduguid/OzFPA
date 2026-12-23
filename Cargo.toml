@@ -33,11 +33,11 @@ path = "rust/tests.rs"
 
 [dependencies]
 bigdecimal = "0.4"
-calamine = { version = "0.40", features = ["chrono"] }
+calamine = "0.40"
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 caseless = "0.2.2"
-chrono = { version = "0.4.45", default-features = false, features = ["std", "serde", "clock"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
 getrandom = "0.4.3"
 indexmap = { version = "2", features = ["serde"] }
 num-bigint = "0.5.1"

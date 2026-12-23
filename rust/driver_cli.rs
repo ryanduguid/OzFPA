@@ -3,10 +3,14 @@
 use std::ffi::OsString;
 
 use au_fpa_pack::{abs_series, rba_series};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
-use crate::{Report, USAGE, python_text::quote, read};
+use crate::{
+    Report, USAGE,
+    python_text::{date_fields, date_text, quote, to_date},
+    read,
+};
 
 fn text(arg: &OsString) -> Result<&str, &'static str> {
     arg.to_str().ok_or(USAGE)
@@ -32,16 +36,17 @@ pub(crate) fn run(args: &[OsString]) -> Report {
         return Err(USAGE.into());
     }
     let dimensions = dimensions(selection)?;
-    let day = retrieved
-        .parse::<NaiveDate>()
+    let fields = date_fields(retrieved)
         .ok()
-        .filter(|day| day.to_string() == retrieved)
+        .filter(|fields| date_text(*fields) == retrieved)
         .ok_or_else(|| {
             format!(
                 "retrieved date must be YYYY-MM-DD, not {}",
                 quote(retrieved)
             )
         })?;
+    // Saving refuses years outside 1 to 9999, so any such date stands for one `Date` cannot hold.
+    let day = to_date(fields).unwrap_or(Date::MIN);
     let csv = read(file.as_ref())?;
     let series = if source == "rba" {
         rba_series(name, &csv, day)?

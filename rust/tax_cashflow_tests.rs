@@ -95,7 +95,9 @@ fn all_obligations_reconcile_by_cash_month_and_keep_unmapped_items() {
         let payments: i128 = result
             .obligations
             .iter()
-            .filter(|item| item.cash_date.format("%Y-%m").to_string() == *key)
+            .filter(|item| {
+                format!("{:04}-{:02}", item.cash_date.year(), item.cash_date.month()) == *key
+            })
             .map(|item| item.amount.cents())
             .sum();
         assert_eq!(row.total_tax_cashflow.cents(), payments);

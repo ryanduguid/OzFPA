@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use num_bigint::BigUint;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use yaml_serde::Value;
@@ -22,7 +22,7 @@ const CENT_DIGITS: usize = 311;
 pub struct RolePayment {
     pub role_name: String,
     #[serde(deserialize_with = "date")]
-    pub payday: NaiveDate,
+    pub payday: Date,
     #[serde(deserialize_with = "decimal_text")]
     pub earnings: String,
     #[serde(deserialize_with = "decimal_text")]
@@ -146,11 +146,11 @@ impl Pay {
     }
 }
 
-pub(crate) type RolePayments = BTreeMap<NaiveDate, Pay>;
+pub(crate) type RolePayments = BTreeMap<Date, Pay>;
 
 pub(crate) fn by_payday(
     payments: &[RolePayment],
-    declared: &BTreeSet<NaiveDate>,
+    declared: &BTreeSet<Date>,
 ) -> Result<RolePayments, String> {
     let mut seen = BTreeSet::new();
     let mut totals = RolePayments::new();
@@ -180,7 +180,7 @@ pub(crate) fn reconcile(
     period: &str,
     gross: f64,
     bonuses: f64,
-    days: &[NaiveDate],
+    days: &[Date],
 ) -> Result<f64, String> {
     if bonuses != 0.0 {
         return Err("role_withholding requires regular earnings without bonuses".into());

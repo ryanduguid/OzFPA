@@ -8,7 +8,7 @@ pub(crate) fn parse_float(text: &str) -> Option<f64> {
     numeric_text(text)?.parse().ok()
 }
 
-use chrono::{Datelike, NaiveDate};
+use jiff::{civil::Date, fmt::strtime};
 use unicode_general_category::get_general_category;
 
 // The zero of each Unicode 18.0 decimal digit set (Numeric_Type=Decimal).
@@ -53,26 +53,97 @@ pub(crate) fn numeric_text(text: &str) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(output))
 }
 
-pub(crate) fn iso_date(text: &str) -> Option<NaiveDate> {
+pub(crate) fn iso_date(text: &str) -> Option<Date> {
     if !text
         .bytes()
         .all(|byte| byte.is_ascii_digit() || matches!(byte, b'W' | b'-'))
     {
         return None;
     }
+    let parse = |fmt: &str, value: &str| strtime::parse(fmt, value).and_then(|tm| tm.to_date());
     let day = match text.as_bytes() {
-        [_, _, _, _, b'-', b'W', _, _, b'-', _] => NaiveDate::parse_from_str(text, "%G-W%V-%u"),
-        [_, _, _, _, b'-', b'W', _, _] => {
-            NaiveDate::parse_from_str(&format!("{text}-1"), "%G-W%V-%u")
-        }
-        [_, _, _, _, b'W', _, _, _] => NaiveDate::parse_from_str(text, "%GW%V%u"),
-        [_, _, _, _, b'W', _, _] => NaiveDate::parse_from_str(&format!("{text}1"), "%GW%V%u"),
-        [_, _, _, _, b'-', _, _, b'-', _, _] => NaiveDate::parse_from_str(text, "%Y-%m-%d"),
-        [_, _, _, _, _, _, _, _] => NaiveDate::parse_from_str(text, "%Y%m%d"),
+        [_, _, _, _, b'-', b'W', _, _, b'-', _] => parse("%G-W%V-%u", text),
+        [_, _, _, _, b'-', b'W', _, _] => parse("%G-W%V-%u", &format!("{text}-1")),
+        [_, _, _, _, b'W', _, _, _] => parse("%GW%V%u", text),
+        [_, _, _, _, b'W', _, _] => parse("%GW%V%u", &format!("{text}1")),
+        [_, _, _, _, b'-', _, _, b'-', _, _] => parse("%Y-%m-%d", text),
+        [_, _, _, _, _, _, _, _] => parse("%Y%m%d", text),
         _ => return None,
     }
     .ok()?;
     (1..=9999).contains(&day.year()).then_some(day)
+}
+
+/// A year, month and day, in years that `Date` may not hold.
+pub(crate) type DateFields = (i32, i8, i8);
+
+/// Read `YEAR-MONTH-DAY` where the type of a field, not a stricter reader, sets
+/// the spelling. The month and day take 1 or 2 digits and the year up to 4, or
+/// any number after a sign. Spaces may surround each number.
+pub(crate) fn date_fields(text: &str) -> Result<DateFields, &'static str> {
+    const OUT_OF_RANGE: &str = "input is out of range";
+
+    fn unexpected(rest: &str) -> &'static str {
+        if rest.is_empty() {
+            "premature end of input"
+        } else {
+            "input contains invalid characters"
+        }
+    }
+
+    fn number(text: &str, width: usize) -> Result<(i32, &str), &'static str> {
+        let digits = text
+            .bytes()
+            .take(width)
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if digits == 0 {
+            return Err(unexpected(text));
+        }
+        let value = text[..digits].parse().map_err(|_| OUT_OF_RANGE)?;
+        Ok((value, &text[digits..]))
+    }
+
+    fn next_field(text: &str, last: i32) -> Result<(i8, &str), &'static str> {
+        let text = text.trim_start();
+        let text = text.strip_prefix('-').ok_or_else(|| unexpected(text))?;
+        let (value, rest) = number(text.trim_start(), 2)?;
+        if !(1..=last).contains(&value) {
+            return Err(OUT_OF_RANGE);
+        }
+        Ok((value as i8, rest))
+    }
+
+    let text = text.trim_start();
+    let (year, rest) = match text.strip_prefix(['-', '+']) {
+        Some(signed) => number(signed, usize::MAX)?,
+        None => number(text, 4)?,
+    };
+    let year = if text.starts_with('-') { -year } else { year };
+    let (month, rest) = next_field(rest, 12)?;
+    let (day, rest) = next_field(rest, 31)?;
+    if !rest.trim_start().is_empty() {
+        return Err("trailing input");
+    }
+    // The calendar repeats every 400 years.
+    let like = 2000 + year.rem_euclid(400);
+    if !(-262_143..=262_142).contains(&year) || Date::new(like as i16, month, day).is_err() {
+        return Err(OUT_OF_RANGE);
+    }
+    Ok((year, month, day))
+}
+
+pub(crate) fn to_date((year, month, day): DateFields) -> Option<Date> {
+    Date::new(i16::try_from(year).ok()?, month, day).ok()
+}
+
+/// Write a date with a sign and at least 4 digits when its year is outside 0 to 9999.
+pub(crate) fn date_text((year, month, day): DateFields) -> String {
+    if (0..=9999).contains(&year) {
+        format!("{year:04}-{month:02}-{day:02}")
+    } else {
+        format!("{year:+05}-{month:02}-{day:02}")
+    }
 }
 
 pub(crate) fn printable(ch: char) -> bool {

@@ -42,6 +42,54 @@ fn table_cells_covers_excel_variants_and_durations() {
             .header()
             .starts_with("2 days, 0:00:00.")
     );
+    let cell = |serial, kind, is_1904| {
+        let value = Data::DateTime(ExcelDateTime::new(serial, kind, is_1904));
+        let cell = excel_cell(&value);
+        assert!(!cell.missing(), "{serial}");
+        (matches!(cell, Cell::Temporal(..)), cell.header())
+    };
+    for (serial, is_1904, expected) in [
+        (0.25 + 0.25 / 86_400.0, false, "06:00:00.250000"),
+        (3.0, false, "1900-01-03 00:00:00"),
+        (59.999_999_999_9, false, "1900-03-01 00:00:00"),
+        (60.0, false, "1900-02-28 00:00:00"),
+        (61.0, false, "1900-03-01 00:00:00"),
+        (46_173.871_778_721_06, false, "2026-05-31 20:55:21.682000"),
+        (2_958_465.0, false, "9999-12-31 00:00:00"),
+        (1.5, true, "1904-01-02 12:00:00"),
+        (2_957_003.0, true, "9999-12-31 00:00:00"),
+        (-1.0, false, "1899-12-30 00:00:00"),
+        (-2.0, false, "1899-12-29 00:00:00"),
+        (-700_000.0, false, "-0017-06-19 00:00:00"),
+        (f64::NAN, false, "1899-12-30 00:00:00"),
+    ] {
+        assert_eq!(
+            cell(serial, ExcelDateTimeType::DateTime, is_1904),
+            (true, expected.to_owned()),
+            "{serial}"
+        );
+    }
+    for (serial, expected) in [
+        (f64::NAN, "0:00:00"),
+        (1e20, "106751991167 days, 7:12:55.807000"),
+    ] {
+        assert_eq!(
+            cell(serial, ExcelDateTimeType::TimeDelta, false),
+            (true, expected.to_owned())
+        );
+    }
+    // No date can hold these, so they keep the number in the file.
+    for (serial, is_1904, expected) in [
+        (2_958_466.0, false, "2958466"),
+        (2_957_004.0, true, "2957004"),
+        (2_957_004.5, true, "2957004.5"),
+        (-5_000_000.0, false, "-5000000"),
+    ] {
+        assert_eq!(
+            cell(serial, ExcelDateTimeType::DateTime, is_1904),
+            (false, expected.to_owned())
+        );
+    }
 }
 
 #[test]

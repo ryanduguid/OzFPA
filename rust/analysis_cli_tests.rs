@@ -3,12 +3,12 @@ use super::run;
 #[test]
 fn monthly_exports_distinguish_real_dates_around_excels_fictitious_leap_day() {
     use calamine::{Data, Reader, Xlsx, open_workbook};
-    use chrono::NaiveDate;
+    use jiff::civil::Date;
 
     let folder = tempfile::tempdir().unwrap();
     let target = folder.path().join("dated.xlsx");
     let export = |year, month, day| {
-        let date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let date = Date::new(year, month, day).unwrap();
         au_fpa_pack::model_to_excel(include_str!("model.yaml"), &target, Some(date))
     };
     for (month, day, serial) in [(2, 28, 59.0), (3, 1, 61.0)] {
@@ -21,11 +21,11 @@ fn monthly_exports_distinguish_real_dates_around_excels_fictitious_leap_day() {
         assert_eq!(date.as_f64(), serial);
     }
     let saved = std::fs::read(&target).unwrap();
-    for year in [0, 10_000] {
-        let error = export(year, 1, 1).unwrap_err();
-        assert!(error.contains("input date is out of range"), "{error}");
-        assert_eq!(std::fs::read(&target).unwrap(), saved);
-    }
+    // jiff::civil::Date represents years -9999..=9999; year 10000 cannot be constructed.
+    let error = export(0, 1, 1).unwrap_err();
+    assert!(error.contains("input date is out of range"), "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), saved);
+    assert!(Date::new(10_000, 1, 1).is_err());
 }
 
 #[test]
@@ -355,5 +355,57 @@ fn command_reads_both_files_and_reports_errors_without_partial_json() {
         assert_eq!(result.status.code(), Some(2));
         assert!(result.stdout.is_empty());
         assert!(!result.stderr.is_empty());
+    }
+}
+
+#[test]
+fn monthly_export_dates_its_inputs_in_the_zone_that_tz_names() {
+    use std::time::{Duration, SystemTime};
+
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("model.yaml");
+    std::fs::write(&config, include_str!("model.yaml")).unwrap();
+    // Seconds from 1970-01-01T00:00:00Z, the zone and the date there.
+    for (index, (seconds, zone, expected)) in [
+        (-1_i64, "UTC", "1969-12-31"),
+        (0, "UTC", "1970-01-01"),
+        // 2026-07-01T14:00:00Z
+        (1_782_914_400, "UTC", "2026-07-01"),
+        (1_782_914_400, "Australia/Sydney", "2026-07-02"),
+        // An empty or unknown zone means UTC.
+        (1_782_914_400, "", "2026-07-01"),
+        (1_782_914_400, "Nonsense/Zone", "2026-07-01"),
+        // 2026-07-01T03:00:00Z
+        (1_782_874_800, "America/New_York", "2026-06-30"),
+        // 1979-03-04T13:30:00Z: daylight saving had ended that morning.
+        (289_402_200, "Australia/Sydney", "1979-03-04"),
+        // 2000-09-24T13:30:00Z: daylight saving began in August for the Olympics.
+        (969_802_200, "Australia/Sydney", "2000-09-25"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let distance = Duration::from_secs(seconds.unsigned_abs());
+        let modified = if seconds < 0 {
+            SystemTime::UNIX_EPOCH - distance
+        } else {
+            SystemTime::UNIX_EPOCH + distance
+        };
+        std::fs::File::options()
+            .write(true)
+            .open(&config)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"))
+            .arg("model-export")
+            .arg(&config)
+            .arg(folder.path().join(format!("{index}.xlsx")))
+            .env("TZ", zone)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["inputs_updated"], expected, "{seconds} {zone}");
     }
 }

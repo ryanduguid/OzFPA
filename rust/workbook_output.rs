@@ -8,7 +8,7 @@ use std::{
     time::SystemTime,
 };
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use rust_xlsxwriter::Workbook;
 use same_file::Handle;
 use serde::Serialize;
@@ -28,7 +28,7 @@ pub struct ModelExport {
     pub workbook_path: PathBuf,
     pub sheets: [&'static str; 3],
     pub config: PathBuf,
-    pub inputs_updated: NaiveDate,
+    pub inputs_updated: Date,
     pub entity: String,
 }
 
@@ -40,7 +40,7 @@ pub struct ModelExport {
 pub fn model_to_excel(
     config: &str,
     path: impl AsRef<Path>,
-    inputs_updated: Option<NaiveDate>,
+    inputs_updated: Option<Date>,
 ) -> Result<(), String> {
     let (mut workbook, _) = build(config, inputs_updated)?;
     let destination = destination(path.as_ref()).map_err(|error| error.to_string())?;
@@ -93,23 +93,17 @@ fn from_file(config: &Path, path: &Path, overwrite: bool) -> ExportResult<ModelE
     })
 }
 
-pub(crate) fn date_with_offset(utc: DateTime<Utc>, offset_seconds: i64) -> ExportResult<NaiveDate> {
-    utc.naive_utc()
-        .checked_add_signed(TimeDelta::seconds(offset_seconds))
-        .map(|local| local.date())
-        .ok_or_else(|| "local input file modification date is out of range".into())
+pub(crate) fn date_with_offset(utc: Timestamp, offset_seconds: i64) -> ExportResult<Date> {
+    utc.checked_add(SignedDuration::from_secs(offset_seconds))
+        .map(|local| local.to_zoned_datetime(TimeZone::UTC).date())
+        .map_err(|_| "local input file modification date is out of range".into())
 }
 
-fn local_date(time: SystemTime) -> ExportResult<NaiveDate> {
-    let signed = match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(after) => TimeDelta::from_std(after)?,
-        Err(before) => -TimeDelta::from_std(before.duration())?,
-    };
-    let utc = DateTime::<Utc>::UNIX_EPOCH
-        .checked_add_signed(signed)
-        .ok_or("input file modification date is out of range")?;
-    let offset = utc.with_timezone(&Local).offset().local_minus_utc();
-    date_with_offset(utc, offset.into())
+fn local_date(time: SystemTime) -> ExportResult<Date> {
+    let utc =
+        Timestamp::try_from(time).map_err(|_| "input file modification date is out of range")?;
+    let offset = TimeZone::system().to_offset(utc).seconds();
+    date_with_offset(utc, i64::from(offset))
 }
 
 fn destination(path: &Path) -> io::Result<PathBuf> {

@@ -1,13 +1,13 @@
 //! Single weekly flows and scenarios for callers that need the adjusted inputs.
 use std::collections::BTreeMap;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::entity::finite;
 use crate::inputs::{Change, Scenario, magnitude, name, parse, validate_date, visit_flows};
 use crate::{Config, Flow};
 
-pub(crate) fn window(weeks: usize, start: Option<NaiveDate>) -> Result<(), String> {
+pub(crate) fn window(weeks: usize, start: Option<Date>) -> Result<(), String> {
     if !(1..=52).contains(&weeks) {
         return Err("weeks must be between 1 and 52".into());
     }
@@ -22,7 +22,7 @@ pub(crate) fn window(weeks: usize, start: Option<NaiveDate>) -> Result<(), Strin
 pub fn expand_flow(
     flow: &Flow,
     weeks: usize,
-    window_start: Option<NaiveDate>,
+    window_start: Option<Date>,
 ) -> Result<Vec<f64>, String> {
     window(weeks, window_start)?;
     let mut amounts = vec![0.0; weeks];

@@ -2,7 +2,7 @@ use super::Receipt;
 use crate::capital::{PreciseSum, precise_sum};
 use crate::inputs::{date, name, parse};
 use crate::monthly::ordinal;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::collections::BTreeMap;
 
 use std::fmt;
@@ -85,15 +85,15 @@ pub(super) fn positive<'de, D: Deserializer<'de>>(input: D) -> Result<f64, D::Er
 }
 
 pub(super) struct Payments {
-    pub(super) issued: NaiveDate,
-    pub(super) last: Option<NaiveDate>,
+    pub(super) issued: Date,
+    pub(super) last: Option<Date>,
     balance: PreciseSum,
 }
 
 pub(super) fn paid_invoices<'a>(
-    invoices: impl Iterator<Item = (&'a Id, NaiveDate, f64)>,
+    invoices: impl Iterator<Item = (&'a Id, Date, f64)>,
     receipts: &[Receipt],
-    mut record: impl FnMut(NaiveDate, &Receipt) -> Result<(), String>,
+    mut record: impl FnMut(Date, &Receipt) -> Result<(), String>,
 ) -> Result<BTreeMap<&'a Id, Payments>, String> {
     let mut payments = BTreeMap::new();
     for (id, issued, amount) in invoices {
@@ -144,7 +144,7 @@ pub fn collection_profile_from_history(config: &str) -> Result<Vec<f64>, String>
     struct Sale {
         invoice: Id,
         #[serde(deserialize_with = "date")]
-        issued_on: NaiveDate,
+        issued_on: Date,
         #[serde(deserialize_with = "positive")]
         amount: f64,
     }

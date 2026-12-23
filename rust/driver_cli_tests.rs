@@ -5,8 +5,8 @@ use std::{
 };
 
 use au_fpa_pack::{abs_series, rba_series};
-use chrono::NaiveDate;
 use indexmap::IndexMap;
+use jiff::civil::Date;
 
 const RBA: &str = "Title,Cash Rate Target\nSeries ID,FIRMMCRTD\n27-Feb-2026,3.85\n";
 const ABS: &str = "TIME_PERIOD,REGION,OBS_VALUE\n2026-Q1,AUS,4.0\n2026-Q2,NSW,3.0\n";
@@ -30,7 +30,7 @@ fn run(folder: &Path, args: &[&str]) -> Output {
 #[test]
 fn the_command_saves_the_snapshot_the_library_writes() {
     let folder = folder();
-    let day = NaiveDate::from_ymd_opt(2026, 8, 28).unwrap();
+    let day = Date::new(2026, 8, 28).unwrap();
     let library = folder.path().join("library");
     let region = IndexMap::from([("REGION".into(), "NSW".into())]);
     let rba = rba_series("cash_rate_target", RBA, day).unwrap();
@@ -90,8 +90,28 @@ fn the_command_refuses_without_writing() {
         (abs.to_vec(), "ambiguous ABS dimensions"),
         (with(&abs, &["REGION=AUS=X"]), "no ABS observations match"),
         (
+            with(&rba[..2], &["none.csv", "+2026-08-28", "out"]),
+            "retrieved date must be YYYY-MM-DD, not '+2026-08-28'",
+        ),
+        (
+            with(&rba[..2], &["none.csv", "-2026-02-29", "out"]),
+            "retrieved date must be YYYY-MM-DD, not '-2026-02-29'",
+        ),
+        (
             with(&rba[..3], &["0000-01-01", "out"]),
             "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..3], &["-2026-01-01", "out"]),
+            "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..3], &["+12026-01-01", "out"]),
+            "snapshot retrieved year must be 1 to 9999",
+        ),
+        (
+            with(&rba[..2], &["none.csv", "-2026-01-01", "out"]),
+            "none.csv",
         ),
         (
             with(&["rba", "twi"], &rba[2..]),

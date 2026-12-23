@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Days, NaiveDate};
+use jiff::civil::Date;
 use rand_mt::Mt;
 use serde::{Deserialize, Serialize};
 
@@ -17,9 +17,9 @@ const LABEL: &str = "Scenario range under the stated delay ranges, not a forecas
 struct Input {
     opening_cash: f64,
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(deserialize_with = "date")]
-    window_end: NaiveDate,
+    window_end: Date,
     #[serde(deserialize_with = "non_null")]
     events: Vec<Event>,
     #[serde(deserialize_with = "non_null")]
@@ -126,7 +126,7 @@ fn rules(delays: &[DelayRange]) -> Result<BTreeMap<&str, &DelayRange>, String> {
 
 impl Schedule {
     fn new(input: &Input) -> Result<Self, String> {
-        let span = (input.window_end - input.window_start).num_days();
+        let span = (input.window_end - input.window_start).get_days();
         if span < 0 {
             return Err("window_end precedes window_start".into());
         }
@@ -266,12 +266,15 @@ pub fn cash_floor_bands(config: &str) -> Result<CashFloorBands, String> {
     let lows = schedule.replay(input.seed, selected);
     let mut paths = Vec::new();
     for offset in (0..schedule.days).step_by(7) {
-        let day = input.window_start + Days::new(offset as u64);
+        let day = crate::calendar::add_days(input.window_start, offset as i64)
+            .expect("validated schedule offset fits Date");
         let i = paths.len();
+        let week_end = crate::calendar::add_days(day, 6)
+            .map_or(input.window_end, |end| end.min(input.window_end));
         paths.push(WeekLow {
             week: i + 1,
             week_start: day.to_string(),
-            week_end: (day + Days::new(6)).min(input.window_end).to_string(),
+            week_end: week_end.to_string(),
             lows: selected.map(|run| dollars(lows[&run][i])).into(),
         });
     }

@@ -2,8 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bigdecimal::{BigDecimal, Zero};
-use chrono::{Datelike, Months, NaiveDate};
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 use yaml_serde::Value;
 
@@ -17,16 +17,15 @@ fn amount(row: &Value, key: &str) -> Check<BigDecimal> {
     bounded(text(row, key)?, 12)
 }
 
-fn following(end: NaiveDate) -> Check<NaiveDate> {
-    end.succ_opt()
+fn following(end: Date) -> Check<Date> {
+    end.tomorrow()
+        .ok()
         .filter(|d| d.day() == 1)
-        .and_then(|d| d.checked_add_months(Months::new(1)))
-        .and_then(|d| d.pred_opt())
-        .filter(|d| d.year() <= 9999)
+        .map(Date::last_of_month)
         .ok_or("Expected a month end with a valid next month")
 }
 
-fn cutoffs(doc: &Value) -> Check<Vec<NaiveDate>> {
+fn cutoffs(doc: &Value) -> Check<Vec<Date>> {
     let controls = doc["controls"]
         .as_mapping()
         .ok_or("Expected monthly controls")?;
@@ -56,8 +55,8 @@ struct Entry<'a> {
     counterparty: &'a str,
     evidence: &'a str,
     payable: bool,
-    issue: NaiveDate,
-    due: NaiveDate,
+    issue: Date,
+    due: Date,
     amount: BigDecimal,
     target: &'a str,
 }
@@ -96,7 +95,7 @@ fn document_entry(row: &Value) -> Check<Entry<'_>> {
     })
 }
 
-fn invoices(doc: &Value, end: NaiveDate) -> Check<Entries<'_>> {
+fn invoices(doc: &Value, end: Date) -> Check<Entries<'_>> {
     let mut entries = Entries::new();
     for row in rows(doc, "documents")? {
         let entry = document_entry(row)?;
@@ -134,7 +133,7 @@ fn validate_credits(entries: &Entries<'_>) -> Check<()> {
 struct Settlement<'a> {
     id: &'a str,
     invoice: &'a str,
-    date: NaiveDate,
+    date: Date,
     amount: BigDecimal,
 }
 
@@ -152,8 +151,8 @@ fn settlement(row: &Value) -> Check<Settlement<'_>> {
 fn settlements<'a>(
     doc: &'a Value,
     entries: &Entries<'_>,
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
 ) -> Check<Vec<Settlement<'a>>> {
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
@@ -189,7 +188,7 @@ struct Close<'a> {
     customers: Vec<Json>,
     suppliers: Vec<Json>,
     payments: Vec<Json>,
-    forecast: BTreeMap<NaiveDate, BigDecimal>,
+    forecast: BTreeMap<Date, BigDecimal>,
     planned: usize,
 }
 
@@ -198,8 +197,8 @@ impl<'a> Close<'a> {
         doc: &Value,
         entries: &Entries<'a>,
         events: &[Settlement<'a>],
-        start: NaiveDate,
-        cutoff: NaiveDate,
+        start: Date,
+        cutoff: Date,
     ) -> Check<Self> {
         let mut close = Self {
             cash: amount(doc, "opening_cash")?,
@@ -244,9 +243,9 @@ impl<'a> Close<'a> {
         &mut self,
         entry: &Entry<'_>,
         plan: &Value,
-        cutoff: NaiveDate,
+        cutoff: Date,
         remaining: &BigDecimal,
-    ) -> Check<NaiveDate> {
+    ) -> Check<Date> {
         if remaining.is_zero() {
             return Ok(entry.due);
         }
@@ -256,8 +255,8 @@ impl<'a> Close<'a> {
             self.overdue
                 .push(json!({"id":entry.id,"amount":remaining.to_plain_string(),
                     "document_date":entry.issue,"due_date":entry.due,
-                    "days_since_issue":(cutoff-entry.issue).num_days(),
-                    "days_overdue":(cutoff-entry.due).num_days()}));
+                    "days_since_issue":(cutoff-entry.issue).get_days(),
+                    "days_overdue":(cutoff-entry.due).get_days()}));
         }
         let change = self.forecast.entry(date).or_default();
         if entry.payable {
@@ -268,7 +267,7 @@ impl<'a> Close<'a> {
         Ok(date)
     }
 
-    fn add(&mut self, entry: &Entry<'_>, plan: &Value, cutoff: NaiveDate) -> Check<()> {
+    fn add(&mut self, entry: &Entry<'_>, plan: &Value, cutoff: Date) -> Check<()> {
         let paid = if entry.amount < 0 {
             entry.amount.clone()
         } else {
@@ -317,7 +316,7 @@ impl<'a> Close<'a> {
         Ok(())
     }
 
-    fn report(self, entity: &str, cutoff: NaiveDate) -> Check<Json> {
+    fn report(self, entity: &str, cutoff: Date) -> Check<Json> {
         let ar = self.ar.to_plain_string();
         let ap = self.ap.to_plain_string();
         let customer = invoice_cash(

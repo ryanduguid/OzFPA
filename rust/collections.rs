@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Days, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::dated::{Event, cents, dollars};
@@ -13,9 +13,9 @@ use crate::inputs::{Sum, date, name, non_null, parse};
 struct Input {
     opening_cash: f64,
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(deserialize_with = "date")]
-    window_end: NaiveDate,
+    window_end: Date,
     #[serde(deserialize_with = "non_null")]
     events: Vec<Event>,
     #[serde(deserialize_with = "non_null")]
@@ -29,7 +29,7 @@ struct Receivable {
     debtor: String,
     id: String,
     #[serde(deserialize_with = "date")]
-    due_date: NaiveDate,
+    due_date: Date,
 }
 
 /// Debtors in descending order of amount times days late, with names breaking ties.
@@ -60,8 +60,8 @@ pub struct Collections {
 }
 
 struct Invoice {
-    expected: NaiveDate,
-    due: NaiveDate,
+    expected: Date,
+    due: Date,
     cents: i128,
 }
 
@@ -75,11 +75,11 @@ struct Account {
 }
 
 impl Account {
-    fn add(&mut self, event: &Event, due: NaiveDate, cents: i128) -> Result<(), String> {
+    fn add(&mut self, event: &Event, due: Date, cents: i128) -> Result<(), String> {
         if event.receipts <= 0.0 || event.payments != 0.0 {
             return Err(format!("{} must be a receipt only", event.id));
         }
-        let days = (event.date - due).num_days().max(0);
+        let days = i64::from((event.date - due).get_days().max(0));
         self.amount.add(event.receipts);
         self.late.add(if days > 0 { event.receipts } else { 0.0 });
         self.amount_days.add(event.receipts * days as f64);
@@ -105,10 +105,10 @@ impl Account {
     }
 }
 
-type Ledger = BTreeMap<NaiveDate, i128>;
+type Ledger = BTreeMap<Date, i128>;
 type Ranked<'a> = Vec<(&'a str, Account)>;
 
-fn post(ledger: &mut Ledger, start: NaiveDate, date: NaiveDate, change: i128) {
+fn post(ledger: &mut Ledger, start: Date, date: Date, change: i128) {
     let net = ledger.entry(date).or_default();
     *net += change;
     if *net == 0 && date != start {
@@ -172,7 +172,7 @@ impl Input {
     ) -> f64 {
         let mut changes = Vec::new();
         for invoice in &account.invoices {
-            let moved = (invoice.expected - Days::new(u64::from(days)))
+            let moved = (invoice.expected - i64::from(days).days())
                 .max(invoice.due)
                 .max(self.window_start);
             if moved == invoice.expected || invoice.cents == 0 {

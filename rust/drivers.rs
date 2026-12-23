@@ -8,8 +8,8 @@ use std::{
     collections::{BTreeMap, HashSet},
 };
 
-use chrono::{Datelike, NaiveDate};
 use indexmap::IndexMap;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -73,7 +73,7 @@ pub struct DriverSeries {
     pub series_id: String,
     /// Read only as `YYYY-MM-DD`.
     #[serde(deserialize_with = "retrieved_date")]
-    pub retrieved: NaiveDate,
+    pub retrieved: Date,
     #[serde(default)]
     pub units: String,
     /// Reference base period reported by ABS (for example, `Sep 2025 = 100.0`).
@@ -117,7 +117,7 @@ impl DriverSeries {
         source: &str,
         source_url: String,
         series_id: &str,
-        retrieved: NaiveDate,
+        retrieved: Date,
         units: &str,
         frequency: &str,
     ) -> Self {
@@ -147,7 +147,7 @@ impl DriverSeries {
 /// 'Title' or 'Series ID' row or series id, a row wider than the 'Title' row,
 /// any other date spelling, a non-finite value and 2 different values for one
 /// date.
-pub fn rba_series(name: &str, csv: &str, retrieved: NaiveDate) -> Result<DriverSeries, String> {
+pub fn rba_series(name: &str, csv: &str, retrieved: Date) -> Result<DriverSeries, String> {
     let (table, series_id) = lookup(RBA_SERIES, name, "RBA series")?;
     let text = csv
         .strip_prefix('\u{feff}')
@@ -210,7 +210,7 @@ fn rba_data(
             return Err(format!("conflicting observations for {series_id} on {day}"));
         }
     }
-    let month = |day: NaiveDate| format!("{:04}-{:02}", day.year(), day.month());
+    let month = |day: Date| format!("{:04}-{:02}", day.year(), day.month());
     Ok(days
         .into_iter()
         .map(|(day, value)| (month(day), value))
@@ -232,7 +232,7 @@ fn rba_data(
 pub fn abs_series(
     name: &str,
     csv: &str,
-    retrieved: NaiveDate,
+    retrieved: Date,
     dimensions: &IndexMap<String, String>,
 ) -> Result<DriverSeries, String> {
     let dataflow = lookup(ABS_DATAFLOWS, name, "ABS dataflow")?;
@@ -411,10 +411,10 @@ fn abs_period(text: &str) -> Option<Option<(String, &'static str)>> {
 
 /// Read `DD-Mon-YYYY` (any letter case) or `YYYY-MM-DD` in years 1 to 9999:
 /// `None` for any other spelling, `Some(None)` for a day not on the calendar.
-pub(crate) fn calendar_day(text: &str) -> Option<Option<NaiveDate>> {
+pub(crate) fn calendar_day(text: &str) -> Option<Option<Date>> {
     let (year, month, day) = date_fields(text)?;
     let fields = (1..=9999).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day);
-    fields.then(|| NaiveDate::from_ymd_opt(year as i32, month, day))
+    fields.then(|| Date::new(year as i16, month as i8, day as i8).ok())
 }
 
 fn date_fields(text: &str) -> Option<(u32, u32, u32)> {

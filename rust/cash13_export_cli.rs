@@ -14,7 +14,7 @@ use au_fpa_pack::{
     BasCycle, Cash13ExportFiles, Cash13ExportOptions, Cash13TaxOptions, LodgmentChannel,
     PaygWithholder, cash13_config_from_export_files,
 };
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Serialize, Serializer, ser::Error as _};
 use serde_json::{Value, json, value::RawValue};
 
@@ -59,14 +59,14 @@ const FLAGS: &[&str] = &[
 struct Options<'a> {
     root: &'a Path,
     balance_sheet: &'a Path,
-    window_start: NaiveDate,
+    window_start: Date,
     out: &'a Path,
     forecast: Forecast<'a>,
 }
 
 #[derive(Default)]
 struct Forecast<'a> {
-    balance_sheet_date: Option<NaiveDate>,
+    balance_sheet_date: Option<Date>,
     bank_accounts: Vec<&'a str>,
     receivables: Option<&'a Path>,
     payables: Option<&'a Path>,
@@ -94,7 +94,7 @@ fn text<'a>(flag: &str, value: &'a OsStr) -> Result<&'a str, String> {
         .ok_or_else(|| format!("argument {flag}: expected UTF-8 text"))
 }
 
-fn date(flag: &str, value: &OsStr) -> Result<NaiveDate, String> {
+fn date(flag: &str, value: &OsStr) -> Result<Date, String> {
     let value = text(flag, value)?;
     iso_date(value).ok_or_else(|| {
         format!(

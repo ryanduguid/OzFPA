@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, Months, NaiveDate};
 use indexmap::IndexMap;
+use jiff::{ToSpan, civil::Date};
 use serde::Deserialize;
 use yaml_serde::{Mapping, Value};
 
@@ -30,11 +30,11 @@ pub(crate) fn default_lines() -> Vec<String> {
     DEFAULT_WEIGHTS.map(|(name, _)| name.to_owned()).into()
 }
 
-pub(crate) fn ordinal(day: NaiveDate) -> i32 {
-    day.year() * 12 + day.month() as i32
+pub(crate) fn ordinal(day: Date) -> i32 {
+    i32::from(day.year()) * 12 + i32::from(day.month())
 }
 
-pub(crate) fn month_start(key: &str) -> Result<NaiveDate, String> {
+pub(crate) fn month_start(key: &str) -> Result<Date, String> {
     parse_date(&format!("{key}-01")).map_err(|_| format!("expected a YYYY-MM month, got {key}"))
 }
 
@@ -45,7 +45,7 @@ pub(crate) fn months<T>(rows: &BTreeMap<String, T>, consecutive: bool) -> Result
         if consecutive && next.is_some_and(|expected| day != expected) {
             return Err(format!("missing month before {key}"));
         }
-        next = day.checked_add_months(Months::new(1));
+        next = day.checked_add(1.months()).ok();
     }
     Ok(())
 }

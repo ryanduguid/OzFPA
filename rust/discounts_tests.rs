@@ -1,12 +1,12 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::{PayableBill, evaluate_early_pay_discounts, implied_annual_rate, load_cash13_config};
 
-fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+fn d(y: i16, m: i8, day: i8) -> Date {
+    Date::new(y, m, day).unwrap()
 }
 
-fn bill(id: &str, payee: &str, amount: f64, issued: NaiveDate, rate: f64) -> PayableBill {
+fn bill(id: &str, payee: &str, amount: f64, issued: Date, rate: f64) -> PayableBill {
     PayableBill {
         bill: id.into(),
         payee: payee.into(),
@@ -147,11 +147,43 @@ fn discount_validation_rejects_bad_inputs_and_handles_empty_and_no_facility_floo
 fn discount_rejects_date_overflow() {
     let cfg = load_cash13_config("opening_cash: 1000\nweeks: 2\nwindow_start: 2026-07-06").unwrap();
     let base = bill("B1", "Payee", 100.0, d(2026, 7, 6), 0.02);
-    for issued in [NaiveDate::MAX, NaiveDate::MAX - chrono::Days::new(15)] {
+    for (issued_on, message) in [
+        (
+            d(9999, 12, 31),
+            "discount_due_on date overflow: 10 days after 9999-12-31 is past 9999-12-31",
+        ),
+        (
+            d(9999, 12, 16),
+            "net_due_on date overflow: 30 days after 9999-12-16 is past 9999-12-31",
+        ),
+    ] {
         let set = [PayableBill {
-            issued_on: issued,
+            issued_on,
             ..base.clone()
         }];
-        assert!(evaluate_early_pay_discounts(&cfg, &set, 0.08).is_err());
+        assert_eq!(
+            evaluate_early_pay_discounts(&cfg, &set, 0.08).unwrap_err(),
+            message
+        );
+    }
+}
+
+#[test]
+fn issued_on_keeps_its_accepted_dates_and_refusals() {
+    let read = |issued_on: &str| {
+        serde_json::from_value::<PayableBill>(serde_json::json!({
+            "bill": "A", "payee": "P", "amount": 1.0, "issued_on": issued_on,
+            "discount_rate": 0.02, "discount_days": 10, "net_days": 30,
+        }))
+        .map(|bill| bill.issued_on)
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(read("2027-6-30"), Ok(d(2027, 6, 30)));
+    for (text, message) in [
+        ("20270630", "input contains invalid characters"),
+        ("2027-06-30T00:00:00", "trailing input"),
+        ("2027-06-31", "input is out of range"),
+    ] {
+        assert_eq!(read(text), Err(message.to_owned()));
     }
 }

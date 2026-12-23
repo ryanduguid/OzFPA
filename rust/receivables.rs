@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use caseless::default_case_fold_str;
-use chrono::{Datelike, Days, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
 use yaml_serde::Value;
 
@@ -26,7 +26,7 @@ pub struct Invoice {
     pub invoice: Id,
     pub customer: String,
     #[serde(deserialize_with = "date")]
-    pub issued_on: NaiveDate,
+    pub issued_on: Date,
     #[serde(deserialize_with = "positive")]
     pub amount: f64,
     #[serde(flatten)]
@@ -34,7 +34,7 @@ pub struct Invoice {
 }
 
 impl Invoice {
-    fn due(&self) -> Result<NaiveDate, String> {
+    fn due(&self) -> Result<Date, String> {
         let date = self
             .extra
             .get("due_on")
@@ -56,7 +56,7 @@ impl Invoice {
 pub(crate) struct Receipt {
     pub(crate) invoice: Id,
     #[serde(deserialize_with = "date")]
-    pub(crate) received_on: NaiveDate,
+    pub(crate) received_on: Date,
     #[serde(deserialize_with = "positive")]
     pub(crate) amount: f64,
 }
@@ -75,7 +75,7 @@ pub(crate) struct Ledger {
 #[derive(Deserialize)]
 struct Input {
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(flatten)]
@@ -85,7 +85,7 @@ struct Input {
 /// Paid invoices fully cleared before the opening date inform the estimates.
 #[derive(Debug, Serialize)]
 pub struct PaidHistory {
-    pub paid_history_cutoff: NaiveDate,
+    pub paid_history_cutoff: Date,
     pub eligible_paid_count: usize,
     pub excluded_future_clearances: usize,
 }
@@ -105,7 +105,7 @@ pub struct Prediction {
     pub days_late: Option<i64>,
     pub fallback_reason: Option<String>,
     #[serde(default, deserialize_with = "iso_date")]
-    pub expected_on: Option<NaiveDate>,
+    pub expected_on: Option<Date>,
     #[serde(default, deserialize_with = "Option::deserialize")]
     pub week: Option<usize>,
 }
@@ -180,7 +180,7 @@ fn check_names<'a>(customers: impl Iterator<Item = &'a String>) -> Result<(), St
 }
 
 impl Ledger {
-    fn history(&self, start: NaiveDate) -> Result<History, String> {
+    fn history(&self, start: Date) -> Result<History, String> {
         let invoices = self
             .invoices
             .iter()
@@ -207,7 +207,7 @@ impl Ledger {
                 excluded.push(&invoice.invoice);
                 continue;
             }
-            let days = (cleared - anchor).num_days();
+            let days = i64::from((cleared - anchor).get_days());
             history.all.push(days);
             history
                 .customers
@@ -228,7 +228,7 @@ impl Ledger {
 
     pub fn predict(
         self,
-        start: NaiveDate,
+        start: Date,
         weeks: usize,
     ) -> Result<(Predictions, BTreeSet<String>), String> {
         if weeks == 0 {
@@ -243,7 +243,8 @@ impl Ledger {
         )?;
         let counts = PaidHistory {
             paid_history_cutoff: start
-                .pred_opt()
+                .yesterday()
+                .ok()
                 .filter(|d| d.year() > 0)
                 .ok_or("history cutoff outside calendar")?,
             eligible_paid_count: history.all.len(),
@@ -314,17 +315,12 @@ fn comparable(sorted: &[i64], age: i64) -> &[i64] {
 }
 
 impl History {
-    fn place(
-        &self,
-        invoice: Invoice,
-        start: NaiveDate,
-        weeks: usize,
-    ) -> Result<Prediction, String> {
-        let age = (start - invoice.issued_on).num_days();
+    fn place(&self, invoice: Invoice, start: Date, weeks: usize) -> Result<Prediction, String> {
+        let age = i64::from((start - invoice.issued_on).get_days());
         let age_days = u64::try_from(age)
             .map_err(|_| format!("invoice {} was issued after window_start", invoice.invoice))?;
         let threshold = if self.by_due {
-            (start - invoice.due()?).num_days()
+            i64::from((start - invoice.due()?).get_days())
         } else {
             age
         };
@@ -361,15 +357,15 @@ impl History {
 impl Prediction {
     fn placement(
         &self,
-        start: NaiveDate,
+        start: Date,
         weeks: usize,
-    ) -> Result<(Option<NaiveDate>, Option<usize>), String> {
+    ) -> Result<(Option<Date>, Option<usize>), String> {
         let enough = self.sample_size >= MIN_SAMPLE;
         let delay = if let Some(overdue) = self.days_overdue {
             if self.days_to_pay.is_some()
                 || self.days_late.is_some() != enough
                 || self.fallback_reason.as_deref() != (!enough).then_some(FALLBACK)
-                || overdue != (start - self.invoice.due()?).num_days()
+                || overdue != i64::from((start - self.invoice.due()?).get_days())
             {
                 return Err("inconsistent due-date forecast".into());
             }
@@ -392,19 +388,21 @@ impl Prediction {
             days.checked_sub(self.age_days)
                 .ok_or("payment before window")?
         };
-        let expected = start
-            .checked_add_days(Days::new(delay))
-            .filter(|d| d.year() <= 9999)
-            .ok_or("expected payment outside calendar")?;
+        let expected = crate::calendar::add_days(
+            start,
+            i64::try_from(delay).map_err(|_| "expected payment outside calendar")?,
+        )
+        .filter(|d| d.year() <= 9999)
+        .ok_or("expected payment outside calendar")?;
         let week = (delay / 7 + 1) as usize;
         Ok((Some(expected), (week <= weeks).then_some(week)))
     }
 
-    pub(crate) fn validate_previous(&self, start: NaiveDate, weeks: usize) -> Result<(), String> {
+    pub(crate) fn validate_previous(&self, start: Date, weeks: usize) -> Result<(), String> {
         let id = self.invoice.invoice.to_string();
         name(&id)?;
         name(&self.invoice.customer)?;
-        let age = (start - self.invoice.issued_on).num_days();
+        let age = i64::from((start - self.invoice.issued_on).get_days());
         let valid = if self.sample_size >= MIN_SAMPLE {
             matches!(self.basis.as_str(), "customer" | "all customers")
                 && self.percentile == Some(50)

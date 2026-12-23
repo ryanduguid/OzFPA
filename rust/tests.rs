@@ -292,6 +292,54 @@ receipts: [{name: A, amount: 4, start_week: 1, recurrence: monthly, anchor_date:
 }
 
 #[test]
+fn deadlines_past_the_last_representable_day_name_the_input_date() {
+    let tax = |notice: &str| {
+        au_fpa_pack::individual_trust_tax_schedule(&format!(
+            "income_year: 2026
+amount: 100
+category: self_lodger
+lodged_on: 2026-10-20
+notice_given_on: {notice}"
+        ))
+        .unwrap_err()
+    };
+    let instalment = |notice: &str| {
+        au_fpa_pack::payg_instalment_schedule(&format!(
+            "instalment_income: {{2026-07: 1, 2026-08: 1, 2026-09: 1}}
+notified_amounts: {{2026-09: {{amount: 50, notified_on: {notice}}}}}
+deferred_bas_payer: false"
+        ))
+        .unwrap_err()
+    };
+    for (notice, expected) in [
+        ("9999-12-10", "9999-12-31 falls outside reviewed holidays"),
+        (
+            "9999-12-11",
+            "21 days after 9999-12-11 falls outside reviewed holidays",
+        ),
+        (
+            "9999-12-31",
+            "21 days after 9999-12-31 falls outside reviewed holidays",
+        ),
+    ] {
+        assert_eq!(tax(notice), expected);
+        assert_eq!(instalment(notice), expected);
+    }
+    let resubmitted = au_fpa_pack::payday_super_deadline(
+        "payday: 2026-10-02
+clearing_house_business_days: 1
+rejected_payment: true
+returned_on: 2026-10-08
+resubmitted_on: 9999-12-31
+calendar: {reviewed_from: 2026-07-01, reviewed_until: 9999-12-31, holidays: []}",
+    );
+    assert_eq!(
+        resubmitted.unwrap_err(),
+        "the day after 9999-12-31 falls outside the reviewed super calendar"
+    );
+}
+
+#[test]
 fn overrides_apply_to_all_matches_then_append_new_flows() {
     let result = cash13(
         "opening_cash: 100

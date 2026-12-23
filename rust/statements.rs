@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, Months, NaiveDate};
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::MonthlyTable;
@@ -46,7 +46,7 @@ struct Gst {
 }
 
 impl Gst {
-    fn new(input: Option<Assumptions>, cfg: &Entity, before: NaiveDate) -> Result<Self, String> {
+    fn new(input: Option<Assumptions>, cfg: &Entity, before: Date) -> Result<Self, String> {
         let opening = &cfg.opening_balances;
         let Some(assumptions) = input else {
             if opening.gst_payable != 0.0 {
@@ -74,10 +74,15 @@ impl Gst {
         Ok(gst)
     }
 
-    fn post(&mut self, month: NaiveDate, amount: f64) -> Result<(), String> {
+    fn post(&mut self, month: Date, amount: f64) -> Result<(), String> {
         if let Some(payment) = self.calendar.as_mut().unwrap().post(month, amount)? {
             // A delayed December return and January's return can fall together.
-            let key = payment.due_date.format("%Y-%m").to_string();
+            let key = format!(
+                "{:04}-{:02}",
+                payment.due_date.year(),
+                payment.due_date.month()
+            )
+            .to_string();
             let due = self.due.entry(key).or_default();
             let total = *due + payment.amount;
             check_gap([*due, payment.amount, -total], "GST payments")?;
@@ -438,7 +443,7 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
     let input: Input = parse(config)?;
     let config = EntityConfig::new(input.entity)?;
     let p = config.projection();
-    let before = month_start(&p.months[0])? - Months::new(1);
+    let before = month_start(&p.months[0])? - (1).months();
     if before.year() < 1 {
         return Err("opening balance sheet needs a month in year 1 or later".into());
     }
@@ -455,16 +460,17 @@ pub fn three_way_from_config(config: &str) -> Result<ThreeWayForecast, String> {
 
 fn project_statements(
     p: Projection,
-    before: NaiveDate,
+    before: Date,
     mut sheet: Sheet,
     mut gst: Gst,
     payroll: &[Payroll],
 ) -> Result<ThreeWayForecast, String> {
     let equity = sheet.net_assets();
     let mut result = ThreeWayForecast::default();
-    result
-        .balance_sheet
-        .insert(before.format("%Y-%m").to_string(), sheet.row(equity)?);
+    result.balance_sheet.insert(
+        format!("{:04}-{:02}", before.year(), before.month()),
+        sheet.row(equity)?,
+    );
     let mut cash = Cash::new(p.cfg);
     let mut changes = Changes::default();
     p.run(|p, i, m| {

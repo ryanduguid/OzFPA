@@ -4,7 +4,7 @@ use std::{
 };
 
 use cap_std::{ambient_authority, fs::Dir};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use same_file::Handle;
 use serde_json::value::RawValue;
 
@@ -130,7 +130,7 @@ fn mcp_tools_covers_workbook_error_paths() {
 
 #[test]
 fn workbook_output_covers_offset_limits_and_component_edges() {
-    assert!(workbook_output::date_with_offset(DateTime::<Utc>::MAX_UTC, 3600).is_err());
+    assert!(workbook_output::date_with_offset(Timestamp::MAX, 3600).is_err());
     let dir = tempfile::tempdir().unwrap();
     let plain = dir.path().join("plain.txt");
     fs::write(&plain, "x").unwrap();

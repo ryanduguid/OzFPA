@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::inputs::{date, magnitude, name, parse};
+use crate::inputs::{date, magnitude, name, parse, reviewed_until};
 use crate::monthly::month_start;
 use crate::payroll_events::PayrollMonth;
+use crate::python_text::date_text;
 
 const MONTHS: f64 = 12.0;
 
@@ -73,7 +74,8 @@ impl Default for PayrollAssumptions {
 /// A table with an optional last reviewed date. A missing or empty override uses the packaged table.
 #[derive(Debug, Deserialize)]
 pub struct PayrollRateTable<T> {
-    pub reviewed_until: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "reviewed_until")]
+    pub reviewed_until: Option<Date>,
     #[serde(alias = "schedule", alias = "jurisdictions")]
     pub entries: Vec<T>,
 }
@@ -82,7 +84,7 @@ pub struct PayrollRateTable<T> {
 #[derive(Debug, Deserialize)]
 pub struct SuperGuaranteeRate {
     #[serde(alias = "from", deserialize_with = "date")]
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub rate: f64,
 }
 
@@ -101,7 +103,7 @@ pub struct RateAbove {
 pub struct PayrollTaxRate {
     pub jurisdiction: String,
     #[serde(alias = "from", deserialize_with = "date")]
-    pub effective_from: NaiveDate,
+    pub effective_from: Date,
     pub rate: f64,
     pub annual_threshold: f64,
     pub annual_deduction: Option<f64>,
@@ -153,9 +155,9 @@ fn fraction(value: f64, field: &str) -> Result<(), String> {
 }
 
 struct MonthlyRole {
-    start: Option<NaiveDate>,
-    end: Option<NaiveDate>,
-    anchor: NaiveDate,
+    start: Option<Date>,
+    end: Option<Date>,
+    anchor: Date,
     annual_salary: f64,
     fte: f64,
     bonus_pct: f64,
@@ -167,21 +169,17 @@ struct MonthlyRole {
     jurisdiction: String,
 }
 
-fn escalation_steps(anchor: NaiveDate, period: NaiveDate, review_month: u32) -> u32 {
+fn escalation_steps(anchor: Date, period: Date, review_month: i8) -> u32 {
     if period <= anchor {
         return 0;
     }
-    let first_year = anchor.year() + i32::from(anchor.month() >= review_month);
-    let last_year = period.year() - i32::from(period.month() < review_month);
+    let first_year = i32::from(anchor.year()) + i32::from(anchor.month() >= review_month);
+    let last_year = i32::from(period.year()) - i32::from(period.month() < review_month);
     u32::try_from(last_year - first_year + 1).unwrap_or(0)
 }
 
 impl MonthlyRole {
-    fn prepare(
-        role: &PayrollRole,
-        leave_rate: f64,
-        first_month: NaiveDate,
-    ) -> Result<Self, String> {
+    fn prepare(role: &PayrollRole, leave_rate: f64, first_month: Date) -> Result<Self, String> {
         name(&role.name)?;
         magnitude(role.annual_salary, "annual_salary")?;
         fraction(role.fte, "fte")?;
@@ -216,15 +214,15 @@ impl MonthlyRole {
         })
     }
 
-    fn active(&self, month: NaiveDate) -> bool {
+    fn active(&self, month: Date) -> bool {
         self.start.is_none_or(|start| month >= start) && self.end.is_none_or(|end| month <= end)
     }
 
-    fn monthly_amounts(&self, day: NaiveDate) -> (f64, f64, f64) {
+    fn monthly_amounts(&self, day: Date) -> (f64, f64, f64) {
         let scale = if self.annual_escalation_rate == 0.0 {
             1.0
         } else {
-            let steps = escalation_steps(self.anchor, day, self.escalation_month);
+            let steps = escalation_steps(self.anchor, day, self.escalation_month as i8);
             if steps == 0 {
                 1.0
             } else {
@@ -244,13 +242,14 @@ impl MonthlyRole {
 
 fn effective<T>(
     table: &PayrollRateTable<T>,
-    day: NaiveDate,
-    from: impl Fn(&T) -> Option<NaiveDate>,
+    day: Date,
+    from: impl Fn(&T) -> Option<Date>,
     missing: impl FnOnce() -> String,
 ) -> Result<&T, String> {
     if let Some(until) = table.reviewed_until.filter(|until| day > *until) {
         return Err(format!(
-            "the schedule was verified only to {until}; re-verify it against its sources and extend reviewed_until before forecasting {day}"
+            "the schedule was verified only to {}; re-verify it against its sources and extend reviewed_until before forecasting {day}",
+            date_text((until.year().into(), until.month(), until.day()))
         ));
     }
     // For equal dates the Python lookup keeps the first supplied row.
@@ -302,7 +301,7 @@ impl PayrollTaxRate {
 fn tax_rate<'t>(
     table: &'t PayrollRateTable<PayrollTaxRate>,
     jurisdiction: &str,
-    day: NaiveDate,
+    day: Date,
 ) -> Result<&'t PayrollTaxRate, String> {
     if !matches!(
         jurisdiction,
@@ -325,7 +324,7 @@ fn tax_rate<'t>(
 #[derive(Default)]
 struct TaxableWages<'a> {
     jurisdictions: BTreeSet<&'a str>,
-    totals: Vec<(NaiveDate, f64)>,
+    totals: Vec<(Date, f64)>,
 }
 
 impl TaxableWages<'_> {
@@ -350,8 +349,9 @@ impl TaxableWages<'_> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 return Err(format!(
-                    "interstate payroll tax is not modelled: wages in {states} pass ${lowest} a year in {}, so each deduction must be apportioned by its share of Australian wages. Use each revenue office's calculator. Setting payroll_tax_registered to false removes payroll tax in every jurisdiction for the whole forecast, so do that only if the employer is not liable in any jurisdiction in any month",
-                    day.format("%Y-%m")
+                    "interstate payroll tax is not modelled: wages in {states} pass ${lowest} a year in {:04}-{:02}, so each deduction must be apportioned by its share of Australian wages. Use each revenue office's calculator. Setting payroll_tax_registered to false removes payroll tax in every jurisdiction for the whole forecast, so do that only if the employer is not liable in any jurisdiction in any month",
+                    day.year(),
+                    day.month()
                 ));
             }
         }
@@ -362,7 +362,7 @@ impl TaxableWages<'_> {
 fn payroll_tax(
     table: &PayrollRateTable<PayrollTaxRate>,
     jurisdiction: &str,
-    day: NaiveDate,
+    day: Date,
     wages: f64,
 ) -> Result<f64, String> {
     let entry = tax_rate(table, jurisdiction, day)?;
@@ -404,7 +404,7 @@ fn payroll_tax(
 }
 
 fn accumulate_roles<'a>(
-    day: NaiveDate,
+    day: Date,
     roles: &'a [MonthlyRole],
     sg_rate: f64,
     payroll_tax_registered: bool,
@@ -437,7 +437,7 @@ fn accumulate_roles<'a>(
 }
 
 fn forecast_month<'a>(
-    day: NaiveDate,
+    day: Date,
     period: &str,
     roles: &'a [MonthlyRole],
     assumptions: PayrollAssumptions,
@@ -526,7 +526,7 @@ pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRo
     fraction(assumptions.lsl_accrual_pct, "lsl_accrual_pct")?;
     let leave_rate = assumptions.annual_leave_weeks / 52.0 + assumptions.lsl_accrual_pct;
     let Some(first_raw) = input.months.first() else {
-        let fallback = NaiveDate::MIN;
+        let fallback = Date::MIN;
         for role in &input.roles {
             MonthlyRole::prepare(role, leave_rate, fallback)?;
         }

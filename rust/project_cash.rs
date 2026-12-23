@@ -1,7 +1,7 @@
 //! Project receipts and costs tied to a reviewed, dated work-in-progress pack.
 use std::{collections::BTreeSet, path::Path};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde_json::{Value as Json, json};
 
 use crate::{
@@ -24,12 +24,7 @@ fn cash(value: &str) -> Check<f64> {
     Ok(number)
 }
 
-fn movement(
-    date: &str,
-    receipt: &str,
-    payment: &str,
-    start: NaiveDate,
-) -> Check<(NaiveDate, f64, f64)> {
+fn movement(date: &str, receipt: &str, payment: &str, start: Date) -> Check<(Date, f64, f64)> {
     let when = parse_date(date)?;
     let (receipt, payment) = (cash(receipt)?, cash(payment)?);
     if receipt < 0.0 || payment < 0.0 || (receipt > 0.0 && payment > 0.0) {
@@ -41,7 +36,7 @@ fn movement(
     Ok((when, receipt, payment))
 }
 
-fn schedule(csv: &str, start: NaiveDate, cfg: &mut Config) -> Result<Vec<Json>, String> {
+fn schedule(csv: &str, start: Date, cfg: &mut Config) -> Result<Vec<Json>, String> {
     let name = "cash-assumptions.csv";
     let mut records = xero_csv::records(Path::new(name), csv, true)
         .filter(|row| !row.as_ref().is_ok_and(|r| r.cells.is_empty()));
@@ -90,8 +85,9 @@ pub fn project_cash(evidence: &str, csv: &str) -> Result<Json, String> {
     }
     let contract = text(&doc, "contract_id")?;
     let start = day(&doc, "as_at")?
-        .succ_opt()
-        .ok_or("Invalid projection start")?;
+        .tomorrow()
+        .ok()
+        .ok_or("window_start outside calendar")?;
     validate_date(start)?;
     let mut cfg = Config {
         opening_cash: cash(text(&doc, "cash_to_date")?)?,

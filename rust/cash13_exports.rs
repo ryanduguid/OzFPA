@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::{
@@ -64,9 +64,9 @@ pub(crate) struct Supplements<'a> {
 pub struct Cash13ExportOptions<'a> {
     pub balance_sheet: &'a Path,
     /// Required for flat exports. If the file prints a day, any supplied date must agree.
-    pub balance_sheet_date: Option<NaiveDate>,
+    pub balance_sheet_date: Option<Date>,
     pub bank_accounts: &'a [&'a str],
-    pub window_start: NaiveDate,
+    pub window_start: Date,
     pub receivables: Option<&'a Path>,
     pub payables: Option<&'a Path>,
     pub bas_accounts: &'a [&'a str],
@@ -95,7 +95,7 @@ pub struct Cash13Export {
 #[derive(Debug, Serialize)]
 pub struct Cash13ExportReceipt {
     pub opening_cash: f64,
-    pub window_start: NaiveDate,
+    pub window_start: Date,
     pub weeks: usize,
     pub receipts: Cash13ExportTotal,
     pub disbursements: Cash13ExportTotal,
@@ -106,8 +106,8 @@ pub struct Cash13ExportReceipt {
 /// Quarterly BAS payment or refund, with its forecast week when included.
 #[derive(Debug, Serialize)]
 pub struct Cash13ExportBas {
-    pub quarter_end: NaiveDate,
-    pub due_date: NaiveDate,
+    pub quarter_end: Date,
+    pub due_date: Date,
     pub amount: f64,
     pub week: Option<u64>,
 }
@@ -127,7 +127,7 @@ pub struct Cash13TaxExport {
 #[derive(Debug, Serialize)]
 pub struct Cash13TaxReceipt<'a> {
     pub opening_cash: f64,
-    pub window_start: NaiveDate,
+    pub window_start: Date,
     pub weeks: usize,
     pub receipts: &'a Cash13ExportTotal,
     pub disbursements: &'a Cash13ExportTotal,
@@ -199,9 +199,9 @@ pub struct Cash13ExportTotal {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cash13TaxPeriod {
-    QuarterEnd(NaiveDate),
-    PeriodEnd(NaiveDate),
-    AsAt(NaiveDate),
+    QuarterEnd(Date),
+    PeriodEnd(Date),
+    AsAt(Date),
 }
 
 /// Opening BAS or PAYG withholding payment or refund, with its forecast week when included.
@@ -209,7 +209,7 @@ pub enum Cash13TaxPeriod {
 pub struct Cash13ExportTax {
     #[serde(flatten)]
     pub period: Cash13TaxPeriod,
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     pub amount: f64,
     pub week: Option<u64>,
 }

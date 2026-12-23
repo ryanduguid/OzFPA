@@ -1,6 +1,6 @@
 //! Roll dated payroll obligations and payments into monthly liabilities.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
@@ -28,11 +28,11 @@ pub struct PayrollEvent {
     pub component: String,
     pub source_period: String,
     #[serde(deserialize_with = "date")]
-    pub obligation_date: NaiveDate,
+    pub obligation_date: Date,
     #[serde(deserialize_with = "date")]
-    pub due_date: NaiveDate,
+    pub due_date: Date,
     #[serde(deserialize_with = "date")]
-    pub cash_date: NaiveDate,
+    pub cash_date: Date,
     pub amount: f64,
 }
 
@@ -216,7 +216,7 @@ pub fn monthly_settlement(config: &str) -> Result<MonthlyTable, String> {
 #[serde(deny_unknown_fields)]
 struct WeeklyInput {
     #[serde(deserialize_with = "date")]
-    window_start: NaiveDate,
+    window_start: Date,
     #[serde(default = "horizon")]
     weeks: usize,
     #[serde(deserialize_with = "non_null")]

@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use calamine::Data;
-use chrono::Timelike;
+use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+use jiff::{SignedDuration, civil::date};
 
-use crate::python_text::float_text;
+use crate::python_text::{date_text, float_text};
 
 const MISSING_TEXT: &[&str] = &[
     "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
@@ -46,26 +46,11 @@ pub(super) fn excel_cell(data: &Data) -> Cell<'_> {
         Data::Int(value) => Cell::Integer(*value),
         Data::Float(value) => Cell::Float(*value),
         Data::Bool(value) => Cell::Bool(*value),
-        Data::DateTime(value) if value.is_duration() => {
-            value.as_duration().map_or(Cell::Empty, |duration| {
-                Cell::Temporal(TemporalKind::Duration, duration_label(duration))
-            })
-        }
-        Data::DateTime(value) => value.as_datetime().map_or(Cell::Empty, |date| {
-            let (kind, mut text) = if (0.0..1.0).contains(&value.as_f64()) {
-                (TemporalKind::Time, date.format("%H:%M:%S").to_string())
-            } else {
-                (
-                    TemporalKind::DateTime,
-                    date.format("%Y-%m-%d %H:%M:%S").to_string(),
-                )
-            };
-            if date.nanosecond() != 0 {
-                use std::fmt::Write;
-                write!(text, ".{:06}", date.nanosecond() / 1_000).expect("writing to String");
-            }
-            Cell::Temporal(kind, text)
-        }),
+        Data::DateTime(value) if value.is_duration() => Cell::Temporal(
+            TemporalKind::Duration,
+            duration_label(whole_millis(value.as_f64())),
+        ),
+        Data::DateTime(value) => excel_datetime(value),
         Data::DateTimeIso(text) => {
             if text.contains(['T', ' ']) {
                 Cell::Temporal(TemporalKind::DateTime, text.replacen('T', " ", 1))
@@ -79,10 +64,45 @@ pub(super) fn excel_cell(data: &Data) -> Cell<'_> {
     }
 }
 
-fn duration_label(duration: chrono::TimeDelta) -> String {
+fn whole_millis(days: f64) -> i64 {
+    (days * 86_400_000.0).round() as i64
+}
+
+fn excel_datetime(value: &ExcelDateTime) -> Cell<'static> {
     use std::fmt::Write;
 
-    let millis = duration.num_milliseconds();
+    let raw = value.as_f64();
+    let serial = if *value == ExcelDateTime::new(raw, ExcelDateTimeType::DateTime, true) {
+        raw + 1_462.0
+    } else {
+        raw
+    };
+    // Excel counts a 29 February 1900 that the calendar lacks, so earlier serials fall a day short.
+    let serial = if serial >= 60.0 { serial } else { serial + 1.0 };
+    let elapsed = SignedDuration::from_millis(whole_millis(serial));
+    let Ok(time) = date(1899, 12, 30).at(0, 0, 0, 0).checked_add(elapsed) else {
+        // No date can hold it, so keep the number in the file.
+        return Cell::Float(raw);
+    };
+    let mut text = format!(
+        "{:02}:{:02}:{:02}",
+        time.hour(),
+        time.minute(),
+        time.second()
+    );
+    if time.millisecond() != 0 {
+        write!(text, ".{:03}000", time.millisecond()).expect("writing to String");
+    }
+    if (0.0..1.0).contains(&raw) {
+        return Cell::Temporal(TemporalKind::Time, text);
+    }
+    let day = date_text((time.year().into(), time.month(), time.day()));
+    Cell::Temporal(TemporalKind::DateTime, format!("{day} {text}"))
+}
+
+fn duration_label(millis: i64) -> String {
+    use std::fmt::Write;
+
     let days = millis.div_euclid(86_400_000);
     let rest = millis.rem_euclid(86_400_000);
     let mut label = if days == 0 {

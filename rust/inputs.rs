@@ -1,11 +1,13 @@
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{collections::BTreeMap, fmt, ops::RangeInclusive};
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::civil::Date;
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{DeserializeOwned, Error},
+    de::{DeserializeOwned, Error, Visitor},
 };
 use yaml_serde::Value;
+
+use crate::python_text::{DateFields, date_fields, date_text, to_date};
 
 // Deserialising a tagged week key can erase the tag and overwrite a payment.
 fn tagged(value: &Value) -> bool {
@@ -44,12 +46,12 @@ pub fn non_null<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Res
     Option::deserialize(input)?.ok_or_else(|| D::Error::custom("expected a collection, found null"))
 }
 
-pub fn date<'de, D: Deserializer<'de>>(input: D) -> Result<NaiveDate, D::Error> {
+pub fn date<'de, D: Deserializer<'de>>(input: D) -> Result<Date, D::Error> {
     let text = String::deserialize(input)?;
     parse_date(&text).map_err(D::Error::custom)
 }
 
-pub fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
+pub fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Date>, D::Error> {
     Option::<String>::deserialize(input)?
         .as_deref()
         .map(parse_date)
@@ -57,13 +59,66 @@ pub fn iso_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>
         .map_err(D::Error::custom)
 }
 
-pub fn parse_date(text: &str) -> Result<NaiveDate, &'static str> {
+pub fn parse_date(text: &str) -> Result<Date, &'static str> {
     let invalid = "expected YYYY-MM-DD in years 1 to 9999";
-    let day: NaiveDate = text.parse().map_err(|_| invalid)?;
+    let day: Date = text.parse().map_err(|_| invalid)?;
     if day.year() < 1 || day.year() > 9999 || day.to_string() != text {
         return Err(invalid);
     }
     Ok(day)
+}
+
+struct SpacedDate(DateFields);
+
+impl<'de> Deserialize<'de> for SpacedDate {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Text;
+
+        impl Visitor<'_> for Text {
+            type Value = SpacedDate;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a formatted date string")
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<SpacedDate, E> {
+                date_fields(text).map(SpacedDate).map_err(E::custom)
+            }
+        }
+
+        input.deserialize_str(Text)
+    }
+}
+
+impl SpacedDate {
+    fn held(self) -> Result<Date, String> {
+        to_date(self.0)
+            .ok_or_else(|| format!("{} is outside years -9999 to 9999", date_text(self.0)))
+    }
+}
+
+/// Read a date in the spellings `date_fields` accepts, such as `2027-6-30`.
+pub(crate) fn spaced_date<'de, D: Deserializer<'de>>(input: D) -> Result<Date, D::Error> {
+    SpacedDate::deserialize(input)?
+        .held()
+        .map_err(D::Error::custom)
+}
+
+/// Read an optional last reviewed date as `spaced_date` does. One after 9999
+/// covers every month that a forecast can name, as the last day of 9999 does.
+pub(crate) fn reviewed_until<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Date>, D::Error> {
+    Option::<SpacedDate>::deserialize(input)?
+        .map(|day| {
+            if day.0.0 > 9999 {
+                Ok(Date::MAX)
+            } else {
+                day.held()
+            }
+        })
+        .transpose()
+        .map_err(D::Error::custom)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -94,7 +149,7 @@ pub struct Config {
     #[serde(default)]
     pub min_liquidity: Option<f64>,
     #[serde(default, deserialize_with = "iso_date")]
-    pub window_start: Option<NaiveDate>,
+    pub window_start: Option<Date>,
     /// What the reader must check, such as a payment left out. The workbook
     /// and command output repeat these.
     #[serde(
@@ -109,8 +164,8 @@ pub fn horizon() -> usize {
     13
 }
 
-pub(crate) fn window_week(day: NaiveDate, start: NaiveDate, weeks: usize) -> Option<u64> {
-    let week = u64::try_from((day - start).num_days()).ok()? / 7 + 1;
+pub(crate) fn window_week(day: Date, start: Date, weeks: usize) -> Option<u64> {
+    let week = u64::try_from((day - start).get_days()).ok()? / 7 + 1;
     (week <= weeks as u64).then_some(week)
 }
 
@@ -164,7 +219,7 @@ pub struct Flow {
     #[serde(default)]
     pub recurrence: Recurrence,
     #[serde(default, deserialize_with = "iso_date")]
-    pub anchor_date: Option<NaiveDate>,
+    pub anchor_date: Option<Date>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -220,21 +275,20 @@ impl Flow {
         }
     }
 
-    fn shifted_anchor(&self, delay: u64) -> Result<NaiveDate, String> {
+    fn shifted_anchor(&self, delay: u64) -> Result<Date, String> {
         let anchor = self.anchor_date.ok_or("missing anchor_date")?;
         if !(1..=9999).contains(&anchor.year()) {
             return Err("anchor_date outside calendar".into());
         }
         let days = delay.checked_mul(7).ok_or("delay too large")?;
-        anchor
-            .checked_add_days(Days::new(days))
+        crate::calendar::add_days(anchor, i64::try_from(days).map_err(|_| "delay too large")?)
             .filter(|day| day.year() <= 9999)
             .ok_or_else(|| "delay outside calendar".into())
     }
 
     fn adjusted(
         &self,
-        window: Option<NaiveDate>,
+        window: Option<Date>,
         change: Option<&Change>,
     ) -> Result<Adjustment, String> {
         name(&self.name)?;
@@ -263,7 +317,7 @@ impl Flow {
         })
     }
 
-    pub(crate) fn normalise(&mut self, window: Option<NaiveDate>) -> Result<(), String> {
+    pub(crate) fn normalise(&mut self, window: Option<Date>) -> Result<(), String> {
         self.adjusted(window, None)?;
         let clean = trim_name(&self.name);
         if clean.len() != self.name.len() {
@@ -274,7 +328,7 @@ impl Flow {
 
     pub fn post(
         &self,
-        window: Option<NaiveDate>,
+        window: Option<Date>,
         change: Option<&Change>,
         weeks: usize,
         mut post: impl FnMut(usize, f64),
@@ -315,7 +369,7 @@ impl Flow {
 
     pub(crate) fn changed(
         &self,
-        window: Option<NaiveDate>,
+        window: Option<Date>,
         change: Option<&Change>,
     ) -> Result<Self, String> {
         let Adjustment {
@@ -340,10 +394,10 @@ impl Flow {
 struct Adjustment {
     amount: f64,
     delay: u64,
-    dates: Option<(NaiveDate, NaiveDate)>,
+    dates: Option<(Date, Date)>,
 }
 
-pub(crate) fn validate_date(day: NaiveDate) -> Result<(), String> {
+pub(crate) fn validate_date(day: Date) -> Result<(), String> {
     if !(1..=9999).contains(&day.year()) {
         return Err("window_start outside calendar".into());
     }
@@ -351,14 +405,14 @@ pub(crate) fn validate_date(day: NaiveDate) -> Result<(), String> {
 }
 
 fn calendar_weeks(
-    window: NaiveDate,
-    anchor: NaiveDate,
+    window: Date,
+    anchor: Date,
     step: u32,
     weeks: RangeInclusive<u64>,
     mut add: impl FnMut(u64),
 ) {
     for day in calendar_dates(anchor, window, step) {
-        let week = (day - window).num_days().div_euclid(7) + 1;
+        let week = i64::from((day - window).get_days()).div_euclid(7) + 1;
         if week > *weeks.end() as i64 {
             break;
         }
@@ -371,15 +425,15 @@ fn calendar_weeks(
 }
 
 // Offset the original date each time. February must not reset a 31st anchor.
-pub(crate) fn calendar_dates(
-    anchor: NaiveDate,
-    start: NaiveDate,
-    step: u32,
-) -> impl Iterator<Item = NaiveDate> {
-    let month = |day: NaiveDate| day.year() as u32 * 12 + day.month0();
+pub(crate) fn calendar_dates(anchor: Date, start: Date, step: u32) -> impl Iterator<Item = Date> {
+    let month = |day: Date| day.year() as u32 * 12 + ((day.month() - 1) as u32);
     let elapsed = month(start).saturating_sub(month(anchor));
     (elapsed / step..)
-        .map_while(move |n| anchor.checked_add_months(Months::new(n * step)))
+        .map_while(move |n| {
+            i64::from(n)
+                .checked_mul(i64::from(step))
+                .and_then(|m| crate::calendar::add_months(anchor, m))
+        })
         .take_while(|day| day.year() <= 9999)
         .skip_while(move |day| *day < start)
 }

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use yaml_serde::Value;
 
@@ -27,7 +27,7 @@ struct Pays(#[serde(deserialize_with = "objects")] Vec<Pay>);
 struct Pay {
     role_name: String,
     #[serde(deserialize_with = "date")]
-    payday: NaiveDate,
+    payday: Date,
     earnings: String,
     pay_period: String,
     scale: u8,
@@ -61,7 +61,7 @@ impl Pay {
     }
 
     fn year(&self) -> String {
-        let start = self.payday.year() - i32::from(self.payday.month() < 7);
+        let start = i32::from(self.payday.year()) - i32::from(self.payday.month() < 7);
         format!("{start}-{:02}", (start + 1) % 100)
     }
 
