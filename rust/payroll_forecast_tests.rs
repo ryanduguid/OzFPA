@@ -97,7 +97,7 @@ roles:
     assert!(
         payroll_forecast_from_config(source)
             .unwrap_err()
-            .contains("SA interstate")
+            .contains("wages in NSW, SA")
     );
     let unregistered = format!("{source}\nassumptions: {{payroll_tax_registered: false}}\n");
     let rows = payroll_forecast_from_config(
@@ -326,7 +326,68 @@ fn applies_nt_deduction_taper_and_refuses_interstate_nt_wages() {
     assert!(
         payroll_forecast_from_config(mixed)
             .unwrap_err()
-            .contains("NT interstate")
+            .contains("wages in NSW, NT")
+    );
+}
+
+#[test]
+fn matches_the_annual_worksheets_or_refuses_wages_above_a_taper_or_further_rate() {
+    let months = [
+        "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02",
+        "2027-03", "2027-04", "2027-05", "2027-06",
+    ];
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../tests/fixtures/payroll_tax_worksheets.json"
+    ))
+    .unwrap();
+    let cases = fixture["results"].as_array().unwrap();
+    assert_eq!(cases.len(), 48);
+    let mut refused = 0;
+    for case in cases {
+        let state = case["jurisdiction"].as_str().unwrap();
+        let wages = case["annual_wages"].as_f64().unwrap();
+        let config = json!({
+            "months": months,
+            "roles": [{"name": "Team", "annual_salary": wages / 1.12, "jurisdiction": state}],
+        });
+        let limit = match state {
+            "VIC" => 3_000_000.0,
+            "QLD" => 1_300_000.0,
+            "WA" => 1_000_000.0,
+            "TAS" => 2_000_000.0,
+            _ => f64::INFINITY,
+        };
+        let result = payroll_forecast_from_config(&config.to_string());
+        if wages > limit {
+            let error = result.unwrap_err();
+            let reason = format!("{state} payroll tax on annual wages above ${limit} needs");
+            assert!(error.contains(&reason), "{case}: {error}");
+            refused += 1;
+        } else {
+            let total: f64 = result.unwrap().iter().map(|r| r.payroll.payroll_tax).sum();
+            assert_eq!(
+                format!("{total:.2}"),
+                case["total"].as_str().unwrap(),
+                "{case}"
+            );
+        }
+    }
+    assert_eq!(refused, 19);
+}
+
+#[test]
+fn refuses_wages_in_two_jurisdictions() {
+    let config = json!({
+        "months": ["2026-07"],
+        "roles": [
+            {"name": "Brisbane", "annual_salary": 3_000_000.0 / 1.12, "jurisdiction": "QLD"},
+            {"name": "Sydney", "annual_salary": 3_000_000.0 / 1.12, "jurisdiction": "NSW"},
+        ],
+    });
+    assert!(
+        payroll_forecast_from_config(&config.to_string())
+            .unwrap_err()
+            .contains("wages in NSW, QLD need each deduction apportioned")
     );
 }
 

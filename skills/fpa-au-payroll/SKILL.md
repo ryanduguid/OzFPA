@@ -23,7 +23,7 @@ description: Use when forecasting payroll costs for an Australian employer - sup
        Role(name="Senior 2", annual_salary=140000, jurisdiction="VIC",
             start_month="2026-10", bonus_pct=0.10),
        Role(name="Eligible labour contractor", annual_salary=90000,
-            contractor=True, sg_eligible=True),
+            jurisdiction="VIC", contractor=True, sg_eligible=True),
    ]
    frame = payroll_forecast(roles, fy_month_range(2027), PayrollAssumptions())
    ```
@@ -48,22 +48,22 @@ carrying the last entry forward is not evidence that it remains applicable.
 
 ## Known simplifications (state these to the user)
 
-- Payroll tax outside SA and NT: marginal rate above annual threshold / 12
-  per month. Grouping provisions, interstate apportionment, QLD deduction
-  taper, WA diminishing threshold, VIC surcharge tiers are NOT modelled. For
-  a grouped or multi-state employer, generate a company-specific
-  calculator and register it as an entrypoint.
+- Payroll tax: each month's wages multiplied by 12 choose the deduction and
+  rate, so uneven wages do not add up to the annual return where either
+  changes with wages. Grouping provisions, regional rates and the ACT rates
+  above AUD 20m are NOT modelled, and taxable wages in 2 or more jurisdictions
+  are refused. For a grouped or multi-state employer, generate a
+  company-specific calculator and register it as an entrypoint.
 - SA: the forecast separates the liability threshold from the deduction and
   ramps the rate using each month's wages multiplied by 12. Use it for an
-  ungrouped SA-only employer with a steady full-year wage run rate. Mixed
-  SA/interstate wages are refused. Use an entity-specific calculator for
-  grouping, apportionment, part-year adjustments and annual reconciliation.
+  ungrouped SA-only employer with a steady full-year wage run rate. Use an
+  entity-specific calculator for grouping, part-year adjustments and annual
+  reconciliation.
 - NT: the AUD 2.5m annual deduction reduces by AUD 1 for every AUD 2 of
   annualised taxable wages above AUD 2.5m (zero at AUD 7.5m or more), using
   each month's wages multiplied by 12. Use it for an ungrouped NT-only
-  employer with a steady full-year wage run rate. Mixed NT/interstate wages
-  are refused. Use an entity-specific calculator for grouping, apportionment,
-  part-year adjustments, annual reconciliation and the 1 July 2026 6.5% rate
+  employer with a steady full-year wage run rate. Use an entity-specific
+  calculator for grouping, part-year adjustments, annual reconciliation and the 1 July 2026 6.5% rate
   for employers or groups with Australia-wide wages of AUD 100m or more.
 - SG maximum contribution base not modelled (quarterly before 1 July 2026,
   annual from that date; only matters above AUD 62,500 of ordinary time

@@ -15,21 +15,20 @@ Forecast-grade simplifications, stated openly:
   annual from that date) is not modelled.
 - Contractor status determines leave provisions, not SG eligibility.
   Establish SG eligibility separately, including the labour-contract rules.
-- Outside SA and NT, payroll tax applies the jurisdiction's marginal rate to taxable wages
-  (gross + super, which is how the Acts define taxable wages) above the
-  annual threshold, apportioned monthly. Grouping provisions, interstate
-  apportionment, QLD's deduction taper and WA's diminishing threshold
-  are not modelled beyond the threshold itself; encode entity-specific
-  treatment in a generated skill when it matters.
-- SA separates the registration threshold from the deduction and ramps
-  the rate using each month's wages multiplied by 12. NT tapers its
-  $2.5m deduction by $1 for every $2 of annualised wages above $2.5m
-  (zero at $7.5m+). Both assume an ungrouped single-jurisdiction employer
-  with a steady full-year wage run rate; neither calculates an annual
-  reconciliation, a statutory monthly return, part-year adjustments or
-  the NT $100m+ large-employer tier. Mixed SA/interstate or NT/interstate
-  taxable wages anywhere in the forecast are refused because deduction
-  apportionment is not modelled.
+- Payroll tax applies to taxable wages (gross + super, which is how the Acts
+  define taxable wages) for an ungrouped employer with wages in one
+  jurisdiction. Taxable wages in 2 or more jurisdictions anywhere in the
+  forecast are refused, because each deduction would have to be apportioned.
+- Each month's wages are multiplied by 12 to choose the threshold, deduction
+  and rate, and a twelfth of the resulting annual tax is that month's cost.
+  Months are not rounded. 12 equal months add up to the annual liability;
+  uneven or part-year wages do not where a deduction or rate changes with
+  wages. There is no annual reconciliation or statutory monthly return.
+- VIC, QLD, WA and NT reduce the deduction as wages rise, SA ramps the rate,
+  QLD charges a higher rate above $6.5m, TAS has 2 rates, and VIC surcharges
+  and the QLD mental health levy apply above $10m. Regional rates, the ACT
+  rates above $20m ($50m before 1 July 2026) and the NT $100m+ rate are not
+  modelled.
 - Leave provisions are accrual percentages of gross wages, not cash.
   The cash view excludes them; the P&L view includes them.
 """
@@ -140,27 +139,41 @@ def _escalation_steps(anchor: pd.Period, period: pd.Period, review_month: int) -
     return max(0, last_year - first_year + 1)
 
 
-def _payroll_tax_amount(entry: PayrollTaxEntry, taxable: float) -> float:
+def _annual_excess(taxable: float, start: float) -> float:
+    """Annualised wages above `start`, or nil."""
     annualised_wages = taxable * _MONTHS_PER_YEAR
-    if annualised_wages <= entry.annual_threshold:
+    if isfinite(annualised_wages):
+        return max(0.0, annualised_wages - start)
+    # Fuse the product and subtraction when the excess could still fit.
+    try:
+        return max(0.0, fma(taxable, _MONTHS_PER_YEAR, -start))
+    except OverflowError:
+        return inf
+
+
+def _payroll_tax_amount(entry: PayrollTaxEntry, taxable: float) -> float:
+    if taxable * _MONTHS_PER_YEAR <= entry.annual_threshold:
         return 0.0
     deduction = (
         entry.annual_threshold if entry.annual_deduction is None else entry.annual_deduction
     )
     rate = entry.rate
-    if entry.annual_rate_ramp_width or entry.deduction_taper_rate:
-        excess = annualised_wages - entry.annual_threshold
-        if not isfinite(annualised_wages):
-            # Fuse the product and subtraction when the excess could still fit.
-            try:
-                excess = fma(taxable, _MONTHS_PER_YEAR, -entry.annual_threshold)
-            except OverflowError:
-                excess = inf
-        if entry.annual_rate_ramp_width:
-            rate *= min(1.0, excess / entry.annual_rate_ramp_width)
-        if entry.deduction_taper_rate:
-            deduction = max(0.0, deduction - excess * entry.deduction_taper_rate)
-    return max(0.0, taxable - deduction / _MONTHS_PER_YEAR) * rate
+    # The half-cent stops float noise from moving wages at the limit past it.
+    if entry.higher_rate and _annual_excess(taxable, entry.higher_rate.above) > 0.005:
+        rate = entry.higher_rate.rate
+    if entry.annual_rate_ramp_width:
+        rate *= min(1.0, _annual_excess(taxable, entry.annual_threshold) / entry.annual_rate_ramp_width)
+    if entry.deduction_taper_rate:
+        start = (
+            entry.annual_threshold
+            if entry.deduction_taper_from is None
+            else entry.deduction_taper_from
+        )
+        deduction = max(0.0, deduction - _annual_excess(taxable, start) * entry.deduction_taper_rate)
+    tax = max(0.0, taxable - deduction / _MONTHS_PER_YEAR) * rate
+    for extra in entry.extra_rates:
+        tax += max(0.0, taxable - extra.above / _MONTHS_PER_YEAR) * extra.rate
+    return tax
 
 
 def payroll_forecast(
@@ -246,12 +259,13 @@ def payroll_forecast(
             taxable_jurisdictions.update(
                 key for key, amount in taxable_by_jurisdiction.items() if amount > 0
             )
-            for state in ("SA", "NT"):
-                if state in taxable_jurisdictions and len(taxable_jurisdictions) > 1:
-                    raise ValueError(
-                        f"{state} interstate payroll tax requires deduction apportionment; "
-                        "use an entity-specific calculator"
-                    )
+            if len(taxable_jurisdictions) > 1:
+                raise ValueError(
+                    f"interstate payroll tax is not modelled: wages in "
+                    f"{', '.join(sorted(taxable_jurisdictions))} need each deduction apportioned "
+                    "by its share of Australian wages. Use each revenue office's calculator, or "
+                    "set payroll_tax_registered=False if the employer is not liable"
+                )
             for jurisdiction, taxable in taxable_by_jurisdiction.items():
                 entry = payroll_tax_at(payroll_tax_table, jurisdiction, period)
                 payroll_tax += _payroll_tax_amount(entry, taxable)

@@ -38,8 +38,21 @@ class RateEntry(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class RateAbove(BaseModel):
+    """A rate that applies once annual wages pass `above`."""
+
+    above: float = Field(ge=0)
+    rate: float = Field(ge=0, le=1)
+
+
 class PayrollTaxEntry(BaseModel):
-    """One jurisdiction's payroll tax settings from an effective date."""
+    """One jurisdiction's payroll tax settings from an effective date.
+
+    The deduction reduces by `deduction_taper_rate` for each dollar of annual
+    wages above `deduction_taper_from` (`annual_threshold` when unset).
+    `higher_rate` replaces `rate` on all wages; each of `extra_rates` is added
+    to the wages above its own level only.
+    """
 
     jurisdiction: str
     effective_from: date = Field(alias="from")
@@ -48,6 +61,9 @@ class PayrollTaxEntry(BaseModel):
     annual_deduction: float | None = Field(default=None, ge=0)
     annual_rate_ramp_width: float = Field(default=0, ge=0)
     deduction_taper_rate: float = Field(default=0.0, ge=0, le=1)
+    deduction_taper_from: float | None = Field(default=None, ge=0)
+    higher_rate: RateAbove | None = None
+    extra_rates: tuple[RateAbove, ...] = ()
     notes: str = ""
     source_url: str = ""
 

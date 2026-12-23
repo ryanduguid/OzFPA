@@ -3,10 +3,14 @@
 # SA deduction and rate formula rechecked on 2026-09-10 against Payroll
 # Tax Act 2009, Schedule 1 clauses 2 and 5, and Schedule 2 clause 5:
 # https://www.legislation.sa.gov.au/_legislation-documents/lz/c/a/payroll-tax-act-2009/current/2009.22.auth.pdf
-# Simplifications documented in pyfpa/au/payroll.py: grouping, interstate
-# apportionment, QLD deduction taper, WA diminishing threshold, VIC/QLD
-# surcharge tiers and ACT rate tiers are NOT modelled beyond the base
-# rate + threshold; encode entity-specific treatment in a generated skill.
+# VIC, QLD, WA and TAS rates, deductions, surcharges and levy rechecked on
+# 2026-12-23 at the source_url and rule_urls given in each entry.
+# Limits documented in pyfpa/au/payroll.py: grouping, interstate wages,
+# regional rates and the ACT and NT large-employer rates are NOT modelled.
+# deduction_taper_from: annual wages above which the deduction reduces
+# (annual_threshold when absent). higher_rate replaces rate on all wages.
+# extra_rates are added to the wages above each level. The Rust forecast
+# refuses wages above any of these 3 levels.
 # The maintainer verified this table to the date below. A lookup after it
 # raises until the sources are re-checked and the date is moved.
 reviewed_until: 2027-06-30
@@ -24,35 +28,54 @@ jurisdictions:
     from: 2025-07-01
     rate: 0.0485
     annual_threshold: 1000000
+    deduction_taper_rate: 0.5
+    deduction_taper_from: 3000000
+    extra_rates:
+      - {above: 10000000, rate: 0.01}
+      - {above: 100000000, rate: 0.01}
     notes: >-
       Free threshold $1m from 1 July 2025 (deduction phases out at 50%
-      between $3m and $5m Australian wages; none above $5m). Regional
-      employer rate 1.2125%. Surcharges on Victorian share above $10m
-      Australian wages: mental health and wellbeing 0.5% (+0.5% above
-      $100m) plus COVID-19 debt surcharge mirroring those tiers to
-      30 Jun 2033 (combined 1% / 2%). Surcharges not modelled.
-      Unchanged at 1 July 2026.
+      between $3m and $5m Australian wages; none above $5m), for 2025-26
+      and each later year. Regional employer rate 1.2125% not modelled.
+      Surcharges on Victorian wages above $10m: mental health and
+      wellbeing 0.5% (+0.5% above $100m) plus COVID-19 debt surcharge
+      mirroring those tiers to 30 Jun 2033 (combined 1% / 2%).
     source_url: https://www.sro.vic.gov.au/about-us/rates-and-statistics/current-rates/payroll-tax-current-rates
+    rule_urls:
+      - https://www.sro.vic.gov.au/businesses-and-organisations/payroll-tax/thresholds-and-grouping/threshold-and-phase-out-rate
+      - https://www.sro.vic.gov.au/businesses-and-organisations/payroll-tax/thresholds-and-grouping/payroll-tax-surcharges
   - jurisdiction: QLD
     from: 2024-07-01
     rate: 0.0475
     annual_threshold: 1300000
+    deduction_taper_rate: 0.14285714285714285  # 1/7
+    deduction_taper_from: 1300000
+    higher_rate: {above: 6500000, rate: 0.0495}
+    extra_rates:
+      - {above: 10000000, rate: 0.0025}
+      - {above: 100000000, rate: 0.005}
     notes: >-
       4.75% for employers/groups with Australian taxable wages of $6.5m
-      or less, 4.95% above; $1.3m deduction reduces $1 per $7 of wages
-      above the threshold, zero at $10.4m. Regional employer 1% rate
-      discount to 30 June 2030 and mental health levy (0.25% above $10m,
-      +0.5% above $100m) not modelled.
+      or less, 4.95% on all wages above that (Payroll Tax Act 1971 s 10);
+      $1.3m deduction reduces $1 per $7 of wages above the threshold,
+      zero at $10.4m, since 1 January 2023 (s 29). Mental health levy
+      0.25% above $10m, +0.5% above $100m (s 43I). Regional employer 1%
+      rate discount to 30 June 2030 not modelled.
     source_url: https://qro.qld.gov.au/payroll-tax/calculate/rates-thresholds/
+    rule_urls:
+      - https://qro.qld.gov.au/payroll-tax/calculate/deductions/
+      - https://qro.qld.gov.au/payroll-tax/mental-health-levy/calculating/
+      - https://www.legislation.qld.gov.au/view/whole/html/inforce/current/act-1971-037
   - jurisdiction: WA
     from: 2024-07-01
     rate: 0.055
     annual_threshold: 1000000
+    deduction_taper_rate: 0.15384615384615385  # 2/13
+    deduction_taper_from: 1000000
     notes: >-
       Flat 5.5% on WA taxable wages. Tax-free threshold diminishes
       between $1m and $7.5m at 2/13 (threshold falls $2 per $13 of
-      wages over $1m; none at $7.5m+). Diminishing mechanics not
-      modelled. Tiered rates above $100m ended 30 June 2023.
+      wages over $1m; none at $7.5m+). Unchanged since 1 July 2023. Tiered rates above $100m ended 30 June 2023.
     source_url: https://www.wa.gov.au/government/multi-step-guides/payroll-tax-employer-guide/calculation-payroll-tax-employer-guide
   - jurisdiction: SA
     from: 2024-07-01
@@ -72,15 +95,17 @@ jurisdictions:
     source_url: https://www.revenuesa.sa.gov.au/payrolltax/rates-and-thresholds
   - jurisdiction: TAS
     from: 2024-07-01
-    rate: 0.061
+    rate: 0.04
     annual_threshold: 1250000
+    extra_rates:
+      - {above: 2000000, rate: 0.021}  # 6.1% less 4%
     notes: >-
-      Two-rate structure, unchanged since 1 July 2018 and confirmed for
-      2025-26 and 2026-27: 0% to $1.25m, 4.0% from $1.25m to $2m, 6.1%
-      above $2m. Modelled at the top rate above the threshold
-      (conservative; overstates tax for employers in the $1.25m-$2m
-      band - encode the 4% band in a generated skill when it matters).
+      Two-rate structure for each financial year from 1 July 2018
+      (Payroll Tax Act 2008 Schedule 1): 0% to $1.25m, 4.0% from $1.25m
+      to $2m, 6.1% above $2m.
     source_url: https://www.sro.tas.gov.au/payroll-tax/rates-thresholds
+    rule_urls:
+      - https://www.legislation.tas.gov.au/view/whole/html/inforce/current/act-2008-016
   - jurisdiction: ACT
     from: 2024-07-01
     rate: 0.0685
