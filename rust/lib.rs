@@ -203,7 +203,7 @@ pub use payroll_events::{
 };
 pub use payroll_forecast::{
     PayrollAssumptions, PayrollForecast, PayrollForecastRow, PayrollRateTable, PayrollRole,
-    PayrollTaxRate, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
+    PayrollTaxRate, RateAbove, SuperGuaranteeRate, payroll_forecast, payroll_forecast_from_config,
 };
 pub use portfolio::{
     APPROVAL_STATEMENT, ApprovalScope, AttestedPriorValidation, BestSnapshot,

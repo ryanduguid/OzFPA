@@ -86,7 +86,17 @@ pub struct SuperGuaranteeRate {
     pub rate: f64,
 }
 
+/// A rate that applies once annual wages pass `above`.
+#[derive(Debug, Deserialize)]
+pub struct RateAbove {
+    pub above: f64,
+    pub rate: f64,
+}
+
 /// A jurisdiction's forecast threshold, deduction and rate from an inclusive date.
+///
+/// Wages above `deduction_taper_from`, `higher_rate`, any of `extra_rates` or `refuse_above`
+/// are refused.
 #[derive(Debug, Deserialize)]
 pub struct PayrollTaxRate {
     pub jurisdiction: String,
@@ -99,6 +109,11 @@ pub struct PayrollTaxRate {
     pub annual_rate_ramp_width: f64,
     #[serde(default)]
     pub deduction_taper_rate: f64,
+    pub deduction_taper_from: Option<f64>,
+    pub higher_rate: Option<RateAbove>,
+    #[serde(default)]
+    pub extra_rates: Vec<RateAbove>,
+    pub refuse_above: Option<f64>,
 }
 
 /// The requested months, roles and optional overrides for a payroll forecast.
@@ -258,7 +273,89 @@ impl PayrollTaxRate {
             magnitude(deduction, "annual_deduction")?;
         }
         magnitude(self.annual_rate_ramp_width, "annual_rate_ramp_width")?;
-        fraction(self.deduction_taper_rate, "deduction_taper_rate")
+        fraction(self.deduction_taper_rate, "deduction_taper_rate")?;
+        if let Some(from) = self.deduction_taper_from {
+            magnitude(from, "deduction_taper_from")?;
+        }
+        if let Some(above) = self.refuse_above {
+            magnitude(above, "refuse_above")?;
+        }
+        for step in self.higher_rate.iter().chain(&self.extra_rates) {
+            magnitude(step.above, "above")?;
+            fraction(step.rate, "payroll tax rate")?;
+        }
+        Ok(())
+    }
+
+    /// Annual wages above which this forecast does not calculate the tax.
+    fn limit(&self) -> f64 {
+        self.higher_rate
+            .iter()
+            .chain(&self.extra_rates)
+            .map(|step| step.above)
+            .chain(self.deduction_taper_from)
+            .chain(self.refuse_above)
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+fn tax_rate<'t>(
+    table: &'t PayrollRateTable<PayrollTaxRate>,
+    jurisdiction: &str,
+    day: NaiveDate,
+) -> Result<&'t PayrollTaxRate, String> {
+    if !matches!(
+        jurisdiction,
+        "NSW" | "VIC" | "QLD" | "WA" | "SA" | "TAS" | "ACT" | "NT"
+    ) {
+        return Err(format!("unknown jurisdiction {jurisdiction:?}"));
+    }
+    effective(
+        table,
+        day,
+        |entry| {
+            (entry.jurisdiction.trim().to_uppercase() == jurisdiction)
+                .then_some(entry.effective_from)
+        },
+        || format!("no {jurisdiction} payroll tax entry effective on {day}"),
+    )
+}
+
+/// The jurisdictions with taxable wages so far, and each month's total across them.
+#[derive(Default)]
+struct TaxableWages<'a> {
+    jurisdictions: BTreeSet<&'a str>,
+    totals: Vec<(NaiveDate, f64)>,
+}
+
+impl TaxableWages<'_> {
+    /// Refuse wages in 2 or more jurisdictions once any month passes their lowest threshold.
+    fn require_apportionable(
+        &self,
+        table: &PayrollRateTable<PayrollTaxRate>,
+    ) -> Result<(), String> {
+        if self.jurisdictions.len() < 2 {
+            return Ok(());
+        }
+        for &(day, total) in &self.totals {
+            let mut lowest = f64::INFINITY;
+            for jurisdiction in &self.jurisdictions {
+                lowest = lowest.min(tax_rate(table, jurisdiction, day)?.annual_threshold);
+            }
+            if total * MONTHS - lowest > 0.005 {
+                let states = self
+                    .jurisdictions
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "interstate payroll tax is not modelled: wages in {states} pass ${lowest} a year in {}, so each deduction must be apportioned by its share of Australian wages. Use each revenue office's calculator. Setting payroll_tax_registered to false removes payroll tax in every jurisdiction for the whole forecast, so do that only if the employer is not liable in any jurisdiction in any month",
+                    day.format("%Y-%m")
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -268,29 +365,28 @@ fn payroll_tax(
     day: NaiveDate,
     wages: f64,
 ) -> Result<f64, String> {
-    if !matches!(
-        jurisdiction,
-        "NSW" | "VIC" | "QLD" | "WA" | "SA" | "TAS" | "ACT" | "NT"
-    ) {
-        return Err(format!("unknown jurisdiction {jurisdiction:?}"));
-    }
-    let entry = effective(
-        table,
-        day,
-        |entry| {
-            (entry.jurisdiction.trim().to_uppercase() == jurisdiction)
-                .then_some(entry.effective_from)
-        },
-        || format!("no {jurisdiction} payroll tax entry effective on {day}"),
-    )?;
+    let entry = tax_rate(table, jurisdiction, day)?;
     magnitude(wages, "monthly payroll tax wages")?;
     let annualised = wages * MONTHS;
     if annualised <= entry.annual_threshold {
         return Ok(0.0);
     }
+    // The half-cent stops float noise from moving wages at the limit past it.
+    let limit = entry.limit();
+    if limit.is_finite() && annualised - limit > 0.005 {
+        return Err(format!(
+            "{jurisdiction} payroll tax on annual wages above ${limit} needs a reduced deduction or further rate that this forecast does not calculate; use the revenue office's calculator"
+        ));
+    }
     let mut rate = entry.rate;
     let mut deduction = entry.annual_deduction.unwrap_or(entry.annual_threshold);
-    if entry.annual_rate_ramp_width > 0.0 || entry.deduction_taper_rate > 0.0 {
+    // Wages past `deduction_taper_from` are refused above, so the deduction is still whole.
+    let taper = if entry.deduction_taper_from.is_some() {
+        0.0
+    } else {
+        entry.deduction_taper_rate
+    };
+    if entry.annual_rate_ramp_width > 0.0 || taper > 0.0 {
         let excess = if annualised.is_finite() {
             annualised - entry.annual_threshold
         } else {
@@ -300,8 +396,8 @@ fn payroll_tax(
         if entry.annual_rate_ramp_width > 0.0 {
             rate *= (excess / entry.annual_rate_ramp_width).min(1.0);
         }
-        if entry.deduction_taper_rate > 0.0 {
-            deduction = (deduction - excess * entry.deduction_taper_rate).max(0.0);
+        if taper > 0.0 {
+            deduction = (deduction - excess * taper).max(0.0);
         }
     }
     Ok((wages - deduction / MONTHS).max(0.0) * rate)
@@ -347,7 +443,7 @@ fn forecast_month<'a>(
     assumptions: PayrollAssumptions,
     sg_rate: f64,
     tax: &PayrollRateTable<PayrollTaxRate>,
-    taxable_jurisdictions: &mut BTreeSet<&'a str>,
+    taxable_wages: &mut TaxableWages<'a>,
 ) -> Result<PayrollForecastRow, String> {
     let mut payroll = PayrollMonth {
         source_period: period.into(),
@@ -364,18 +460,13 @@ fn forecast_month<'a>(
         assumptions.payroll_tax_registered,
         &mut payroll,
     );
-    taxable_jurisdictions.extend(
+    taxable_wages.jurisdictions.extend(
         taxable
             .iter()
             .filter_map(|(key, wages)| (*wages > 0.0).then_some(*key)),
     );
-    for state in ["SA", "NT"] {
-        if taxable_jurisdictions.len() > 1 && taxable_jurisdictions.contains(state) {
-            return Err(format!(
-                "{state} interstate payroll tax requires deduction apportionment; use an entity-specific calculator"
-            ));
-        }
-    }
+    taxable_wages.totals.push((day, taxable.values().sum()));
+    taxable_wages.require_apportionable(tax)?;
     for jurisdiction in jurisdiction_order {
         payroll.payroll_tax += payroll_tax(tax, jurisdiction, day, taxable[jurisdiction])?;
     }
@@ -424,8 +515,10 @@ fn resolve_rate_tables(
 }
 
 /// Forecast payroll in the supplied month order. Both embedded schedules use the first day
-/// of each month. Missing rates, expired schedules and mixed SA/interstate or NT/interstate
-/// taxable wages return errors. The resulting payroll costs can be passed to [crate::settlement_events].
+/// of each month. Missing rates, expired schedules and wages above an entry's taper or further
+/// rate return errors. So do taxable wages in 2 or more jurisdictions, unless every month's
+/// annualised total is within the lowest threshold among them. The resulting payroll costs can
+/// be passed to [crate::settlement_events].
 pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {
     let assumptions = input.assumptions.unwrap_or_default();
     fraction(assumptions.workers_comp_rate, "workers_comp_rate")?;
@@ -448,7 +541,7 @@ pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRo
         .collect::<Result<Vec<_>, _>>()?;
     let (super_rates, tax) = resolve_rate_tables(input)?;
     let mut seen = BTreeSet::new();
-    let mut taxable_jurisdictions = BTreeSet::new();
+    let mut taxable_wages = TaxableWages::default();
     input
         .months
         .iter()
@@ -471,7 +564,7 @@ pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRo
                 assumptions,
                 rate,
                 tax,
-                &mut taxable_jurisdictions,
+                &mut taxable_wages,
             )
         })
         .collect()

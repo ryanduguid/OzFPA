@@ -1,3 +1,23 @@
+# Unreleased
+
+Fixed:
+
+- Payroll tax forecasts for an employer with wages in one jurisdiction now follow the revenue offices' rules for the
+  reduced deductions in Victoria, Queensland and WA, Queensland's 4.95% rate above $6.5 million, the Victorian
+  surcharges and Queensland mental health levy above $10 million, and Tasmania's 4% rate up to $2 million. At
+  $6 million of annual taxable wages the old forecast was 16.7% low in Victoria, 13.3% in WA and 12.5% in Queensland.
+
+Changed:
+
+- `payroll_forecast` refuses taxable wages in any 2 or more jurisdictions, not only mixes with SA or NT, once a
+  month's annualised total passes the lowest threshold among them. Smaller mixed wages, including SA and NT, bear no
+  tax. It gave the full deduction in each: $3 million in each of Queensland and NSW forecast $178,850 against $258,371.43.
+- It refuses ACT wages above $20 million ($50 million before July 2026) and NT wages from $100 million (from
+  July 2026), where further rates apply.
+- It warns when uneven wages move a financial year's payroll tax by more than 1%.
+- The Rust forecast refuses the same wages. It also refuses annual wages above $3 million in Victoria,
+  $1.3 million in Queensland, $1 million in WA and $2 million in Tasmania.
+
 # v0.19.0
 
 Released 22 December 2026. Includes PRs #471 and #472.

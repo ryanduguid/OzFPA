@@ -91,13 +91,13 @@ fn rejects_interstate_sa_wages_across_the_horizon_for_registered_employers() {
     let source = "
 months: ['2026-07', '2026-08']
 roles:
-  - {name: Analyst, annual_salary: 120000, jurisdiction: SA, end_month: '2026-07'}
-  - {name: Adviser, annual_salary: 120000, jurisdiction: NSW, start_month: '2026-08'}
+  - {name: Analyst, annual_salary: 2000000, jurisdiction: SA, end_month: '2026-07'}
+  - {name: Adviser, annual_salary: 2000000, jurisdiction: NSW, start_month: '2026-08'}
 ";
     assert!(
         payroll_forecast_from_config(source)
             .unwrap_err()
-            .contains("SA interstate")
+            .contains("wages in NSW, SA")
     );
     let unregistered = format!("{source}\nassumptions: {{payroll_tax_registered: false}}\n");
     let rows = payroll_forecast_from_config(
@@ -111,7 +111,7 @@ roles:
         [0.0, 0.0]
     );
     let vacant = source.replace(
-        "name: Adviser, annual_salary: 120000",
+        "name: Adviser, annual_salary: 2000000",
         "name: Adviser, annual_salary: 0",
     );
     assert_eq!(payroll_forecast_from_config(&vacant).unwrap().len(), 2);
@@ -322,12 +322,126 @@ fn applies_nt_deduction_taper_and_refuses_interstate_nt_wages() {
             "{annual_wages}: {total} vs {want_tax}"
         );
     }
-    let mixed = "months: ['2026-07', '2026-08']\nroles:\n  - {name: Darwin, annual_salary: 120000, jurisdiction: NT, end_month: '2026-07'}\n  - {name: Sydney, annual_salary: 120000, jurisdiction: NSW, start_month: '2026-08'}\n";
+    let mixed = "months: ['2026-07', '2026-08']\nroles:\n  - {name: Darwin, annual_salary: 2000000, jurisdiction: NT, end_month: '2026-07'}\n  - {name: Sydney, annual_salary: 2000000, jurisdiction: NSW, start_month: '2026-08'}\n";
     assert!(
         payroll_forecast_from_config(mixed)
             .unwrap_err()
-            .contains("NT interstate")
+            .contains("wages in NSW, NT")
     );
+}
+
+#[test]
+fn matches_the_annual_worksheets_or_refuses_wages_above_a_taper_or_further_rate() {
+    let months = [
+        "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02",
+        "2027-03", "2027-04", "2027-05", "2027-06",
+    ];
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../tests/fixtures/payroll_tax_worksheets.json"
+    ))
+    .unwrap();
+    let cases = fixture["results"].as_array().unwrap();
+    assert_eq!(cases.len(), 48);
+    let mut refused = 0;
+    for case in cases {
+        let state = case["jurisdiction"].as_str().unwrap();
+        let wages = case["annual_wages"].as_f64().unwrap();
+        let config = json!({
+            "months": months,
+            "roles": [{"name": "Team", "annual_salary": wages / 1.12, "jurisdiction": state}],
+        });
+        let limit = match state {
+            "VIC" => 3_000_000.0,
+            "QLD" => 1_300_000.0,
+            "WA" => 1_000_000.0,
+            "TAS" => 2_000_000.0,
+            _ => f64::INFINITY,
+        };
+        let result = payroll_forecast_from_config(&config.to_string());
+        if wages > limit {
+            let error = result.unwrap_err();
+            let reason = format!("{state} payroll tax on annual wages above ${limit} needs");
+            assert!(error.contains(&reason), "{case}: {error}");
+            refused += 1;
+        } else {
+            let total: f64 = result.unwrap().iter().map(|r| r.payroll.payroll_tax).sum();
+            assert_eq!(
+                format!("{total:.2}"),
+                case["total"].as_str().unwrap(),
+                "{case}"
+            );
+        }
+    }
+    assert_eq!(refused, 19);
+}
+
+#[test]
+fn refuses_wages_in_two_jurisdictions() {
+    let config = json!({
+        "months": ["2026-07"],
+        "roles": [
+            {"name": "Brisbane", "annual_salary": 3_000_000.0 / 1.12, "jurisdiction": "QLD"},
+            {"name": "Sydney", "annual_salary": 3_000_000.0 / 1.12, "jurisdiction": "NSW"},
+        ],
+    });
+    assert!(
+        payroll_forecast_from_config(&config.to_string())
+            .unwrap_err()
+            .contains("wages in NSW, QLD pass $1200000 a year in 2026-07")
+    );
+}
+
+#[test]
+fn small_interstate_wages_bear_no_tax_up_to_the_lowest_threshold() {
+    let config = |queensland: f64| {
+        json!({
+            "months": ["2026-07", "2026-08"],
+            "roles": [
+                {"name": "Perth", "annual_salary": 500_000.0 / 1.12, "jurisdiction": "WA"},
+                {"name": "Brisbane", "annual_salary": queensland / 1.12, "jurisdiction": "QLD",
+                 "start_month": "2026-08"},
+            ],
+        })
+        .to_string()
+    };
+    let rows = payroll_forecast_from_config(&config(500_000.0)).unwrap();
+    assert!(rows.iter().all(|row| row.payroll.payroll_tax == 0.0));
+    let error = payroll_forecast_from_config(&config(500_012.0)).unwrap_err();
+    assert!(error.contains("wages in QLD, WA pass $1000000 a year in 2026-08"));
+    assert!(error.contains("removes payroll tax in every jurisdiction"));
+}
+
+#[test]
+fn refuses_act_and_nt_wages_above_an_unmodelled_rate() {
+    for (state, month, limit, monthly_tax) in [
+        ("ACT", "2026-07", 20_000_000.0, Some(102_656.25)),
+        ("ACT", "2026-06", 50_000_000.0, Some(274_000.0)),
+        ("NT", "2026-07", 99_999_999.0, Some(458_333.33)),
+        ("NT", "2026-06", 100_000_000.0, None),
+    ] {
+        let forecast = |wages: f64| {
+            let config = json!({
+                "months": [month],
+                "roles": [{"name": "Team", "annual_salary": wages / 1.12, "jurisdiction": state}],
+            });
+            payroll_forecast_from_config(&config.to_string())
+        };
+        let tax = forecast(limit).unwrap()[0].payroll.payroll_tax;
+        assert!(
+            (tax - monthly_tax.unwrap_or(458_333.33)).abs() < 0.01,
+            "{state} {month}: {tax}"
+        );
+        let above = forecast(limit + 1.0);
+        if monthly_tax.is_some() {
+            assert!(
+                above
+                    .unwrap_err()
+                    .contains(&format!("{state} payroll tax on annual wages above"))
+            );
+        } else {
+            assert!(above.is_ok());
+        }
+    }
 }
 
 #[test]

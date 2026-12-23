@@ -55,35 +55,61 @@ data-access-recipe and industry-pack paths in CONTRIBUTING:
 
 Statutory rates are effective-dated YAML data files with official
 source URLs, verified at revenue offices (2026-08-20). Simplifications
-(grouping, interstate apportionment, the VIC, QLD and WA deduction reductions
-and surcharge tiers) are documented in the module docstrings and the rate data
+(grouping and regional rates) are documented in the module docstrings and the rate data
 notes. Not tax software: forecast-grade cash and P&L modelling only.
 
-Payroll tax is too low in 2 cases, because the forecast gives the full annual
-deduction in each jurisdiction:
+Payroll tax covers an ungrouped employer with taxable wages (including super)
+in one jurisdiction. Wages in 2 or more jurisdictions anywhere in the forecast
+bear no tax whilst every month's total, multiplied by 12, is within the lowest
+threshold among those jurisdictions. Otherwise the forecast is refused, because
+each deduction would have to be apportioned by the jurisdiction's share of
+Australian wages. Use each revenue office's calculator.
 
-- Taxable wages in 2 or more jurisdictions other than SA and NT, where the
-  deduction should be apportioned. In 2026-27, $3 million in each of Queensland
-  and NSW forecasts $178,850 against $258,371.43.
-- Taxable wages in one state above $3 million in Victoria, $1.3 million in
-  Queensland or $1 million in WA, where the deduction reduces as wages rise. At
-  $6 million the forecast is 16.7% low in Victoria, 13.3% in WA and 12.5% in
-  Queensland.
+`payroll_tax_registered=False` removes payroll tax in every jurisdiction for the
+whole forecast. Set it only if the employer is not liable in any jurisdiction in
+any month.
 
-Tasmanian payroll tax is too high, because the forecast applies 6.1% to all
-wages above $1.25 million and the rate is 4% up to $2 million. At $1.6 million
-it forecasts $21,350 against $14,000.
+These rules were read at the revenue offices, and in the Acts for Queensland
+and Tasmania, on 23 December 2026:
 
-These invented examples count super in taxable wages. Recheck such forecasts
-with the state revenue office's calculator.
+| State | Annual taxable wages | Rule |
+|---|---|---|
+| Victoria (from 1 July 2025) | $3 million to $5 million | [$1 million deduction reduces by 50 cents for each dollar above $3 million](https://www.sro.vic.gov.au/businesses-and-organisations/payroll-tax/thresholds-and-grouping/threshold-and-phase-out-rate) |
+| Victoria (from 1 July 2025) | Above $10 million | [Surcharges of 1%, or 2% above $100 million](https://www.sro.vic.gov.au/businesses-and-organisations/payroll-tax/thresholds-and-grouping/payroll-tax-surcharges) |
+| Queensland (from 1 July 2024) | $1.3 million to $10.4 million | [$1.3 million deduction reduces by $1 for every $7 above $1.3 million](https://qro.qld.gov.au/payroll-tax/calculate/deductions/) |
+| Queensland (from 1 July 2024) | Above $6.5 million | [4.95% on all taxable wages, not 4.75%](https://qro.qld.gov.au/payroll-tax/calculate/rates-thresholds/) |
+| Queensland (from 1 July 2024) | Above $10 million | [Mental health levy of 0.25%, and another 0.5% above $100 million](https://qro.qld.gov.au/payroll-tax/mental-health-levy/calculating/) |
+| WA (from 1 July 2024) | $1 million to $7.5 million | [$1 million deduction reduces by $2 for every $13 above $1 million](https://www.wa.gov.au/government/multi-step-guides/payroll-tax-employer-guide/calculation-payroll-tax-employer-guide) |
+| Tasmania (from 1 July 2024) | Above $1.25 million | [4% up to $2 million, then 6.1%](https://www.sro.tas.gov.au/payroll-tax/rates-thresholds) |
+| ACT (from 1 July 2026) | Above $20 million | Refused: [higher rates apply](https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax) |
+| ACT (before 1 July 2026) | Above $50 million | Refused: [a surcharge applies in 2025-26](https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax), and the page does not cover 2024-25 |
+| NT (from 1 July 2026) | $100 million or more | Refused: [a 6.5% rate applies](https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-changes-from-1-july-2026) |
+
+The dates are the first year in the rate table. A forecast for an earlier month
+is refused.
+
+The forecast multiplies each month's wages by 12 to find the annual tax and
+takes a twelfth of it, without rounding. 12 equal months add up to the annual
+liability to the cent. With uneven or part-year wages the forecast can be lower
+or higher than the annual return where the deduction or rate changes with wages.
+In Victoria, 6 months at $2 million a year and 6 at $8 million forecast $218,250,
+against $242,500 on the year's $5 million. The Python forecast warns when a
+financial year's tax differs by more than 1% from tax on the same wages spread
+evenly over the months forecast. Budget for that adjustment separately.
+
+Releases up to 0.19.0 omit all of these rules and apply 6.1% to all Tasmanian
+wages above $1.25 million. They refuse mixed wages only where SA or NT is one of
+the jurisdictions. Releases before 0.17.0 also keep the full NT deduction as
+wages rise and do not refuse mixed NT wages: in 0.16.0, NT at $6 million gives
+$192,500 against $288,750. Recheck their forecasts with the state revenue office's
+calculator.
 
 SA uses a separate $1.5 million liability threshold and $600,000 deduction.
 The rate rises linearly from 0% to 4.95% across $1.5 million to $1.7 million
 of annualised wages, then stays at 4.95%. The forecast multiplies each
 month's wages by 12 to choose the rate. This assumes an ungrouped SA-only
-employer with a steady full-year wage run rate. Mixed SA/interstate wages
-are refused; use an entity-specific calculator for apportionment, grouping
-or part-year adjustments. This is not an annual reconciliation or a
+employer with a steady full-year wage run rate. Use an entity-specific
+calculator for grouping or part-year adjustments. This is not an annual reconciliation or a
 statutory monthly return. See [RevenueSA](https://www.revenuesa.sa.gov.au/payrolltax/rates-and-thresholds)
 and [*Payroll Tax Act 2009*, Schedule 1 clauses 2 and 5](https://www.legislation.sa.gov.au/_legislation-documents/lz/c/a/payroll-tax-act-2009/current/2009.22.auth.pdf).
 
@@ -91,9 +117,8 @@ NT uses a $2.5 million threshold and maximum annual deduction that reduces
 by $1 for every $2 of annualised taxable wages above $2.5 million, phasing
 out to zero at $7.5 million. The forecast multiplies each month's wages by
 12 to compute the tapered deduction. This assumes an ungrouped NT-only
-employer with a steady full-year wage run rate. Mixed NT/interstate wages
-are refused; use an entity-specific calculator for apportionment, grouping,
-part-year adjustments, annual reconciliation or the 1 July 2026 6.5% rate
+employer with a steady full-year wage run rate. Use an entity-specific
+calculator for grouping, part-year adjustments, annual reconciliation or the 1 July 2026 6.5% rate
 for employers or groups with Australia-wide wages of $100 million or more.
 See [Territory Revenue Office](https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-tax-rates-and-thresholds).
 
