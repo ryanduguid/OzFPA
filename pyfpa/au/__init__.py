@@ -10,7 +10,7 @@ for the monthly model and the 13-week cash forecast.
 
 Scope: forecast-grade cash and P&L modelling. Not tax-return software.
 Payroll tax grouping is not modelled, and wages in 2 or more jurisdictions are
-refused. Contractor SG eligibility must be established by the caller.
+refused once the total passes the lowest threshold among them. Contractor SG eligibility must be established by the caller.
 """
 
 from pyfpa.au.calendar import (

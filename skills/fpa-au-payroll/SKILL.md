@@ -49,10 +49,13 @@ carrying the last entry forward is not evidence that it remains applicable.
 ## Known simplifications (state these to the user)
 
 - Payroll tax: each month's wages multiplied by 12 choose the deduction and
-  rate, so uneven wages do not add up to the annual return where either
-  changes with wages. Grouping provisions, regional rates and the ACT rates
-  above AUD 20m are NOT modelled, and taxable wages in 2 or more jurisdictions
-  are refused. For a grouped or multi-state employer, generate a
+  rate, so uneven wages can forecast lower or higher than the annual return
+  where either changes with wages; the forecast warns above 1%. Grouping
+  provisions and regional rates are NOT modelled. ACT wages above AUD 20m
+  (AUD 50m before July 2026) and taxable wages in 2 or more jurisdictions above
+  the lowest threshold among them are refused. `payroll_tax_registered=False`
+  removes payroll tax everywhere for the whole forecast; do not use it to get
+  past a refusal unless the employer is not liable anywhere in any month. For a grouped or multi-state employer, generate a
   company-specific calculator and register it as an entrypoint.
 - SA: the forecast separates the liability threshold from the deduction and
   ramps the rate using each month's wages multiplied by 12. Use it for an

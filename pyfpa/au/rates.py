@@ -51,7 +51,7 @@ class PayrollTaxEntry(BaseModel):
     The deduction reduces by `deduction_taper_rate` for each dollar of annual
     wages above `deduction_taper_from` (`annual_threshold` when unset).
     `higher_rate` replaces `rate` on all wages; each of `extra_rates` is added
-    to the wages above its own level only.
+    to the wages above its own level only. Wages above `refuse_above` are refused.
     """
 
     jurisdiction: str
@@ -64,6 +64,7 @@ class PayrollTaxEntry(BaseModel):
     deduction_taper_from: float | None = Field(default=None, ge=0)
     higher_rate: RateAbove | None = None
     extra_rates: tuple[RateAbove, ...] = ()
+    refuse_above: float | None = Field(default=None, ge=0)
     notes: str = ""
     source_url: str = ""
 

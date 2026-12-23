@@ -55,14 +55,19 @@ data-access-recipe and industry-pack paths in CONTRIBUTING:
 
 Statutory rates are effective-dated YAML data files with official
 source URLs, verified at revenue offices (2026-08-20). Simplifications
-(grouping, regional rates and the ACT and NT large-employer rates) are documented in the module docstrings and the rate data
+(grouping and regional rates) are documented in the module docstrings and the rate data
 notes. Not tax software: forecast-grade cash and P&L modelling only.
 
 Payroll tax covers an ungrouped employer with taxable wages (including super)
 in one jurisdiction. Wages in 2 or more jurisdictions anywhere in the forecast
-are refused, because each deduction would have to be apportioned by the
-jurisdiction's share of Australian wages. Use each revenue office's calculator
-for those, or set `payroll_tax_registered=False` if the employer is not liable.
+bear no tax whilst every month's total, multiplied by 12, is within the lowest
+threshold among those jurisdictions. Otherwise the forecast is refused, because
+each deduction would have to be apportioned by the jurisdiction's share of
+Australian wages. Use each revenue office's calculator.
+
+`payroll_tax_registered=False` removes payroll tax in every jurisdiction for the
+whole forecast. Set it only if the employer is not liable in any jurisdiction in
+any month.
 
 These rules were read at the revenue offices, and in the Acts for Queensland
 and Tasmania, on 23 December 2026:
@@ -76,20 +81,27 @@ and Tasmania, on 23 December 2026:
 | Queensland (from 1 July 2024) | Above $10 million | [Mental health levy of 0.25%, and another 0.5% above $100 million](https://qro.qld.gov.au/payroll-tax/mental-health-levy/calculating/) |
 | WA (from 1 July 2024) | $1 million to $7.5 million | [$1 million deduction reduces by $2 for every $13 above $1 million](https://www.wa.gov.au/government/multi-step-guides/payroll-tax-employer-guide/calculation-payroll-tax-employer-guide) |
 | Tasmania (from 1 July 2024) | Above $1.25 million | [4% up to $2 million, then 6.1%](https://www.sro.tas.gov.au/payroll-tax/rates-thresholds) |
+| ACT (from 1 July 2026) | Above $20 million | Refused: [higher rates apply](https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax) |
+| ACT (before 1 July 2026) | Above $50 million | Refused: [a surcharge applies in 2025-26](https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax), and the page does not cover 2024-25 |
+| NT (from 1 July 2026) | $100 million or more | Refused: [a 6.5% rate applies](https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-changes-from-1-july-2026) |
 
 The dates are the first year in the rate table. A forecast for an earlier month
 is refused.
 
 The forecast multiplies each month's wages by 12 to find the annual tax and
 takes a twelfth of it, without rounding. 12 equal months add up to the annual
-liability to the cent. Uneven or part-year wages can differ from the annual
-return where the deduction or rate changes with wages. In Queensland, 6 months
-at $4 million a year and 6 at $8 million forecast $262,800.00, against
-$255,142.86 on the year's $6 million. Budget for that adjustment separately.
+liability to the cent. With uneven or part-year wages the forecast can be lower
+or higher than the annual return where the deduction or rate changes with wages.
+In Victoria, 6 months at $2 million a year and 6 at $8 million forecast $218,250,
+against $242,500 on the year's $5 million. The Python forecast warns when a
+financial year's tax differs by more than 1% from tax on the same wages spread
+evenly over the months forecast. Budget for that adjustment separately.
 
 Releases up to 0.19.0 omit all of these rules and apply 6.1% to all Tasmanian
 wages above $1.25 million. They refuse mixed wages only where SA or NT is one of
-the jurisdictions. Recheck their forecasts with the state revenue office's
+the jurisdictions. Releases before 0.17.0 also keep the full NT deduction as
+wages rise and do not refuse mixed NT wages: in 0.16.0, NT at $6 million gives
+$192,500 against $288,750. Recheck their forecasts with the state revenue office's
 calculator.
 
 SA uses a separate $1.5 million liability threshold and $600,000 deduction.

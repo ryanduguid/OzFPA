@@ -9,9 +9,13 @@ Fixed:
 
 Changed:
 
-- `payroll_forecast` refuses taxable wages in any 2 or more jurisdictions, not only mixes with SA or NT. It gave
-  the full deduction in each: $3 million in each of Queensland and NSW forecast $178,850 against $258,371.43.
-- The Rust forecast refuses the same mixed wages. It also refuses annual wages above $3 million in Victoria,
+- `payroll_forecast` refuses taxable wages in any 2 or more jurisdictions, not only mixes with SA or NT, once a
+  month's annualised total passes the lowest threshold among them. Smaller mixed wages, including SA and NT, bear no
+  tax. It gave the full deduction in each: $3 million in each of Queensland and NSW forecast $178,850 against $258,371.43.
+- It refuses ACT wages above $20 million ($50 million before July 2026) and NT wages from $100 million (from
+  July 2026), where further rates apply.
+- It warns when uneven wages move a financial year's payroll tax by more than 1%.
+- The Rust forecast refuses the same wages. It also refuses annual wages above $3 million in Victoria,
   $1.3 million in Queensland, $1 million in WA and $2 million in Tasmania.
 
 # v0.19.0

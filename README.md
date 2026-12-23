@@ -52,8 +52,12 @@ the funding decision stays with a person.
   2026-27 examples, $3 million of taxable wages (including super) in each of Queensland and NSW
   forecasts $178,850 against $258,371.43, and $6 million in one state is 16.7% low in Victoria,
   13.3% in WA and 12.5% in Queensland. Recheck those forecasts with the state revenue
-  office's calculator. Mixed wages that include SA or NT are refused. The next release fixes the
-  single-state forecasts and refuses wages in 2 or more jurisdictions.
+  office's calculator. Mixed wages that include SA or NT are refused. ACT wages above $20 million
+  ($50 million before July 2026) and NT wages from $100 million (from July 2026) are also too low,
+  because their further rates are missing. Before 0.17.0 the forecast also kept the full NT deduction
+  as wages rose and did not refuse mixed NT wages: in 0.16.0, NT at $6 million gives $192,500 against $288,750.
+  The next release corrects the Victorian, Queensland and WA forecasts, and refuses those ACT and NT wages and
+  wages in 2 or more jurisdictions above the lowest threshold among them.
 - **Tasmanian payroll tax is too high.** The forecast applies 6.1% to all wages above $1.25 million,
   but the rate is 4% up to $2 million. Taxable wages of $1.6 million forecast $21,350 against $14,000.
   The next release fixes this.

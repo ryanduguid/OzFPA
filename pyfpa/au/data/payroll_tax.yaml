@@ -4,9 +4,12 @@
 # Tax Act 2009, Schedule 1 clauses 2 and 5, and Schedule 2 clause 5:
 # https://www.legislation.sa.gov.au/_legislation-documents/lz/c/a/payroll-tax-act-2009/current/2009.22.auth.pdf
 # VIC, QLD, WA and TAS rates, deductions, surcharges and levy rechecked on
-# 2026-12-23 at the source_url and rule_urls given in each entry.
-# Limits documented in pyfpa/au/payroll.py: grouping, interstate wages,
-# regional rates and the ACT and NT large-employer rates are NOT modelled.
+# 2026-12-23 at the source_url and rule_urls given in each entry, with the
+# ACT and NT large-employer levels.
+# Limits documented in pyfpa/au/payroll.py: grouping, interstate wages above
+# the lowest threshold, regional rates and the ACT and NT large-employer rates
+# are NOT modelled. refuse_above: annual wages above which a forecast is
+# refused because a rate that is not modelled applies.
 # deduction_taper_from: annual wages above which the deduction reduces
 # (annual_threshold when absent). higher_rate replaces rate on all wages.
 # extra_rates are added to the wages above each level. The Rust forecast
@@ -110,21 +113,25 @@ jurisdictions:
     from: 2024-07-01
     rate: 0.0685
     annual_threshold: 2000000
+    refuse_above: 50000000
     notes: >-
       FY2025-26: flat 6.85% above $2m threshold. Surcharges for large
       groups (0.5% above $50m Australia-wide wages, up to 1% / 8.75%
-      structures during 2025-26) not modelled.
+      structures during 2025-26) not modelled, so wages above $50m are
+      refused. The page gives no 2024-25 table, so they are refused for
+      that year too.
     source_url: https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax
   - jurisdiction: ACT
     from: 2026-07-01
     rate: 0.0675
     annual_threshold: 1750000
+    refuse_above: 20000000
     notes: >-
       FY2026-27: threshold lowered to $1.75m; tiered general rates by
       Australia-wide group wages replace the surcharge model - 6.75%
       ($1.75m-$20m), 6.85% (to $50m), 7.35% (to $100m), 7.85% (to
-      $150m), 8.75% above. Modelled at the base 6.75% tier; encode
-      higher tiers in a generated skill for groups above $20m.
+      $150m), 8.75% above. Modelled at the base 6.75% tier; wages above
+      $20m are refused.
     source_url: https://www.revenue.act.gov.au/business-taxes-and-levies/payroll-tax/about-payroll-tax
   - jurisdiction: NT
     from: 2025-07-01
@@ -136,12 +143,22 @@ jurisdictions:
       from $1.5m to $2.5m; deduction reduces by $1 for every $2 of
       taxable wages above $2.5m (zero at $7.5m+); apprentice and
       trainee wages exempt. Modelled for an ungrouped NT-only employer
-      by annualising each month's wages. Mixed NT/interstate wages are
-      refused because deduction apportionment is not modelled. Annual
-      reconciliation, grouping, part-year adjustments and the 1 July
-      2026 6.5% rate for employers/groups with Australia-wide wages of
-      $100m+ are not modelled.
+      by annualising each month's wages. Annual reconciliation, grouping
+      and part-year adjustments are not modelled.
     source_url: https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-tax-rates-and-thresholds
+  - jurisdiction: NT
+    from: 2026-07-01
+    rate: 0.055
+    annual_threshold: 2500000
+    deduction_taper_rate: 0.5
+    refuse_above: 99999999.99  # 6.5% applies from $100m itself
+    notes: >-
+      From 1 July 2026: 6.5% for employers/groups with Australia-wide
+      wages of $100m or more, not modelled, so those wages are refused.
+      Threshold, deduction and the 5.5% rate for others are unchanged.
+    source_url: https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-tax-rates-and-thresholds
+    rule_urls:
+      - https://treasury.nt.gov.au/dtf/territory-revenue-office/payroll-tax/payroll-changes-from-1-july-2026
 
 # Monthly lodgers' due dates, checked 2026-09-29 at each revenue office. A
 # month's tax is due on monthly_day of the next month; June's goes into the

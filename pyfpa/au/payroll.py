@@ -18,29 +18,34 @@ Forecast-grade simplifications, stated openly:
 - Payroll tax applies to taxable wages (gross + super, which is how the Acts
   define taxable wages) for an ungrouped employer with wages in one
   jurisdiction. Taxable wages in 2 or more jurisdictions anywhere in the
-  forecast are refused, because each deduction would have to be apportioned.
+  forecast bear no tax whilst the annualised total of every month is within
+  the lowest threshold among them. Otherwise they are refused, because each
+  deduction would have to be apportioned.
 - Each month's wages are multiplied by 12 to choose the threshold, deduction
   and rate, and a twelfth of the resulting annual tax is that month's cost.
   Months are not rounded. 12 equal months add up to the annual liability;
-  uneven or part-year wages do not where a deduction or rate changes with
-  wages. There is no annual reconciliation or statutory monthly return.
+  uneven or part-year wages can forecast lower or higher where a deduction or
+  rate changes with wages, and a warning says so when the difference from the
+  same wages spread evenly passes 1%. There is no annual reconciliation or statutory monthly return.
 - VIC, QLD, WA and NT reduce the deduction as wages rise, SA ramps the rate,
   QLD charges a higher rate above $6.5m, TAS has 2 rates, and VIC surcharges
-  and the QLD mental health levy apply above $10m. Regional rates, the ACT
-  rates above $20m ($50m before 1 July 2026) and the NT $100m+ rate are not
-  modelled.
+  and the QLD mental health levy apply above $10m. Regional rates are not
+  modelled. Wages are refused above $20m in the ACT ($50m before 1 July 2026)
+  and from $100m in the NT (from 1 July 2026), where further rates apply.
 - Leave provisions are accrual percentages of gross wages, not cash.
   The cash view excludes them; the P&L view includes them.
 """
 
 from __future__ import annotations
 
+import warnings
+from datetime import date
 from math import fma, inf, isfinite
 
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from pyfpa.au.calendar import require_iso
+from pyfpa.au.calendar import fy_year, require_iso
 from pyfpa.au.rates import (
     PayrollTaxEntry,
     RateEntry,
@@ -154,6 +159,12 @@ def _annual_excess(taxable: float, start: float) -> float:
 def _payroll_tax_amount(entry: PayrollTaxEntry, taxable: float) -> float:
     if taxable * _MONTHS_PER_YEAR <= entry.annual_threshold:
         return 0.0
+    if entry.refuse_above is not None and _annual_excess(taxable, entry.refuse_above) > 0.005:
+        raise ValueError(
+            f"{entry.jurisdiction} payroll tax on annual wages above ${entry.refuse_above:,.2f} "
+            "has further rates that this forecast does not calculate; "
+            "use the revenue office's calculator"
+        )
     deduction = (
         entry.annual_threshold if entry.annual_deduction is None else entry.annual_deduction
     )
@@ -174,6 +185,39 @@ def _payroll_tax_amount(entry: PayrollTaxEntry, taxable: float) -> float:
     for extra in entry.extra_rates:
         tax += max(0.0, taxable - extra.above / _MONTHS_PER_YEAR) * extra.rate
     return tax
+
+
+def _require_apportionable(
+    table: list[PayrollTaxEntry], jurisdictions: set[str], totals: dict[pd.Period, float]
+) -> None:
+    """Refuse wages in 2 or more jurisdictions once any month passes their lowest threshold."""
+    if len(jurisdictions) < 2:
+        return
+    for period, total in totals.items():
+        lowest = min(payroll_tax_at(table, key, period).annual_threshold for key in jurisdictions)
+        if _annual_excess(total, lowest) > 0.005:
+            raise ValueError(
+                f"interstate payroll tax is not modelled: wages in "
+                f"{', '.join(sorted(jurisdictions))} pass ${lowest:,.0f} a year in {period}, so "
+                "each deduction must be apportioned by its share of Australian wages. Use each "
+                "revenue office's calculator. payroll_tax_registered=False removes payroll tax in "
+                "every jurisdiction for the whole forecast, so set it only if the employer is not "
+                "liable in any jurisdiction in any month"
+            )
+
+
+def _warn_uneven(year: int, entry: PayrollTaxEntry, charged: list[tuple[float, float]]) -> None:
+    """Warn when a year's monthly tax differs by over 1% from tax on the same wages spread evenly."""
+    count = len(charged)
+    forecast = sum(tax for _, tax in charged)
+    even = count * _payroll_tax_amount(entry, sum(taxable for taxable, _ in charged) / count)
+    if abs(forecast - even) > 0.01 * max(forecast, even):
+        warnings.warn(
+            f"{entry.jurisdiction} wages vary in FY{year}: monthly payroll tax adds up to "
+            f"${forecast:,.2f}, but the same wages spread evenly over those months give "
+            f"${even:,.2f}. The annual return uses the year's wages, so allow for the difference",
+            stacklevel=3,
+        )
 
 
 def payroll_forecast(
@@ -209,6 +253,8 @@ def payroll_forecast(
     if len(months) == 0:
         return frame
     taxable_jurisdictions: set[str] = set()
+    taxable_totals: dict[pd.Period, float] = {}
+    charged: dict[tuple[int, str, date], tuple[PayrollTaxEntry, list[tuple[float, float]]]] = {}
 
     first_month = months[0]
     for period in months:
@@ -259,16 +305,15 @@ def payroll_forecast(
             taxable_jurisdictions.update(
                 key for key, amount in taxable_by_jurisdiction.items() if amount > 0
             )
-            if len(taxable_jurisdictions) > 1:
-                raise ValueError(
-                    f"interstate payroll tax is not modelled: wages in "
-                    f"{', '.join(sorted(taxable_jurisdictions))} need each deduction apportioned "
-                    "by its share of Australian wages. Use each revenue office's calculator, or "
-                    "set payroll_tax_registered=False if the employer is not liable"
-                )
+            taxable_totals[period] = sum(taxable_by_jurisdiction.values())
+            _require_apportionable(payroll_tax_table, taxable_jurisdictions, taxable_totals)
             for jurisdiction, taxable in taxable_by_jurisdiction.items():
                 entry = payroll_tax_at(payroll_tax_table, jurisdiction, period)
-                payroll_tax += _payroll_tax_amount(entry, taxable)
+                tax = _payroll_tax_amount(entry, taxable)
+                payroll_tax += tax
+                if taxable > 0:
+                    year_key = (fy_year(period), jurisdiction, entry.effective_from)
+                    charged.setdefault(year_key, (entry, []))[1].append((taxable, tax))
 
         # Every state's workers compensation wage definition includes bonuses, and
         # the payroll tax base above already does. Excluding them here understated
@@ -284,4 +329,6 @@ def payroll_forecast(
         frame.loc[period, "total_cost"] = cash + leave
         frame.loc[period, "total_cash"] = cash
 
+    for (year, _, _), (entry, rows) in charged.items():
+        _warn_uneven(year, entry, rows)
     return frame
