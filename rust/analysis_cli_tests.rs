@@ -372,6 +372,9 @@ fn monthly_export_dates_its_inputs_in_the_zone_that_tz_names() {
         // 2026-07-01T14:00:00Z
         (1_782_914_400, "UTC", "2026-07-01"),
         (1_782_914_400, "Australia/Sydney", "2026-07-02"),
+        // An empty or unknown zone means UTC.
+        (1_782_914_400, "", "2026-07-01"),
+        (1_782_914_400, "Nonsense/Zone", "2026-07-01"),
         // 2026-07-01T03:00:00Z
         (1_782_874_800, "America/New_York", "2026-06-30"),
         // 1979-03-04T13:30:00Z: daylight saving had ended that morning.

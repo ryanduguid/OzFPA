@@ -9,7 +9,8 @@ Changed:
 - On Windows, the Rust `model-export` command dates its inputs in the time zone that the `TZ` environment variable
   names, as it does on Linux and macOS. An empty or unknown `TZ` means UTC. It applies the daylight saving rules in
   force when the file was saved.
-- The Rust `source-profile` command shows the stored number for a spreadsheet date after 31 December 9999.
+- The Rust `source-profile` command shows the stored number for a spreadsheet date before year -9999 or
+  after 31 December 9999.
 - A tax notice, super payment or supplier bill with a deadline after 31 December 9999 is refused with a message that
   names its date.
 
