@@ -200,7 +200,7 @@ fn render_report(results: &[(&str, bool)], revision: &str, date: &str) -> Result
         "schemaVersion": 1,
         "label": "Mutation score (AU calendar cases)",
         "message": format!("{score} · {date}"),
-        "color": "66023C",
+        "color": "005EB8",
         "labelColor": "000000",
         "style": "flat",
     });
