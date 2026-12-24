@@ -32,7 +32,7 @@ mod schedules;
 #[path = "cash13_exports_tax.rs"]
 mod tax;
 
-use aged::{aged_flows, read_aged};
+use aged::{aged_flows, compare_with_ledger, read_aged};
 use tax::{Accounts, amount, balance, balance_date_origin, decimal, require_disjoint, two_places};
 
 pub(crate) use build::from_exports;
@@ -43,13 +43,16 @@ pub use build::{
 pub use history::ReceivablesPrediction;
 pub use schedules::{BreachRisk, LoanSummary, PayrollSummary, UnresolvedDueDate};
 
-/// Optional schedule lists (YAML) and completed invoice history (CSV).
+/// Optional schedule lists (YAML), completed invoice history (CSV) and the control accounts
+/// to compare with the aged listings.
 #[derive(Default)]
 pub struct Cash13ExportFiles {
     pub payroll: Option<PathBuf>,
     pub loans: Option<PathBuf>,
     pub paid_invoices: Option<PathBuf>,
     pub paid_receipts: Option<PathBuf>,
+    pub receivables_accounts: Vec<String>,
+    pub payables_accounts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -58,6 +61,8 @@ pub(crate) struct Supplements<'a> {
     pub loans: Option<Vec<schedules::Loan>>,
     pub paid_invoices: Option<&'a Path>,
     pub paid_receipts: Option<&'a Path>,
+    pub receivables_accounts: Vec<String>,
+    pub payables_accounts: Vec<String>,
 }
 
 /// Input paths, account selectors and forecast window for an offline import.

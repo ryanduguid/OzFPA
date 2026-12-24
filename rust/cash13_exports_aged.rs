@@ -9,9 +9,10 @@ use crate::{
     inputs::{space, window_week},
     python_text::decimal_digit,
     xero_csv::{self, Row, quoted},
+    xero_report::XeroRow,
 };
 
-use super::{decimal, two_places};
+use super::{balance, decimal, two_places};
 
 const HEADINGS: [(&str, &[&str]); 4] = [
     ("contact", &["contact", "customer", "supplier"]),
@@ -305,4 +306,63 @@ pub(super) fn aged_flows(
          {later_count} due after week {weeks} ({later}) left out."
         ),
     ))
+}
+
+/// What comparing an aged listing with its control accounts found, and whether the 2 differ.
+pub(super) fn compare_with_ledger(
+    rows: &[XeroRow],
+    accounts: &[String],
+    path: Option<&Path>,
+    kind: &str,
+    balance_date: Date,
+    read: &mut impl FnMut(&Path) -> io::Result<String>,
+) -> Result<Option<(String, bool)>, String> {
+    let Some(path) = path else {
+        return if accounts.is_empty() {
+            Ok(None)
+        } else {
+            Err(format!(
+                "{kind}_accounts needs an aged {kind} export to compare"
+            ))
+        };
+    };
+    if accounts.is_empty() {
+        return Ok(Some((
+            format!(
+                "The aged {kind} were not compared with the ledger, because no {kind} control account was named."
+            ),
+            false,
+        )));
+    }
+    let keys: Vec<_> = accounts.iter().map(String::as_str).collect();
+    let (mut ledger, _) = balance(rows, &keys, &format!("{kind} account"))?;
+    if kind == "payables" {
+        ledger = -ledger;
+    }
+    let mut listed = BigDecimal::zero();
+    read_aged(path, false, read, |_, _, _, _, value| {
+        listed += decimal(value)
+    })?;
+    let gap = &listed - &ledger;
+    let direction = if gap > BigDecimal::zero() {
+        "higher"
+    } else {
+        "lower"
+    };
+    let listed = two_places(listed);
+    let named = format!("the balance of {} as at {balance_date}", keys.join(", "));
+    if gap.abs() <= decimal(0.005) {
+        return Ok(Some((
+            format!("The aged {kind} total {listed}, which agrees with {named}."),
+            false,
+        )));
+    }
+    let (ledger, gap) = (two_places(ledger), two_places(gap.abs()));
+    Ok(Some((
+        format!(
+            "The aged {kind} total {listed}, but {named} is {ledger}. The listing is {gap} {direction}: \
+             find the difference before relying on the forecast."
+        ),
+        true,
+    )))
 }

@@ -279,7 +279,8 @@ fn costs_that_are_not_derived_reach_the_workbook() {
     let sheet = workbook.worksheet_range("Notes").unwrap();
     assert_eq!(
         sheet.get_value((1, 0)).unwrap().to_string(),
-        "Payroll, super guarantee and other recurring costs are not derived: these exports do not date them, so add \
+        "When derived from exports as at 2026-09-30: Payroll, super guarantee and other recurring costs are not \
+         derived: these exports do not date them, so add \
          them to the config before relying on the forecast."
     );
 }

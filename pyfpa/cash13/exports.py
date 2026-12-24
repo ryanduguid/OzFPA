@@ -15,6 +15,10 @@ quarterly or monthly BAS due date in ``pyfpa.au.gst``; optional separate
 Optional payroll and loan schedules add recurring wages, Payday Super, forecast
 PAYG withholding and loan repayments.
 
+Named receivables or payables control accounts are compared with the aged
+listings, and a difference is a note on the config, so the briefing and the
+workbook show it.
+
 Nothing is guessed: a heading the reader cannot find, a cell it cannot read or
 an account the balance sheet does not hold is an error that names it. Every
 choice the derivation makes is returned as a sentence in ``assumptions`` and
@@ -77,11 +81,14 @@ _NOT_DERIVED = ("Payroll, super guarantee and other recurring costs are not deri
                 "date them, so add them to the config before relying on the forecast.")
 
 
+# Float spellings span 309 integer and 324 fractional places. Even a full
+# 64-bit sequence can add at most 19 digits before cancellation.
+_EXACT = Context(prec=309 + 324 + 19)
+
+
 def _exact_sum(amounts: Iterable[float]) -> Decimal:
     """The sum of amounts as written (``Decimal(str(x))``), so cent amounts stay on the cent."""
-    # Float spellings span 309 integer and 324 fractional places. Even a full
-    # 64-bit sequence can add at most 19 digits before cancellation.
-    with localcontext(Context(prec=309 + 324 + 19)):
+    with localcontext(_EXACT):
         return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
 
 
@@ -291,6 +298,30 @@ def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
                 f"{len(overdue)} overdue ({_exact_sum(overdue):.2f}) {verb} in week 1 and "
                 f"{len(later)} due after week {weeks} ({_exact_sum(later):.2f}) left out.")
     return flows, sentence
+
+
+def _compare_with_ledger(report: XeroReport, accounts: list[str] | None, path: str | Path | None, kind: str,
+                         balance_date: date) -> tuple[str, bool] | None:
+    """What comparing an aged listing with its control accounts found, and whether the 2 differ."""
+    if path is None:
+        if accounts:
+            raise ValueError(f"{kind}_accounts needs an aged {kind} export to compare")
+        return None
+    if not accounts:
+        return (f"The aged {kind} were not compared with the ledger, because no {kind} control account was named.",
+                False)
+    ledger, _ = _balance_with_identities(report, accounts, f"{kind} account")
+    if kind == "payables" and ledger:
+        ledger = ledger.copy_negate()
+    listed = _exact_sum(line["amount"] for line in read_aged_export(path))
+    with localcontext(_EXACT):
+        gap = listed - ledger
+    named = f"the balance of {', '.join(accounts)} as at {balance_date.isoformat()}"
+    if gap.copy_abs() <= Decimal("0.005"):
+        return f"The aged {kind} total {listed:.2f}, which agrees with {named}.", False
+    return (f"The aged {kind} total {listed:.2f}, but {named} is {ledger:.2f}. The listing is "
+            f"{gap.copy_abs():.2f} {'higher' if gap > 0 else 'lower'}: find the difference before relying on the "
+            "forecast.", True)
 
 
 def _open_invoices_frame(lines: list[dict[str, Any]]) -> pd.DataFrame:
@@ -582,6 +613,8 @@ def cash13_config_from_exports(
     loans: str | Path | Sequence[LoanSchedule | Mapping[str, Any]] | None = None,
     paid_invoices: str | Path | None = None,
     paid_receipts: str | Path | None = None,
+    receivables_accounts: list[str] | None = None,
+    payables_accounts: list[str] | None = None,
 ) -> tuple[Cash13Config, dict[str, Any]]:
     """The config and a JSON-ready summary whose ``assumptions`` state each choice, balances as at window_start - 1.
 
@@ -702,11 +735,19 @@ def cash13_config_from_exports(
         disbursements.extend(loan_flows)
         assumptions.append(loan_sentence)
 
+    balance_date = window_start - timedelta(days=1)
+    comparisons = [found for found in (
+        _compare_with_ledger(report, receivables_accounts, receivables, "receivables", balance_date),
+        _compare_with_ledger(report, payables_accounts, payables, "payables", balance_date),
+    ) if found is not None]
+    assumptions += [sentence for sentence, _ in comparisons]
     assumptions.append(_not_derived_assumption(has_payroll=payroll is not None, has_loans=loans is not None))
     config = Cash13Config(opening_cash=opening_cash, weeks=weeks, window_start=window_start,
                           receipts=receipts, disbursements=disbursements,
-                          notes=[*([] if payroll_summary is None else paid_before_opening_notes(
-                              payroll_summary["unresolved_due_dates"], window_start)), assumptions[-1]])
+                          notes=[*(sentence for sentence, differs in comparisons if differs),
+                                 *([] if payroll_summary is None else paid_before_opening_notes(
+                                     payroll_summary["unresolved_due_dates"], window_start)),
+                                 f"When derived from exports as at {balance_date.isoformat()}: {assumptions[-1]}"])
     summary: dict[str, Any] = {
         "opening_cash": opening_cash,
         "window_start": window_start.isoformat(),

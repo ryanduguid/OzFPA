@@ -258,6 +258,7 @@ fn unresolved_super_dates_are_planned_early_and_disclosed() {
     );
     let missing = "Loan repayments and other unscheduled recurring costs are not derived: add them to the config \
                    before relying on the forecast.";
+    let missing = format!("When derived from exports as at 2026-12-20: {missing}");
     assert_eq!(export.config().notes, [missing]);
     let settled = run("2026-12-11");
     assert!(!disclosed(&settled));
@@ -319,7 +320,9 @@ fn super_left_out_at_opening_is_listed_and_kept_in_the_config() {
         let saved = crate::load_cash13_config(&export.yaml().unwrap()).unwrap();
         let missing = "Loan repayments and other unscheduled recurring costs are not derived: add them to the config \
                        before relying on the forecast.";
-        assert_eq!(saved.notes, [note.as_str(), missing]);
+        let balance_date = opening.parse::<Date>().unwrap().yesterday().unwrap();
+        let missing = format!("When derived from exports as at {balance_date}: {missing}");
+        assert_eq!(saved.notes, [note, missing]);
     }
 }
 
@@ -438,6 +441,60 @@ fn options(balance_sheet: &Path) -> Cash13ExportOptions<'_> {
         bas_accounts: &[],
         weeks: 13,
     }
+}
+
+#[test]
+fn aged_listings_are_compared_with_their_control_accounts() {
+    let run = |receivables: &[&str], payables: &[&str], files: bool| {
+        let opts = Cash13ExportOptions {
+            receivables: files.then_some(Path::new("ar")),
+            payables: files.then_some(Path::new("ap")),
+            ..options(Path::new("bank"))
+        };
+        let extra = Supplements {
+            receivables_accounts: receivables.iter().map(|key| key.to_string()).collect(),
+            payables_accounts: payables.iter().map(|key| key.to_string()).collect(),
+            ..Default::default()
+        };
+        from_exports(opts, &Cash13TaxOptions::default(), extra, |file| {
+            Ok(match file.to_str().unwrap() {
+                "bank" => "Code,Account,Amount\n090,Bank,5000\n610,Debtors,700.10\n611,Retentions,300.20\n800,Creditors,-450\n",
+                "ar" => "Customer,Invoice,Due Date,Due\nA,1,2027-01-05,600.20\nB,2,2027-01-06,400.10\n",
+                "ap" => "Supplier,Bill,Due Date,Due\nC,3,2027-01-05,700\n",
+                _ => unreachable!(),
+            }
+            .into())
+        })
+    };
+    let export = run(&["610", "Retentions"], &["800"], true).unwrap();
+    let gap = "The aged payables total 700.00, but the balance of 800 as at 2026-12-31 is 450.00. The listing is \
+               250.00 higher: find the difference before relying on the forecast.";
+    let assumptions = &export.receipt().assumptions;
+    assert_eq!(
+        assumptions[assumptions.len() - 3..assumptions.len() - 1],
+        [
+            "The aged receivables total 1000.30, which agrees with the balance of 610, Retentions as at 2026-12-31.",
+            gap
+        ]
+    );
+    assert_eq!(export.config().notes[0], gap);
+    assert_eq!(export.config().notes.len(), 2);
+
+    let lower = run(&["610"], &[], true).unwrap();
+    assert_eq!(lower.config().notes.len(), 2);
+    assert!(lower.config().notes[0].contains("The listing is 300.20 higher"));
+    let unnamed = "The aged payables were not compared with the ledger, because no payables control account was named.";
+    assert!(lower.receipt().assumptions.contains(&unnamed.into()));
+
+    let failure = |receivables: &[&str], files| run(receivables, &[], files).unwrap_err();
+    assert_eq!(
+        failure(&["610"], false),
+        "receivables_accounts needs an aged receivables export to compare"
+    );
+    assert_eq!(
+        failure(&["999"], true),
+        "receivables account '999' is not an account code or name in the balance sheet export"
+    );
 }
 
 fn history_export(aged: &str, invoices: &str, receipts: &str) -> Result<Cash13TaxExport, String> {

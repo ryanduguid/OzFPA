@@ -898,10 +898,58 @@ def test_the_costs_that_are_not_derived_reach_the_briefing_and_the_workbook(tmp_
     assert json.loads(derived.stdout)["data"]["assumptions"][-1] == missing
     config = ("--config", str(tmp_path / "cash.yaml"))
     assert run_cli("cash13", str(tmp_path), *config, "--out", str(tmp_path / "a.xlsx")).returncode == 0
-    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", missing]
+    note = f"When derived from exports as at 2026-09-30: {missing}"
+    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", note]
     assert run_cli("cash13-briefing", str(tmp_path), *config, "--out", str(tmp_path / "a.html")).returncode == 0
-    assert f"<li>{missing}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
+    assert f"<li>{note}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
 
+
+def test_aged_listings_that_agree_with_the_ledger_say_so():
+    config, summary = _lumbridge(receivables_accounts=["620"], payables_accounts=["Accounts Payable"])
+    assert summary["assumptions"][-3:-1] == [
+        "The aged receivables total 66000.00, which agrees with the balance of 620 as at 2026-09-30.",
+        "The aged payables total 13200.00, which agrees with the balance of Accounts Payable as at 2026-09-30.",
+    ]
+    assert len(config.notes) == 1
+
+
+@pytest.mark.parametrize(("ledger", "found"), [
+    ("66250", "66250.00. The listing is 250.00 lower"),
+    ("65750", "65750.00. The listing is 250.00 higher"),
+])
+def test_an_aged_listing_gap_reaches_the_briefing_and_the_workbook(tmp_path, run_cli, ledger, found):
+    sheet = _csv(tmp_path, f"Code,Account,Amount\n090,Bank,30000\n620,Debtors,{ledger}\n", "bs.csv")
+    config = tmp_path / "cash.yaml"
+    derived = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(sheet), "--bank-account", "090",
+        "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30", "--receivables",
+        str(DATA / "aged-receivables.csv"), "--receivables-account", "620", "--out", str(config))
+    assert derived.returncode == 0, derived.stdout
+    gap = (f"The aged receivables total 66000.00, but the balance of 620 as at 2026-09-30 is {found}: find the "
+           "difference before relying on the forecast.")
+    assert gap in json.loads(derived.stdout)["data"]["assumptions"]
+    for command, name in (("cash13", "a.xlsx"), ("cash13-briefing", "a.html")):
+        result = run_cli(command, str(tmp_path), "--config", str(config), "--out", str(tmp_path / name))
+        assert result.returncode == 0, result.stdout
+    assert load_workbook(tmp_path / "a.xlsx")["Notes"]["A2"].value == gap
+    assert f"<li>{gap}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
+
+
+def test_control_accounts_need_a_listing_and_a_ledger_row(folder):
+    config, summary = _lumbridge()
+    assert summary["assumptions"][-3:-1] == [
+        f"The aged {kind} were not compared with the ledger, because no {kind} control account was named."
+        for kind in ("receivables", "payables")
+    ]
+    assert len(config.notes) == 1
+    with pytest.raises(ValueError, match="payables_accounts needs an aged payables export to compare"):
+        _lumbridge(payables=None, payables_accounts=["800"])
+    with pytest.raises(ValueError, match="receivables account '999' is not an account code or name"):
+        _lumbridge(receivables_accounts=["999"])
+    export = EXPORT | {"receivables_accounts": ["620"], "payables_accounts": ["710"]}
+    data = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
+    assert data["notes"][0].startswith("The aged payables total 13200.00, but the balance of 710 as at 2026-09-30 is "
+                                       "-12000.00. The listing is 25200.00 higher")
 
 
 def test_cli_cash13_from_export_with_new_flags_and_bad_yaml(tmp_path, run_cli):

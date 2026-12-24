@@ -49,6 +49,22 @@
               "type": "string",
               "description": "Path relative to the server folder."
             },
+            "receivables_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Receivables control account codes or names to compare with the receivables export."
+            },
+            "payables_accounts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Payables control account codes or names to compare with the payables export."
+            },
             "paid_invoices": {
               "type": "string",
               "description": "Path relative to the server folder."

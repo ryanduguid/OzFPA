@@ -144,6 +144,8 @@ fn check_export_keys(export: &Fields<'_>) -> Result<(), String> {
                     | "window_start"
                     | "receivables"
                     | "payables"
+                    | "receivables_accounts"
+                    | "payables_accounts"
                     | "paid_invoices"
                     | "paid_receipts"
                     | "payroll"
@@ -299,6 +301,8 @@ fn derive(
     let extra = Supplements {
         paid_invoices: paths.paid_invoices.as_deref(),
         paid_receipts: paths.paid_receipts.as_deref(),
+        receivables_accounts: account_names(&export, "receivables_accounts", false)?,
+        payables_accounts: account_names(&export, "payables_accounts", false)?,
         payroll: schedule_list(&export, "payroll")?,
         loans: schedule_list(&export, "loans")?,
     };

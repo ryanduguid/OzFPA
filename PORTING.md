@@ -211,7 +211,7 @@ Duplicate counts describe the parsed rows and exclude any implicit index.
 | `discounts.py` | Exact implied APR, net saving vs borrowing rate, weekly liquidity-floor checks and ranked early-pay recommendations |
 | `runway.py` and `scenarios.py` | Reusable adjusted inputs and ordered comparisons, including the base case and every breach week |
 | `io/reporting.py::forecast_to_excel` for weekly cash | Forecast and requested Scenarios worksheets with the same typed cells, scenario order and blank breach weeks |
-| `cash13/exports.py` and the Xero balance sheet reader | Weekly YAML from flat and report-style balance sheets and aged CSVs, including monthly or quarterly BAS, lodgment choices and separate opening PAYG withholding |
+| `cash13/exports.py` and the Xero balance sheet reader | Weekly YAML from flat and report-style balance sheets and aged CSVs, including monthly or quarterly BAS, lodgment choices, separate opening PAYG withholding and the comparison of aged listings with their control accounts |
 | `io/xero_au.py`, `io/xero_budget.py` and `memory/reimport.py` | Saved report postings and tracking totals, optional GST-exclusive revenue controls for reports and budgets and read-only account and metadata comparisons |
 | `mcp_server.py` | The stdio protocol, discovery and both workspace tools, including staged publication of a derived config and workbook |
 | `memory/inspection.py` | Bounded file inventory and filename signals. File links must resolve inside the selected directory. |

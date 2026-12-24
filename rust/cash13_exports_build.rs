@@ -14,7 +14,8 @@ use super::{
     Accounts, Cash13Export, Cash13ExportBas, Cash13ExportFiles, Cash13ExportOptions,
     Cash13ExportReceipt, Cash13ExportTax, Cash13ExportTotal, Cash13TaxExport, Cash13TaxOptions,
     Cash13TaxPeriod, LoanSummary, PayrollSummary, ReceivablesPrediction, Supplements, aged_flows,
-    amount, balance, balance_date_origin, decimal, history, require_disjoint, schedules,
+    amount, balance, balance_date_origin, compare_with_ledger, decimal, history, require_disjoint,
+    schedules,
 };
 
 fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
@@ -82,6 +83,8 @@ pub fn cash13_config_from_export_files(
             .transpose()?,
         paid_invoices: files.paid_invoices.as_deref(),
         paid_receipts: files.paid_receipts.as_deref(),
+        receivables_accounts: files.receivables_accounts.clone(),
+        payables_accounts: files.payables_accounts.clone(),
     };
     from_exports(options, tax, supplements, |path| {
         std::fs::read_to_string(path)
@@ -342,6 +345,7 @@ fn finalize_export(
     flows: (Vec<Flow>, Vec<Flow>, Vec<String>),
     taxes: (Option<Cash13ExportTax>, Option<Cash13ExportTax>),
     extras: ExportExtras,
+    mut notes: Vec<String>,
 ) -> Result<Cash13TaxExport, String> {
     let ((receipts, disbursements, mut assumptions), (bas, paygw)) = (flows, taxes);
     let (payroll, loans, receivables_prediction) = extras;
@@ -366,10 +370,19 @@ fn finalize_export(
         &bas,
         assumptions,
     )?;
-    let mut notes = payroll.as_ref().map_or_else(Vec::new, |summary| {
-        schedules::paid_before_opening_notes(&summary.unresolved_due_dates, options.window_start)
-    });
-    notes.push(missing);
+    if let Some(summary) = &payroll {
+        notes.extend(schedules::paid_before_opening_notes(
+            &summary.unresolved_due_dates,
+            options.window_start,
+        ));
+    }
+    let balance_date = options
+        .window_start
+        .yesterday()
+        .map_err(|error| error.to_string())?;
+    notes.push(format!(
+        "When derived from exports as at {balance_date}: {missing}"
+    ));
     let config = Config {
         opening_cash,
         weeks: options.weeks,
@@ -436,6 +449,24 @@ pub(crate) fn from_exports(
     )?;
     let (payroll, loans) =
         add_supplements(&extra, &options, tax, &mut disbursements, &mut assumptions)?;
+    let mut notes = Vec::new();
+    for (accounts, path, kind) in [
+        (
+            &extra.receivables_accounts,
+            options.receivables,
+            "receivables",
+        ),
+        (&extra.payables_accounts, options.payables, "payables"),
+    ] {
+        let found =
+            compare_with_ledger(&report.rows, accounts, path, kind, balance_date, &mut read)?;
+        if let Some((sentence, differs)) = found {
+            if differs {
+                notes.push(sentence.clone());
+            }
+            assumptions.push(sentence);
+        }
+    }
     finalize_export(
         opening_cash,
         &options,
@@ -443,5 +474,6 @@ pub(crate) fn from_exports(
         (receipts, disbursements, assumptions),
         (bas, paygw),
         (payroll, loans, receivables_prediction),
+        notes,
     )
 }

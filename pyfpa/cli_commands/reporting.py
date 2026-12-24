@@ -96,6 +96,8 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
             loans=args.loans,
             paid_invoices=args.paid_invoices,
             paid_receipts=args.paid_receipts,
+            receivables_accounts=args.receivables_account,
+            payables_accounts=args.payables_account,
         )
         write_cash13_config(args.out, config, summary["assumptions"])
     except (OSError, ValueError, OverflowError, yaml.YAMLError) as exc:
