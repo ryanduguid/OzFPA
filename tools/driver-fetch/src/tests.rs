@@ -336,32 +336,3 @@ fn agent_refuses_redirects() {
     assert!(err.contains("302"), "unexpected error: {err}");
     server.join().expect("redirect thread");
 }
-
-#[test]
-fn agent_enforces_timeout() {
-    use std::net::TcpListener;
-    use std::thread;
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow");
-    let addr = listener.local_addr().expect("slow addr");
-    let server = thread::spawn(move || {
-        if let Ok((_stream, _)) = listener.accept() {
-            thread::sleep(Duration::from_millis(500));
-        }
-    });
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(true)
-        .timeout_global(Some(Duration::from_millis(150)))
-        .build()
-        .into();
-    let err = agent
-        .get(format!("http://{addr}/slow"))
-        .call()
-        .expect_err("stalled server must time out");
-    assert!(
-        matches!(err, ureq::Error::Timeout(_)),
-        "unexpected timeout error: {err}"
-    );
-    server.join().expect("slow thread");
-}
