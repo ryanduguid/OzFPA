@@ -48,9 +48,13 @@ def dump_yaml(data: Any) -> str:
 
 def write_yaml(path: str | Path, data: Any) -> None:
     """Write `data` as UTF-8 YAML atomically, preserving key order."""
+    _write_yaml(path, data, overwrite=True)
+
+
+def _write_yaml(path: str | Path, data: Any, *, overwrite: bool) -> None:
     payload = dump_yaml(data)
-    with staged_output(path) as staged:
-        with staged.open("w", encoding="utf-8") as handle:
+    with staged_output(path, overwrite=overwrite) as staged:
+        with staged.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
@@ -59,12 +63,14 @@ def write_yaml(path: str | Path, data: Any) -> None:
 def create_yaml(path: str | Path, data: Any) -> None:
     """Write `data` as UTF-8 YAML only if `path` does not exist yet.
 
-    The exclusive create is the existence check: an `exists()` test followed by a
-    write lets a second writer slip between the two and replace a record the
-    first one just made. Raises `FileExistsError` instead.
+    The finished file takes its name in 1 step that refuses an existing file, so a
+    second writer cannot replace a record the first one just made and a failed
+    write leaves no partial record to block the next try. Raises
+    `FileExistsError` for a file or link already there.
     """
-    with Path(path).open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write(dump_yaml(data))
+    if os.path.lexists(path):
+        raise FileExistsError(path)
+    _write_yaml(path, data, overwrite=False)
 
 
 def load_cash13_config(path: str | Path) -> Cash13Config:
