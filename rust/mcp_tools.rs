@@ -464,8 +464,9 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
         })
         .transpose()?;
     let forecast = cash13_from_config(config, scenarios.as_deref())?;
-    let result = workbook_summary(&out, &forecast, &source, scenarios.is_some())?;
-    let xlsx = build_workbook(&forecast, scenarios.is_some()).map_err(|error| error.to_string())?;
+    let has_scenarios = scenarios.is_some();
+    let result = workbook_summary(&out, &forecast, &source, has_scenarios)?;
+    let xlsx = build_workbook(&forecast, config, has_scenarios).map_err(|e| e.to_string())?;
     write_workbook_outputs(
         workspace,
         &out,

@@ -184,7 +184,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         write_cash13_config(config, cfg, derived["assumptions"])
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes)
+        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes, cash13_config=cfg)
     except Exception:
         if derived is not None:
             config.unlink(missing_ok=True)
