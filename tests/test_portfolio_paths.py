@@ -147,9 +147,9 @@ def test_validation_skips_clients_without_a_scored_snapshot(tmp_path):
 
 def test_write_yaml_preserves_previous_file_on_failure(tmp_path, monkeypatch):
     import pytest
-    import yaml
+    import os
 
-    import pyfpa.io.loaders as loaders
+    import yaml
 
     target = tmp_path / "state.yaml"
     write_yaml(target, {"version": 1})
@@ -162,7 +162,7 @@ def test_write_yaml_preserves_previous_file_on_failure(tmp_path, monkeypatch):
     def _fail_fsync(_fd: int) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(loaders.os, "fsync", _fail_fsync)
+    monkeypatch.setattr(os, "fsync", _fail_fsync)
     with pytest.raises(OSError, match="disk full"):
         write_yaml(target, {"version": 2})
     assert read_yaml(target) == {"version": 1}  # nosec B101: pytest outcome assertion

@@ -587,14 +587,15 @@ def test_fetch_refuses_redirects_without_forwarding_api_key(monkeypatch):
     seen: list[tuple[str, str | None]] = []
     real_build_opener = urllib.request.build_opener
 
+    class _StubResponse(urllib.response.addinfourl):
+        msg = "Found"
+
     class _RedirectStub(urllib.request.HTTPSHandler):
         def https_open(self, req):
             seen.append((req.full_url, req.get_header("X-api-key")))
             headers = Message()
             headers["Location"] = "https://other.example/collect"
-            resp = urllib.response.addinfourl(io.BytesIO(b""), headers, req.full_url, code=302)
-            resp.msg = "Found"
-            return resp
+            return _StubResponse(io.BytesIO(b""), headers, req.full_url, code=302)
 
     monkeypatch.setattr(
         urllib.request,
