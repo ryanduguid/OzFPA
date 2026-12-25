@@ -20,10 +20,10 @@ ARCHIVE_URL = (
     "v${POLICY_VERSION}/release-policy-${POLICY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
 )
 
-GATES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "ci.yml": ("ci-gates", ("codecov", "fuzzing", "live-network")),
-    "joined-fixtures.yml": ("public-fixtures-gates", ()),
-    "codeql.yml": ("codeql-gates", ()),
+GATES: dict[str, tuple[str, tuple[str, ...], bool]] = {
+    "ci.yml": ("ci-gates", ("codecov", "fuzzing", "live-network"), False),
+    "joined-fixtures.yml": ("public-fixtures-gates", (), True),
+    "codeql.yml": ("codeql-gates", (), False),
 }
 
 
@@ -35,7 +35,7 @@ def _load_workflow(filename: str) -> dict[str, Any]:
 
 class WorkflowGateTests(unittest.TestCase):
     def test_gate_jobs_cover_all_non_exempt_jobs_and_pin_release_policy(self) -> None:
-        for filename, (gate_name, exempt) in GATES.items():
+        for filename, (gate_name, exempt, no_results) in GATES.items():
             with self.subTest(workflow=filename, gate=gate_name):
                 workflow = _load_workflow(filename)
                 jobs = workflow["jobs"]
@@ -72,8 +72,9 @@ class WorkflowGateTests(unittest.TestCase):
                 idx_sha = script.index("sha256sum --check")
                 idx_tar = script.index("tar -xzf")
                 exempt_flags = "".join(f" --exempt {name}" for name in exempt)
+                no_results_flag = " --no-results" if no_results else ""
                 expected_invocation = (
-                    f"check-gates .github/workflows/{filename} {gate_name}{exempt_flags}"
+                    f"check-gates .github/workflows/{filename} {gate_name}{exempt_flags}{no_results_flag}"
                 )
                 binary_invocation = f'"$RUNNER_TEMP/release-policy" {expected_invocation}'
                 idx_check = script.index(binary_invocation)
