@@ -108,25 +108,83 @@ impl Account {
 type Ledger = BTreeMap<Date, i128>;
 type Ranked<'a> = Vec<(&'a str, Account)>;
 
-fn post(ledger: &mut Ledger, start: Date, date: Date, change: i128) {
-    let net = ledger.entry(date).or_default();
-    *net += change;
-    if *net == 0 && date != start {
-        ledger.remove(&date);
+struct ScheduleTable {
+    start: Date,
+    offsets: Vec<usize>,
+    bals: Vec<i128>,
+    rmq: Vec<Vec<i128>>,
+    day_pos: Option<Vec<usize>>,
+}
+
+impl ScheduleTable {
+    const DAY_LOOKUP_LIMIT: usize = 65_536;
+
+    fn new(opening: i128, start: Date, end: Date, ledger: &Ledger) -> Self {
+        let mut offsets = Vec::with_capacity(ledger.len());
+        let mut bals = Vec::with_capacity(ledger.len());
+        let mut balance = opening;
+        for (&day, &net) in ledger {
+            balance += net;
+            offsets.push(usize::try_from((day - start).get_days()).expect("date in window"));
+            bals.push(balance);
+        }
+        let n = bals.len();
+        let levels = (usize::BITS - n.leading_zeros()) as usize;
+        let mut rmq = Vec::with_capacity(levels);
+        rmq.push(bals.clone());
+        for level in 1..levels {
+            let step = 1 << (level - 1);
+            let len = n - (1 << level) + 1;
+            let prev = &rmq[level - 1];
+            rmq.push((0..len).map(|i| prev[i].min(prev[i + step])).collect());
+        }
+        let span = usize::try_from((end - start).get_days()).expect("valid window") + 1;
+        let day_pos = (span <= Self::DAY_LOOKUP_LIMIT).then(|| {
+            let mut lookup = Vec::with_capacity(span);
+            let mut idx = 0;
+            for off in 0..span {
+                while idx < n && offsets[idx] < off {
+                    idx += 1;
+                }
+                lookup.push(idx);
+            }
+            lookup
+        });
+        Self {
+            start,
+            offsets,
+            bals,
+            rmq,
+            day_pos,
+        }
+    }
+
+    fn offset(&self, day: Date) -> usize {
+        usize::try_from((day - self.start).get_days()).expect("date in window")
+    }
+
+    fn pos(&self, off: usize) -> usize {
+        match &self.day_pos {
+            Some(lookup) => lookup[off],
+            None => self.offsets.partition_point(|&d| d < off),
+        }
+    }
+
+    fn min_range(&self, lo: usize, hi: usize) -> i128 {
+        let level = (usize::BITS - 1 - (hi - lo).leading_zeros()) as usize;
+        self.rmq[level][lo].min(self.rmq[level][hi - (1 << level)])
     }
 }
 
-fn floor(opening: i128, ledger: &Ledger) -> f64 {
-    let mut balance = opening;
-    let low = ledger
-        .values()
-        .map(|net| {
-            balance += net;
-            balance
-        })
-        .min()
-        .unwrap();
-    dollars(low)
+fn gain(before_cents: i128, after_cents: i128, before: f64, after: f64) -> f64 {
+    const EXACT_CENT_LIMIT: u128 = 1_u128 << 50;
+    if before_cents.unsigned_abs().max(after_cents.unsigned_abs()) <= EXACT_CENT_LIMIT {
+        dollars(after_cents - before_cents)
+    } else {
+        format!("{:.2}", after - before)
+            .parse()
+            .expect("finite gain")
+    }
 }
 
 impl Input {
@@ -164,13 +222,13 @@ impl Input {
 
     fn shifted_floor(
         &self,
-        ledger: &mut Ledger,
-        opening: i128,
+        table: &ScheduleTable,
         account: &Account,
         days: u32,
-        before: f64,
-    ) -> f64 {
-        let mut changes = Vec::new();
+        before_cents: i128,
+        changes: &mut Vec<(usize, i128)>,
+    ) -> i128 {
+        changes.clear();
         for invoice in &account.invoices {
             let moved = (invoice.expected - i64::from(days).days())
                 .max(invoice.due)
@@ -179,22 +237,43 @@ impl Input {
                 continue;
             }
             if invoice.expected <= self.window_end {
-                changes.push((invoice.expected, -invoice.cents));
+                changes.push((table.offset(invoice.expected), -invoice.cents));
             }
             if moved <= self.window_end {
-                changes.push((moved, invoice.cents));
+                changes.push((table.offset(moved), invoice.cents));
             }
         }
         if changes.is_empty() {
-            return before;
+            return before_cents;
         }
-        // Restore just the affected dates so each debtor starts from the same cash flows.
-        for &(date, change) in &changes {
-            post(ledger, self.window_start, date, change);
+        changes.sort_unstable_by_key(|&(off, _)| off);
+        let mut cursor = 0;
+        let mut running = 0_i128;
+        let mut low = i128::MAX;
+        let mut i = 0;
+        while i < changes.len() {
+            let off = changes[i].0;
+            let mut delta = changes[i].1;
+            i += 1;
+            while i < changes.len() && changes[i].0 == off {
+                delta += changes[i].1;
+                i += 1;
+            }
+            if delta == 0 {
+                continue;
+            }
+            let pos = table.pos(off);
+            if cursor < pos {
+                low = low.min(table.min_range(cursor, pos) + running);
+            }
+            running += delta;
+            if pos == table.offsets.len() || table.offsets[pos] != off {
+                low = low.min(table.bals[pos - 1] + running);
+            }
+            cursor = pos;
         }
-        let low = floor(opening, ledger);
-        for (date, change) in changes {
-            post(ledger, self.window_start, date, -change);
+        if cursor < table.offsets.len() {
+            low = low.min(table.min_range(cursor, table.offsets.len()) + running);
         }
         low
     }
@@ -214,28 +293,179 @@ pub fn collections(config: &str) -> Result<Collections, String> {
         return Err("days_sooner needs distinct whole days from 1 to 366".into());
     }
     let opening = cents(input.opening_cash)?;
-    let (mut ledger, ranked) = input.schedule()?;
-    let before = floor(opening, &ledger);
+    let (ledger, ranked) = input.schedule()?;
+    let table = ScheduleTable::new(opening, input.window_start, input.window_end, &ledger);
+    let before_cents = table.min_range(0, table.offsets.len());
+    let before = dollars(before_cents);
     let debtors = ranked
         .iter()
         .map(|(name, account)| account.summary(name))
         .collect();
     let mut levers = Vec::new();
+    let mut changes = Vec::new();
     for &days in &input.days_sooner {
         let first = levers.len();
         for (debtor, account) in &ranked {
-            let after = input.shifted_floor(&mut ledger, opening, account, days, before);
+            let after_cents =
+                input.shifted_floor(&table, account, days, before_cents, &mut changes);
+            let after = if after_cents == before_cents {
+                before
+            } else {
+                dollars(after_cents)
+            };
             levers.push(Collection {
                 debtor: (*debtor).into(),
                 days_sooner: days,
                 floor_before: before,
                 floor_after: after,
-                gain: format!("{:.2}", after - before)
-                    .parse()
-                    .expect("finite gain"),
+                gain: gain(before_cents, after_cents, before, after),
             });
         }
         levers[first..].sort_by(|a, b| b.gain.total_cmp(&a.gain));
     }
     Ok(Collections { debtors, levers })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_post(ledger: &mut Ledger, start: Date, date: Date, change: i128) {
+        let net = ledger.entry(date).or_default();
+        *net += change;
+        if *net == 0 && date != start {
+            ledger.remove(&date);
+        }
+    }
+
+    fn reference_floor(opening: i128, ledger: &Ledger) -> i128 {
+        let mut balance = opening;
+        ledger
+            .values()
+            .map(|net| {
+                balance += net;
+                balance
+            })
+            .min()
+            .unwrap()
+    }
+
+    fn reference_shifted_floor(
+        input: &Input,
+        ledger: &mut Ledger,
+        opening: i128,
+        account: &Account,
+        days: u32,
+        before_cents: i128,
+    ) -> i128 {
+        let mut changes = Vec::new();
+        for invoice in &account.invoices {
+            let moved = (invoice.expected - i64::from(days).days())
+                .max(invoice.due)
+                .max(input.window_start);
+            if moved == invoice.expected || invoice.cents == 0 {
+                continue;
+            }
+            if invoice.expected <= input.window_end {
+                changes.push((invoice.expected, -invoice.cents));
+            }
+            if moved <= input.window_end {
+                changes.push((moved, invoice.cents));
+            }
+        }
+        if changes.is_empty() {
+            return before_cents;
+        }
+        for &(date, change) in &changes {
+            reference_post(ledger, input.window_start, date, change);
+        }
+        let low = reference_floor(opening, ledger);
+        for (date, change) in changes {
+            reference_post(ledger, input.window_start, date, -change);
+        }
+        low
+    }
+
+    #[test]
+    fn rmq_matches_reference_across_phantom_dates_cancels_and_huge_spans() {
+        let configs = [
+            r#"
+opening_cash: 100
+window_start: 2026-01-01
+window_end: 2026-01-20
+events:
+  - {id: bill, date: 2026-01-05, receipts: 0, payments: 150}
+  - {id: a1, date: 2026-01-10, receipts: 80, payments: 0}
+  - {id: a2, date: 2026-01-15, receipts: 80, payments: 0}
+  - {id: a3, date: 2026-01-25, receipts: 40, payments: 0}
+  - {id: fixed, date: 2026-01-12, receipts: 10, payments: 0}
+receivables:
+  - {id: a1, debtor: A, due_date: 2026-01-01}
+  - {id: a2, debtor: A, due_date: 2026-01-10}
+  - {id: a3, debtor: A, due_date: 2026-01-12}
+  - {id: fixed, debtor: NoMove, due_date: 2026-01-12}
+days_sooner: [3, 5, 7, 15]
+"#,
+            r#"
+opening_cash: 500
+window_start: 0001-01-01
+window_end: 0300-12-31
+events:
+  - {id: bill, date: 0100-06-01, receipts: 0, payments: 600}
+  - {id: inv1, date: 0100-06-15, receipts: 200, payments: 0}
+  - {id: inv2, date: 0200-01-10, receipts: 100, payments: 0}
+receivables:
+  - {id: inv1, debtor: Long, due_date: 0100-05-01}
+  - {id: inv2, debtor: Long, due_date: 0200-01-01}
+days_sooner: [5, 20, 45]
+"#,
+            r#"
+opening_cash: 100
+window_start: 2026-01-01
+window_end: 2026-01-10
+events:
+  - {id: bill, date: 2026-01-03, receipts: 0, payments: 120}
+  - {id: c1, date: 2026-01-06, receipts: 50, payments: 0}
+  - {id: c2, date: 2026-01-09, receipts: 50, payments: 0}
+receivables:
+  - {id: c1, debtor: Cancel, due_date: 2026-01-03}
+  - {id: c2, debtor: Cancel, due_date: 2026-01-06}
+days_sooner: [3]
+"#,
+        ];
+        for cfg in configs {
+            let input: Input = parse(cfg).unwrap();
+            let opening = cents(input.opening_cash).unwrap();
+            let (mut ledger, ranked) = input.schedule().unwrap();
+            let table = ScheduleTable::new(opening, input.window_start, input.window_end, &ledger);
+            let before_cents = reference_floor(opening, &ledger);
+            assert_eq!(table.min_range(0, table.offsets.len()), before_cents);
+            let mut changes = Vec::new();
+            for &days in &input.days_sooner {
+                for (_, account) in &ranked {
+                    let got =
+                        input.shifted_floor(&table, account, days, before_cents, &mut changes);
+                    let want = reference_shifted_floor(
+                        &input,
+                        &mut ledger,
+                        opening,
+                        account,
+                        days,
+                        before_cents,
+                    );
+                    assert_eq!(got, want, "days={days}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gain_uses_exact_cents_and_falls_back_beyond_limit() {
+        assert_eq!(gain(100, 250, 1.0, 2.5), 1.5);
+        let huge = (1_i128 << 50) + 100;
+        let before = dollars(huge);
+        let after = dollars(huge + 500);
+        let want: f64 = format!("{:.2}", after - before).parse().unwrap();
+        assert_eq!(gain(huge, huge + 500, before, after), want);
+    }
 }

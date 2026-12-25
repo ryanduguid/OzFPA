@@ -180,6 +180,7 @@ fn excerpt(text: &str) -> String {
 
 struct Search<'a> {
     query: HashSet<String>,
+    query_sorted: Vec<String>,
     categories: &'a [String],
     limit: usize,
     hits: Vec<MemoryHit>,
@@ -187,10 +188,19 @@ struct Search<'a> {
 
 impl<'a> Search<'a> {
     fn new(task: &str, categories: &'a [String], limit: NonZeroUsize) -> Self {
+        let mut query_sorted: Vec<String> = words(&default_case_fold_str(task))
+            .map(str::to_owned)
+            .collect();
+        query_sorted.sort_unstable();
+        query_sorted.dedup();
+        let query = if query_sorted.len() > 64 {
+            query_sorted.iter().cloned().collect()
+        } else {
+            HashSet::new()
+        };
         Self {
-            query: words(&default_case_fold_str(task))
-                .map(str::to_owned)
-                .collect(),
+            query,
+            query_sorted,
             categories,
             limit: limit.get(),
             hits: Vec::new(),
@@ -198,19 +208,47 @@ impl<'a> Search<'a> {
     }
 
     fn includes(&self, category: &str) -> bool {
-        !self.query.is_empty()
+        !self.query_sorted.is_empty()
             && (self.categories.is_empty() || self.categories.iter().any(|item| item == category))
     }
 
     fn overlap<'b>(&self, terms: impl Iterator<Item = &'b str>) -> usize {
-        terms
-            .filter(|term| self.query.contains(*term))
-            .collect::<HashSet<_>>()
-            .len()
+        if self.query_sorted.len() <= 64 {
+            let mut matched = 0_u64;
+            for term in terms {
+                if let Ok(index) = self.query_sorted.binary_search_by(|q| q.as_str().cmp(term)) {
+                    matched |= 1_u64 << index;
+                    if matched.count_ones() as usize == self.query_sorted.len() {
+                        break;
+                    }
+                }
+            }
+            matched.count_ones() as usize
+        } else {
+            terms
+                .filter(|term| self.query.contains(*term))
+                .collect::<HashSet<_>>()
+                .len()
+        }
+    }
+
+    fn sorted_overlap(&self, tokens: &[String]) -> usize {
+        if self.query_sorted.len() * 16 < tokens.len() && tokens.is_sorted() {
+            self.query_sorted
+                .iter()
+                .filter(|term| {
+                    tokens
+                        .binary_search_by(|token| token.as_str().cmp(term.as_str()))
+                        .is_ok()
+                })
+                .count()
+        } else {
+            self.overlap(tokens.iter().map(String::as_str))
+        }
     }
 
     fn add(&mut self, path: &str, category: &str, title: &str, text: &str, overlap: usize) {
-        let score = overlap as f64 / self.query.len() as f64
+        let score = overlap as f64 / self.query_sorted.len() as f64
             + 0.5 * self.overlap(words(&default_case_fold_str(title))) as f64
             + 0.25 * self.overlap(words(&default_case_fold_str(path))) as f64;
         self.hits.push(MemoryHit {
@@ -243,7 +281,7 @@ pub fn search_memory(
     let mut search = Search::new(query, categories, limit);
     for entry in &index.entries {
         if search.includes(&entry.category) {
-            let overlap = search.overlap(entry.tokens.iter().map(String::as_str));
+            let overlap = search.sorted_overlap(&entry.tokens);
             if overlap != 0 {
                 search.add(
                     &entry.path,
@@ -293,4 +331,61 @@ pub(crate) fn context_pack(
         entry_count,
         writes_performed: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_overlap(query: &str, tokens: &[String]) -> usize {
+        let folded = default_case_fold_str(query);
+        let set: HashSet<_> = words(&folded).collect();
+        tokens
+            .iter()
+            .filter(|token| set.contains(token.as_str()))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
+    #[test]
+    fn sorted_overlap_matches_reference_for_sorted_unsorted_and_large_queries() {
+        let limit = NonZeroUsize::new(5).unwrap();
+        let mut sorted: Vec<String> = (0..64).map(|i| format!("term{i:02}")).collect();
+        sorted.push("term05".into());
+        sorted.sort();
+        let unsorted: Vec<String> = (0..64)
+            .rev()
+            .map(|i| format!("term{i:02}"))
+            .chain(["term05".into()])
+            .collect();
+        let small = Search::new("term05 term39 missing", &[], limit);
+        assert_eq!(
+            small.sorted_overlap(&sorted),
+            reference_overlap("term05 term39 missing", &sorted)
+        );
+        assert_eq!(
+            small.sorted_overlap(&unsorted),
+            reference_overlap("term05 term39 missing", &unsorted)
+        );
+        assert_eq!(
+            small.sorted_overlap(&sorted[..4]),
+            reference_overlap("term05 term39 missing", &sorted[..4])
+        );
+        let hit_all = Search::new("term05 term39", &[], limit);
+        assert_eq!(hit_all.sorted_overlap(&unsorted), 2);
+
+        let large_query: String = (0..70)
+            .map(|i| format!("term{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let large = Search::new(&large_query, &[], limit);
+        assert_eq!(
+            large.sorted_overlap(&sorted),
+            reference_overlap(&large_query, &sorted)
+        );
+        assert_eq!(
+            large.sorted_overlap(&unsorted),
+            reference_overlap(&large_query, &unsorted)
+        );
+    }
 }

@@ -189,6 +189,8 @@ pub(crate) struct SourceRegistry {
     schema_version: i64,
     #[serde(default)]
     pub(crate) sources: Vec<SourceRecord>,
+    #[serde(skip)]
+    sorted: bool,
 }
 
 impl Default for SourceRegistry {
@@ -196,6 +198,7 @@ impl Default for SourceRegistry {
         Self {
             schema_version: 1,
             sources: Vec::new(),
+            sorted: true,
         }
     }
 }
@@ -248,19 +251,24 @@ impl SourceRegistry {
         overwrite: bool,
     ) -> Result<SourceRecord, String> {
         source.validate()?;
-        if let Some(index) = self
-            .sources
-            .iter()
-            .position(|item| item.source_id == source.source_id)
-        {
-            if !overwrite {
-                return Err(format!("source already registered: {}", source.source_id));
-            }
-            self.sources[index] = source.clone();
-        } else {
-            self.sources.push(source.clone());
+        if !self.sorted {
+            self.sources.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+            self.sorted = true;
         }
-        self.sources.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+        match self
+            .sources
+            .binary_search_by(|item| item.source_id.cmp(&source.source_id))
+        {
+            Ok(index) => {
+                if !overwrite {
+                    return Err(format!("source already registered: {}", source.source_id));
+                }
+                self.sources[index] = source.clone();
+            }
+            Err(index) => {
+                self.sources.insert(index, source.clone());
+            }
+        }
         Ok(source)
     }
 }
@@ -271,6 +279,8 @@ pub(crate) struct MappingRegistry {
     schema_version: i64,
     #[serde(default)]
     pub(crate) mappings: Vec<MappingRule>,
+    #[serde(skip)]
+    sorted: bool,
 }
 
 impl Default for MappingRegistry {
@@ -278,6 +288,7 @@ impl Default for MappingRegistry {
         Self {
             schema_version: 1,
             mappings: Vec::new(),
+            sorted: true,
         }
     }
 }
@@ -310,7 +321,11 @@ impl MappingRegistry {
                 rationale: value("  rationale: ")?,
             });
         }
-        (!registry.mappings.is_empty()).then_some(registry)
+        if registry.mappings.is_empty() {
+            return None;
+        }
+        registry.sorted = false;
+        Some(registry)
     }
 
     pub(crate) fn validate_rules(mappings: &mut [MappingRule]) -> Result<(), String> {
@@ -353,22 +368,25 @@ impl MappingRegistry {
         overwrite: bool,
     ) -> Result<MappingRule, String> {
         rule.validate()?;
-        if let Some(index) = self
-            .mappings
-            .iter()
-            .position(|item| item.key() == rule.key())
-        {
-            if !overwrite {
-                return Err(format!(
-                    "mapping already registered: {}:{}",
-                    rule.source_id, rule.source_value
-                ));
-            }
-            self.mappings[index] = rule.clone();
-        } else {
-            self.mappings.push(rule.clone());
+        if !self.sorted {
+            self.mappings.sort_by(|a, b| a.key().cmp(&b.key()));
+            self.sorted = true;
         }
-        self.mappings.sort_by(|a, b| a.key().cmp(&b.key()));
+        let key = rule.key();
+        match self.mappings.binary_search_by(|item| item.key().cmp(&key)) {
+            Ok(index) => {
+                if !overwrite {
+                    return Err(format!(
+                        "mapping already registered: {}:{}",
+                        rule.source_id, rule.source_value
+                    ));
+                }
+                self.mappings[index] = rule.clone();
+            }
+            Err(index) => {
+                self.mappings.insert(index, rule.clone());
+            }
+        }
         Ok(rule)
     }
 }
@@ -517,5 +535,82 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn register_sorts_unsorted_deserialised_registries_and_preserves_order() {
+        let sources_yaml = "\
+schema_version: 1
+sources:
+- source_id: zeta
+  kind: manual
+  location: z.csv
+  entity: Example
+  currency: AUD
+  extraction_method: manual
+- source_id: beta
+  kind: manual
+  location: b.csv
+  entity: Example
+  currency: AUD
+  extraction_method: manual
+";
+        let mut sreg = SourceRegistry::parse(sources_yaml).unwrap();
+        assert!(!sreg.sorted);
+        let mk_source = |id: &str, loc: &str| SourceRecord {
+            source_id: id.into(),
+            kind: "manual".into(),
+            location: loc.into(),
+            entity: "Example".into(),
+            currency: "AUD".into(),
+            periods: Vec::new(),
+            extraction_method: "manual".into(),
+            refreshed_at: String::new(),
+            notes: String::new(),
+        };
+        assert!(sreg.register(mk_source("zeta", "dup.csv"), false).is_err());
+        assert!(sreg.sorted);
+        sreg.register(mk_source("alpha", "a.csv"), false).unwrap();
+        sreg.register(mk_source("mid", "m.csv"), false).unwrap();
+        sreg.register(mk_source("beta", "b2.csv"), true).unwrap();
+        let ids: Vec<_> = sreg.sources.iter().map(|s| s.source_id.as_str()).collect();
+        assert_eq!(ids, ["alpha", "beta", "mid", "zeta"]);
+        assert_eq!(sreg.sources[1].location, "b2.csv");
+
+        let mappings_yaml = "\
+schema_version: 1
+mappings:
+- source_id: ledger
+  source_value: Zebra
+  target: z
+  status: mapped
+  rationale: ''
+- source_id: ledger
+  source_value: Beta
+  target: b
+  status: mapped
+  rationale: ''
+";
+        let mut mreg = MappingRegistry::parse(mappings_yaml).unwrap();
+        assert!(!mreg.sorted);
+        let mk_rule = |value: &str, target: &str| MappingRule {
+            source_id: "ledger".into(),
+            source_value: value.into(),
+            target: target.into(),
+            status: "mapped".into(),
+            rationale: String::new(),
+        };
+        assert!(mreg.register(mk_rule("Zebra", "dup"), false).is_err());
+        assert!(mreg.sorted);
+        mreg.register(mk_rule("Alpha", "a"), false).unwrap();
+        mreg.register(mk_rule("Mid", "m"), false).unwrap();
+        mreg.register(mk_rule("Beta", "b2"), true).unwrap();
+        let keys: Vec<_> = mreg
+            .mappings
+            .iter()
+            .map(|r| r.source_value.as_str())
+            .collect();
+        assert_eq!(keys, ["Alpha", "Beta", "Mid", "Zebra"]);
+        assert_eq!(mreg.mappings[1].target, "b2");
     }
 }
