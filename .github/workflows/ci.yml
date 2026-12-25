@@ -334,12 +334,15 @@ jobs:
           version: "0.13.5"
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           prune-cache: true
+      # Run the already-compiled debug test harness against the release binary
+      # built above, avoiding a second full-LTO link of tests/python_tables.rs.
       - name: Compare the Rust cash commands with Python
         env:
           PYTHONPATH: ${{ github.workspace }}
+          AU_FPA_PACK_BIN: ${{ format('{0}/target/release/au-fpa-pack{1}', github.workspace, runner.os == 'Windows' && '.exe' || '') }}
         run: |
           uv sync --locked --no-install-project --no-build
-          uv run --no-sync --no-build cargo test --locked --release --test python_tables checkout -- --ignored
+          uv run --no-sync --no-build cargo test --locked --test python_tables checkout -- --ignored
       - name: Measure Rust coverage
         if: runner.os == 'Linux'
         run: cargo llvm-cov --locked --all-targets --ignore-filename-regex 'rust/tests[.]rs$' --lcov --output-path cash.lcov
