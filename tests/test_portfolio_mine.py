@@ -2,27 +2,18 @@ from pathlib import Path
 
 import pytest
 
-from pyfpa.backtest.score import score_forecast
-from pyfpa.backtest.snapshot import save_snapshot, snapshot_forecast
-from pyfpa.models.cashflow import cashflow_from_config
-from pyfpa.portfolio.manifest import ClientRef, Portfolio
+from pyfpa.portfolio.manifest import Portfolio
 from pyfpa.portfolio.mine import find_recurring_skills, mine_priors
-from tests.conftest import base_cfg as _base_cfg
+from tests.conftest import make_client
 
 
 def _make_client(tmp_path, name, dio, *, gen_skills=()):
-    root = tmp_path / name
-    cfg = _base_cfg(dio)
-    fc = cashflow_from_config(cfg)
-    snap = snapshot_forecast(cfg, fc, label="2026", created="2026-01-01")
-    snap = snap.model_copy(update={"score": score_forecast(snap.predicted, snap.predicted)})
-    (root / ".fpa" / "forecasts").mkdir(parents=True, exist_ok=True)
-    save_snapshot(snap, root / ".fpa" / "forecasts" / "2026.snapshot.yaml")
+    ref = make_client(tmp_path, name, dio)
     for s in gen_skills:
-        d = root / "skills" / "generated" / s
+        d = Path(ref.path) / "skills" / "generated" / s
         d.mkdir(parents=True, exist_ok=True)
         (d / "SKILL.md").write_text(f"---\nname: {s}\ndescription: x\n---\n")
-    return ClientRef(path=str(root), type="d2c")
+    return ref
 
 
 def _portfolio(clients):
