@@ -113,10 +113,10 @@ class ReleaseChecksTests(unittest.TestCase):
                          [{"type": "python-index", "url": "https://pypi.org/simple", "replaces-base": True}])
 
     def test_fuzz_requirements_match_uv_lock(self) -> None:
-        lock = {
-            package["name"].lower(): package["version"]
-            for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
-        }
+        data = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+        if data.get("options", {}).get("resolution-mode") == "lowest-direct":
+            self.skipTest("minimum-resolution rewrites uv.lock to lowest-direct")
+        lock = {package["name"].lower(): package["version"] for package in data["package"]}
         for raw in (ROOT / "requirements-fuzz.in").read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line or line.startswith("#"):
