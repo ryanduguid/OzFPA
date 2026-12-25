@@ -4,7 +4,6 @@
 """Refusal and recovery paths in pyfpa.memory.connectors."""
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -16,62 +15,23 @@ from pyfpa.memory.connectors import (
     load_connector_manifest,
     load_connector_manifests,
     save_connector_manifest,
-    scaffold_connector_bundle,
     validate_connector_bundle,
 )
-from pyfpa.memory.lineage import MappingRegistry, MappingRule
 from pyfpa.memory.workspace import Workspace
+from tests.conftest import (
+    connector_fixture as _fixture,
+)
+from tests.conftest import (
+    connector_manifest_values as _manifest_values,
+)
+from tests.conftest import (
+    connector_mappings as _mappings,
+)
+from tests.conftest import (
+    scaffold_connector as _scaffold,
+)
 
 NAME = "quickbooks-pl"
-
-
-def _mappings() -> MappingRegistry:
-    return MappingRegistry(mappings=[
-        MappingRule(source_id="gl-actuals", source_value="Product Revenue", target="revenue.product"),
-        MappingRule(source_id="gl-actuals", source_value="Rent", target="opex.rent"),
-        MappingRule(
-            source_id="gl-actuals",
-            source_value="Suspense",
-            target="",
-            status="ignored",
-            rationale="Cleared before close",
-        ),
-    ])
-
-
-def _fixture(path: Path, body: str = "Product Revenue,100\nRent,(20)\n") -> Path:
-    path.write_text("Account,Amount\n" + body, encoding="utf-8")
-    return path
-
-
-def _manifest_values(**changes: Any) -> dict[str, Any]:
-    values: dict[str, Any] = {
-        "name": NAME,
-        "source_id": "gl-actuals",
-        "description": "Pull the monthly P&L.",
-        "auth_method": "host_environment",
-        "source_account_column": "Account",
-        "source_amount_column": "Amount",
-        "fixture_path": "fixtures/source.csv",
-        "expected_totals": {"revenue.product": 100.0},
-    }
-    values.update(changes)
-    return values
-
-
-def _scaffold(company_root: Path, fixture: Path, **changes: Any):
-    kwargs: dict[str, Any] = {
-        "name": NAME,
-        "source_id": "gl-actuals",
-        "description": "Pull and normalize the monthly P&L.",
-        "auth_method": "host_environment",
-        "fixture": fixture,
-        "account_column": "Account",
-        "amount_column": "Amount",
-        "mappings": _mappings(),
-    }
-    kwargs.update(changes)
-    return scaffold_connector_bundle(company_root, **kwargs)
 
 
 def _generated(root: Path) -> Path:
@@ -247,7 +207,7 @@ def test_scaffold_requires_a_mapped_total(tmp_path):
     fixture = _fixture(tmp_path / "redacted.csv", "Suspense,5\n")
 
     with pytest.raises(ValueError, match="at least one mapped total"):
-        _scaffold(tmp_path, fixture)
+        _scaffold(tmp_path, fixture, mappings=_mappings(include_ignored=True))
 
     assert not (_generated(tmp_path) / NAME).exists()  # nosec B101: pytest outcome assertion
 
