@@ -12,6 +12,27 @@ Changed:
 - The note on costs that `cash13-from-export` does not derive now gives the date of the exports.
 - `cash13-from-export` says in its assumptions when an aged listing was not compared with the ledger.
 
+Fixed:
+
+- `model-export` and `model_to_excel` left out `escalation_rate` on fixed operating costs, in Python and Rust, so an
+  exported model longer than 12 months understated costs and overstated cash from month 13. The workbook now has an
+  `opex_escalation_N` input and matches the engine. Export any affected model again.
+- `cash13`, `cash13-briefing` and the MCP `cash13_workbook` tool left out the weeks below a `min_liquidity` floor. They now
+  report them in `runway`, and the briefing flags them. The Rust workbook gains the floor and automatic draw columns that
+  the Python workbook has.
+- `cash13 --scenarios` no longer refuses a comparison in which the base case or a scenario stays above the
+  `min_liquidity` floor.
+- `pull_forward_levers` and the Rust `collections` command moved a receipt expected before its due date later, to that
+  date, and could report a loss from collecting sooner. Such a receipt now stays on its expected date.
+- `gst_weekly_flows` and `fbt_weekly_flows` in Python, and `payment_plan_weekly_flows` in Python and Rust, refuse a
+  `weeks` below 1 instead of returning no payments.
+- `cash13-backtest` and `cash13-from-export` name a repeated column in a paid history file instead of giving an unrelated
+  pandas error, as the Rust `cash13-from-export` does.
+- Borrowing base amounts beyond the supported range are refused in Python and Rust instead of reported as infinite.
+- The tax cash flow overlay refuses amounts over 28 digits with `ValueError` and keeps exact cents whatever decimal
+  precision the calling program sets.
+- `verify_structure` reports a workbook whose cell styles it cannot read as a failure instead of raising `IndexError`.
+
 # v0.20.1
 
 Released 24 December 2026.

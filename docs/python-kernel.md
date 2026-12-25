@@ -10,9 +10,11 @@ monthly = pyfpa.cashflow_from_config(config)
 
 cash_config = pyfpa.load_cash13_config("examples/ridgeline/cash13.yaml")
 weekly = pyfpa.cash13_forecast(cash_config)
-# The buffer is passed on because the summary cannot read it from the config.
+# The buffer and floor are passed on because the summary cannot read the config.
 # A stated facility_limit also gives headroom and its first breach week.
-runway = pyfpa.runway_summary(weekly, cash_config.headroom_buffer)
+runway = pyfpa.runway_summary(
+    weekly, cash_config.headroom_buffer, min_liquidity=cash_config.min_liquidity
+)
 
 print(pyfpa.to_briefing_md(monthly, title="My Company", runway=runway))
 ```
@@ -38,9 +40,10 @@ base first, with the cash trough (`min_cash`), its week (`min_week`), the first
 negative week, every week below zero (`negative_weeks`, a list) and closing cash
 (`ending_cash`). With a facility it adds `min_headroom`,
 `first_headroom_breach_week` and `headroom_breach_weeks`, the list of weeks
-headroom is below the buffer. Pass that table to `forecast_to_excel` to write a
-`Scenarios` sheet, or to `comparison_records` for JSON-ready rows. It compares
-declared assumptions; it does not say which scenario is likely.
+headroom is below the buffer. With `min_liquidity` set it adds the first and
+every week liquidity is below that floor. Pass that table to `forecast_to_excel`
+to write a `Scenarios` sheet, or to `comparison_records` for JSON-ready rows. It
+compares declared assumptions; it does not say which scenario is likely.
 
 ### Cash-floor bands
 
@@ -66,10 +69,11 @@ row per debtor: invoices, amount, the amount past due, the most days late and
 days late weighted by amount, ranked by amount times days late.
 `pull_forward_levers(opening_cash, events, window_start, window_end,
 receivables, days_sooner)` collects each debtor's receipts the stated days
-sooner, never before their due date, and reports the floor before and after
-and the gain. A lever is arithmetic on stated dates, not a prediction that the
-debtor will pay sooner. The Lumbridge example writes `debtor-lateness.csv` and
-`pull-forward.csv` for its 45-day late case.
+sooner, never before their due date, and reports the floor before and after and
+the gain. A receipt already expected by its due date does not move. A lever is
+arithmetic on stated dates, not a prediction that the debtor will pay sooner.
+The Lumbridge example writes `debtor-lateness.csv` and `pull-forward.csv` for
+its 45-day late case.
 
 ### Price, volume and mix
 
