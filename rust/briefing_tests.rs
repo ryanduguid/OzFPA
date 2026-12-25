@@ -268,6 +268,13 @@ fn invalid_comparisons_cannot_overwrite_an_existing_workbook() {
     scenarios[0].facility.as_mut().unwrap().min_headroom = 10.;
     scenarios.extend(cash13("opening_cash: 0", None).unwrap().scenarios);
     assert!(forecast_to_excel(&monthly(), &path, Some(&scenarios)).is_err());
+    scenarios[0].facility = None;
+    scenarios[0].liquidity_covenant = Some(crate::LiquidityCovenant {
+        first_min_liquidity_breach_week: None,
+        min_liquidity_breach_weeks: Vec::new(),
+    });
+    let error = forecast_to_excel(&monthly(), &path, Some(&scenarios)).unwrap_err();
+    assert_eq!(error, "scenario liquidity columns must match");
     assert_eq!(fs::read(&path).unwrap(), b"existing");
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }

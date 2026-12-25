@@ -153,6 +153,11 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
             (f"Weeks headroom is below the {_money(cfg.headroom_buffer)} buffer",
              _weeks(runway["headroom_breach_weeks"]), ""),
         ]
+    # The floor applies to headroom with a facility, otherwise to closing cash.
+    short: list[int] = []
+    if cfg.min_liquidity is not None:
+        short = weekly.index[weekly["min_liquidity_breach"]].tolist()
+        key.append((f"Weeks liquidity is below the {_money(cfg.min_liquidity)} floor", _weeks(short), ""))
     columns = (
         ["receipts", "disbursements", "net_cash", "ending_cash"]
         + (["drawn_balance", "available_facility"] if debt else [])
@@ -169,8 +174,9 @@ def cash13_briefing_html(cfg: Cash13Config, weekly: pd.DataFrame, runway: dict[s
     for week, line in zip(weekly.index.tolist(), weekly[columns].to_dict("records")):
         start = _start(cfg, week)
         notes = [text for flag, text in ((week == runway["min_week"], "Lowest week"), (week in negative, "Below zero"),
-                                         (week in breach, "Headroom below buffer")) if flag]
-        css = "flag" if week in negative or week in breach else "low" if week == runway["min_week"] else ""
+                                         (week in breach, "Headroom below buffer"),
+                                         (week in short, "Liquidity below floor")) if flag]
+        css = "flag" if week in negative or week in breach or week in short else "low" if week == runway["min_week"] else ""
         cells = (_cell(str(week), tag="th", scope="row") + ("" if start is None else _cell(_day(start), css="date"))
                  + "".join(_cell(_money(line[column]), css="num") for column in columns) + _cell("; ".join(notes)))
         rows.append(f'<tr class="{css}">{cells}</tr>' if css else f"<tr>{cells}</tr>")

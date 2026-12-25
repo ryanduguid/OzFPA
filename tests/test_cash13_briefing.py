@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import pyfpa.cash13.briefing as briefing
 from pyfpa.cash13.briefing import _money, _table
 
@@ -337,3 +339,12 @@ def test_briefing_renders_drawn_debt_and_unused_credit_and_checks_cents(tmp_path
     result, payload = _brief(run_cli, tmp_path, _config(tmp_path, bad_draw), tmp_path / "bad.html")
     assert result.returncode == 1
     assert payload["error"]["message"] == "opening_drawn is 0.125; the briefing needs amounts to the cent"
+
+
+@pytest.mark.parametrize("limit, flagged", [("facility_limit: 100\n", "2, 3"), ("", "1, 2, 3")])
+def test_weeks_below_the_liquidity_floor_are_listed_and_flagged(tmp_path, run_cli, limit, flagged):
+    # Closing cash runs 350, 200, 50, so with the facility headroom runs 450, 300, 150.
+    page = _page(run_cli, tmp_path, "opening_cash: 500\nweeks: 3\nmin_liquidity: 400\n" + limit
+                 + "disbursements:\n  - {name: Rent, amount: 150, start_week: 1, recurrence: weekly}\n")
+    assert f'<tr><th scope="row">Weeks liquidity is below the $400.00 floor</th><td>{flagged}</td></tr>' in page
+    assert page.count('<tr class="flag">') == page.count("Liquidity below floor") == len(flagged.split(", "))

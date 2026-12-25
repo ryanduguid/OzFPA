@@ -1,3 +1,6 @@
+import json
+
+import pandas as pd
 import pytest
 
 from pyfpa.cash13.briefing import _require_whole_cents
@@ -6,6 +9,7 @@ from pyfpa.cash13.reforecast import reforecast_from_actuals
 from pyfpa.cash13.runway import funding_gap, runway_summary
 from pyfpa.cash13.scenarios import Scenario, compare_scenarios
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
+from pyfpa.mcp_server import _cash13_workbook
 
 
 def test_runway_identifies_trough_and_first_negative():
@@ -509,3 +513,25 @@ def test_liquidity_policy_validation_and_downstream_boundaries():
         _require_whole_cents(Cash13Config(opening_cash=100.0, min_cash=10.005))
     with pytest.raises(ValueError, match="min_liquidity"):
         _require_whole_cents(Cash13Config(opening_cash=100.0, min_liquidity=10.005))
+
+
+@pytest.mark.parametrize("opening, breaches, late", [(500, [2, 3], "3"), (5000, [], None)])
+def test_the_liquidity_floor_reaches_the_command_the_mcp_tool_and_the_workbook(tmp_path, run_cli, opening, breaches, late):
+    (tmp_path / "cash13.yaml").write_text(
+        f"opening_cash: {opening}\nweeks: 3\nmin_liquidity: 400\nfacility_limit: 100\n"
+        "disbursements:\n  - {name: Rent, amount: 150, start_week: 1, recurrence: weekly}\n", encoding="utf-8")
+    (tmp_path / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Late rent\n    disbursements:\n      - {name: Rent, delay_weeks: 1}\n", encoding="utf-8")
+    out = tmp_path / "cash13.xlsx"
+    result = run_cli("cash13", str(tmp_path), "--config", str(tmp_path / "cash13.yaml"), "--out", str(out),
+                     "--scenarios", str(tmp_path / "scenarios.yaml"))
+    # Before the fix a plan that never broke the floor was refused as 'missing cells are not reportable'.
+    assert result.returncode == 0, result.stdout
+    runway = json.loads(result.stdout)["data"]["runway"]
+    assert runway["min_liquidity_breach_weeks"] == breaches
+    assert runway["first_min_liquidity_breach_week"] == (breaches[0] if breaches else None)
+    scenarios = pd.read_excel(out, sheet_name="Scenarios", dtype=object).set_index("scenario")
+    shown = scenarios.at["Late rent", "min_liquidity_breach_weeks"]
+    assert (None if pd.isna(shown) else str(shown)) == late
+    reply = _cash13_workbook(tmp_path, {"config": "cash13.yaml", "out": "mcp.xlsx"})
+    assert reply["runway"] == runway

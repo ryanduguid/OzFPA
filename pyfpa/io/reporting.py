@@ -104,7 +104,9 @@ def to_briefing_md(
     return "\n".join(lines) + "\n"
 
 
-_NULLABLE_COMPARISON_COLUMNS = frozenset({"first_negative_week", "first_headroom_breach_week"})
+_NULLABLE_COMPARISON_COLUMNS = frozenset(
+    {"first_negative_week", "first_headroom_breach_week", "first_min_liquidity_breach_week"}
+)
 
 
 def _validate_excel_frame(frame: pd.DataFrame, *, nullable_columns: frozenset[str] = frozenset()) -> None:

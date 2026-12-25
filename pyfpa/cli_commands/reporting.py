@@ -130,7 +130,7 @@ def command_cash13(args: argparse.Namespace) -> int:
     except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as exc:
         return _failure("cash13", root, "invalid_cash13", str(exc))
     data = {"workbook_path": str(out), "weeks": cfg.weeks, "closing_cash": float(weekly["ending_cash"].iloc[-1]),
-            "runway": runway_summary(weekly, cfg.headroom_buffer)}
+            "runway": runway_summary(weekly, cfg.headroom_buffer, min_liquidity=cfg.min_liquidity)}
     if table is not None:
         data["scenarios"] = comparison_records(table)
     if cfg.notes:
@@ -155,7 +155,7 @@ def command_cash13_briefing(args: argparse.Namespace) -> int:
             raise ValueError("the briefing must not overwrite the configuration")
         cfg = load_cash13_config(args.config)
         weekly = cash13_forecast(cfg)
-        runway = runway_summary(weekly, cfg.headroom_buffer)
+        runway = runway_summary(weekly, cfg.headroom_buffer, min_liquidity=cfg.min_liquidity)
         page = cash13_briefing_html(cfg, weekly, runway, title=args.title).encode("utf-8")
         out.parent.mkdir(parents=True, exist_ok=True)
         with staged_output(out, overwrite=args.overwrite) as staged:

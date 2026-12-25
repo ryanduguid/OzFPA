@@ -364,3 +364,63 @@ fn aged_tie_out_cli_flags_reach_the_workbook_and_reject_blank_names() {
         "stdout={stderr} stderr={err}"
     );
 }
+
+#[test]
+fn liquidity_floor_and_automatic_draws_reach_the_receipt_and_both_sheets() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    // Rent of 150 a week draws 50 in week 1 and the last 100 in week 2, so headroom runs 150, 0, -150.
+    fs::write(
+        file("inputs.yaml"),
+        "opening_cash: 200\nweeks: 3\nfacility_limit: 100\nmin_cash: 100\nauto_draw: true\nmin_liquidity: 100\n\
+         disbursements: [{name: Rent, start_week: 1, amount: 150, recurrence: weekly}]\n",
+    )
+    .unwrap();
+    fs::write(
+        file("scenarios.yaml"),
+        "scenarios: [{name: Funded, opening_cash: 5000}]\n",
+    )
+    .unwrap();
+    let output = run(&[
+        "cash13-workbook",
+        &file("inputs.yaml"),
+        &file("cash.xlsx"),
+        "--scenarios",
+        &file("scenarios.yaml"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["runway"]["first_min_liquidity_breach_week"], 2);
+    assert_eq!(
+        receipt["runway"]["min_liquidity_breach_weeks"],
+        serde_json::json!([2, 3])
+    );
+
+    let mut workbook: Xlsx<_> = open_workbook(file("cash.xlsx")).unwrap();
+    let forecast = workbook.worksheet_range("Forecast").unwrap();
+    let text = |value: &str| Data::String(value.into());
+    let rows: Vec<_> = forecast.rows().collect();
+    assert_eq!(
+        rows[0][5..=6],
+        [text("auto_draws"), text("auto_repayments")]
+    );
+    assert_eq!(rows[0][12], text("min_liquidity_breach"));
+    assert_eq!(rows[1][5..=6], [Data::Float(50.0), Data::Float(0.0)]);
+    let floor: Vec<_> = rows[1..].iter().map(|row| &row[12]).collect();
+    assert_eq!(
+        floor,
+        [&Data::Bool(false), &Data::Bool(true), &Data::Bool(true)]
+    );
+    let scenarios = workbook.worksheet_range("Scenarios").unwrap();
+    let rows: Vec<_> = scenarios.rows().collect();
+    assert_eq!(
+        rows[0][8..],
+        [
+            text("first_min_liquidity_breach_week"),
+            text("min_liquidity_breach_weeks"),
+            text("ending_cash"),
+        ]
+    );
+    assert_eq!(rows[1][8..=9], [Data::Float(2.0), text("2, 3")]);
+    assert_eq!(rows[2][8..=9], [Data::Empty, Data::Empty]);
+}
