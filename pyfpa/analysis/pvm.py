@@ -89,13 +89,15 @@ def _money(cents: int) -> Decimal:
 def _parse(lines: Sequence[Mapping[str, object]]) -> list[tuple[str, Fraction, Fraction, Fraction, Fraction]]:
     """Each line's name and exact prior units, current units, prior price and current price."""
     parsed: list[tuple[str, Fraction, Fraction, Fraction, Fraction]] = []
+    seen_names: set[str] = set()
     for row in lines:
         name = row.get("line")
-        if not isinstance(name, str) or not name or any(name == seen[0] for seen in parsed):
+        if not isinstance(name, str) or not name or name in seen_names:
             raise ValueError("Each line needs a unique non-empty name")
         if any(key not in row for key in FIELDS):
             raise ValueError(f"{name} needs {', '.join(FIELDS)}")
         q0, q1, p0, p1 = (_exact(row[key], f"{name} {key}") for key in FIELDS)
+        seen_names.add(name)
         parsed.append((name, q0, q1, p0, p1))
     return parsed
 
