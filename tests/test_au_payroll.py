@@ -455,3 +455,30 @@ def test_role_months_may_be_stated_as_none():
 def test_role_month_that_is_not_a_calendar_month_is_refused():
     with pytest.raises(ValueError, match="month must be YYYY-MM, got '2026-13'"):
         Role(name="Engineer", annual_salary=120000, jurisdiction="NSW", start_month="2026-13")
+
+
+def test_large_payroll_boundary_escalation_and_window():
+    months = pd.period_range("2025-06", periods=14, freq="M")
+    roles = [
+        Role(
+            name=f"Role-{i}",
+            annual_salary=120000.0,
+            jurisdiction="NSW",
+            start_month="2025-07" if i % 2 == 0 else None,
+            end_month="2026-05" if i % 3 == 0 else None,
+            annual_escalation_rate=0.10 if i % 4 == 0 else 0.0,
+            escalation_month=7,
+        )
+        for i in range(1000)
+    ]
+    frame = payroll_forecast(roles, months, PayrollAssumptions(payroll_tax_registered=False))
+    assert len(frame) == 14
+    # 500 odd roles active in 2025-06 at 10,000/month
+    assert frame.loc[months[0], "gross_wages"] == pytest.approx(5_000_000.0)
+    # 2025-07: all 1000 active; escalated roles start 2025-07 so 0 steps yet
+    assert frame.loc[months[1], "gross_wages"] == pytest.approx(10_000_000.0)
+    # 2026-07: roles with i%3!=0 active (666 roles); those with i%4==0 & i%3!=0 (166 roles) escalated once (+10%)
+    escalated_in_last = sum(1 for i in range(1000) if i % 3 != 0 and i % 4 == 0)
+    active_in_last = sum(1 for i in range(1000) if i % 3 != 0)
+    expected_last = active_in_last * 10_000.0 + escalated_in_last * 1_000.0
+    assert frame.loc[months[-1], "gross_wages"] == pytest.approx(expected_last)

@@ -14,7 +14,6 @@ and NT), and a lookup before a table's first entry raises ``ValueError``.
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Iterable
 from datetime import date
 from functools import cache
@@ -35,7 +34,7 @@ class RateEntry(BaseModel):
     rate: float = Field(ge=0)
     source_url: str = ""
 
-    model_config = {"populate_by_name": True}
+    model_config = {"populate_by_name": True, "frozen": True}
 
 
 class RateAbove(BaseModel):
@@ -43,6 +42,8 @@ class RateAbove(BaseModel):
 
     above: float = Field(ge=0)
     rate: float = Field(ge=0, le=1)
+
+    model_config = {"frozen": True}
 
 
 class PayrollTaxEntry(BaseModel):
@@ -68,7 +69,7 @@ class PayrollTaxEntry(BaseModel):
     notes: str = ""
     source_url: str = ""
 
-    model_config = {"populate_by_name": True}
+    model_config = {"populate_by_name": True, "frozen": True}
 
     @field_validator("jurisdiction")
     @classmethod
@@ -102,9 +103,18 @@ def _parse_yaml(name: str) -> dict[str, Any]:
     return loaded
 
 
+def _clone_value(value: Any) -> Any:
+    """Copy nested dicts and lists so caller mutations never reach the cache."""
+    if isinstance(value, dict):
+        return {k: _clone_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone_value(v) for v in value]
+    return value
+
+
 def _load_yaml(name: str) -> dict[str, Any]:
     # Each caller gets its own copy, so mutating one cannot change the cache.
-    return copy.deepcopy(_parse_yaml(name))
+    return cast(dict[str, Any], _clone_value(_parse_yaml(name)))
 
 
 def _reviewed_until(raw: dict[str, Any], name: str) -> date:
@@ -114,10 +124,21 @@ def _reviewed_until(raw: dict[str, Any], name: str) -> date:
     return value
 
 
+@cache
+def _cached_rate_schedule(name: str) -> tuple[tuple[RateEntry, ...], date]:
+    raw = _parse_yaml(name)
+    entries = tuple(
+        sorted(
+            (RateEntry.model_validate(item) for item in raw["schedule"]),
+            key=lambda e: e.effective_from,
+        )
+    )
+    return entries, _reviewed_until(raw, name)
+
+
 def _rate_schedule(name: str) -> Schedule[RateEntry]:
-    raw = _load_yaml(name)
-    entries = [RateEntry.model_validate(item) for item in raw["schedule"]]
-    return Schedule(sorted(entries, key=lambda e: e.effective_from), _reviewed_until(raw, name))
+    entries, reviewed_until = _cached_rate_schedule(name)
+    return Schedule(entries, reviewed_until)
 
 
 def load_super_guarantee_table() -> Schedule[RateEntry]:
@@ -130,14 +151,22 @@ def load_gic_table() -> Schedule[RateEntry]:
     return _rate_schedule("gic.yaml")
 
 
+@cache
+def _cached_payroll_tax_table() -> tuple[tuple[PayrollTaxEntry, ...], date]:
+    raw = _parse_yaml("payroll_tax.yaml")
+    entries = tuple(
+        sorted(
+            (PayrollTaxEntry.model_validate(item) for item in raw["jurisdictions"]),
+            key=lambda e: (e.jurisdiction, e.effective_from),
+        )
+    )
+    return entries, _reviewed_until(raw, "payroll_tax.yaml")
+
+
 def load_payroll_tax_table() -> Schedule[PayrollTaxEntry]:
     """Payroll tax rate/threshold entries for all jurisdictions, oldest first."""
-    raw = _load_yaml("payroll_tax.yaml")
-    entries = [PayrollTaxEntry.model_validate(item) for item in raw["jurisdictions"]]
-    return Schedule(
-        sorted(entries, key=lambda e: (e.jurisdiction, e.effective_from)),
-        _reviewed_until(raw, "payroll_tax.yaml"),
-    )
+    entries, reviewed_until = _cached_payroll_tax_table()
+    return Schedule(entries, reviewed_until)
 
 
 def _within_review(entries: list[Any], when_date: date) -> None:

@@ -289,3 +289,17 @@ def test_divest_refuses_nonzero_interest_savings_underflow():
     with pytest.raises(ValueError, match="monthly interest saved"):
         divest(_base_forecast(), _carveout(), sale_month=0,
                proceeds=5e-324, annual_rate=1, tax_rate=0)
+
+
+def test_divest_sale_month_zero_with_bad_debts_and_long_horizon():
+    base = _base_forecast().assign(bad_debts=2.0)
+    base["ebitda"] = base["gross_profit"] - base["opex"] - base["bad_debts"]
+    long_base = pd.concat([base] * 10, ignore_index=True)
+    long_base.index = pd.period_range("2026-01", periods=120, freq="M")
+    long_base["ending_cash"] = long_base["change_in_cash"].cumsum()
+
+    out = divest(long_base, _carveout(), sale_month=0, proceeds=0.0, annual_rate=0.0, tax_rate=0.25)
+    assert len(out) == 120
+    assert out.iloc[0]["ebitda"] == pytest.approx(22.0)
+    assert out.iloc[-1]["ending_cash"] == pytest.approx(120 * out.iloc[0]["change_in_cash"])
+    assert (long_base["revenue"] == 100.0).all()

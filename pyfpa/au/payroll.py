@@ -121,24 +121,18 @@ class PayrollAssumptions(BaseModel):
         return self.annual_leave_weeks / 52.0
 
 
-def _employed(role: Role, period: pd.Period) -> bool:
-    before_start = role.start_month is not None and period < pd.Period(
-        role.start_month, freq="M"
-    )
-    after_end = role.end_month is not None and period > pd.Period(
-        role.end_month, freq="M"
-    )
-    return not (before_start or after_end)
-
-
-def _escalation_steps(anchor: pd.Period, period: pd.Period, review_month: int) -> int:
+def _escalation_steps(
+    anchor_ord: int,
+    anchor_year: int,
+    anchor_month: int,
+    period_ord: int,
+    period_year: int,
+    period_month: int,
+    review_month: int,
+) -> int:
     """Count occurrences of `review_month` strictly after `anchor` up to `period`."""
-    if period <= anchor:
+    if period_ord <= anchor_ord:
         return 0
-    anchor_year = int(anchor.year)
-    anchor_month = int(anchor.month)
-    period_year = int(period.year)
-    period_month = int(period.month)
     first_year = anchor_year + (1 if anchor_month >= review_month else 0)
     last_year = period_year - (1 if period_month < review_month else 0)
     return max(0, last_year - first_year + 1)
@@ -249,50 +243,108 @@ def payroll_forecast(
         "total_cost",
         "total_cash",
     ]
-    frame = pd.DataFrame(0.0, index=months, columns=columns)
     if len(months) == 0:
-        return frame
+        return pd.DataFrame(0.0, index=months, columns=columns)
     taxable_jurisdictions: set[str] = set()
     taxable_totals: dict[pd.Period, float] = {}
     charged: dict[tuple[int, str, date], tuple[PayrollTaxEntry, list[tuple[float, float]]]] = {}
 
     first_month = months[0]
+    first_ord = int(first_month.ordinal)
+    first_year = int(first_month.year)
+    first_num = int(first_month.month)
+    leave_rate = assumptions.annual_leave_pct + assumptions.lsl_accrual_pct
+    wc_rate = assumptions.workers_comp_rate
+    prepared_roles = []
+    for role in roles:
+        start_p = pd.Period(role.start_month, freq="M") if role.start_month is not None else None
+        end_p = pd.Period(role.end_month, freq="M") if role.end_month is not None else None
+        start_ord = int(start_p.ordinal) if start_p is not None else None
+        end_ord = int(end_p.ordinal) if end_p is not None else None
+        if start_p is not None:
+            anchor_ord, anchor_year, anchor_month = int(start_p.ordinal), int(start_p.year), int(start_p.month)
+        else:
+            anchor_ord, anchor_year, anchor_month = first_ord, first_year, first_num
+        prepared_roles.append((
+            start_ord,
+            end_ord,
+            anchor_ord,
+            anchor_year,
+            anchor_month,
+            role.annual_salary,
+            role.fte,
+            role.bonus_pct,
+            role.annual_escalation_rate,
+            role.escalation_month,
+            role.sg_eligible,
+            role.contractor,
+            role.jurisdiction.strip().upper(),
+        ))
+
+    gross_col: list[float] = []
+    bonuses_col: list[float] = []
+    sg_col: list[float] = []
+    pt_col: list[float] = []
+    wc_col: list[float] = []
+    leave_col: list[float] = []
+    total_cost_col: list[float] = []
+    total_cash_col: list[float] = []
+
     for period in months:
+        period_ord = int(period.ordinal)
+        period_year = int(period.year)
+        period_month = int(period.month)
         sg_rate = rate_at(sg_table, period)
         gross = 0.0
         bonuses = 0.0
         sg = 0.0
         leave = 0.0
         taxable_by_jurisdiction: dict[str, float] = {}
-        for role in roles:
-            if not _employed(role, period):
+        for (
+            start_ord,
+            end_ord,
+            anchor_ord,
+            anchor_year,
+            anchor_month,
+            annual_salary,
+            fte,
+            bonus_pct,
+            esc_rate,
+            esc_month,
+            sg_eligible,
+            contractor,
+            key,
+        ) in prepared_roles:
+            if (start_ord is not None and period_ord < start_ord) or (
+                end_ord is not None and period_ord > end_ord
+            ):
                 continue
             scale = 1.0
-            if abs(role.annual_escalation_rate) > 0.0:
-                anchor = (
-                    pd.Period(role.start_month, freq="M")
-                    if role.start_month is not None
-                    else first_month
+            if abs(esc_rate) > 0.0:
+                steps = _escalation_steps(
+                    anchor_ord,
+                    anchor_year,
+                    anchor_month,
+                    period_ord,
+                    period_year,
+                    period_month,
+                    esc_month,
                 )
-                steps = _escalation_steps(anchor, period, role.escalation_month)
                 if steps:
                     try:
-                        scale = (1.0 + role.annual_escalation_rate) ** steps
+                        scale = (1.0 + esc_rate) ** steps
                     except OverflowError as exc:
                         raise ValueError("escalated salary overflows finite range") from exc
-            monthly_salary = role.annual_salary * scale * role.fte / _MONTHS_PER_YEAR
+            monthly_salary = annual_salary * scale * fte / _MONTHS_PER_YEAR
             if not isfinite(monthly_salary):
                 raise ValueError("escalated salary overflows finite range")
-            monthly_bonus = monthly_salary * role.bonus_pct
+            monthly_bonus = monthly_salary * bonus_pct
             gross += monthly_salary
             bonuses += monthly_bonus
-            role_sg = 0.0 if role.sg_eligible is False else (monthly_salary + monthly_bonus) * sg_rate
+            role_sg = 0.0 if sg_eligible is False else (monthly_salary + monthly_bonus) * sg_rate
             sg += role_sg
-            if not role.contractor:
-                leave += monthly_salary * (
-                    assumptions.annual_leave_pct + assumptions.lsl_accrual_pct
-                )
-            key = role.jurisdiction.strip().upper()
+            if not contractor:
+                leave += monthly_salary * leave_rate
             taxable_by_jurisdiction[key] = (
                 taxable_by_jurisdiction.get(key, 0.0)
                 + monthly_salary
@@ -318,17 +370,29 @@ def payroll_forecast(
         # Every state's workers compensation wage definition includes bonuses, and
         # the payroll tax base above already does. Excluding them here understated
         # the premium for any role with a non-zero bonus_pct.
-        workers_comp = (gross + bonuses) * assumptions.workers_comp_rate
-        frame.loc[period, "gross_wages"] = gross
-        frame.loc[period, "bonuses"] = bonuses
-        frame.loc[period, "super_guarantee"] = sg
-        frame.loc[period, "payroll_tax"] = payroll_tax
-        frame.loc[period, "workers_comp"] = workers_comp
-        frame.loc[period, "leave_provisions"] = leave
+        workers_comp = (gross + bonuses) * wc_rate
         cash = gross + bonuses + sg + payroll_tax + workers_comp
-        frame.loc[period, "total_cost"] = cash + leave
-        frame.loc[period, "total_cash"] = cash
+        gross_col.append(gross)
+        bonuses_col.append(bonuses)
+        sg_col.append(sg)
+        pt_col.append(payroll_tax)
+        wc_col.append(workers_comp)
+        leave_col.append(leave)
+        total_cost_col.append(cash + leave)
+        total_cash_col.append(cash)
 
     for (year, _, _), (entry, rows) in charged.items():
         _warn_uneven(year, entry, rows)
-    return frame
+    return pd.DataFrame(
+        {
+            "gross_wages": gross_col,
+            "bonuses": bonuses_col,
+            "super_guarantee": sg_col,
+            "payroll_tax": pt_col,
+            "workers_comp": wc_col,
+            "leave_provisions": leave_col,
+            "total_cost": total_cost_col,
+            "total_cash": total_cash_col,
+        },
+        index=months,
+    )

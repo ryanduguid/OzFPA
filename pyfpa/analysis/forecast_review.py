@@ -15,6 +15,7 @@ import numbers
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -115,6 +116,39 @@ def _finite_float(value: float) -> float | None:
     return result if math.isfinite(result) else None
 
 
+def _all_checks_pass_float(
+    forecast: pd.DataFrame,
+    needed: list[str],
+    identities: tuple[tuple[str, tuple[str, ...], Callable[[pd.Series], float]], ...],
+    opening_cash: float,
+) -> bool:
+    """Vectorised fast path when all needed columns are finite floats with zero findings."""
+    arrays: dict[str, np.ndarray[Any, Any]] = {}
+    for column in needed:
+        series = forecast[column]
+        if not (isinstance(series.dtype, np.dtype) and series.dtype.kind == "f"):
+            return False
+        arr = series.to_numpy(dtype=np.float64, copy=False)
+        if not bool(np.all(np.isfinite(arr))):
+            return False
+        arrays[column] = arr
+    with np.errstate(over="ignore", invalid="ignore"):
+        for column, _, expected_of in identities:
+            expected = expected_of(cast(Any, arrays))
+            if not bool(np.all(np.isfinite(expected))):
+                return False
+            if not bool(np.all(np.abs(arrays[column] - expected) <= _TOLERANCE)):
+                return False
+        ending = arrays["ending_cash"]
+        previous = np.concatenate(([opening_cash], ending[:-1]))
+        expected_end = previous + arrays["change_in_cash"]
+        if not bool(np.all(np.isfinite(expected_end))):
+            return False
+        if not bool(np.all(np.abs(ending - expected_end) <= _TOLERANCE)):
+            return False
+    return True
+
+
 def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview:
     """Check a forecast frame's month index, values, identities and cash roll-forward."""
     findings: list[Finding] = []
@@ -140,6 +174,16 @@ def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview
         findings.append(Finding("FR-DUPLICATE-COLUMN", Status.FAIL, None, None, None,
                                 "duplicate columns: " + ", ".join(duplicated)))
     unusable_columns = set(missing) | set(duplicated)
+
+    if (
+        not index_problems
+        and not unusable_columns
+        and len(forecast)
+        and (opening := cfg.opening_balances.cash) is not None
+        and math.isfinite(opening)
+        and _all_checks_pass_float(forecast, needed, identities, float(opening))
+    ):
+        return ForecastReview(())
 
     present = [column for column in needed if column not in unusable_columns]
     for period, row in forecast[present].iterrows():

@@ -197,3 +197,46 @@ def test_integer_arithmetic_beyond_the_float_range_is_not_run(sample_config, for
     review = review_forecast(changed, sample_config)
     assert ("FR-IDENTITY-PRETAX-INCOME", Status.NOT_RUN, "2026-03") in codes(review)  # nosec B101: pytest outcome assertion
     assert ("FR-IDENTITY-PRETAX-INCOME", Status.FAIL, "2026-03") not in codes(review)  # nosec B101: pytest outcome assertion
+
+
+def test_long_clean_float_forecast_and_integer_dtype_fallback(sample_config, forecast):
+    cfg = sample_config.model_copy(update={"horizon_months": 120})
+    tiled = pd.concat([forecast] * 10, ignore_index=True)
+    tiled.index = pd.period_range(cfg.start_month, periods=120, freq="M")
+    tiled["ending_cash"] = cfg.opening_balances.cash + tiled["change_in_cash"].cumsum()
+    assert review_forecast(tiled, cfg).findings == ()
+
+    int_forecast = forecast.copy()
+    int_forecast["revenue"] = np.zeros(len(forecast), dtype=np.int64)
+    int_forecast["cogs"] = np.zeros(len(forecast), dtype=np.int64)
+    int_forecast["gross_profit"] = np.zeros(len(forecast), dtype=np.int64)
+    review = review_forecast(int_forecast, sample_config)
+    assert ("FR-IDENTITY-EBITDA", Status.FAIL, "2026-01") in codes(review)
+
+
+def test_fast_path_falls_back_on_isolated_identity_and_rollforward_overflow(sample_config, forecast):
+    # Identity overflow: all earlier identities hold, but revenue - cogs overflows.
+    id_overflow = forecast.copy()
+    id_overflow.loc[id_overflow.index[0], ["revenue", "cogs", "gross_profit"]] = [1e308, -1e308, 0.0]
+    review = review_forecast(id_overflow, sample_config)
+    assert ("FR-IDENTITY-GROSS-PROFIT", Status.NOT_RUN, "2026-01") in codes(review)
+
+    # Roll-forward overflow: all 7 identities hold, but previous ending_cash + change_in_cash overflows.
+    rf_overflow = forecast.copy()
+    rf_overflow["change_in_cash"] = 0.0
+    rf_overflow["ending_cash"] = 0.0
+    rf_overflow.loc[rf_overflow.index[0], "change_in_cash"] = 1e308
+    rf_overflow.loc[rf_overflow.index[0], "ending_cash"] = 1e308
+    rf_overflow.loc[rf_overflow.index[1], "change_in_cash"] = 1e308
+    rf_overflow.loc[rf_overflow.index[1], "ending_cash"] = 1e308
+    # Keep change_in_cash consistent with identities (all 0 except principal = -1e308).
+    for col in ("revenue", "cogs", "gross_profit", "opex", "ebitda", "da", "interest",
+                "pretax_income", "tax", "net_income", "wc_cash_impact", "operating_cash_flow",
+                "capex", "free_cash_flow", "principal"):
+        rf_overflow[col] = 0.0
+    rf_overflow.loc[rf_overflow.index[:2], "principal"] = -1e308
+    cfg = sample_config.model_copy(update={
+        "opening_balances": sample_config.opening_balances.model_copy(update={"cash": 0.0}),
+    })
+    review_rf = review_forecast(rf_overflow, cfg)
+    assert ("FR-CASH-ROLLFORWARD", Status.NOT_RUN, "2026-02") in codes(review_rf)

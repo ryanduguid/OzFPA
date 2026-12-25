@@ -136,3 +136,32 @@ def test_a_rate_table_is_parsed_once_and_each_caller_gets_its_own_copy(monkeypat
     first.clear()
     assert rates.load_fbt_data(), "a caller's change reached the next caller"
     assert len(parses) <= 1
+
+
+def test_cached_tables_and_nested_data_are_isolated():
+    from pydantic import ValidationError
+
+    from pyfpa.au import rates
+
+    gst_first = rates.load_gst_bas_data()
+    gst_first["quarterly_due"]["09"]["day"] = 1
+    gst_first["online_concession_quarters"].append("12")
+    gst_second = rates.load_gst_bas_data()
+    assert gst_second["quarterly_due"]["09"]["day"] != 1
+    assert "12" not in gst_second["online_concession_quarters"]
+
+    sg_first = rates.load_super_guarantee_table()
+    sg_len = len(sg_first)
+    sg_first.clear()
+    sg_second = rates.load_super_guarantee_table()
+    assert len(sg_second) == sg_len
+    with pytest.raises(ValidationError):
+        sg_second[0].rate = 0.99
+
+    pt_first = rates.load_payroll_tax_table()
+    pt_len = len(pt_first)
+    pt_first.clear()
+    pt_second = rates.load_payroll_tax_table()
+    assert len(pt_second) == pt_len
+    with pytest.raises(ValidationError):
+        pt_second[0].rate = 0.99
