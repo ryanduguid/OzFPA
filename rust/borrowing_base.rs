@@ -180,12 +180,17 @@ pub fn borrowing_base_schedule(
             - base.reserves)
             .max(0.0);
         let eff = cfg.facility_limit.map_or(bb, |limit| limit.min(bb));
+        let amounts = [eligible, ineligible, bb, eff].map(cent_round);
+        if !amounts.into_iter().all(f64::is_finite) {
+            return Err(format!("non-finite borrowing base in week {week}"));
+        }
+        let [eligible_ar, ineligible_ar, borrowing_base, effective_limit] = amounts;
         rows.push(BorrowingBaseWeek {
             week,
-            eligible_ar: cent_round(eligible),
-            ineligible_ar: cent_round(ineligible),
-            borrowing_base: cent_round(bb),
-            effective_limit: cent_round(eff),
+            eligible_ar,
+            ineligible_ar,
+            borrowing_base,
+            effective_limit,
         });
     }
     Ok(rows)

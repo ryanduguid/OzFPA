@@ -12,6 +12,8 @@ import yaml
 from openpyxl import load_workbook
 
 from pyfpa.cash13.exports import (
+    _PAID_RECEIPT_COLUMNS,
+    _read_paid_history_csv,
     cash13_config_from_exports,
     read_aged_export,
     write_cash13_config,
@@ -1425,3 +1427,15 @@ def test_paid_history_cutoff_across_csv_exports_cli_and_mcp(folder, run_cli):
     assert [(f.amount, f.start_week) for f in cfg_part.receipts] == [(5000.0, 1)]
     assert sum_part["receivables_prediction"]["eligible_paid_count"] == 5
     assert sum_part["receivables_prediction"]["excluded_future_clearances"] == 1
+
+
+def test_a_repeated_history_heading_is_refused_by_name(tmp_path, run_cli):
+    invoices = _csv(tmp_path, "invoice,customer,issued_on,due_on,amount,amount\n"
+                              "A,Fictional,2026-05-01,2026-05-31,100,999\n", "paid-invoices.csv")
+    receipts = _csv(tmp_path, "invoice,customer,customer,received_on,amount\nA,x,y,2026-05-20,100\n", "paid-receipts.csv")
+    result = run_cli("cash13-backtest", str(tmp_path), "--paid-invoices", str(invoices),
+                     "--paid-receipts", str(receipts), "--as-of", "2026-06-01")
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["error"]["message"] == "paid-invoices.csv has multiple amount columns"
+    # Receipts are matched on the invoice, so a repeated customer column there stays harmless.
+    assert len(_read_paid_history_csv(receipts, _PAID_RECEIPT_COLUMNS)) == 1

@@ -140,3 +140,16 @@ def test_borrowing_base_validation_errors() -> None:
         borrowing_base_schedule(_cfg(weeks=2), ar, BorrowingBaseConfig(), inventory_by_week=[10.0])
     with pytest.raises(ValueError, match="finite non-negative number"):
         borrowing_base_schedule(_cfg(weeks=1), ar, BorrowingBaseConfig(), inventory_by_week=[-1.0])
+
+
+def test_amounts_past_the_float_range_are_refused():
+    issued = {"issued_on": date(2026, 7, 1)}
+    base = BorrowingBaseConfig()
+    cfg = Cash13Config(opening_cash=1.0, weeks=1, window_start=date(2026, 7, 6))
+    huge = pd.DataFrame([{"invoice": "A", "amount": 1.7e308, **issued}, {"invoice": "B", "amount": 1.7e308, **issued}])
+    with pytest.raises(ValueError, match="eligible_ar contains non-finite values"):
+        borrowing_base_schedule(cfg, huge, base)
+    flush = cfg.model_copy(update={
+        "opening_cash": 1.7e308, "receipts": [WeeklyFlow(name="Sale", amount=1.7e308, start_week=1)]})
+    with pytest.raises(ValueError, match="ending_cash contains non-finite values"):
+        borrowing_base_forecast(flush, huge.head(1).assign(amount=100.0), base)

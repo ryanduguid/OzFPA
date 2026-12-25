@@ -223,7 +223,10 @@ def _data_table_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
 
 def verify_structure(path: str | Path) -> StructureReport:
     """Check a model workbook's layout contract. No formulas are evaluated."""
-    wb = load_workbook(Path(path))
+    try:
+        wb = load_workbook(Path(path))
+    except IndexError:  # a cell names a style openpyxl did not find in xl/styles.xml
+        return StructureReport(passed=False, failures=["cell styles cannot be read"], checks_run=1)
     failures: list[str] = []
     checks = 0
 

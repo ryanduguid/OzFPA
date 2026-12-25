@@ -229,3 +229,16 @@ fn schedule_ages_receivables_past_the_last_calendar_day() {
         ]
     );
 }
+
+#[test]
+fn amounts_past_the_float_range_are_refused() {
+    let issued = d(2026, 7, 1);
+    let huge = [
+        ar_item("A", 1.7e308, issued, None),
+        ar_item("B", 1.7e308, issued, None),
+    ];
+    let base = BorrowingBaseConfig::default();
+    // The facility limit caps the available credit but must not hide the overflow.
+    let error = borrowing_base_schedule(&base_cfg(), &huge, &base, None).unwrap_err();
+    assert_eq!(error, "non-finite borrowing base in week 1");
+}

@@ -294,6 +294,8 @@ def dated_weekly_flows(
     name: str,
 ) -> tuple[list[WeeklyFlow], list[WeeklyFlow]]:
     """Map rows of period_label, due_date and amount into flows named `name` and the label."""
+    if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
+        raise ValueError("weeks must be a whole number of weeks, 1 or more")
     if isinstance(window_start, str):
         window_start = require_iso(window_start, "window_start")
     start = pd.Timestamp(window_start).date()

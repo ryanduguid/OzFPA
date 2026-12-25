@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pandas as pd
 import pytest
@@ -560,3 +560,27 @@ def test_build_tax_cashflow_overlay_empty_obligations_and_fail_closed_refusals()
                 ]
             ),
         )
+
+
+@pytest.mark.parametrize("amount", [1e27, Decimal("-1e27")])
+def test_overlay_refuses_amounts_past_28_digits_with_value_error(amount: Decimal | float) -> None:
+    month = pd.period_range("2026-07", periods=1, freq="M")
+    with pytest.raises(ValueError, match="exceeds 28 digits including cents"):
+        build_tax_cashflow_overlay(pd.Series([amount], index=month))
+
+
+def test_overlay_refuses_a_total_past_28_digits_instead_of_rounding_its_cents() -> None:
+    months = pd.period_range("2026-07", periods=2, freq="M")
+    large = Decimal("90000000000000000000000000.01")
+    assert build_tax_cashflow_overlay(pd.Series([large], index=months[:1])).periods["closing_cash"].tolist() == [large]
+    with pytest.raises(ValueError, match="exceeds 28 digits including cents"):
+        build_tax_cashflow_overlay(pd.Series([large, large], index=months))
+
+
+def test_overlay_cents_do_not_depend_on_the_callers_decimal_precision() -> None:
+    month = pd.period_range("2026-07", periods=1, freq="M")
+    with localcontext(prec=9):
+        overlay = build_tax_cashflow_overlay(
+            pd.Series([Decimal("1234567.89")], index=month), opening_cash=Decimal("9876543.22"),
+        )
+    assert overlay.periods["closing_cash"].tolist() == [Decimal("11111111.11")]

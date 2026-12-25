@@ -8,6 +8,8 @@ inputs styled and confined to Assumptions, formula-only Model rows, a
 restricted formula vocabulary, aligned period headers and a checks row.
 """
 
+import zipfile
+
 import pytest
 
 from pyfpa.config.schemas import EntityConfig
@@ -510,3 +512,16 @@ def test_data_table_formula_fails(tmp_path):
     assert any("Model!C2" in f and "Data Table" in f for f in report.failures)
     assert any("HiddenCalc!B4" in f and "Data Table" in f for f in report.failures)
     assert any("value is not a formula ('what-if Data Table')" in f for f in report.failures)
+
+
+def test_unreadable_cell_styles_are_a_failure_not_a_crash(tmp_path):
+    source, moved = _build(tmp_path), tmp_path / "moved.xlsx"
+    with zipfile.ZipFile(source) as book, zipfile.ZipFile(moved, "w") as copy:
+        for name in book.namelist():
+            content = book.read(name)
+            if name in ("[Content_Types].xml", "xl/_rels/workbook.xml.rels"):
+                content = content.replace(b"styles.xml", b"custom/styles.xml")
+            copy.writestr(name.replace("xl/styles.xml", "xl/custom/styles.xml"), content)
+    report = verify_structure(moved)
+    assert not report.passed
+    assert report.failures == ["cell styles cannot be read"]

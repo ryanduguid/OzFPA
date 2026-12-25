@@ -95,6 +95,12 @@ def _debt_frame(
     return cols
 
 
+def _require_finite(frame: pd.DataFrame) -> None:
+    for column in frame:
+        if not all(math.isfinite(value) for value in frame[column]):
+            raise ValueError(f"{column} contains non-finite values")
+
+
 def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     """Weekly direct-method cash forecast: receipts, disbursements, net, and
     cumulative ending cash, plus headroom when the config states a facility
@@ -129,9 +135,7 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
         )
         if cfg.facility_limit is not None:
             frame["headroom"] = frame["ending_cash"] + cfg.facility_limit
-    for column in frame:
-        if not all(math.isfinite(value) for value in frame[column]):
-            raise ValueError(f"{column} contains non-finite values")
+    _require_finite(frame)
     if cfg.min_liquidity is not None:
         liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
         floor = float(np.rint(cfg.min_liquidity * 100.0)) / 100.0

@@ -25,7 +25,11 @@ import numpy as np
 import pandas as pd
 
 from pyfpa._totals import cash_sum
-from pyfpa.cash13.exports import _read_paid_history_csv
+from pyfpa.cash13.exports import (
+    _PAID_INVOICE_COLUMNS,
+    _PAID_RECEIPT_COLUMNS,
+    _read_paid_history_csv,
+)
 from pyfpa.cash13.receivables import _require_customers, predicted_receipts
 from pyfpa.models.working_capital import _dates, _paid_history
 
@@ -381,7 +385,10 @@ def backtest_receivables_report(
     if isinstance(weeks, bool) or not isinstance(weeks, int) or not 1 <= weeks <= 52:
         raise ValueError("weeks must be a whole number from 1 to 52")
     result = backtest_receivables(
-        _read_paid_history_csv(paid_invoices), _read_paid_history_csv(paid_receipts), as_of_dates, weeks=weeks
+        _read_paid_history_csv(paid_invoices, _PAID_INVOICE_COLUMNS),
+        _read_paid_history_csv(paid_receipts, _PAID_RECEIPT_COLUMNS),
+        as_of_dates,
+        weeks=weeks,
     )
     return {
         "summary": {

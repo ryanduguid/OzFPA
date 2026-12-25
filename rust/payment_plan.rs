@@ -362,6 +362,9 @@ struct WeeklyInput {
 /// Place a payment plan's disbursements in a weekly cash forecast scenario.
 pub fn payment_plan_weekly_flows(config: &str) -> Result<Vec<Flow>, String> {
     let input: WeeklyInput = parse(config)?;
+    if input.weeks == 0 {
+        return Err("weeks must be a whole number of weeks, 1 or more".into());
+    }
     let mut flows = Vec::new();
     for row in input.schedule {
         if let Some(week) = window_week(row.due_date, input.window_start, input.weeks) {
