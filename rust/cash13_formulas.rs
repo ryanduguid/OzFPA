@@ -15,6 +15,17 @@ struct DebtCols {
     headroom: u16,
 }
 
+impl DebtCols {
+    fn letters(&self) -> (String, String, String, String) {
+        (
+            column_number_to_name(self.net),
+            column_number_to_name(self.ending),
+            column_number_to_name(self.drawn),
+            column_number_to_name(self.avail),
+        )
+    }
+}
+
 fn excel_const(value: f64) -> String {
     let clean = workbook_number(value);
     if clean == 0.0 {
@@ -99,15 +110,9 @@ fn write_debt_row(
         week.disbursements,
         week.facility_draws.unwrap_or(0.0),
         week.facility_repayments.unwrap_or(0.0),
-    ]
-    .map(workbook_number);
-    sheet.write_row(row, 1, inputs)?;
-    let (net_l, end_l, drawn_l, avail_l) = (
-        column_number_to_name(cols.net),
-        column_number_to_name(cols.ending),
-        column_number_to_name(cols.drawn),
-        column_number_to_name(cols.avail),
-    );
+    ];
+    sheet.write_row(row, 1, inputs.map(workbook_number))?;
+    let (net_l, end_l, drawn_l, avail_l) = cols.letters();
     let net_expr = match cols.interest {
         Some(int_col) => write_debt_interest(sheet, row, &drawn_l, week, cfg, int_col)?,
         None => format!("=(B{r}-C{r})+(D{r}-E{r})"),
@@ -115,33 +120,18 @@ fn write_debt_row(
     let end_prev = prev_ref(r, &end_l, cfg.opening_cash);
     let drawn_prev = prev_ref(r, &drawn_l, cfg.opening_drawn);
     let limit = excel_const(cfg.facility_limit.unwrap_or(0.0));
-    let cells = [
-        (cols.net, net_expr, week.net_cash),
-        (
-            cols.ending,
-            format!("={end_prev}+{net_l}{r}"),
-            week.ending_cash,
-        ),
-        (
-            cols.drawn,
-            format!("={drawn_prev}+D{r}-E{r}"),
-            week.drawn_balance.unwrap_or(0.0),
-        ),
-        (
-            cols.avail,
-            format!("={limit}-{drawn_l}{r}"),
-            week.available_facility.unwrap_or(0.0),
-        ),
-        (
-            cols.headroom,
-            format!("={end_l}{r}+{avail_l}{r}"),
-            week.headroom.unwrap_or(0.0),
-        ),
-    ];
-    for (col, expr, cached) in cells {
-        write_formula_cell(sheet, row, col, &expr, cached)?;
-    }
-    Ok(())
+    write_formula_cell(sheet, row, cols.net, &net_expr, week.net_cash)?;
+    let end_expr = format!("={end_prev}+{net_l}{r}");
+    write_formula_cell(sheet, row, cols.ending, &end_expr, week.ending_cash)?;
+    let drawn_expr = format!("={drawn_prev}+D{r}-E{r}");
+    let drawn_val = week.drawn_balance.unwrap_or(0.0);
+    write_formula_cell(sheet, row, cols.drawn, &drawn_expr, drawn_val)?;
+    let avail_expr = format!("={limit}-{drawn_l}{r}");
+    let avail_val = week.available_facility.unwrap_or(0.0);
+    write_formula_cell(sheet, row, cols.avail, &avail_expr, avail_val)?;
+    let head_expr = format!("={end_l}{r}+{avail_l}{r}");
+    let head_val = week.headroom.unwrap_or(0.0);
+    write_formula_cell(sheet, row, cols.headroom, &head_expr, head_val)
 }
 
 fn write_plain_row(
