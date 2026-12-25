@@ -75,9 +75,7 @@ def _debt_frame(
         zip(receipts, disbursements, scheduled_draws, scheduled_repayments),
         start=1,
     ):
-        interest = drawn * cfg.facility_rate / 52.0 if cfg.facility_rate is not None else 0.0
-        if interest == 0.0:
-            interest = 0.0
+        interest = (drawn * cfg.facility_rate / 52.0) + 0.0 if cfg.facility_rate is not None else 0.0
         balance += (receipt - payment - interest) + (draw - repay)
         drawn += draw - repay
         if math.isfinite(drawn) and drawn < 0.0:
