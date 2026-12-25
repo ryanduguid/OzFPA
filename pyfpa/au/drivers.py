@@ -28,10 +28,12 @@ import json
 import math
 import os
 import re
+import urllib.parse
 import urllib.request
 from datetime import UTC, date, datetime
+from http.client import HTTPMessage
 from pathlib import Path
-from typing import Literal
+from typing import IO, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, FiniteFloat
@@ -119,9 +121,42 @@ class DriverSeries(BaseModel):
         return pd.Series(list(self.data.values()), index=idx, name=self.name)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> None:
+        return None
+
+
+def _validate_https_url(url: str) -> None:
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError(f"refusing invalid HTTPS URL {url!r}")
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"refusing invalid HTTPS URL {url!r}") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or "\\" in parsed.netloc
+    ):
+        raise ValueError(f"refusing non-HTTPS or unsafe URL {url!r}")
+
+
 def _fetch(url: str, headers: dict[str, str] | None = None, timeout: int = 60) -> bytes:
+    _validate_https_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": _UA, **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
         body: bytes = resp.read()
     return body
 
@@ -149,7 +184,9 @@ def fetch_rba_series(name: str) -> DriverSeries:
     # starts at the 'Title' metadata row and includes the metadata rows
     # (Description, Frequency, Units, Source, Publication date,
     # 'Series ID') followed by dd-Mon-yyyy data rows.
-    start = next(i for i, line in enumerate(lines) if line.startswith("Title,"))
+    start = next((i for i, line in enumerate(lines) if line.startswith("Title,")), None)
+    if start is None:
+        raise ValueError(f"no 'Title,' metadata row in {table_csv}")
     frame = pd.read_csv(
         io.StringIO("\n".join(lines[start:])), header=None, dtype=str, keep_default_na=False,
     )
