@@ -363,7 +363,7 @@ type ExportExtras = (
 
 fn finalize_export(
     opening_cash: f64,
-    options: &Cash13ExportOptions<'_>,
+    (options, balance_date): (&Cash13ExportOptions<'_>, Date),
     bas_assumption: usize,
     flows: (Vec<Flow>, Vec<Flow>, Vec<String>),
     taxes: (Option<Cash13ExportTax>, Option<Cash13ExportTax>),
@@ -399,10 +399,6 @@ fn finalize_export(
             options.window_start,
         ));
     }
-    let balance_date = options
-        .window_start
-        .yesterday()
-        .map_err(|error| error.to_string())?;
     notes.push(format!(
         "When derived from exports as at {balance_date}: {missing}"
     ));
@@ -492,7 +488,7 @@ pub(crate) fn from_exports(
     }
     finalize_export(
         opening_cash,
-        &options,
+        (&options, balance_date),
         bas_assumption,
         (receipts, disbursements, assumptions),
         (bas, paygw),
