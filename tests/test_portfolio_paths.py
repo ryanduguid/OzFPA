@@ -146,9 +146,9 @@ def test_validation_skips_clients_without_a_scored_snapshot(tmp_path):
 
 
 def test_write_yaml_preserves_previous_file_on_failure(tmp_path, monkeypatch):
-    import pytest
     import os
 
+    import pytest
     import yaml
 
     target = tmp_path / "state.yaml"
