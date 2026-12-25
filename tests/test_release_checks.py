@@ -112,6 +112,20 @@ class ReleaseChecksTests(unittest.TestCase):
         self.assertEqual([config["registries"][name] for name in uv["registries"]],
                          [{"type": "python-index", "url": "https://pypi.org/simple", "replaces-base": True}])
 
+    def test_fuzz_requirements_match_uv_lock(self) -> None:
+        data = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+        if data.get("options", {}).get("resolution-mode") == "lowest-direct":
+            self.skipTest("minimum-resolution rewrites uv.lock to lowest-direct")
+        lock = {package["name"].lower(): package["version"] for package in data["package"]}
+        for raw in (ROOT / "requirements-fuzz.in").read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, version = line.split("==", 1)
+            if name.lower() == "atheris":
+                continue
+            self.assertEqual(lock.get(name.lower()), version, f"requirements-fuzz.in drift: {line}")
+
     def test_dev_extra_pins_the_build_backend(self) -> None:
         # release-python builds without isolation, so the backend must come from
         # the locked dev extra, pinned exactly as [build-system] requires.
