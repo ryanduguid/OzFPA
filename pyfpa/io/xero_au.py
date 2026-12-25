@@ -36,6 +36,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from pyfpa.io.pl_csv import _ledger_amount, _parse_amount
+from pyfpa.io.xero_tb_v1 import is_xero_tb_v1_candidate, read_xero_tb_v1_layout
 
 # Account-code ranges of a standard Australian Xero chart. Used only as a
 # heuristic signal; unknown codes never block parsing.
@@ -351,11 +352,12 @@ def _read_report_layout(
 def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> XeroReport:
     """Parse a Xero CSV export into an XeroReport.
 
-    Two layouts are accepted. A flat file whose first row carries the
-    columns Code, Account, Amount and optional Tracking Option (Code may be
-    blank), and the report layout Xero exports from Reports, recognised by
-    its title rows above a header containing "Account". See
-    ``_read_report_layout`` for what the second one skips and normalises.
+    Three layouts are accepted: canonical ``xero-tb-csv.v1`` trial balances,
+    a flat file whose first row carries the columns Code, Account, Amount and
+    optional Tracking Option (Code may be blank), and the report layout Xero
+    exports from Reports, recognised by its title rows above a header
+    containing "Account". See ``_read_report_layout`` for what the third one
+    skips and normalises.
 
     Set tracking_comparison=True only for a standard P&L with one tracking
     option per amount column and an optional total after Unassigned.
@@ -377,7 +379,15 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
         raise ValueError(f"no rows parsed from {p}")
     fields = [c.strip() for c in rows[0]]
     period = ""
-    if "Account" in fields and "Amount" in fields:
+    if is_xero_tb_v1_candidate(fields):
+        raw_rows, period = read_xero_tb_v1_layout(
+            rows, fields, lines, p, tracking_comparison=tracking_comparison
+        )
+        parsed = [
+            XeroRow(code=code, account=account, amount=amount, tracking_option="")
+            for code, account, amount in raw_rows
+        ]
+    elif "Account" in fields and "Amount" in fields:
         if tracking_comparison:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
         parsed = _read_flat_layout(rows, fields, lines, p)
