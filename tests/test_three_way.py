@@ -395,3 +395,10 @@ def test_the_documented_ridgeline_example_balances():
     result = three_way_from_config(cfg, gst=GstAssumptions())
     _assert_statements_hold(result, cfg)
     assert result.balance_sheet["check_balance"].abs().max() < 0.01
+
+
+def test_long_120_month_horizon_reconciles():
+    cfg = _config(horizon_months=120, opening_balances=OpeningBalances(
+        cash=10000.0, ar=14000.0, ap=3500.0, inventory=8000.0, fixed_assets=10000.0))
+    result = three_way_from_config(cfg)
+    _assert_statements_hold(result, cfg)

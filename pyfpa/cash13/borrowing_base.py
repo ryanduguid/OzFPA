@@ -13,7 +13,6 @@ debt exceeds the effective weekly borrowing limit.
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -89,6 +88,76 @@ def _checked_inventory(inventory_by_week: list[float] | None, weeks: int) -> lis
     return values
 
 
+def _int_to_float(total: int, exp: int) -> float:
+    """Convert an exact positive binary-scaled integer to float with no double rounding."""
+    if total == 0:
+        return 0.0
+    extra = total.bit_length() - 55
+    if extra > 0:
+        sticky = 1 if (total & ((1 << extra) - 1)) else 0
+        total = (total >> extra) | sticky
+        exp += extra
+    return math.ldexp(total, exp)
+
+
+def _weekly_ar_totals(
+    ar: pd.DataFrame,
+    start_ord: int,
+    weeks: int,
+    max_ar_age_days: int,
+) -> tuple[list[float], list[float]]:
+    """Accumulate exact weekly eligible and ineligible AR totals in O(N + W)."""
+    spans: list[tuple[int, int, int, int, int]] = []
+    min_exp: int | None = None
+    frexp = math.frexp
+    ldexp = math.ldexp
+    for amount, issued_on, coll_week in zip(
+        ar["amount"].tolist(),
+        ar["issued_on"].tolist(),
+        ar["week"].tolist(),
+        strict=True,
+    ):
+        iss_ord = issued_on.toordinal()
+        open_w = max(0, (iss_ord - start_ord) // 7)
+        end_w = weeks if coll_week is pd.NA else min(weeks, coll_week - 1)
+        if open_w >= end_w:
+            continue
+        age_w = (iss_ord + max_ar_age_days - start_ord) // 7
+        mant_f, exp = frexp(amount)
+        mant = int(ldexp(mant_f, 53))
+        exp -= 53
+        if min_exp is None or exp < min_exp:
+            min_exp = exp
+        spans.append((open_w, end_w, age_w, mant, exp))
+
+    elig_diff = [0] * (weeks + 1)
+    inelig_diff = [0] * (weeks + 1)
+    base_exp = 0 if min_exp is None else min_exp
+    for open_w, end_w, age_w, mant, exp in spans:
+        val = mant << (exp - base_exp)
+        if age_w > open_w:
+            elig_end = age_w if age_w < end_w else end_w
+            elig_diff[open_w] += val
+            elig_diff[elig_end] -= val
+            if elig_end < end_w:
+                inelig_diff[elig_end] += val
+                inelig_diff[end_w] -= val
+        else:
+            inelig_diff[open_w] += val
+            inelig_diff[end_w] -= val
+
+    elig_totals: list[float] = []
+    inelig_totals: list[float] = []
+    elig_acc = 0
+    inelig_acc = 0
+    for w in range(weeks):
+        elig_acc += elig_diff[w]
+        inelig_acc += inelig_diff[w]
+        elig_totals.append(_int_to_float(elig_acc, base_exp))
+        inelig_totals.append(_int_to_float(inelig_acc, base_exp))
+    return elig_totals, inelig_totals
+
+
 def borrowing_base_schedule(
     cfg: Cash13Config,
     receivables: pd.DataFrame,
@@ -101,31 +170,33 @@ def borrowing_base_schedule(
         raise ValueError("borrowing_base_schedule needs cfg.window_start to age receivables each week")
     ar = _checked_receivables(receivables, cfg.weeks)
     inventory = _checked_inventory(inventory_by_week, cfg.weeks)
-    rows: list[dict[str, float]] = []
-    for week in range(1, cfg.weeks + 1):
-        as_of: date = cfg.window_start + timedelta(days=7 * week - 1)
-        eligible = 0.0
-        ineligible = 0.0
-        for row in ar.itertuples(index=False):
-            if row.issued_on > as_of:
-                continue
-            if pd.notna(row.week) and int(row.week) <= week:
-                continue
-            if (as_of - row.issued_on).days < base.max_ar_age_days:
-                eligible += float(row.amount)
-            else:
-                ineligible += float(row.amount)
-        ar_avail = eligible * base.ar_advance_rate
-        inv_avail = inventory[week - 1] * base.inventory_advance_rate
-        bb = max(0.0, ar_avail + inv_avail - base.reserves)
-        eff = min(cfg.facility_limit, bb) if cfg.facility_limit is not None else bb
-        rows.append({
-            "eligible_ar": round(eligible, 2),
-            "ineligible_ar": round(ineligible, 2),
-            "borrowing_base": round(bb, 2),
-            "effective_limit": round(eff, 2),
-        })
-    return pd.DataFrame(rows, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
+    elig_totals, inelig_totals = _weekly_ar_totals(
+        ar, cfg.window_start.toordinal(), cfg.weeks, base.max_ar_age_days
+    )
+    ar_rate = base.ar_advance_rate
+    inv_rate = base.inventory_advance_rate
+    reserves = base.reserves
+    limit = cfg.facility_limit
+    elig_col: list[float] = []
+    inelig_col: list[float] = []
+    bb_col: list[float] = []
+    eff_col: list[float] = []
+    for eligible, ineligible, inv in zip(elig_totals, inelig_totals, inventory, strict=True):
+        bb = max(0.0, eligible * ar_rate + inv * inv_rate - reserves)
+        eff = min(limit, bb) if limit is not None else bb
+        elig_col.append(round(eligible, 2))
+        inelig_col.append(round(ineligible, 2))
+        bb_col.append(round(bb, 2))
+        eff_col.append(round(eff, 2))
+    return pd.DataFrame(
+        {
+            "eligible_ar": elig_col,
+            "ineligible_ar": inelig_col,
+            "borrowing_base": bb_col,
+            "effective_limit": eff_col,
+        },
+        index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"),
+    )
 
 
 def _week_record(

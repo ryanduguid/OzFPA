@@ -175,45 +175,80 @@ def _check_statements(
     forecast: pd.DataFrame, wc: pd.DataFrame, sheet: pd.DataFrame, cash: pd.DataFrame
 ) -> None:
     """Trace earnings and cash to the charges, even when the statements balance."""
-    previous = sheet.iloc[0]
+    months = forecast.index.tolist()
+    n = len(months)
+    zeros = [0.0] * n
+    revenue = forecast["revenue"].tolist()
+    cogs = forecast["cogs"].tolist()
+    opex = forecast["opex"].tolist()
+    bad_debts = forecast["bad_debts"].tolist() if "bad_debts" in forecast else zeros
+    payroll = forecast["payroll"].tolist() if "payroll" in forecast else zeros
+    payroll_paid = forecast["payroll_paid"].tolist() if "payroll_paid" in forecast else zeros
+    da = forecast["da"].tolist()
+    interest = forecast["interest"].tolist()
+    gross_profit = forecast["gross_profit"].tolist()
+    ebitda = forecast["ebitda"].tolist()
+    pretax_income = forecast["pretax_income"].tolist()
+    tax = forecast["tax"].tolist()
+    tax_paid = forecast["tax_paid"].tolist() if "tax_paid" in forecast else tax
+    net_income = forecast["net_income"].tolist()
+    capex = forecast["capex"].tolist()
+    principal = forecast["principal"].tolist()
+
+    d_ar = wc["d_ar"].tolist()
+    d_ap = wc["d_ap"].tolist()
+    d_inventory = wc["d_inventory"].tolist()
+
+    operating_cf = cash["operating_cash_flow"].tolist()
+    working_capital = cash["working_capital"].tolist()
+    payroll_unpaid = cash["payroll_unpaid"].tolist()
+    income_tax_unpaid = cash["income_tax_unpaid"].tolist()
+    gst = cash["gst"].tolist()
+    change_in_cash = cash["change_in_cash"].tolist()
+
+    equity = sheet["equity"].tolist()
+    sheet_cash = sheet["cash"].tolist()
+    debt = sheet["debt"].tolist()
+    fixed_assets = sheet["fixed_assets"].tolist()
+    income_tax_payable = sheet["income_tax_payable"].tolist()
+
     equity_gap = cash_gap = 0.0
-    for month, row in forecast.iterrows():
-        closing, flow, capital = sheet.loc[month], cash.loc[month], wc.loc[month]
-        gross = [row["revenue"], -row["cogs"]]
-        trading = [*gross, -row["opex"], -row.get("bad_debts", 0.0)]
-        cost = row.get("payroll", 0.0)
-        paid = row.get("tax_paid", row["tax"])
-        profit = row["net_income"]
-        pretax = [*trading, -cost, -row["da"], -row["interest"]]
-        check_gap([*gross, -row["gross_profit"]], f"gross profit in {month}")
-        check_gap([*trading, -cost, -row["ebitda"]], f"EBITDA in {month}")
-        check_gap([*pretax, -row["pretax_income"]], f"pretax income in {month}")
-        profit_gap = check_gap([*pretax, -row["tax"], -profit], f"net income in {month}")
+    for i, month in enumerate(months):
+        nxt = i + 1
+        gross = [revenue[i], -cogs[i]]
+        trading = [*gross, -opex[i], -bad_debts[i]]
+        cost = payroll[i]
+        paid = tax_paid[i]
+        profit = net_income[i]
+        pretax = [*trading, -cost, -da[i], -interest[i]]
+        check_gap([*gross, -gross_profit[i]], f"gross profit in {month}")
+        check_gap([*trading, -cost, -ebitda[i]], f"EBITDA in {month}")
+        check_gap([*pretax, -pretax_income[i]], f"pretax income in {month}")
+        profit_gap = check_gap([*pretax, -tax[i], -profit], f"net income in {month}")
         equity_gap = check_gap(
-            [previous["equity"], profit, -closing["equity"], equity_gap, profit_gap], f"equity in {month}"
+            [equity[i], profit, -equity[nxt], equity_gap, profit_gap], f"equity in {month}"
         )
-        operating = flow["operating_cash_flow"]
-        check_gap([profit, row["da"], flow["working_capital"], flow["payroll_unpaid"],
-                   flow["income_tax_unpaid"], flow["gst"], -operating], f"operating cash flow in {month}")
+        operating = operating_cf[i]
+        check_gap([profit, da[i], working_capital[i], payroll_unpaid[i],
+                   income_tax_unpaid[i], gst[i], -operating], f"operating cash flow in {month}")
         operating_gap = check_gap(
-            [*trading, -row["interest"], -paid, -row.get("payroll_paid", 0.0),
-             -capital["d_ar"], capital["d_ap"], -capital["d_inventory"], flow["gst"], -operating],
+            [*trading, -interest[i], -paid, -payroll_paid[i],
+             -d_ar[i], d_ap[i], -d_inventory[i], gst[i], -operating],
             f"cash receipts and payments in {month}",
         )
-        change = flow["change_in_cash"]
+        change = change_in_cash[i]
         change_gap = check_gap(
-            [operating, -row["capex"], -row["principal"], -change], f"change in cash in {month}"
+            [operating, -capex[i], -principal[i], -change], f"change in cash in {month}"
         )
         cash_gap = check_gap(
-            [previous["cash"], change, -closing["cash"], cash_gap, operating_gap, change_gap],
+            [sheet_cash[i], change, -sheet_cash[nxt], cash_gap, operating_gap, change_gap],
             f"closing cash in {month}",
         )
-        check_gap([previous["debt"], -row["principal"], -closing["debt"]], f"debt movement in {month}")
-        check_gap([previous["fixed_assets"], row["capex"], -row["da"], -closing["fixed_assets"]],
+        check_gap([debt[i], -principal[i], -debt[nxt]], f"debt movement in {month}")
+        check_gap([fixed_assets[i], capex[i], -da[i], -fixed_assets[nxt]],
                   f"fixed asset movement in {month}")
-        check_gap([previous["income_tax_payable"], flow["income_tax_unpaid"], -closing["income_tax_payable"]],
+        check_gap([income_tax_payable[i], income_tax_unpaid[i], -income_tax_payable[nxt]],
                   f"income tax liability in {month}")
-        previous = closing
 
 
 def three_way_from_config(
