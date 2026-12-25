@@ -17,3 +17,37 @@ def test_top_level_smoke():
     cfg = pyfpa.load_config(repo_root / "examples/ridgeline/config.yaml")
     df = pyfpa.cashflow_from_config(cfg)
     assert len(df) == 12
+
+
+def test_lazy_exports_cover_all_and_reject_unknown_attribute():
+    import pytest
+
+    exported = set(pyfpa.__all__)
+    assert exported.issubset(set(dir(pyfpa)))
+    for name in pyfpa.__all__:
+        assert getattr(pyfpa, name) is not None, name
+    with pytest.raises(AttributeError, match="no attribute 'does_not_exist'"):
+        _ = pyfpa.does_not_exist
+
+
+def test_package_and_cli_import_without_heavy_dependencies():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, pyfpa, pyfpa.cli; "
+        "heavy = sorted(m for m in ('pandas', 'numpy', 'pydantic', 'openpyxl', 'yaml') if m in sys.modules); "
+        "assert heavy == [], heavy"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_cli_kind_choices_match_literal_schemas():
+    from typing import get_args
+
+    import pyfpa.cli
+    from pyfpa.memory.entrypoints import EntrypointKind
+    from pyfpa.memory.lineage import SourceKind
+
+    assert pyfpa.cli._ENTRYPOINT_KINDS == get_args(EntrypointKind)
+    assert pyfpa.cli._SOURCE_KINDS == get_args(SourceKind)
