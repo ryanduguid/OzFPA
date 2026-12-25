@@ -41,6 +41,12 @@ def test_the_model_answer_passes_every_grader() -> None:
     assert CASE["grade"](model_reply()) == [(name, True) for name in NAMES]
 
 
+@pytest.mark.parametrize("newline", ["\r\n", "\r"])
+def test_crlf_and_cr_replies_pass_every_grader(newline: str) -> None:
+    reply = model_reply().replace("\n", newline)
+    assert CASE["grade"](reply) == [(name, True) for name in NAMES]
+
+
 def test_negative_amounts_may_be_written_in_brackets() -> None:
     reply = model_reply().replace("-$25,160", "($25,160)").replace("-$11,960", "($11,960.00)")
     assert all(passed for _, passed in CASE["grade"](reply))
