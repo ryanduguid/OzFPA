@@ -13,9 +13,9 @@ use crate::{
 use super::{
     Accounts, Cash13Export, Cash13ExportBas, Cash13ExportFiles, Cash13ExportOptions,
     Cash13ExportReceipt, Cash13ExportTax, Cash13ExportTotal, Cash13TaxExport, Cash13TaxOptions,
-    Cash13TaxPeriod, LoanSummary, PayrollSummary, ReceivablesPrediction, Supplements, aged_flows,
-    amount, balance, balance_date_origin, compare_with_ledger, decimal, history, require_disjoint,
-    schedules,
+    Cash13TaxPeriod, LedgerComparison, LoanSummary, PayrollSummary, ReceivablesPrediction,
+    Supplements, aged_flows, amount, balance, balance_date_origin, compare_with_ledger, decimal,
+    history, require_disjoint, schedules,
 };
 
 fn total(flows: &[Flow], label: &str) -> Result<Cash13ExportTotal, String> {
@@ -123,6 +123,27 @@ fn validate_export_inputs<'a>(
         )),
         _ => return Err("paid_invoices and paid_receipts must be supplied together".into()),
     };
+    for (accounts, path, kind) in [
+        (
+            &extra.receivables_accounts,
+            options.receivables,
+            "receivables",
+        ),
+        (&extra.payables_accounts, options.payables, "payables"),
+    ] {
+        if !accounts.is_empty() {
+            if accounts.iter().any(|name| name.trim().is_empty()) {
+                return Err(format!(
+                    "{kind}_accounts cannot contain an empty or blank account code or name"
+                ));
+            }
+            if path.is_none() {
+                return Err(format!(
+                    "{kind}_accounts needs an aged {kind} export to compare"
+                ));
+            }
+        }
+    }
     let balance_date = options
         .window_start
         .yesterday()
@@ -245,14 +266,16 @@ fn build_export_receipt(
     })
 }
 
+type LoadedReceivables = (Vec<Flow>, Option<ReceivablesPrediction>, Option<BigDecimal>);
+
 fn load_receivables(
     options: &Cash13ExportOptions<'_>,
     history: Option<(&Path, &Path, &Path)>,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
     assumptions: &mut Vec<String>,
-) -> Result<(Vec<Flow>, Option<ReceivablesPrediction>), String> {
+) -> Result<LoadedReceivables, String> {
     if let Some((open, paid, received)) = history {
-        let (flows, summary) = history::predict(
+        let (flows, summary, listed) = history::predict(
             open,
             paid,
             received,
@@ -261,9 +284,9 @@ fn load_receivables(
             read,
             assumptions,
         )?;
-        Ok((flows, Some(summary)))
+        Ok((flows, Some(summary), Some(listed)))
     } else {
-        let (flows, sentence) = aged_flows(
+        let (flows, sentence, listed) = aged_flows(
             options.receivables,
             options.window_start,
             options.weeks,
@@ -272,7 +295,7 @@ fn load_receivables(
             read,
         )?;
         assumptions.push(sentence);
-        Ok((flows, None))
+        Ok((flows, None, listed))
     }
 }
 
@@ -427,9 +450,9 @@ pub(crate) fn from_exports(
     let (cash, banks) = balance(&report.rows, options.bank_accounts, "bank account")?;
     let opening_cash = amount(&cash, "opening cash")?;
     let mut assumptions = opening_assumptions(&options, balance_date, origin);
-    let (mut receipts, receivables_prediction) =
+    let (mut receipts, receivables_prediction, receivables_total) =
         load_receivables(&options, history, &mut read, &mut assumptions)?;
-    let (mut disbursements, payment_assumption) = aged_flows(
+    let (mut disbursements, payment_assumption, payables_total) = aged_flows(
         options.payables,
         options.window_start,
         options.weeks,
@@ -450,21 +473,21 @@ pub(crate) fn from_exports(
     let (payroll, loans) =
         add_supplements(&extra, &options, tax, &mut disbursements, &mut assumptions)?;
     let mut notes = Vec::new();
-    for (accounts, path, kind) in [
+    for (accounts, listed, kind) in [
         (
             &extra.receivables_accounts,
-            options.receivables,
+            receivables_total,
             "receivables",
         ),
-        (&extra.payables_accounts, options.payables, "payables"),
+        (&extra.payables_accounts, payables_total, "payables"),
     ] {
-        let found =
-            compare_with_ledger(&report.rows, accounts, path, kind, balance_date, &mut read)?;
-        if let Some((sentence, differs)) = found {
-            if differs {
+        match compare_with_ledger(&report.rows, accounts, listed, kind, balance_date)? {
+            Some(LedgerComparison::Recorded(sentence)) => assumptions.push(sentence),
+            Some(LedgerComparison::Differs(sentence)) => {
                 notes.push(sentence.clone());
+                assumptions.push(sentence);
             }
-            assumptions.push(sentence);
+            None => {}
         }
     }
     finalize_export(

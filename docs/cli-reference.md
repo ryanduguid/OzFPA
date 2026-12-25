@@ -155,10 +155,11 @@ hand-written config:
   `--payables` aged exports, in the week of its due date. An overdue line lands
   in week 1 and a line due after the window is left out;
 - ledger comparison: name the control accounts with `--receivables-account` and
-  `--payables-account`, and each listing's total is compared to the cent with
-  their balance on the balance sheet. A difference does not stop the forecast.
-  The briefing and the workbook name the accounts, both totals and the gap. If
-  you name none, the assumptions say that the listing was not compared;
+  `--payables-account`, and each listing's total is compared, rounded half-even
+  to the cent, with their balance on the balance sheet. A difference does not
+  stop the forecast. The briefing and the workbook name the accounts, both
+  totals and the gap. When an aged export is supplied and you name no control
+  account for it, the assumptions say that the listing was not compared;
 - BAS: the balance of the `--bas-account` codes or names (GST, PAYG withholding
   and PAYG instalment liabilities) is paid on the quarterly BAS due date for the
   quarter ending on the balance sheet date, or banked that day as a refund. A

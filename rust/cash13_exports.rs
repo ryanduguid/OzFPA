@@ -32,7 +32,7 @@ mod schedules;
 #[path = "cash13_exports_tax.rs"]
 mod tax;
 
-use aged::{aged_flows, compare_with_ledger, read_aged};
+use aged::{LedgerComparison, aged_flows, compare_with_ledger, read_aged};
 use tax::{Accounts, amount, balance, balance_date_origin, decimal, require_disjoint, two_places};
 
 pub(crate) use build::from_exports;

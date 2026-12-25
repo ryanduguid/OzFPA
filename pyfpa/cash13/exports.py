@@ -30,7 +30,7 @@ from __future__ import annotations
 import csv
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
-from decimal import Context, Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
@@ -277,10 +277,10 @@ def _balance_date(report: XeroReport, window_start: date, supplied: date | None)
 
 
 def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
-           verb: str) -> tuple[list[WeeklyFlow], str]:
+           verb: str) -> tuple[list[WeeklyFlow], str, Decimal | None]:
     """Flows in the week of each due date, overdue lines in week 1, and the sentence saying so."""
     if path is None:
-        return [], f"No aged {kind} export was given, so the config holds none."
+        return [], f"No aged {kind} export was given, so the config holds none.", None
     lines = read_aged_export(path)
     flows: list[WeeklyFlow] = []
     overdue: list[float] = []
@@ -297,15 +297,19 @@ def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
     sentence = (f"Of the {len(lines)} {kind}: {len(flows) - len(overdue)} {verb} in full in the week due, "
                 f"{len(overdue)} overdue ({_exact_sum(overdue):.2f}) {verb} in week 1 and "
                 f"{len(later)} due after week {weeks} ({_exact_sum(later):.2f}) left out.")
-    return flows, sentence
+    return flows, sentence, _exact_sum(line["amount"] for line in lines)
 
 
-def _compare_with_ledger(report: XeroReport, accounts: list[str] | None, path: str | Path | None, kind: str,
+def _round_cents(value: Decimal) -> Decimal:
+    with localcontext(_EXACT):
+        rounded = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+    return Decimal("0.00") if rounded == 0 else rounded
+
+
+def _compare_with_ledger(report: XeroReport, accounts: list[str] | None, listed: Decimal | None, kind: str,
                          balance_date: date) -> tuple[str, bool] | None:
     """What comparing an aged listing with its control accounts found, and whether the 2 differ."""
-    if path is None:
-        if accounts:
-            raise ValueError(f"{kind}_accounts needs an aged {kind} export to compare")
+    if listed is None:
         return None
     if not accounts:
         return (f"The aged {kind} were not compared with the ledger, because no {kind} control account was named.",
@@ -313,14 +317,16 @@ def _compare_with_ledger(report: XeroReport, accounts: list[str] | None, path: s
     ledger, _ = _balance_with_identities(report, accounts, f"{kind} account")
     if kind == "payables" and ledger:
         ledger = ledger.copy_negate()
-    listed = _exact_sum(line["amount"] for line in read_aged_export(path))
+    listed_cents = _round_cents(listed)
+    ledger_cents = _round_cents(ledger)
     with localcontext(_EXACT):
-        gap = listed - ledger
+        gap = listed_cents - ledger_cents
     named = f"the balance of {', '.join(accounts)} as at {balance_date.isoformat()}"
-    if gap.copy_abs() <= Decimal("0.005"):
-        return f"The aged {kind} total {listed:.2f}, which agrees with {named}.", False
-    return (f"The aged {kind} total {listed:.2f}, but {named} is {ledger:.2f}. The listing is "
-            f"{gap.copy_abs():.2f} {'higher' if gap > 0 else 'lower'}: find the difference before relying on the "
+    if gap == 0:
+        return f"The aged {kind} total {listed_cents:.2f}, which agrees with {named}.", False
+    direction = "higher" if gap > 0 else "lower"
+    return (f"The aged {kind} total {listed_cents:.2f}, but {named} is {ledger_cents:.2f}. The listing is "
+            f"{gap.copy_abs():.2f} {direction}: find the difference before relying on the "
             "forecast.", True)
 
 
@@ -372,7 +378,7 @@ def _predicted_receivables_flows(
     paid_receipts: str | Path,
     window_start: date,
     weeks: int,
-) -> tuple[list[WeeklyFlow], dict[str, Any], list[str]]:
+) -> tuple[list[WeeklyFlow], dict[str, Any], list[str], Decimal]:
     """Predict open receivables receipt weeks from paid history using conditional days-late medians."""
     lines = read_aged_export(receivables, require_invoice_date=True)
     invoices_df = _read_paid_history_csv(paid_invoices)
@@ -395,7 +401,9 @@ def _predicted_receivables_flows(
         "fallback_receipt_amount": _finite_float(_exact_sum(fallbacks["amount"]), "fallback receipts total"),
         "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY if fallback_count > 0 else None,
     }
-    return flows, summary, _prediction_assumptions(len(lines), summary, weeks)
+    return flows, summary, _prediction_assumptions(len(lines), summary, weeks), _exact_sum(
+        line["amount"] for line in lines
+    )
 
 
 def _bas_monthly(
@@ -638,6 +646,15 @@ def cash13_config_from_exports(
         raise ValueError("paid_invoices and paid_receipts must be supplied together")
     if paid_invoices is not None and receivables is None:
         raise ValueError("paid_invoices and paid_receipts require a receivables export")
+    for accounts, path, kind in (
+        (receivables_accounts, receivables, "receivables"),
+        (payables_accounts, payables, "payables"),
+    ):
+        if accounts:
+            if any(not name.strip() for name in accounts):
+                raise ValueError(f"{kind}_accounts cannot contain an empty or blank account code or name")
+            if path is None:
+                raise ValueError(f"{kind}_accounts needs an aged {kind} export to compare")
 
     report = read_xero_report(balance_sheet)
     as_at = _balance_date(report, window_start, balance_sheet_date)
@@ -652,18 +669,21 @@ def cash13_config_from_exports(
     receipts: list[WeeklyFlow] = []
     disbursements: list[WeeklyFlow] = []
     receivables_prediction: dict[str, Any] | None = None
+    receivables_total: Decimal | None
     if paid_invoices is not None and paid_receipts is not None and receivables is not None:
-        derived_receipts, receivables_prediction, pred_assumptions = _predicted_receivables_flows(
+        derived_receipts, receivables_prediction, pred_assumptions, receivables_total = _predicted_receivables_flows(
             receivables, paid_invoices, paid_receipts, window_start, weeks
         )
         receipts.extend(derived_receipts)
         assumptions.extend(pred_assumptions)
     else:
-        derived_receipts, rec_sentence = _flows(receivables, window_start, weeks, "receivables", "received")
+        derived_receipts, rec_sentence, receivables_total = _flows(
+            receivables, window_start, weeks, "receivables", "received"
+        )
         receipts.extend(derived_receipts)
         assumptions.append(rec_sentence)
 
-    derived_payables, pay_sentence = _flows(payables, window_start, weeks, "payables", "paid")
+    derived_payables, pay_sentence, payables_total = _flows(payables, window_start, weeks, "payables", "paid")
     disbursements.extend(derived_payables)
     assumptions.append(pay_sentence)
 
@@ -737,8 +757,8 @@ def cash13_config_from_exports(
 
     balance_date = window_start - timedelta(days=1)
     comparisons = [found for found in (
-        _compare_with_ledger(report, receivables_accounts, receivables, "receivables", balance_date),
-        _compare_with_ledger(report, payables_accounts, payables, "payables", balance_date),
+        _compare_with_ledger(report, receivables_accounts, receivables_total, "receivables", balance_date),
+        _compare_with_ledger(report, payables_accounts, payables_total, "payables", balance_date),
     ) if found is not None]
     assumptions += [sentence for sentence, _ in comparisons]
     assumptions.append(_not_derived_assumption(has_payroll=payroll is not None, has_loans=loans is not None))
