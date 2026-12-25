@@ -8,6 +8,8 @@ inputs styled and confined to Assumptions, formula-only Model rows, a
 restricted formula vocabulary, aligned period headers and a checks row.
 """
 
+import zipfile
+
 import pytest
 
 from pyfpa.config.schemas import EntityConfig
@@ -510,3 +512,38 @@ def test_data_table_formula_fails(tmp_path):
     assert any("Model!C2" in f and "Data Table" in f for f in report.failures)
     assert any("HiddenCalc!B4" in f and "Data Table" in f for f in report.failures)
     assert any("value is not a formula ('what-if Data Table')" in f for f in report.failures)
+
+
+def test_moved_stylesheet_and_corrupt_workbook_return_structure_failure(tmp_path):
+    source = _build(tmp_path)
+    moved = tmp_path / "moved-styles.xlsx"
+    moved_styles = False
+    rewrote_rels = False
+    with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(moved, "w") as dst:
+        for info in src.infolist():
+            name = info.filename
+            data = src.read(name)
+            if name == "xl/styles.xml":
+                name = "xl/custom/styles.xml"
+                moved_styles = True
+            elif name == "xl/_rels/workbook.xml.rels":
+                raw = data.decode("utf-8")
+                updated = raw.replace("styles.xml", "custom/styles.xml")
+                assert updated != raw
+                data = updated.encode("utf-8")
+                rewrote_rels = True
+            dst.writestr(name, data)
+    assert moved_styles and rewrote_rels
+    report = verify_structure(moved)
+    assert not report.passed
+    assert report.checks_run == 1
+    assert len(report.failures) == 1
+    assert "workbook could not be loaded: IndexError:" in report.failures[0]
+
+    broken = tmp_path / "broken.xlsx"
+    broken.write_bytes(b"not a zip workbook")
+    broken_report = verify_structure(broken)
+    assert not broken_report.passed
+    assert broken_report.checks_run == 1
+    assert len(broken_report.failures) == 1
+    assert "workbook could not be loaded: BadZipFile:" in broken_report.failures[0]
