@@ -291,43 +291,55 @@ pub(crate) fn build_workbook(
     Ok(workbook)
 }
 
-fn write_debt_row(sheet: &mut Worksheet, row: u32, week: &crate::Week) -> Result<(), XlsxError> {
-    let values = [
+fn write_debt_row(
+    sheet: &mut Worksheet,
+    row: u32,
+    week: &crate::Week,
+    has_interest: bool,
+) -> Result<(), XlsxError> {
+    let mut values = vec![
         week.receipts,
         week.disbursements,
         week.facility_draws.unwrap_or(0.0),
         week.facility_repayments.unwrap_or(0.0),
+    ];
+    if has_interest {
+        values.push(week.facility_interest.unwrap_or(0.0));
+    }
+    values.extend([
         week.net_cash,
         week.ending_cash,
         week.drawn_balance.unwrap_or(0.0),
         week.available_facility.unwrap_or(0.0),
         week.headroom.unwrap_or(0.0),
-    ]
-    .map(workbook_number);
-    sheet.write_row(row, 1, values)?;
+    ]);
+    sheet.write_row(row, 1, values.into_iter().map(workbook_number))?;
     Ok(())
 }
 
 fn forecast_sheet(sheet: &mut Worksheet, forecast: &Forecast) -> Result<(), XlsxError> {
     sheet.set_name("Forecast")?;
     let has_debt = forecast.weekly[0].drawn_balance.is_some();
+    let has_interest = forecast.weekly[0].facility_interest.is_some();
     if has_debt {
-        sheet.write_row(
-            0,
-            0,
-            [
-                "week",
-                "receipts",
-                "disbursements",
-                "facility_draws",
-                "facility_repayments",
-                "net_cash",
-                "ending_cash",
-                "drawn_balance",
-                "available_facility",
-                "headroom",
-            ],
-        )?;
+        let mut headers = vec![
+            "week",
+            "receipts",
+            "disbursements",
+            "facility_draws",
+            "facility_repayments",
+        ];
+        if has_interest {
+            headers.push("facility_interest");
+        }
+        headers.extend([
+            "net_cash",
+            "ending_cash",
+            "drawn_balance",
+            "available_facility",
+            "headroom",
+        ]);
+        sheet.write_row(0, 0, headers)?;
     } else {
         sheet.write_row(
             0,
@@ -348,7 +360,7 @@ fn forecast_sheet(sheet: &mut Worksheet, forecast: &Forecast) -> Result<(), Xlsx
         let row = week.week as u32;
         sheet.write_number(row, 0, row)?;
         if has_debt {
-            write_debt_row(sheet, row, week)?;
+            write_debt_row(sheet, row, week, has_interest)?;
         } else {
             let values = [
                 week.receipts,
