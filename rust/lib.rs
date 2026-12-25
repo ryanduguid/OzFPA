@@ -322,6 +322,8 @@ pub struct Week {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facility_repayments: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub facility_interest: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_draws: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_repayments: Option<f64>,
@@ -446,6 +448,19 @@ pub(crate) fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
     Ok(drawn)
 }
 
+fn next_drawn_capped(drawn: f64, limit: f64, week: usize) -> Result<f64, String> {
+    let drawn = next_drawn(drawn, week)?;
+    if drawn.is_finite() && drawn > limit {
+        if ((drawn - limit) * 100.0).round_ties_even() > 0.0 {
+            return Err(format!(
+                "facility draws exceed facility_limit in week {week}"
+            ));
+        }
+        return Ok(limit);
+    }
+    Ok(drawn)
+}
+
 impl Config {
     pub(crate) fn has_debt(&self) -> bool {
         self.opening_drawn > 0.0
@@ -461,6 +476,14 @@ impl Config {
         weekly::window(self.weeks, self.window_start)?;
         magnitude(self.headroom_buffer, "headroom_buffer")?;
         magnitude(self.opening_drawn, "opening_drawn")?;
+        if let Some(rate) = self.facility_rate {
+            if !rate.is_finite() {
+                return Err("facility_rate must be finite".into());
+            }
+            if !(0.0..=1.0).contains(&rate) {
+                return Err("facility_rate must be between 0 and 1".into());
+            }
+        }
         if let Some(floor) = self.min_cash {
             magnitude(floor, "min_cash")?;
         }
@@ -469,6 +492,9 @@ impl Config {
         }
         if let Some(limit) = self.facility_limit {
             magnitude(limit, "facility_limit")?;
+            if self.opening_drawn > limit {
+                return Err("opening_drawn exceeds facility_limit".into());
+            }
         } else if self.headroom_buffer > 0.0 {
             return Err("headroom_buffer needs a facility_limit".into());
         } else if self.has_debt() {
@@ -476,6 +502,8 @@ impl Config {
                 "opening_drawn, facility_draws and facility_repayments need a facility_limit"
                     .into(),
             );
+        } else if self.facility_rate.is_some() {
+            return Err("facility_rate needs a facility_limit".into());
         } else if self.has_liquidity_policy() {
             return Err("auto_draw and sweep_surplus need a facility_limit".into());
         }
@@ -562,20 +590,24 @@ impl Config {
         let mut path = Vec::with_capacity(self.weeks);
         for i in 0..self.weeks {
             let (r, d, draw, repay) = (receipts[i], payments[i], draws[i], repayments[i]);
+            let interest = self.facility_rate.map_or(0.0, |rate| {
+                let raw = drawn * rate / 52.0;
+                if raw == 0.0 { 0.0 } else { raw }
+            });
             let delta = draw - repay;
-            balance += (r - d) + delta;
-            drawn = next_drawn(drawn + delta, i + 1)?;
+            balance += (r - d - interest) + delta;
+            drawn = next_drawn_capped(drawn + delta, limit, i + 1)?;
             let (next_balance, next_drawn_val, auto_d, auto_r) =
                 self.apply_policy(balance, drawn, limit);
             balance = next_balance;
             drawn = next_drawn_val;
             let (week_draw, week_repay) = (draw + auto_d, repay + auto_r);
-            let net_cash = (r - d) + (week_draw - week_repay);
+            let net_cash = (r - d - interest) + (week_draw - week_repay);
             let available = limit - drawn;
             let headroom = balance + available;
             let vals = [
-                r, d, week_draw, week_repay, auto_d, auto_r, net_cash, balance, drawn, available,
-                headroom,
+                r, d, interest, week_draw, week_repay, auto_d, auto_r, net_cash, balance, drawn,
+                available, headroom,
             ];
             if !vals.into_iter().all(f64::is_finite) {
                 return Err(format!("non-finite projection in week {}", i + 1));
@@ -586,6 +618,7 @@ impl Config {
                 disbursements: d,
                 facility_draws: Some(week_draw),
                 facility_repayments: Some(week_repay),
+                facility_interest: self.facility_rate.map(|_| interest),
                 auto_draws: show_auto.then_some(auto_d),
                 auto_repayments: show_auto.then_some(auto_r),
                 net_cash,
@@ -605,10 +638,9 @@ impl Config {
         receipts: Vec<f64>,
         payments: Vec<f64>,
     ) -> Result<Vec<Week>, String> {
-        if let Some(limit) = self
-            .facility_limit
-            .filter(|_| self.has_debt() || self.has_liquidity_policy())
-        {
+        if let Some(limit) = self.facility_limit.filter(|_| {
+            self.has_debt() || self.has_liquidity_policy() || self.facility_rate.is_some()
+        }) {
             return self.debt_path(limit, balance, receipts, payments);
         }
         let covenant_floor = self.min_liquidity.map(cent_round);
@@ -628,6 +660,7 @@ impl Config {
                 disbursements,
                 facility_draws: None,
                 facility_repayments: None,
+                facility_interest: None,
                 auto_draws: None,
                 auto_repayments: None,
                 net_cash,

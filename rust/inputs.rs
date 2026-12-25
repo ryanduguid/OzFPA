@@ -135,6 +135,8 @@ pub struct Config {
     #[serde(default)]
     pub opening_drawn: f64,
     #[serde(default)]
+    pub facility_rate: Option<f64>,
+    #[serde(default)]
     pub headroom_buffer: f64,
     #[serde(default, deserialize_with = "non_null")]
     pub facility_draws: Vec<Flow>,
