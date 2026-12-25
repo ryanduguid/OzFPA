@@ -14,10 +14,13 @@ one period label, and a ``check_*`` row holds the workbook's own ties.
 from __future__ import annotations
 
 import re
+import zlib
 from pathlib import Path
+from zipfile import BadZipFile, LargeZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
@@ -223,7 +226,27 @@ def _data_table_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
 
 def verify_structure(path: str | Path) -> StructureReport:
     """Check a model workbook's layout contract. No formulas are evaluated."""
-    wb = load_workbook(Path(path))
+    workbook_path = Path(path)
+    try:
+        wb = load_workbook(workbook_path)
+    except (
+        OSError,
+        EOFError,
+        BadZipFile,
+        LargeZipFile,
+        zlib.error,
+        SyntaxError,
+        InvalidFileException,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        return StructureReport(
+            passed=False,
+            failures=[f"workbook could not be loaded: {type(exc).__name__}: {exc}"],
+            checks_run=1,
+        )
     failures: list[str] = []
     checks = 0
 
