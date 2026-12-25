@@ -63,6 +63,12 @@ fn run(cmd: &mut Command, index: usize) -> Output {
     }
 }
 
+fn au_fpa_pack_bin() -> std::ffi::OsString {
+    env::var_os("AU_FPA_PACK_BIN")
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| std::ffi::OsString::from(env!("CARGO_BIN_EXE_au-fpa-pack")))
+}
+
 fn invoke(
     dir: &Path,
     command: &str,
@@ -71,7 +77,7 @@ fn invoke(
     delay: Option<&[String; 3]>,
     index: usize,
 ) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_au-fpa-pack"));
+    let mut cmd = Command::new(au_fpa_pack_bin());
     cmd.current_dir(dir).arg(command).arg("cash.yaml");
     if let Some(args) = delay {
         cmd.arg("--delay").args(args);
