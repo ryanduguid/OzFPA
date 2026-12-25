@@ -1,6 +1,6 @@
 use std::{collections::HashSet, io, path::Path};
 
-use bigdecimal::{BigDecimal, Zero};
+use bigdecimal::{BigDecimal, RoundingMode, Zero};
 use caseless::default_case_fold_str;
 use jiff::civil::Date;
 
@@ -9,9 +9,10 @@ use crate::{
     inputs::{space, window_week},
     python_text::decimal_digit,
     xero_csv::{self, Row, quoted},
+    xero_report::XeroRow,
 };
 
-use super::{decimal, two_places};
+use super::{balance, decimal, two_places};
 
 const HEADINGS: [(&str, &[&str]); 4] = [
     ("contact", &["contact", "customer", "supplier"]),
@@ -268,17 +269,20 @@ pub(super) fn aged_flows(
     kind: &str,
     verb: &str,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
-) -> Result<(Vec<Flow>, String), String> {
+) -> Result<(Vec<Flow>, String, Option<BigDecimal>), String> {
     let mut flows = Vec::new();
     let Some(path) = path else {
         return Ok((
             flows,
             format!("No aged {kind} export was given, so the config holds none."),
+            None,
         ));
     };
     let (mut overdue_count, mut later_count) = (0, 0);
-    let (mut overdue, mut later) = (BigDecimal::zero(), BigDecimal::zero());
+    let (mut overdue, mut later, mut listed) =
+        (BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero());
     let count = read_aged(path, false, read, |contact, number, due, _, value| {
+        listed += decimal(value);
         let Some(week) = window_week(due.max(start), start, weeks) else {
             later_count += 1;
             later += decimal(value);
@@ -304,5 +308,56 @@ pub(super) fn aged_flows(
          {overdue_count} overdue ({overdue}) {verb} in week 1 and \
          {later_count} due after week {weeks} ({later}) left out."
         ),
+        Some(listed),
     ))
+}
+
+pub(super) enum LedgerComparison {
+    Recorded(String),
+    Differs(String),
+}
+
+/// What comparing an aged listing with its control accounts found.
+pub(super) fn compare_with_ledger(
+    rows: &[XeroRow],
+    accounts: &[String],
+    listed: Option<BigDecimal>,
+    kind: &str,
+    balance_date: Date,
+) -> Result<Option<LedgerComparison>, String> {
+    let Some(listed) = listed else {
+        return Ok(None);
+    };
+    if accounts.is_empty() {
+        return Ok(Some(LedgerComparison::Recorded(format!(
+            "The aged {kind} were not compared with the ledger, because no {kind} control account was named."
+        ))));
+    }
+    let keys: Vec<_> = accounts.iter().map(String::as_str).collect();
+    let (mut ledger, _) = balance(rows, &keys, &format!("{kind} account"))?;
+    if kind == "payables" {
+        ledger = -ledger;
+    }
+    let listed = listed.with_scale_round(2, RoundingMode::HalfEven);
+    let ledger = ledger.with_scale_round(2, RoundingMode::HalfEven);
+    let gap = &listed - &ledger;
+    let named = format!("the balance of {} as at {balance_date}", keys.join(", "));
+    if gap.is_zero() {
+        return Ok(Some(LedgerComparison::Recorded(format!(
+            "The aged {kind} total {}, which agrees with {named}.",
+            listed.to_plain_string()
+        ))));
+    }
+    let direction = if gap > BigDecimal::zero() {
+        "higher"
+    } else {
+        "lower"
+    };
+    Ok(Some(LedgerComparison::Differs(format!(
+        "The aged {kind} total {}, but {named} is {}. The listing is {} {direction}: \
+         find the difference before relying on the forecast.",
+        listed.to_plain_string(),
+        ledger.to_plain_string(),
+        gap.abs().to_plain_string()
+    ))))
 }

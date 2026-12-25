@@ -591,6 +591,41 @@ fn workbook_exports_share_the_monthly_tax_rules_and_reject_account_aliases() {
 }
 
 #[test]
+fn workbook_exports_report_aged_tie_out_gaps_in_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("balance.csv"),
+        "Code,Account,Amount\n090,Bank,4000\n610,Debtors,1000\n800,Creditors,-400\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("ar.csv"),
+        "Customer,Invoice,Due Date,Due\nA,1,2027-01-05,1000\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("ap.csv"),
+        "Supplier,Bill,Due Date,Due\nC,3,2027-01-05,650\n",
+    )
+    .unwrap();
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+    "name":"cash13_workbook","arguments":{"config":"cash.yaml","out":"cash.xlsx","export":{
+        "balance_sheet":"balance.csv","bank_accounts":["090"],"window_start":"2027-01-01",
+        "balance_sheet_date":"2026-12-31","receivables":"ar.csv","payables":"ap.csv",
+        "receivables_accounts":["610"],"payables_accounts":["800"]
+    }}}});
+    let reply = replies(server(dir.path(), format!("{request}\n").as_bytes())).remove(0);
+    let content = &reply["result"]["structuredContent"];
+    let gap = "The aged payables total 650.00, but the balance of 800 as at 2026-12-31 is 400.00. \
+               The listing is 250.00 higher: find the difference before relying on the forecast.";
+    assert_eq!(content["notes"][0], gap, "{reply}");
+    let assumptions = content["derived"]["assumptions"].as_array().unwrap();
+    assert!(assumptions.iter().any(|entry| {
+        entry == "The aged receivables total 1000.00, which agrees with the balance of 610 as at 2026-12-31."
+    }));
+}
+
+#[test]
 fn mcp_cli_publishes_one_complete_config_when_processes_compete() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
