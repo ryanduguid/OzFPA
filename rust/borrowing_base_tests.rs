@@ -175,6 +175,14 @@ fn borrowing_base_validation_rejects_bad_receivables_overflow_and_over_repay() {
         .facility_repayments
         .push(Flow::once("TooMuch".into(), 25_000.0, 1));
     assert!(borrowing_base_forecast(&over_repay, &[], &ok, None).is_err());
+
+    let mut with_rate = base_cfg();
+    with_rate.facility_rate = Some(0.08);
+    assert!(
+        borrowing_base_forecast(&with_rate, &[], &ok, None)
+            .unwrap_err()
+            .contains("borrowing_base_forecast does not support facility_rate")
+    );
 }
 
 #[test]

@@ -162,12 +162,13 @@ fn python_cases(wheel: bool) -> Vec<Case> {
         cmd.arg("-I");
     }
     let mut inputs = cases::inputs();
-    assert_eq!(inputs.len(), 670);
-    // The released wheel predates the cent comparison and opening_drawn debt tracking.
+    assert_eq!(inputs.len(), 671);
+    // The released wheel predates the cent comparison, opening_drawn and facility_rate.
     inputs.retain(|row| {
         !wheel
             || (!row.to_string().contains("One cent short")
-                && !row.to_string().contains("opening_drawn"))
+                && !row.to_string().contains("opening_drawn")
+                && !row.to_string().contains("facility_rate"))
     });
     let mut child = cmd
         .arg("scripts/check_cash13.py")
