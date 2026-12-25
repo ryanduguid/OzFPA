@@ -365,13 +365,14 @@ def test_fetch_sends_the_user_agent_and_extra_headers(monkeypatch):
         def read(self):
             return b"payload"
 
-    def urlopen(request, timeout):
-        seen["url"] = request.full_url
-        seen["headers"] = dict(request.header_items())
-        seen["timeout"] = timeout
-        return Response()
+    class Opener:
+        def open(self, request, timeout):
+            seen["url"] = request.full_url
+            seen["headers"] = dict(request.header_items())
+            seen["timeout"] = timeout
+            return Response()
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Opener())
     assert drivers._fetch("https://example.invalid/x.csv", headers={"x-api-key": "k"}, timeout=5) == b"payload"  # nosec B101: pytest outcome assertion
     assert seen["url"] == "https://example.invalid/x.csv"  # nosec B101: pytest outcome assertion
     assert seen["headers"]["User-agent"] == drivers._UA  # nosec B101: pytest outcome assertion
@@ -557,3 +558,60 @@ def test_snapshot_records_missing_period_with_finite_value(monkeypatch, source):
     assert [(row.period, row.reason) for row in series.skipped_observations] == [
         ("NaT", "invalid period"),
     ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://indicator.api.abs.gov.au/v1/data/CPI/csv",
+        "https://",
+        "https://:443/data",
+        "https://user:pass@example.com/data",
+        "https://a\r\nb/data",
+        "https://a\\@evil/data",
+        "https://a:notaport/data",
+    ],
+)
+def test_fetch_rejects_non_https_urls(url):
+    with pytest.raises(ValueError, match="non-HTTPS|invalid HTTPS"):
+        drivers._fetch(url, headers={"x-api-key": "synthetic-secret"})
+
+
+def test_fetch_refuses_redirects_without_forwarding_api_key(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    import urllib.response
+    from email.message import Message
+
+    seen: list[tuple[str, str | None]] = []
+    real_build_opener = urllib.request.build_opener
+
+    class _RedirectStub(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            seen.append((req.full_url, req.get_header("X-api-key")))
+            headers = Message()
+            headers["Location"] = "https://other.example/collect"
+            resp = urllib.response.addinfourl(io.BytesIO(b""), headers, req.full_url, code=302)
+            resp.msg = "Found"
+            return resp
+
+    monkeypatch.setattr(
+        urllib.request,
+        "build_opener",
+        lambda *handlers: real_build_opener(_RedirectStub(), *handlers),
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        drivers._fetch(
+            "https://indicator.api.abs.gov.au/v1/data/CPI/csv",
+            headers={"x-api-key": "synthetic-secret"},
+        )
+    assert exc.value.code == 302
+    assert seen == [("https://indicator.api.abs.gov.au/v1/data/CPI/csv", "synthetic-secret")]
+
+
+def test_fetch_rba_missing_title_row_raises_value_error(monkeypatch):
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: b"Not a title row\nSeries ID,FIRMMCRTD\n")
+    with pytest.raises(ValueError, match="no 'Title,' metadata row in f1-data.csv"):
+        fetch_rba_series("cash_rate_target")

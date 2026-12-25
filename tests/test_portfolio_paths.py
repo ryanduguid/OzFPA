@@ -143,3 +143,27 @@ def test_validation_skips_clients_without_a_scored_snapshot(tmp_path):
 
     assert result.n_folds == 2  # nosec B101: pytest outcome assertion
     assert result.validated is True  # nosec B101: pytest outcome assertion
+
+
+def test_write_yaml_preserves_previous_file_on_failure(tmp_path, monkeypatch):
+    import pytest
+    import yaml
+
+    import pyfpa.io.loaders as loaders
+
+    target = tmp_path / "state.yaml"
+    write_yaml(target, {"version": 1})
+
+    with pytest.raises(yaml.representer.RepresenterError):
+        write_yaml(target, {"bad": object()})
+    assert read_yaml(target) == {"version": 1}  # nosec B101: pytest outcome assertion
+    assert [p.name for p in tmp_path.iterdir()] == ["state.yaml"]  # nosec B101: pytest outcome assertion
+
+    def _fail_fsync(_fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(loaders.os, "fsync", _fail_fsync)
+    with pytest.raises(OSError, match="disk full"):
+        write_yaml(target, {"version": 2})
+    assert read_yaml(target) == {"version": 1}  # nosec B101: pytest outcome assertion
+    assert [p.name for p in tmp_path.iterdir()] == ["state.yaml"]  # nosec B101: pytest outcome assertion
