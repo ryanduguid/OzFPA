@@ -933,3 +933,98 @@ fn cash_export_refuses_ambiguous_bank_and_aged_rows_before_writing() {
         assert_eq!(fs::read_to_string(&aged).unwrap(), csv);
     }
 }
+
+#[test]
+fn xero_tb_v1_feeds_cash13_from_export_and_rejects_invalid_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let hdr = "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n";
+    let valid = format!(
+        "\u{feff}{hdr}\
+         2026-06-30,Catherby Fisheries Pty Ltd,Assets,00000000-0000-0000-0000-000000000001,Business Bank Account,090,1200.0,0.0,15234.5,0.0\n\
+         2026-06-30,Catherby Fisheries Pty Ltd,Liabilities,00000000-0000-0000-0000-000000000002,Trade Creditors,800,0.0,1200.0,0.0,15234.5\n\
+         2026-06-30,Catherby Fisheries Pty Ltd,Revenue,00000000-0000-0000-0000-000000000003,Sales,200,0.0,500.0,0.0,5000.0\n\
+         2026-06-30,Catherby Fisheries Pty Ltd,Expenses,00000000-0000-0000-0000-000000000004,Rent,400,500.0,0.0,5000.0,0.0\n\
+         2026-06-30,Catherby Fisheries Pty Ltd,Equity,00000000-0000-0000-0000-000000000005,Suspense,,0.0,0.0,0.0,0.0\n"
+    );
+    let tb = write(dir.path(), "xero_tb_v1.csv", &valid);
+    let rep = success(&["xero-report", tb.to_str().unwrap()]);
+    assert_eq!(rep["period"], "30 Jun 2026");
+    assert_eq!(
+        rep["by_account"],
+        json!({
+            "Business Bank Account": 15234.5,
+            "Trade Creditors": -15234.5,
+            "Sales": 5000.0,
+            "Rent": -5000.0,
+            "Suspense": 0.0,
+        })
+    );
+
+    let out = dir.path().join("derived.yaml");
+    let derived = success(&[
+        "cash13-from-export",
+        "--balance-sheet",
+        tb.to_str().unwrap(),
+        "--balance-sheet-date",
+        "2026-06-30",
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-07-01",
+        "--weeks=4",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(derived["data"]["opening_cash"], 15234.5);
+
+    refusal(
+        &["xero-report", tb.to_str().unwrap(), "--tracking-comparison"],
+        "requires the standard P&L",
+    );
+
+    let huge = "9".repeat(310);
+    let bad_path = dir.path().join("bad_tb.csv");
+    let bad_file = bad_path.to_str().unwrap();
+    for (csv, reason) in [
+        (
+            "Tenant,ReportDate,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\nDemo,2026-06-30,Assets,id-1,Bank,090,0,0,0,0\n".to_string(),
+            "exact column order",
+        ),
+        (hdr.to_string(), "no rows parsed"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,0,0,0,0,extra\n"), "extra fields"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,,Assets,id-1,Bank,090,0,0,0,0\n"), "missing xero-tb-csv.v1 Tenant"),
+        (format!("{hdr}20260630,Demo,Assets,id-1,Bank,090,0,0,0,0\n"), "invalid xero-tb-csv.v1 ReportDate"),
+        (format!("{hdr}2026-02-30,Demo,Assets,id-1,Bank,090,0,0,0,0\n"), "invalid xero-tb-csv.v1 ReportDate"),
+        (format!("{hdr}2026-06-30,Demo,Prepaid Expenses,id-1,Prepaid,120,0,0,0,0\n"), "unrecognised xero-tb-csv.v1 Section"),
+        (
+            format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n2026-07-31,Demo,Liabilities,id-2,AP,800,0,0,0,10\n"),
+            "multiple ReportDate",
+        ),
+        (
+            format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n2026-06-30,Other,Liabilities,id-2,AP,800,0,0,0,10\n"),
+            "multiple Tenant",
+        ),
+        (
+            format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n2026-06-30,Demo,Liabilities,id-1,AP,800,0,0,0,10\n"),
+            "duplicate AccountID",
+        ),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,-0.00,0,0,0\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,(-10.00),0,0,0\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,(0.00),0,0,0\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,$10.00,0,0,0\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,1e2,0,0,0\n"), "invalid xero-tb-csv.v1 Debit"),
+        (format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,0,0,{huge},0\n"), "non-finite xero-tb-csv.v1 balance"),
+        (
+            format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,10,0,10,0\n2026-06-30,Demo,Liabilities,id-2,AP,800,0,9.99,0,10\n"),
+            "movement Debit and Credit totals do not balance",
+        ),
+        (
+            format!("{hdr}2026-06-30,Demo,Assets,id-1,Bank,090,10,0,10,0\n2026-06-30,Demo,Liabilities,id-2,AP,800,0,10,0,9.99\n"),
+            "YTD Debit and Credit totals do not balance",
+        ),
+    ] {
+        fs::write(&bad_path, csv).unwrap();
+        refusal(&["xero-report", bad_file], reason);
+    }
+}
