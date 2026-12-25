@@ -76,11 +76,21 @@ impl Inputs<'_> {
         for (index, expense) in cfg.opex.iter().enumerate() {
             let n = index + 1;
             match expense.kind {
-                ExpenseKind::Fixed => self.write(
-                    &format!("opex_amount_{n}"),
-                    &[expense.monthly_amount],
-                    money,
-                )?,
+                ExpenseKind::Fixed => {
+                    let row = self.write(
+                        &format!("opex_amount_{n}"),
+                        &[expense.monthly_amount],
+                        money,
+                    )?;
+                    if expense.escalation_rate != 0.0 {
+                        self.write(
+                            &format!("opex_escalation_{n}"),
+                            &[expense.escalation_rate],
+                            percentage,
+                        )?;
+                    }
+                    row
+                }
                 ExpenseKind::Variable => self.write(
                     &format!("opex_pct_{n}"),
                     &[expense.pct_of_revenue],

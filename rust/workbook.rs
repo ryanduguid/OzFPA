@@ -268,10 +268,15 @@ fn operations(
     let mut expense_rows = Vec::with_capacity(cfg.opex.len());
     for (index, expense) in cfg.opex.iter().enumerate() {
         let n = index + 1;
-        expense_rows.push(rows.line(&format!("opex_{n}"), |c| match expense.kind {
+        let cost = |month: Month<'_>, _| match expense.kind {
+            ExpenseKind::Fixed if expense.escalation_rate != 0.0 => {
+                let year = month.index / 12;
+                format!("=opex_amount_{n}*(1+opex_escalation_{n})^{year}")
+            }
             ExpenseKind::Fixed => format!("=opex_amount_{n}"),
-            ExpenseKind::Variable => format!("={c}{revenue}*opex_pct_{n}"),
-        })?);
+            ExpenseKind::Variable => format!("={}{revenue}*opex_pct_{n}", month.column),
+        };
+        expense_rows.push(rows.row(&format!("opex_{n}"), false, cost)?);
     }
     let opex = rows.line("opex", |c| contiguous(&expense_rows, c))?;
     Ok(Operations {

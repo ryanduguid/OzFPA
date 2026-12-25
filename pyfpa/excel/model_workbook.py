@@ -101,6 +101,8 @@ def _build_assumptions(
         if line.kind == "fixed":
             nm = f"opex_amount_{j}"
             nc(nm, line.monthly_amount, MONEY_FORMAT)
+            if line.escalation_rate:
+                nc(f"opex_escalation_{j}", line.escalation_rate, PERCENT_FORMAT)
         else:
             nm = f"opex_pct_{j}"
             nc(nm, line.pct_of_revenue, PERCENT_FORMAT)
@@ -254,11 +256,13 @@ def _build_revenue_block(
 def _build_opex_block(
     cfg: EntityConfig, opex_names: list[str], r_rev: int, alloc: _RowAlloc,
 ) -> tuple[list[int], int]:
-    """Opex per line then the opex total row."""
+    """Opex per line, fixed lines stepping by their escalation every 12 months, then the opex total row."""
     opex_rows: list[int] = []
     for j, (line, nm) in enumerate(zip(cfg.opex, opex_names)):
-        def fixed(m: int, col: str, nm_: str = nm) -> str:
-            return f"={nm_}"
+        step = f"*(1+opex_escalation_{j + 1})^" if line.escalation_rate else ""
+
+        def fixed(m: int, col: str, nm_: str = nm, step_: str = step) -> str:
+            return f"={nm_}{step_}{(m - 1) // 12}" if step_ else f"={nm_}"
 
         def pct_of_revenue(m: int, col: str, nm_: str = nm, r: int = r_rev) -> str:
             return f"={col}{r}*{nm_}"
