@@ -94,7 +94,7 @@ def _fraction_to_float(val: Fraction, line: int, path: Path) -> float:
         out = float(val)
     except OverflowError:
         raise ValueError(f"non-finite xero-tb-csv.v1 balance in row {line} of {path}") from None
-    return 0.0 if out == 0.0 else out
+    return out + 0.0
 
 
 def _parse_row(
