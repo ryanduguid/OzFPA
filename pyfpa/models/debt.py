@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 from pyfpa.config._snapshot import _validated_snapshot
@@ -14,23 +13,27 @@ def debt_from_config(cfg: EntityConfig) -> pd.DataFrame:
     cfg = _validated_snapshot(cfg)
     idx = month_index(cfg.start_month, cfg.horizon_months)
     n = len(idx)
-    interest = np.zeros(n, dtype=np.float64)
-    principal = np.zeros(n, dtype=np.float64)
-    ending = np.zeros(n, dtype=np.float64)
-    k = np.arange(n, dtype=np.float64)
+    interest = [0.0] * n
+    principal = [0.0] * n
+    ending = [0.0] * n
 
     for inst in cfg.debt:
+        balance = inst.opening_balance
         monthly_rate = inst.annual_rate / 12.0
         if inst.kind == "term_loan":
-            bal_before = np.maximum(0.0, inst.opening_balance - k * inst.monthly_principal)
-            month_principal = np.minimum(inst.monthly_principal, bal_before)
-            bal_after = bal_before - month_principal
-            interest += bal_before * monthly_rate
-            principal += month_principal
-            ending += bal_after
+            mp = inst.monthly_principal
+            for i in range(n):
+                month_interest = balance * monthly_rate
+                month_principal = mp if mp < balance else balance
+                balance -= month_principal
+                interest[i] += month_interest
+                principal[i] += month_principal
+                ending[i] += balance
         else:
-            interest += inst.opening_balance * monthly_rate
-            ending += inst.opening_balance
+            month_interest = balance * monthly_rate
+            for i in range(n):
+                interest[i] += month_interest
+                ending[i] += balance
 
     return pd.DataFrame(
         {"interest": interest, "principal": principal, "ending_debt": ending}, index=idx

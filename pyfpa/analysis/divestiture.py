@@ -40,7 +40,7 @@ def _finite_columns(
     for column in columns:
         if column in frame.columns:
             series = frame[column]
-            if isinstance(series.dtype, np.dtype) and series.dtype.kind == "f":
+            if series.dtype == np.float64:
                 arr = series.to_numpy(dtype=np.float64, copy=False)
                 if bool(np.all(np.isfinite(arr))):
                     continue

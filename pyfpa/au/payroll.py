@@ -39,6 +39,7 @@ Forecast-grade simplifications, stated openly:
 from __future__ import annotations
 
 import warnings
+from dataclasses import dataclass
 from datetime import date
 from math import fma, inf, isfinite
 
@@ -119,6 +120,23 @@ class PayrollAssumptions(BaseModel):
     @property
     def annual_leave_pct(self) -> float:
         return self.annual_leave_weeks / 52.0
+
+
+@dataclass(slots=True, frozen=True)
+class _PreparedRole:
+    start_ord: int | None
+    end_ord: int | None
+    anchor_ord: int
+    anchor_year: int
+    anchor_month: int
+    annual_salary: float
+    fte: float
+    bonus_pct: float
+    annual_escalation_rate: float
+    escalation_month: int
+    sg_eligible: bool | None
+    contractor: bool
+    jurisdiction_key: str
 
 
 def _escalation_steps(
@@ -255,7 +273,7 @@ def payroll_forecast(
     first_num = int(first_month.month)
     leave_rate = assumptions.annual_leave_pct + assumptions.lsl_accrual_pct
     wc_rate = assumptions.workers_comp_rate
-    prepared_roles = []
+    prepared_roles: list[_PreparedRole] = []
     for role in roles:
         start_p = pd.Period(role.start_month, freq="M") if role.start_month is not None else None
         end_p = pd.Period(role.end_month, freq="M") if role.end_month is not None else None
@@ -265,21 +283,23 @@ def payroll_forecast(
             anchor_ord, anchor_year, anchor_month = int(start_p.ordinal), int(start_p.year), int(start_p.month)
         else:
             anchor_ord, anchor_year, anchor_month = first_ord, first_year, first_num
-        prepared_roles.append((
-            start_ord,
-            end_ord,
-            anchor_ord,
-            anchor_year,
-            anchor_month,
-            role.annual_salary,
-            role.fte,
-            role.bonus_pct,
-            role.annual_escalation_rate,
-            role.escalation_month,
-            role.sg_eligible,
-            role.contractor,
-            role.jurisdiction.strip().upper(),
-        ))
+        prepared_roles.append(
+            _PreparedRole(
+                start_ord=start_ord,
+                end_ord=end_ord,
+                anchor_ord=anchor_ord,
+                anchor_year=anchor_year,
+                anchor_month=anchor_month,
+                annual_salary=role.annual_salary,
+                fte=role.fte,
+                bonus_pct=role.bonus_pct,
+                annual_escalation_rate=role.annual_escalation_rate,
+                escalation_month=role.escalation_month,
+                sg_eligible=role.sg_eligible,
+                contractor=role.contractor,
+                jurisdiction_key=role.jurisdiction.strip().upper(),
+            )
+        )
 
     gross_col: list[float] = []
     bonuses_col: list[float] = []
@@ -300,51 +320,42 @@ def payroll_forecast(
         sg = 0.0
         leave = 0.0
         taxable_by_jurisdiction: dict[str, float] = {}
-        for (
-            start_ord,
-            end_ord,
-            anchor_ord,
-            anchor_year,
-            anchor_month,
-            annual_salary,
-            fte,
-            bonus_pct,
-            esc_rate,
-            esc_month,
-            sg_eligible,
-            contractor,
-            key,
-        ) in prepared_roles:
-            if (start_ord is not None and period_ord < start_ord) or (
-                end_ord is not None and period_ord > end_ord
+        for item in prepared_roles:
+            if (item.start_ord is not None and period_ord < item.start_ord) or (
+                item.end_ord is not None and period_ord > item.end_ord
             ):
                 continue
             scale = 1.0
-            if abs(esc_rate) > 0.0:
+            if abs(item.annual_escalation_rate) > 0.0:
                 steps = _escalation_steps(
-                    anchor_ord,
-                    anchor_year,
-                    anchor_month,
+                    item.anchor_ord,
+                    item.anchor_year,
+                    item.anchor_month,
                     period_ord,
                     period_year,
                     period_month,
-                    esc_month,
+                    item.escalation_month,
                 )
                 if steps:
                     try:
-                        scale = (1.0 + esc_rate) ** steps
+                        scale = (1.0 + item.annual_escalation_rate) ** steps
                     except OverflowError as exc:
                         raise ValueError("escalated salary overflows finite range") from exc
-            monthly_salary = annual_salary * scale * fte / _MONTHS_PER_YEAR
+            monthly_salary = item.annual_salary * scale * item.fte / _MONTHS_PER_YEAR
             if not isfinite(monthly_salary):
                 raise ValueError("escalated salary overflows finite range")
-            monthly_bonus = monthly_salary * bonus_pct
+            monthly_bonus = monthly_salary * item.bonus_pct
             gross += monthly_salary
             bonuses += monthly_bonus
-            role_sg = 0.0 if sg_eligible is False else (monthly_salary + monthly_bonus) * sg_rate
+            role_sg = (
+                0.0
+                if item.sg_eligible is False
+                else (monthly_salary + monthly_bonus) * sg_rate
+            )
             sg += role_sg
-            if not contractor:
+            if not item.contractor:
                 leave += monthly_salary * leave_rate
+            key = item.jurisdiction_key
             taxable_by_jurisdiction[key] = (
                 taxable_by_jurisdiction.get(key, 0.0)
                 + monthly_salary

@@ -82,3 +82,35 @@ def test_debt_many_instruments_amortise_to_zero():
     assert df["ending_debt"].round(6).tolist() == [85000.0, 70000.0, 55000.0, 50000.0, 50000.0, 50000.0]
     assert round(df["interest"].iloc[0], 6) == 1000.0
     assert round(df["interest"].iloc[4], 6) == 500.0
+
+
+def test_debt_rollforward_invariant_for_large_balance_and_no_overflow_warning():
+    import warnings
+
+    cfg = EntityConfig(
+        name="Large", start_month="2026-01", tax_rate=0.30, horizon_months=10,
+        channels=[Channel(name="C", annual_revenue=12.0,
+                          seasonality=[1.0] * 12, cogs_pct=0.5)],
+        debt=[
+            DebtInstrument(name="Huge", kind="term_loan", opening_balance=1e16,
+                           annual_rate=0.0, monthly_principal=1.0),
+        ],
+        working_capital=WorkingCapitalConfig(dso_days=0, dpo_days=0, dio_days=0),
+    )
+    df = debt_from_config(cfg)
+    prev = 1e16
+    for i in range(len(df)):
+        assert df["ending_debt"].iloc[i] == prev - df["principal"].iloc[i]
+        prev = df["ending_debt"].iloc[i]
+
+    cfg_ovf = cfg.model_copy(update={
+        "debt": [
+            DebtInstrument(name="MaxPrincipal", kind="term_loan", opening_balance=1e308,
+                           annual_rate=0.0, monthly_principal=1e308),
+        ],
+    })
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        df_ovf = debt_from_config(cfg_ovf)
+    assert not caught
+    assert df_ovf["ending_debt"].tolist() == [0.0] * 10

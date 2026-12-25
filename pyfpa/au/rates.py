@@ -117,6 +117,9 @@ def _load_yaml(name: str) -> dict[str, Any]:
     return cast(dict[str, Any], _clone_value(_parse_yaml(name)))
 
 
+_default_load_yaml = _load_yaml
+
+
 def _reviewed_until(raw: dict[str, Any], name: str) -> date:
     value = raw.get("reviewed_until")
     if not isinstance(value, date):
@@ -124,9 +127,7 @@ def _reviewed_until(raw: dict[str, Any], name: str) -> date:
     return value
 
 
-@cache
-def _cached_rate_schedule(name: str) -> tuple[tuple[RateEntry, ...], date]:
-    raw = _parse_yaml(name)
+def _build_rate_schedule(raw: dict[str, Any], name: str) -> tuple[tuple[RateEntry, ...], date]:
     entries = tuple(
         sorted(
             (RateEntry.model_validate(item) for item in raw["schedule"]),
@@ -136,8 +137,16 @@ def _cached_rate_schedule(name: str) -> tuple[tuple[RateEntry, ...], date]:
     return entries, _reviewed_until(raw, name)
 
 
+@cache
+def _cached_rate_schedule(name: str) -> tuple[tuple[RateEntry, ...], date]:
+    return _build_rate_schedule(_parse_yaml(name), name)
+
+
 def _rate_schedule(name: str) -> Schedule[RateEntry]:
-    entries, reviewed_until = _cached_rate_schedule(name)
+    if _load_yaml is _default_load_yaml:
+        entries, reviewed_until = _cached_rate_schedule(name)
+    else:
+        entries, reviewed_until = _build_rate_schedule(_load_yaml(name), name)
     return Schedule(entries, reviewed_until)
 
 
@@ -151,9 +160,7 @@ def load_gic_table() -> Schedule[RateEntry]:
     return _rate_schedule("gic.yaml")
 
 
-@cache
-def _cached_payroll_tax_table() -> tuple[tuple[PayrollTaxEntry, ...], date]:
-    raw = _parse_yaml("payroll_tax.yaml")
+def _build_payroll_tax_table(raw: dict[str, Any]) -> tuple[tuple[PayrollTaxEntry, ...], date]:
     entries = tuple(
         sorted(
             (PayrollTaxEntry.model_validate(item) for item in raw["jurisdictions"]),
@@ -163,9 +170,17 @@ def _cached_payroll_tax_table() -> tuple[tuple[PayrollTaxEntry, ...], date]:
     return entries, _reviewed_until(raw, "payroll_tax.yaml")
 
 
+@cache
+def _cached_payroll_tax_table() -> tuple[tuple[PayrollTaxEntry, ...], date]:
+    return _build_payroll_tax_table(_parse_yaml("payroll_tax.yaml"))
+
+
 def load_payroll_tax_table() -> Schedule[PayrollTaxEntry]:
     """Payroll tax rate/threshold entries for all jurisdictions, oldest first."""
-    entries, reviewed_until = _cached_payroll_tax_table()
+    if _load_yaml is _default_load_yaml:
+        entries, reviewed_until = _cached_payroll_tax_table()
+    else:
+        entries, reviewed_until = _build_payroll_tax_table(_load_yaml("payroll_tax.yaml"))
     return Schedule(entries, reviewed_until)
 
 

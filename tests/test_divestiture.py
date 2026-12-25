@@ -303,3 +303,11 @@ def test_divest_sale_month_zero_with_bad_debts_and_long_horizon():
     assert out.iloc[0]["ebitda"] == pytest.approx(22.0)
     assert out.iloc[-1]["ending_cash"] == pytest.approx(120 * out.iloc[0]["change_in_cash"])
     assert (long_base["revenue"] == 100.0).all()
+
+
+def test_divest_float32_columns_convert_to_float64():
+    base = _base_forecast()
+    base["revenue"] = base["revenue"].astype("float32")
+    out = divest(base, _carveout(), sale_month=6, proceeds=0.0, annual_rate=0.0, tax_rate=0.0)
+    assert out["revenue"].dtype == "float64"
+    assert out.iloc[6]["revenue"] == pytest.approx(80.0)

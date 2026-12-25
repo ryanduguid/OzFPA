@@ -165,3 +165,31 @@ def test_cached_tables_and_nested_data_are_isolated():
     assert len(pt_second) == pt_len
     with pytest.raises(ValidationError):
         pt_second[0].rate = 0.99
+
+
+def test_monkeypatching_load_yaml_bypasses_schedule_caches(monkeypatch):
+    from pyfpa.au import rates
+
+    fake_sg = {
+        "reviewed_until": date(2028, 6, 30),
+        "schedule": [{"from": "2026-07-01", "rate": 0.15, "source_url": "https://www.ato.gov.au"}],
+    }
+    fake_pt = {
+        "reviewed_until": date(2028, 6, 30),
+        "jurisdictions": [{
+            "jurisdiction": "NSW",
+            "from": "2026-07-01",
+            "rate": 0.05,
+            "annual_threshold": 1_000_000,
+            "source_url": "https://example.test",
+        }],
+    }
+    monkeypatch.setattr(
+        rates,
+        "_load_yaml",
+        lambda name: fake_sg if name == "super_guarantee.yaml" else fake_pt,
+    )
+    sg = rates.load_super_guarantee_table()
+    assert len(sg) == 1 and sg[0].rate == 0.15 and sg.reviewed_until == date(2028, 6, 30)
+    pt = rates.load_payroll_tax_table()
+    assert len(pt) == 1 and pt[0].rate == 0.05 and pt.reviewed_until == date(2028, 6, 30)
