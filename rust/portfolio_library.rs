@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde::Serialize;
+use tempfile::NamedTempFile;
 
 use super::PriorCandidate;
 use super::SkillCandidate;
@@ -173,12 +174,26 @@ pub(super) fn append_log(library: &Path, line: &str) -> Result<(), String> {
     path_err(&log, writeln!(file, "{header}{line}"))
 }
 
+pub(in crate::portfolio) fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
+    let parent = path.parent().expect("yaml file has parent directory");
+    let mut temp = path_err(parent, NamedTempFile::new_in(parent))?;
+    path_err(path, temp.write_all(text.as_bytes()))?;
+    #[cfg(unix)]
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.is_file()
+    {
+        path_err(path, temp.as_file().set_permissions(meta.permissions()))?;
+    }
+    path_err(path, temp.as_file().sync_all())?;
+    path_err(path, temp.persist(path).map(|_| ()).map_err(|e| e.error))
+}
+
 fn write_yaml_file<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let parent = path.parent().expect("yaml file has parent directory");
     path_err(parent, fs::create_dir_all(parent))?;
     let mut text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
     text.push('\n');
-    path_err(path, fs::write(path, text))
+    write_atomic_text(path, &text)
 }
 
 pub(super) fn load_workspace_paths(library: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -400,3 +415,52 @@ pub fn promote_skill(library: &Path, candidate: &SkillCandidate) -> Result<(), S
 mod seed;
 
 pub use seed::*;
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn write_atomic_text_replaces_and_preserves_on_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("record.yaml");
+        write_atomic_text(&file, "first: 1\n").expect("initial write");
+        write_atomic_text(&file, "second: 2\n").expect("atomic replace");
+        assert_eq!(fs::read_to_string(&file).expect("read"), "second: 2\n");
+        let names = |root: &Path| {
+            let mut items: Vec<String> = fs::read_dir(root)
+                .expect("read_dir")
+                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            items.sort();
+            items
+        };
+        assert_eq!(names(dir.path()), vec!["record.yaml"]);
+
+        let conflict = dir.path().join("conflict.yaml");
+        fs::create_dir(&conflict).expect("mkdir");
+        let sentinel = conflict.join("keep.txt");
+        fs::write(&sentinel, "kept").expect("write sentinel");
+        assert!(write_atomic_text(&conflict, "bad: 3\n").is_err());
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("read sentinel"),
+            "kept"
+        );
+        assert_eq!(names(dir.path()), vec!["conflict.yaml", "record.yaml"]);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode_file = dir.path().join("mode.yaml");
+            fs::write(&mode_file, "a: 1\n").expect("seed mode file");
+            fs::set_permissions(&mode_file, fs::Permissions::from_mode(0o644)).expect("chmod");
+            write_atomic_text(&mode_file, "a: 2\n").expect("replace mode file");
+            let mode = fs::symlink_metadata(&mode_file)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644);
+        }
+    }
+}
