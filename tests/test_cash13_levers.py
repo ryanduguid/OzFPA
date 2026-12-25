@@ -102,3 +102,14 @@ def test_a_receivable_with_no_expected_date_is_refused():
     events = EVENTS.assign(date=[pd.NaT, pd.Timestamp("2026-10-05"), pd.Timestamp("2026-10-03")])
     with pytest.raises(ValueError, match="expected date"):
         debtor_lateness(events, RECEIVABLES)
+
+
+def test_a_receipt_expected_before_its_due_date_never_moves_later():
+    # Bolt's 50 is expected 5 October but due 20 October: 'sooner' leaves it on 5 October.
+    early = RECEIVABLES.assign(due_date=pd.to_datetime(["2026-10-01", "2026-10-20"]))
+    # Moved to its due date, the 50 would miss a second bill and lower the floor to -80.
+    events = pd.concat([EVENTS, pd.DataFrame({"id": ["BILL-2"], "date": pd.to_datetime(["2026-10-06"]),
+                                              "receipts": [0.0], "payments": [10.0]})], ignore_index=True)
+    levers = pull_forward_levers(50.0, events, START, END, early, [1, 30]).set_index("debtor")
+    assert levers.loc["Bolt", ["floor_before", "floor_after", "gain"]].to_numpy().tolist() == [[-70.0, -70.0, 0.0]] * 2
+    assert (levers["gain"] >= 0).all()
