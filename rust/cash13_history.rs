@@ -123,9 +123,11 @@ fn load_ledger(
     paid: &Path,
     received: &Path,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
-) -> Result<(usize, Ledger), String> {
+) -> Result<(usize, BigDecimal, Ledger), String> {
     let mut open_invoices = Vec::new();
+    let mut listed = BigDecimal::zero();
     let count = read_aged(open, true, read, |customer, id, due, issued, value| {
+        listed += decimal(value);
         open_invoices.push(invoice(
             id,
             customer,
@@ -137,6 +139,7 @@ fn load_ledger(
     let (invoices, receipts) = load_paid_history(paid, received, read)?;
     Ok((
         count,
+        listed,
         Ledger {
             invoices,
             receipts,
@@ -187,8 +190,8 @@ pub(super) fn predict(
     weeks: usize,
     read: &mut impl FnMut(&Path) -> io::Result<String>,
     assumptions: &mut Vec<String>,
-) -> Result<(Vec<Flow>, ReceivablesPrediction), String> {
-    let (count, ledger) = load_ledger(open, paid, received, read)?;
+) -> Result<(Vec<Flow>, ReceivablesPrediction, BigDecimal), String> {
+    let (count, listed, ledger) = load_ledger(open, paid, received, read)?;
     let (prediction, _) = ledger.predict(start, weeks)?;
     let (mut customer, mut pooled, mut fallback, mut after) = (0, 0, 0, 0);
     let mut total = BigDecimal::zero();
@@ -216,5 +219,5 @@ pub(super) fn predict(
         fallback_reason: (fallback > 0).then_some(FALLBACK),
     };
     record_prediction_assumptions(count, weeks, &summary, assumptions);
-    Ok((prediction.receipts, summary))
+    Ok((prediction.receipts, summary, listed))
 }

@@ -1,3 +1,17 @@
+# Unreleased
+
+Added:
+
+- `cash13-from-export` compares each aged listing with its ledger control accounts when you name them with
+  `--receivables-account` and `--payables-account`. A difference is a note in the briefing and the workbook that names
+  the accounts, both totals and the gap. The MCP `cash13_workbook` export takes `receivables_accounts` and
+  `payables_accounts`, and the Rust command, MCP server and `Cash13ExportFiles` take the same accounts.
+
+Changed:
+
+- The note on costs that `cash13-from-export` does not derive now gives the date of the exports.
+- `cash13-from-export` says in its assumptions when an aged listing was not compared with the ledger.
+
 # v0.20.1
 
 Released 24 December 2026.

@@ -154,6 +154,12 @@ hand-written config:
 - receipts and payments: one flow per line of the optional `--receivables` and
   `--payables` aged exports, in the week of its due date. An overdue line lands
   in week 1 and a line due after the window is left out;
+- ledger comparison: name the control accounts with `--receivables-account` and
+  `--payables-account`, and each listing's total is compared, rounded half-even
+  to the cent, with their balance on the balance sheet. A difference does not
+  stop the forecast. The briefing and the workbook name the accounts, both
+  totals and the gap. When an aged export is supplied and you name no control
+  account for it, the assumptions say that the listing was not compared;
 - BAS: the balance of the `--bas-account` codes or names (GST, PAYG withholding
   and PAYG instalment liabilities) is paid on the quarterly BAS due date for the
   quarter ending on the balance sheet date, or banked that day as a refund. A
@@ -224,6 +230,7 @@ openfpa cash13-from-export . \
   --bank-account 090 --window-start 2026-10-01 --balance-sheet-date 2026-09-30 \
   --receivables examples/lumbridge-services/data/aged-receivables.csv \
   --payables examples/lumbridge-services/data/aged-payables.csv \
+  --receivables-account 620 --payables-account 800 \
   --bas-account GST --bas-account 826 \
   --out cash13.yaml
 ```
@@ -248,10 +255,11 @@ reports `export_failed`.
 
 A configuration can hold `notes`, a list of things the reader must check. The
 command output, the MCP reply, the briefing and a `Notes` sheet repeat them.
-`cash13-from-export` adds one for each super payment it treats as paid before
+`cash13-from-export` adds one for each aged listing that differs from its control
+account, and one for each super payment it treats as paid before
 opening although the law may give it a due date inside the forecast. Add the
-amount as a payment if it is still unpaid. Its last note says which recurring
-costs are not derived. Delete that note once the configuration includes them.
+amount as a payment if it is still unpaid. Its last note gives the date of the
+exports and says which recurring costs are not derived. Delete that note once the configuration includes them.
 
 ### 13-week cash briefing
 
@@ -298,7 +306,8 @@ path a tool reads or writes must resolve inside `<folder>`: an absolute path, a
   `forecast_to_excel` and returns the cash trough, its week, closing cash and
   every week below zero (`runway_summary`). With an optional `export` object
   (`balance_sheet`, `bank_accounts`, `window_start`, and optionally
-  `balance_sheet_date`, `receivables`, `payables`, `bas_accounts` and `weeks`), it first writes
+  `balance_sheet_date`, `receivables`, `payables`, `receivables_accounts`,
+  `payables_accounts`, `bas_accounts` and `weeks`), it first writes
   `config` from those exports as `cash13-from-export` does, and returns the
   derivation under `derived`. With an optional `scenarios` path (a YAML file
   of up to 8 named scenarios overriding flows, `extra_receipts`,
