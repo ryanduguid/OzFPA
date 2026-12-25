@@ -1,5 +1,6 @@
 //! Cross-language checks need the Python project or the published wheel.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     env, fs,
     io::{Read, Write},
@@ -235,32 +236,49 @@ fn check(wheel: bool, label: &str) {
     if wheel {
         adjust_legacy_amounts(&mut cases);
     }
-    let dir = env::temp_dir().join(format!("au-fpa-pack-{label}-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    for (index, case) in cases.into_iter().enumerate() {
-        let output = invoke(
-            &dir,
-            &case.command,
-            &case.config,
-            case.scenarios.as_deref(),
-            case.delay.as_ref(),
-            index,
-        );
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && error.is_empty(),
-            "case {index}: {error}"
-        );
-        let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
-        // Serialise both maps in key order, preserving integer types and signed zero.
-        assert_eq!(
-            actual.to_string(),
-            case.expected.to_string(),
-            "case {index}: {}",
-            case.config
-        );
-    }
-    fs::remove_dir(dir).unwrap();
+    let workers = thread::available_parallelism()
+        .map_or(2, |n| n.get().min(4))
+        .min(cases.len().max(1));
+    let next = AtomicUsize::new(0);
+    let cases = cases.as_slice();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let dir = tempfile::Builder::new()
+                    .prefix(&format!("au-fpa-pack-{label}-"))
+                    .tempdir()
+                    .expect("temp dir for parallel python_tables worker");
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(case) = cases.get(index) else {
+                        break;
+                    };
+                    let output = invoke(
+                        dir.path(),
+                        &case.command,
+                        &case.config,
+                        case.scenarios.as_deref(),
+                        case.delay.as_ref(),
+                        index,
+                    );
+                    let error = String::from_utf8_lossy(&output.stderr);
+                    assert!(
+                        output.status.success() && error.is_empty(),
+                        "case {index}: {error}"
+                    );
+                    let actual: Value = serde_json::from_slice(&output.stdout)
+                        .expect("au-fpa-pack stdout must be valid JSON");
+                    // Serialise both maps in key order, preserving integer types and signed zero.
+                    assert_eq!(
+                        actual.to_string(),
+                        case.expected.to_string(),
+                        "case {index}: {}",
+                        case.config
+                    );
+                }
+            });
+        }
+    });
 }
 
 #[test]
