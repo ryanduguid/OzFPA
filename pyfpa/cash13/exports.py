@@ -406,6 +406,37 @@ def _predicted_receivables_flows(
     )
 
 
+def _bas_cycle(
+    balance_date: date,
+    gst_assumptions: GstAssumptions,
+) -> tuple[date, str, str, str, str, str]:
+    if gst_assumptions.bas_cycle is BasCycle.MONTHLY:
+        month = pd.Period(balance_date, freq="M")
+        if balance_date != month.end_time.date():
+            raise ValueError(
+                f"monthly BAS accounts need a balance sheet at a month end; {balance_date.isoformat()} is not one, "
+                "so its BAS balance would mix 2 months")
+        due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
+        due_phrase = (
+            f"its December agent due date {due.isoformat()}"
+            if gst_assumptions.december_agent_date and month.month == 12
+            else f"its monthly due date {due.isoformat()}"
+        )
+        return due, "period_end", "month", "monthly ", "monthly BAS", due_phrase
+    quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
+    if balance_date != quarter_end.end_time.date():
+        raise ValueError(
+            f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
+            "so its BAS balance would mix 2 quarters")
+    due = quarterly_bas_due_date(quarter_end, gst_assumptions.lodgment_channel)
+    due_phrase = (
+        f"its original due date {due.isoformat()}, the earliest the rule allows"
+        if gst_assumptions.lodgment_channel is LodgmentChannel.ORIGINAL
+        else f"its {gst_assumptions.lodgment_channel.value} lodgment due date {due.isoformat()}"
+    )
+    return due, "quarter_end", "quarter", "quarterly ", "BAS", due_phrase
+
+
 def _bas(
     report: XeroReport,
     accounts: list[str],
@@ -419,34 +450,7 @@ def _bas(
     raw_total, identities = _balance_with_identities(report, accounts, "BAS account")
     _require_disjoint(bank_identities, identities, "bank_accounts and bas_accounts")
     payable = raw_total.copy_negate() if raw_total else Decimal(0)
-    if gst_assumptions.bas_cycle is BasCycle.MONTHLY:
-        month = pd.Period(balance_date, freq="M")
-        if balance_date != month.end_time.date():
-            raise ValueError(
-                f"monthly BAS accounts need a balance sheet at a month end; {balance_date.isoformat()} is not one, "
-                "so its BAS balance would mix 2 months")
-        due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
-        key, label, cycle_prefix = "period_end", "month", "monthly "
-        nil_label = "monthly BAS"
-        due_phrase = (
-            f"its December agent due date {due.isoformat()}"
-            if gst_assumptions.december_agent_date and month.month == 12
-            else f"its monthly due date {due.isoformat()}"
-        )
-    else:
-        quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
-        if balance_date != quarter_end.end_time.date():
-            raise ValueError(
-                f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
-                "so its BAS balance would mix 2 quarters")
-        due = quarterly_bas_due_date(quarter_end, gst_assumptions.lodgment_channel)
-        key, label, cycle_prefix = "quarter_end", "quarter", "quarterly "
-        nil_label = "BAS"
-        due_phrase = (
-            f"its original due date {due.isoformat()}, the earliest the rule allows"
-            if gst_assumptions.lodgment_channel is LodgmentChannel.ORIGINAL
-            else f"its {gst_assumptions.lodgment_channel.value} lodgment due date {due.isoformat()}"
-        )
+    due, key, label, cycle_prefix, nil_label, due_phrase = _bas_cycle(balance_date, gst_assumptions)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
     amount = _finite_float(payable, "BAS balance")
