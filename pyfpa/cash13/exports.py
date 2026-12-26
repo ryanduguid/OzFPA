@@ -28,6 +28,7 @@ written at the head of the YAML file.
 from __future__ import annotations
 
 import csv
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
@@ -229,9 +230,14 @@ def _balance_with_identities(
     report: XeroReport, keys: list[str], label: str
 ) -> tuple[Decimal, set[tuple[str, str]]]:
     """The sum and resolved (code, account) identities of the balance sheet rows each key names."""
+    by_key: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for row in report.rows:
+        identity = (row.code, row.account)
+        by_key[row.code].add(identity)
+        by_key[row.account].add(identity)
     taken: set[tuple[str, str]] = set()
     for key in keys:
-        identities = {(row.code, row.account) for row in report.rows if key in (row.code, row.account)}
+        identities = by_key.get(key)
         if not identities:
             raise ValueError(f"{label} {key!r} is not an account code or name in the balance sheet export")
         if len(identities) > 1:

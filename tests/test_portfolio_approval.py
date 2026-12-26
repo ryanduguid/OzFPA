@@ -750,3 +750,26 @@ def test_an_approval_needs_a_digest_and_contributors(tmp_path):
         ConfidentialityReview(reviewer="Marlo Quinn", reviewed_on="20 September 2026")
     with pytest.raises(ValueError, match="requires reviewer"):
         ConfidentialityReview(reviewer=" ", reviewed_on="2026-09-20")
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("accounts@wattlebank.example starts here", True),
+        ("send to (foo+bar@sub.example.co.uk) today", True),
+        ("end with café@example.com", True),
+        ("not emails: @example.com foo@ foo@bar foo@bar.", False),
+        ("a" * 50000, False),
+    ],
+)
+def test_screen_email_boundary_and_long_inputs(tmp_path, body, expected):
+    candidate = _skill_candidate(tmp_path, files={"SKILL.md": body})
+    findings = screen_candidate(candidate)
+    assert ("email address in SKILL.md" in findings) is expected
+
+
+def test_normalised_business_name_handles_nested_and_unclosed_brackets():
+    from pyfpa.portfolio.approval import normalised_business_name
+
+    assert normalised_business_name("Acme ((Newcastle)) Pty Ltd") == "acme"
+    assert normalised_business_name("Acme " + "(" * 20000) == "acme"

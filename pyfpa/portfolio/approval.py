@@ -55,7 +55,7 @@ _ATTESTATION_KEY = secrets.token_bytes(32)
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _WORKSPACE_ID = re.compile(r"^[0-9a-f]{%d}$" % WORKSPACE_ID_LENGTH)
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
-_BRACKETED = re.compile(r"[(\[][^)\]]*[)\]]")
+_BRACKETED = re.compile(r"(?<![(\[])[(\[][^)\]]*[)\]]")
 # Trailing words that describe the legal wrapper rather than the business, so
 # two headings that differ only by one of them name the same client.
 _ENTITY_SUFFIXES = frozenset({
@@ -68,7 +68,7 @@ _ENTITY_SUFFIXES = frozenset({
 _SENSITIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("abn-like number", re.compile(r"\b\d{2} ?\d{3} ?\d{3} ?\d{3}\b")),
     ("tfn-like number", re.compile(r"\b\d{3} ?\d{3} ?\d{3}\b")),
-    ("email address", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*\w")),
+    ("email address", re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]*\w")),
     (
         "australian phone number",
         re.compile(r"(?:\+61[ -]?|\b0)[2-478](?:[ -]?\d){8}\b"),
