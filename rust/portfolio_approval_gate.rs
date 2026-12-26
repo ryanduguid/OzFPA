@@ -6,9 +6,6 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
-use std::fs::OpenOptions;
-use std::io;
-use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -209,20 +206,15 @@ pub fn record_promotion_approval(
     refuse_link_if_exists(&approvals_dir)?;
     path_err(&approvals_dir, fs::create_dir_all(&approvals_dir))?;
     let path = approval_path(library, &approval.candidate_digest);
-    refuse_link_if_exists(&path)?;
+    if refuse_link_if_exists(&path)?.is_some() {
+        return Err(format!(
+            "promotion approval already recorded: {}",
+            path.display()
+        ));
+    }
     let mut yaml = serde_json::to_string_pretty(&approval).map_err(|error| error.to_string())?;
     yaml.push('\n');
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(format!(
-                "promotion approval already recorded: {}",
-                path.display()
-            ));
-        }
-        Err(error) => return path_err(&path, Err(error)),
-    };
-    path_err(&path, file.write_all(yaml.as_bytes()))?;
+    crate::portfolio::library::create_atomic_text(&path, &yaml)?;
     Ok(path)
 }
 

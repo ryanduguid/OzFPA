@@ -12,6 +12,11 @@ Changed:
 - The note on costs that `cash13-from-export` does not derive now gives the date of the exports.
 - `cash13-from-export` says in its assumptions when an aged listing was not compared with the ledger.
 
+Fixed:
+
+- Recording a promotion approval that fails part way, such as on a full disk, no longer leaves a partial file that
+  blocks the next try. The Python package also refuses a link at the approval's path, as the Rust crate does.
+
 # v0.20.1
 
 Released 24 December 2026.
