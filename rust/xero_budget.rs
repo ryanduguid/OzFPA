@@ -1,6 +1,7 @@
 //! Budgets from two saved Xero Accounting API response files.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt, fs,
     path::Path,
@@ -117,33 +118,153 @@ impl<'de> Deserialize<'de> for SavedObject<'de> {
     }
 }
 
-fn check_object_keys(value: &RawValue, depth: usize) -> Result<(), String> {
-    if depth == 128 {
-        return Err("Xero response JSON is nested more than 128 levels".into());
+struct Scanner<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl<'a> Scanner<'a> {
+    fn skip_ws(&mut self) -> usize {
+        let bytes = self.text.as_bytes();
+        while let Some(b' ' | b'\t' | b'\r' | b'\n') = bytes.get(self.pos) {
+            self.pos += 1;
+        }
+        self.pos
     }
-    // Keep raw numeric tokens for the binary64 conversion of budget amounts.
-    match kind(Some(value)) {
-        "dict" => {
-            let saved: SavedObject<'_> = serde_json::from_str(value.get()).map_err(json_error)?;
-            for child in saved.fields.values() {
-                check_object_keys(child, depth + 1)?;
-            }
-            if !saved.repeated.is_empty() {
-                return Err(format!(
-                    "JSON object repeats {}",
-                    quoted_list(saved.repeated.iter().map(String::as_str)),
-                ));
+
+    fn scan_raw_string(&mut self) -> (usize, usize, bool) {
+        let bytes = self.text.as_bytes();
+        let start = self.pos;
+        self.pos += 1;
+        let mut escaped = false;
+        loop {
+            match bytes[self.pos] {
+                b'\\' => {
+                    escaped = true;
+                    self.pos += 2;
+                }
+                b'"' => {
+                    let end = self.pos;
+                    self.pos += 1;
+                    return (start, end, escaped);
+                }
+                _ => self.pos += 1,
             }
         }
-        "list" => {
-            let items: Vec<&RawValue> = serde_json::from_str(value.get()).map_err(json_error)?;
-            for child in items {
-                check_object_keys(child, depth + 1)?;
+    }
+
+    fn scan_key(&mut self) -> Cow<'a, str> {
+        let (start, end, escaped) = self.scan_raw_string();
+        if escaped {
+            Cow::Owned(
+                serde_json::from_str::<String>(&self.text[start..=end])
+                    .expect("validated JSON string"),
+            )
+        } else {
+            Cow::Borrowed(&self.text[start + 1..end])
+        }
+    }
+
+    fn skip_primitive(&mut self) {
+        let bytes = self.text.as_bytes();
+        while let Some(byte) = bytes.get(self.pos) {
+            if matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}') {
+                break;
+            }
+            self.pos += 1;
+        }
+    }
+
+    fn scan_object(
+        &mut self,
+        depth: usize,
+        target: Option<&str>,
+    ) -> Result<Option<&'a str>, String> {
+        self.pos += 1;
+        self.skip_ws();
+        if self.text.as_bytes()[self.pos] == b'}' {
+            self.pos += 1;
+            return Ok(None);
+        }
+        let mut seen = HashSet::new();
+        let mut repeated = BTreeSet::new();
+        let mut found = None;
+        loop {
+            self.skip_ws();
+            let key = self.scan_key();
+            self.skip_ws();
+            self.pos += 1;
+            let val_start = self.skip_ws();
+            self.scan_value(depth + 1, None)?;
+            let val_end = self.pos;
+            if target == Some(key.as_ref()) {
+                found = Some(&self.text[val_start..val_end]);
+            }
+            if seen.contains(&key) {
+                repeated.insert(key);
+            } else {
+                seen.insert(key);
+            }
+            self.skip_ws();
+            let more = self.text.as_bytes()[self.pos] == b',';
+            self.pos += 1;
+            if !more {
+                break;
             }
         }
-        _ => {}
+        if !repeated.is_empty() {
+            return Err(format!(
+                "JSON object repeats {}",
+                quoted_list(repeated.iter().map(|key| key.as_ref())),
+            ));
+        }
+        Ok(found)
     }
-    Ok(())
+
+    fn scan_array(&mut self, depth: usize) -> Result<(), String> {
+        self.pos += 1;
+        self.skip_ws();
+        if self.text.as_bytes()[self.pos] == b']' {
+            self.pos += 1;
+            return Ok(());
+        }
+        loop {
+            self.scan_value(depth + 1, None)?;
+            self.skip_ws();
+            let more = self.text.as_bytes()[self.pos] == b',';
+            self.pos += 1;
+            if !more {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn scan_value(
+        &mut self,
+        depth: usize,
+        target: Option<&str>,
+    ) -> Result<Option<&'a str>, String> {
+        if depth == 128 {
+            return Err("Xero response JSON is nested more than 128 levels".into());
+        }
+        self.skip_ws();
+        match self.text.as_bytes()[self.pos] {
+            b'{' => self.scan_object(depth, target),
+            b'[' => {
+                self.scan_array(depth)?;
+                Ok(None)
+            }
+            b'"' => {
+                self.scan_raw_string();
+                Ok(None)
+            }
+            _ => {
+                self.skip_primitive();
+                Ok(None)
+            }
+        }
+    }
 }
 
 fn json_error(error: serde_json::Error) -> String {
@@ -154,10 +275,13 @@ fn response<'a>(source: &'a str, key: &str, path: &Path) -> Result<&'a RawValue,
     let payload: &RawValue =
         serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(source))
             .map_err(json_error)?;
-    check_object_keys(payload, 0)?;
-    serde_json::from_str::<Object<'a>>(payload.get())
-        .ok()
-        .and_then(|fields| fields.get(key).copied())
+    let mut scanner = Scanner {
+        text: payload.get(),
+        pos: 0,
+    };
+    scanner
+        .scan_value(0, Some(key))?
+        .map(|slice| serde_json::from_str(slice).expect("validated JSON value"))
         .ok_or_else(|| {
             format!(
                 "expected a Xero API response holding {} in {}",
@@ -487,4 +611,91 @@ pub fn read_xero_budget(budget_path: &Path, accounts_path: &Path) -> Result<Xero
         periods,
         reports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_check(value: &RawValue, depth: usize) -> Result<(), String> {
+        if depth == 128 {
+            return Err("Xero response JSON is nested more than 128 levels".into());
+        }
+        match kind(Some(value)) {
+            "dict" => {
+                let saved: SavedObject<'_> =
+                    serde_json::from_str(value.get()).map_err(json_error)?;
+                for child in saved.fields.values() {
+                    reference_check(child, depth + 1)?;
+                }
+                if !saved.repeated.is_empty() {
+                    return Err(format!(
+                        "JSON object repeats {}",
+                        quoted_list(saved.repeated.iter().map(String::as_str)),
+                    ));
+                }
+            }
+            "list" => {
+                let items: Vec<&RawValue> =
+                    serde_json::from_str(value.get()).map_err(json_error)?;
+                for child in items {
+                    reference_check(child, depth + 1)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn reference_response<'a>(
+        source: &'a str,
+        key: &str,
+        path: &Path,
+    ) -> Result<&'a RawValue, String> {
+        let payload: &RawValue =
+            serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(source))
+                .map_err(json_error)?;
+        reference_check(payload, 0)?;
+        serde_json::from_str::<Object<'a>>(payload.get())
+            .ok()
+            .and_then(|fields| fields.get(key).copied())
+            .ok_or_else(|| {
+                format!(
+                    "expected a Xero API response holding {} in {}",
+                    quoted(key),
+                    path.display(),
+                )
+            })
+    }
+
+    #[test]
+    fn single_pass_scanner_matches_reference_on_depth_duplicates_and_escapes() {
+        let path = Path::new("budget.json");
+        let depth_127 = format!("{}0{}", "[".repeat(127), "]".repeat(127));
+        let depth_128 = format!("{}0{}", "[".repeat(128), "]".repeat(128));
+        let depth_129 = format!("{}{}", "[".repeat(129), "]".repeat(129));
+        let cases = [
+            "\u{feff}{ \t\r\n \"Budgets\": [], \"empty\": {}, \"note\": \"a\\\"b\\\\c\", \"n\": 1e9999 }",
+            r#"{"\u0042udgets":{"x":1},"other":null}"#,
+            r#"{"a":{"x":1,"x":2},"b":3,"b":4}"#,
+            r#"{"z":1,"a":2,"z":3,"a":4,"Budgets":[]}"#,
+            r#"{"Budgets":[[],[1,2,3],true,false,-0,12.5]}"#,
+            r#"{"Other":1}"#,
+            r#"{}"#,
+            r#"[]"#,
+            r#"42"#,
+            r#""plain""#,
+            r#"{"broken": "#,
+            &depth_127,
+            &depth_128,
+            &depth_129,
+        ];
+        for source in cases {
+            assert_eq!(
+                response(source, "Budgets", path).map(RawValue::get),
+                reference_response(source, "Budgets", path).map(RawValue::get),
+                "mismatch for {source}"
+            );
+        }
+    }
 }
