@@ -12,24 +12,28 @@ def debt_from_config(cfg: EntityConfig) -> pd.DataFrame:
     instruments. Term loans amortise by monthly_principal; LOCs are interest-only."""
     cfg = _validated_snapshot(cfg)
     idx = month_index(cfg.start_month, cfg.horizon_months)
-    interest = pd.Series(0.0, index=idx)
-    principal = pd.Series(0.0, index=idx)
-    ending = pd.Series(0.0, index=idx)
+    n = len(idx)
+    interest = [0.0] * n
+    principal = [0.0] * n
+    ending = [0.0] * n
 
-    # interest/principal/ending are locally-owned Series; in-place setitem
-    # accumulation across instruments is intentional (no .assign equivalent).
     for inst in cfg.debt:
         balance = inst.opening_balance
         monthly_rate = inst.annual_rate / 12.0
-        for period in idx:
+        if inst.kind == "term_loan":
+            mp = inst.monthly_principal
+            for i in range(n):
+                month_interest = balance * monthly_rate
+                month_principal = mp if mp < balance else balance
+                balance -= month_principal
+                interest[i] += month_interest
+                principal[i] += month_principal
+                ending[i] += balance
+        else:
             month_interest = balance * monthly_rate
-            month_principal = (
-                min(inst.monthly_principal, balance) if inst.kind == "term_loan" else 0.0
-            )
-            balance -= month_principal
-            interest[period] += month_interest
-            principal[period] += month_principal
-            ending[period] += balance
+            for i in range(n):
+                interest[i] += month_interest
+                ending[i] += balance
 
     return pd.DataFrame(
         {"interest": interest, "principal": principal, "ending_debt": ending}, index=idx
