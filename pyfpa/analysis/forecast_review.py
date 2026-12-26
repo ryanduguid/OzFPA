@@ -180,6 +180,7 @@ def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview
         and not unusable_columns
         and len(forecast)
         and (opening := cfg.opening_balances.cash) is not None
+        and isinstance(opening, float)
         and _finite(opening)
         and _all_checks_pass_float(forecast, needed, identities, float(opening))
     ):

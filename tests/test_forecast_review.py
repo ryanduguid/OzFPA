@@ -83,6 +83,21 @@ def test_the_first_month_rolls_forward_from_the_configured_opening_cash(sample_c
     assert codes(review) == [("FR-CASH-ROLLFORWARD", Status.FAIL, "2026-01")]
 
 
+def test_unvalidated_float32_opening_preserves_the_first_month_finding(sample_config, forecast):
+    # model_copy skips validation. At 2**24 float32 cannot represent the next dollar.
+    opening = sample_config.opening_balances.model_copy(update={"cash": np.float32(2**24)})
+    cfg = sample_config.model_copy(update={"opening_balances": opening, "horizon_months": 1})
+    frame = pd.DataFrame(0.0, index=forecast.index[:1], columns=forecast.columns)
+    for column in ("wc_cash_impact", "operating_cash_flow", "free_cash_flow", "change_in_cash"):
+        frame[column] = 1.0
+    frame["ending_cash"] = 16_777_217.0
+    assert codes(review_forecast(frame, cfg)) == [("FR-CASH-ROLLFORWARD", Status.FAIL, "2026-01")]
+
+    ordinary = opening.model_copy(update={"cash": float(2**24)})
+    standard = cfg.model_copy(update={"opening_balances": ordinary})
+    assert review_forecast(frame, standard).findings == ()
+
+
 def test_differences_inside_the_tolerance_are_not_findings(sample_config, forecast):
     changed = forecast.copy()
     changed.loc[changed.index[4], "revenue"] += 0.004
