@@ -13,7 +13,7 @@ above the configured floors.
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -97,20 +97,39 @@ def _checked_bills(bills: pd.DataFrame) -> pd.DataFrame:
     })
 
 
-def _week_of(target: date, start: date) -> int:
-    return (target - start).days // 7 + 1
+def _min_table(values: list[float]) -> list[list[float]]:
+    """Upper-triangular prefix minima; ignores NaN like `val < floor`."""
+    n = len(values)
+    table = [[math.inf] * (n + 1) for _ in range(n)]
+    for start in range(n):
+        cur = math.inf
+        row = table[start]
+        for end in range(start, n):
+            val = values[end]
+            if val < cur:
+                cur = val
+            row[end + 1] = cur
+    return table
 
 
-def _liquidity_safe(
-    weekly: pd.DataFrame,
-    cfg: Cash13Config,
-    discount_week: int,
-    net_week: int,
+def _range_safe(
+    table: list[list[float]],
+    d0: int,
+    n0: int,
+    weeks: int,
     net_payment: float,
     discount_amount: float,
+    floor: float,
 ) -> bool:
-    if discount_week < 1 or discount_week > cfg.weeks:
+    if round(table[d0][n0] - net_payment, 2) < floor:
         return False
+    return not (n0 < weeks and round(table[n0][weeks] + discount_amount, 2) < floor)
+
+
+def _liquidity_tables(
+    weekly: pd.DataFrame,
+    cfg: Cash13Config,
+) -> tuple[list[list[float]], float, list[list[float]] | None, float]:
     has_facility = "headroom" in weekly.columns
     liq_col = "headroom" if has_facility else "ending_cash"
     if has_facility:
@@ -118,14 +137,15 @@ def _liquidity_safe(
         liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0, auto_floor)
     else:
         liq_floor = max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
+    liq_mins = _min_table([float(v) for v in weekly[liq_col].tolist()])
     enforce_cash = has_facility and cfg.min_cash is not None and not cfg.auto_draw
-    for week in range(discount_week, cfg.weeks + 1):
-        delta = -net_payment if week < net_week else discount_amount
-        if round(float(weekly.at[week, liq_col]) + delta, 2) < round(liq_floor, 2):
-            return False
-        if enforce_cash and round(float(weekly.at[week, "ending_cash"]) + delta, 2) < round(float(cfg.min_cash or 0.0), 2):
-            return False
-    return True
+    if enforce_cash:
+        cash_mins: list[list[float]] | None = _min_table([float(v) for v in weekly["ending_cash"].tolist()])
+        cash_floor = round(float(cfg.min_cash or 0.0), 2)
+    else:
+        cash_mins = None
+        cash_floor = 0.0
+    return liq_mins, round(liq_floor, 2), cash_mins, cash_floor
 
 
 def evaluate_early_pay_discounts(
@@ -147,38 +167,88 @@ def evaluate_early_pay_discounts(
     if not math.isfinite(annual_borrowing_rate) or annual_borrowing_rate < 0.0:
         raise ValueError("annual_borrowing_rate must be a finite non-negative number")
     checked = _checked_bills(bills)
+    if checked.empty:
+        return pd.DataFrame(columns=COLUMNS)
     weekly = cash13_forecast(cfg)
-    rows: list[dict[str, object]] = []
-    for row in checked.itertuples(index=False):
-        disc_due = row.issued_on + timedelta(days=int(row.discount_days))
-        net_due = row.issued_on + timedelta(days=int(row.net_days))
-        disc_week = _week_of(disc_due, cfg.window_start)
-        net_week = _week_of(net_due, cfg.window_start)
-        days_acc = int(row.net_days) - int(row.discount_days)
-        disc_amt = round(float(row.amount) * float(row.discount_rate), 2)
-        net_pay = round(float(row.amount) - disc_amt, 2)
-        apr = implied_annual_rate(float(row.discount_rate), int(row.discount_days), int(row.net_days))
-        fin_cost = round(net_pay * float(annual_borrowing_rate) * days_acc / 365.0, 2)
+    liq_mins, liq_floor, cash_mins, cash_floor = _liquidity_tables(weekly, cfg)
+    start_ord = cfg.window_start.toordinal()
+    weeks = cfg.weeks
+    rate = float(annual_borrowing_rate)
+    from_ordinal = date.fromordinal
+
+    col_bill: list[str] = checked["bill"].tolist()
+    col_payee: list[str] = checked["payee"].tolist()
+    col_amount: list[float] = []
+    col_disc_due: list[date] = []
+    col_net_due: list[date] = []
+    col_disc_week: list[int] = []
+    col_net_week: list[int] = []
+    col_days_acc: list[int] = []
+    col_disc_amt: list[float] = []
+    col_net_pay: list[float] = []
+    col_apr: list[float] = []
+    col_fin_cost: list[float] = []
+    col_saving: list[float] = []
+    col_safe: list[bool] = []
+    col_rec: list[bool] = []
+
+    for amount, issued_on, disc_rate, disc_days, net_days in zip(
+        checked["amount"].tolist(),
+        checked["issued_on"].tolist(),
+        checked["discount_rate"].tolist(),
+        checked["discount_days"].tolist(),
+        checked["net_days"].tolist(),
+        strict=True,
+    ):
+        iss_ord = issued_on.toordinal()
+        disc_ord = iss_ord + disc_days
+        net_ord = iss_ord + net_days
+        disc_week = (disc_ord - start_ord) // 7 + 1
+        net_week = (net_ord - start_ord) // 7 + 1
+        days_acc = net_days - disc_days
+        disc_amt = round(amount * disc_rate, 2)
+        net_pay = round(amount - disc_amt, 2)
+        apr = (disc_rate / (1.0 - disc_rate)) * (365.0 / days_acc)
+        fin_cost = round(net_pay * rate * days_acc / 365.0, 2)
         saving = round(disc_amt - fin_cost, 2)
-        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt)
-        rows.append({
-            "bill": row.bill,
-            "payee": row.payee,
-            "amount": float(row.amount),
-            "discount_due_on": disc_due,
-            "net_due_on": net_due,
-            "discount_week": disc_week,
-            "net_week": net_week,
-            "days_accelerated": days_acc,
-            "discount_amount": disc_amt,
-            "net_payment": net_pay,
-            "implied_apr": round(apr, 6),
-            "financing_cost": fin_cost,
-            "net_saving": saving,
-            "liquidity_safe": safe,
-            "recommend": bool(saving > 0.0 and apr > float(annual_borrowing_rate) and safe),
-        })
-    result = pd.DataFrame(rows, columns=COLUMNS)
-    if not result.empty:
-        result = result.sort_values(["net_saving", "bill"], ascending=[False, True], kind="stable").reset_index(drop=True)
-    return result
+        if 1 <= disc_week <= weeks:
+            d0 = disc_week - 1
+            n0 = min(max(net_week - 1, d0), weeks)
+            safe = _range_safe(liq_mins, d0, n0, weeks, net_pay, disc_amt, liq_floor) and (
+                cash_mins is None
+                or _range_safe(cash_mins, d0, n0, weeks, net_pay, disc_amt, cash_floor)
+            )
+        else:
+            safe = False
+        col_amount.append(amount)
+        col_disc_due.append(from_ordinal(disc_ord))
+        col_net_due.append(from_ordinal(net_ord))
+        col_disc_week.append(disc_week)
+        col_net_week.append(net_week)
+        col_days_acc.append(days_acc)
+        col_disc_amt.append(disc_amt)
+        col_net_pay.append(net_pay)
+        col_apr.append(round(apr, 6))
+        col_fin_cost.append(fin_cost)
+        col_saving.append(saving)
+        col_safe.append(safe)
+        col_rec.append(saving > 0.0 and apr > rate and safe)
+
+    result = pd.DataFrame({
+        "bill": col_bill,
+        "payee": col_payee,
+        "amount": col_amount,
+        "discount_due_on": col_disc_due,
+        "net_due_on": col_net_due,
+        "discount_week": col_disc_week,
+        "net_week": col_net_week,
+        "days_accelerated": col_days_acc,
+        "discount_amount": col_disc_amt,
+        "net_payment": col_net_pay,
+        "implied_apr": col_apr,
+        "financing_cost": col_fin_cost,
+        "net_saving": col_saving,
+        "liquidity_safe": col_safe,
+        "recommend": col_rec,
+    })
+    return result.sort_values(["net_saving", "bill"], ascending=[False, True], kind="stable").reset_index(drop=True)
