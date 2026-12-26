@@ -103,28 +103,33 @@ def hardcode_report(
         raise ValueError(f"{sheet} sheet is missing")
     ws = wb[sheet]
     last_col = 1
-    while ws.cell(row=1, column=last_col + 1).value not in (None, ""):
-        last_col += 1
+    labelled_row = 0
+    label = ""
     found: list[Hardcode] = []
     checked = 0
-    for row in range(2, ws.max_row + 1):
-        label = ws.cell(row=row, column=1).value
-        if label is None or str(label).strip() == "":
+    for cell in _stored_cells(ws):
+        value = cell.value
+        if cell.row == 1:
+            if cell.column == last_col + 1 and value not in (None, ""):
+                last_col += 1
             continue
-        for col in range(2, last_col + 1):
-            cell = ws.cell(row=row, column=col)
-            value = cell.value
-            if isinstance(value, bool) or value is None:
-                continue
-            checked += 1
-            if isinstance(value, (int, float)):
-                found.append(Hardcode(cell=cell.coordinate, line=str(label), value=float(value), in_formula=False))
-            elif cell.data_type == "f" and isinstance(value, str):
-                found.extend(
-                    Hardcode(cell=cell.coordinate, line=str(label), value=number, in_formula=True)
-                    for number in formula_literals(value)
-                    if abs(number) not in magnitudes
-                )
+        if cell.column == 1:
+            label = "" if value is None else str(value)
+            labelled_row = cell.row if label.strip() else 0
+            continue
+        if cell.row != labelled_row or cell.column > last_col:
+            continue
+        if isinstance(value, bool) or value is None:
+            continue
+        checked += 1
+        if isinstance(value, (int, float)):
+            found.append(Hardcode(cell=cell.coordinate, line=label, value=float(value), in_formula=False))
+        elif cell.data_type == "f" and isinstance(value, str):
+            found.extend(
+                Hardcode(cell=cell.coordinate, line=label, value=number, in_formula=True)
+                for number in formula_literals(value)
+                if abs(number) not in magnitudes
+            )
     return HardcodeReport(passed=not found, hardcodes=found, cells_checked=checked)
 
 
