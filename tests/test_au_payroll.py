@@ -103,11 +103,7 @@ def test_below_threshold_pays_no_payroll_tax(months):
 def test_sa_threshold_deduction_and_variable_rate(months, annual_taxable_wages, annual_tax):
     # SA Payroll Tax Act 2009, Schedule 1 clauses 2 and 5: a full-year,
     # ungrouped SA employer. Ten employees keep each salary below the SG cap.
-    roles = [
-        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12,
-             jurisdiction="SA")
-        for i in range(10)
-    ]
+    roles = _team(annual_taxable_wages, "SA")
     frame = payroll_forecast(roles, months)
     assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
     assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
@@ -185,10 +181,7 @@ def test_staggered_sa_interstate_payroll_requires_apportionment(months, first, s
 def test_nt_threshold_and_deduction_taper(months, annual_taxable_wages, annual_tax):
     # Territory Revenue Office NT 2026-27 full-year ungrouped NT-only employer:
     # $2.5m deduction tapers $1 per $2 above $2.5m (zero at $7.5m+) at 5.5%.
-    roles = [
-        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12, jurisdiction="NT")
-        for i in range(10)
-    ]
+    roles = _team(annual_taxable_wages, "NT")
     frame = payroll_forecast(roles, months)
     assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
     assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
