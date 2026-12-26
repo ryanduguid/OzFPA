@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import re
 import zlib
-from collections.abc import Iterator
 from pathlib import Path
 from zipfile import BadZipFile, LargeZipFile
 
 from openpyxl import load_workbook
-from openpyxl.cell.cell import Cell, MergedCell
 from openpyxl.utils import column_index_from_string
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.workbook.workbook import Workbook
@@ -29,7 +27,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
 
 from pyfpa.excel.toolkit import INPUT_FONT_COLOR
-from pyfpa.excel.verify import _TOKEN
+from pyfpa.excel.verify import _TOKEN, _stored_cells
 
 _ALLOWED_FUNCTIONS = frozenset({"SUM", "MIN", "MAX", "IF"})
 _BUILTIN_SHEET_NAMES = frozenset({
@@ -65,13 +63,6 @@ def _font_rgb(cell: object) -> str:
 
 def _is_input_styled(cell: object) -> bool:
     return _font_rgb(cell).endswith(INPUT_FONT_COLOR)
-
-
-def _stored_cells(ws: Worksheet) -> Iterator[Cell | MergedCell]:
-    """Visit loaded cells in row order without creating blanks up to a distant style."""
-    # Normal-mode openpyxl iter_rows() allocates the entire rectangle, even for values_only.
-    for coordinate in sorted(ws._cells):
-        yield ws._cells[coordinate]
 
 
 def _content_bounds(ws: Worksheet) -> tuple[int, int]:

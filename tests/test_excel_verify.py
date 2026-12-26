@@ -203,37 +203,70 @@ def test_verify_reports_a_blank_header_and_unevaluated_cells(tmp_path):
     assert any(f.startswith("check_unlisted month 1: cell not evaluated") for f in report.failures)  # nosec B101: pytest outcome assertion
 
 
+@pytest.fixture
+def formula_model(monkeypatch):
+    from types import SimpleNamespace
+
+    import pyfpa.excel.verify as v
+
+    model = v._load_formulas().ExcelModel()
+    monkeypatch.setattr(v, "_load_formulas", lambda: SimpleNamespace(ExcelModel=lambda: model))
+    return model
+
+
+def test_sparse_formula_scan_keeps_referenced_blanks_and_overrides(tmp_path, formula_model):
+    import pandas as pd
+    from formulas.excel import BOOK
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    path = tmp_path / "sparse.xlsx"
+    wb = Workbook()
+    model = wb.active
+    model.title = "Model"
+    model["A2"] = "amount"
+    model["B1"] = "2026-01"
+    model["B2"] = ArrayFormula("B2:B2", "=SUM(Sparse!A2:A4)+Sparse!D5+IF(ISBLANK(Empty!A1),0,100)")
+    sparse = wb.create_sheet("Sparse")
+    sparse.sheet_state = "hidden"
+    sparse["A2"] = 2
+    sparse["A4"] = 5
+    sparse.merge_cells("C5:D5")
+    sparse["C5"] = 99
+    sparse["Z100"].font = Font(bold=True)
+    wb.create_sheet("Empty")
+    wb.save(path)
+
+    expected = pd.DataFrame({"amount": [10.0]}, index=["2026-01"])
+    report = verify_workbook(path, expected, inputs={"Sparse!A4": 8})
+    assert report.passed, report.failures
+    loaded = formula_model.books[path.name.upper()][BOOK]
+    assert (80, 20) not in loaded["Sparse"]._cells
+    with pytest.raises(ValueError, match="not an existing value cell"):
+        verify_workbook(path, expected, inputs={"Sparse!A3": 8})
+
+
 @pytest.mark.parametrize("raw", [None, float("nan")])
-def test_verify_reports_a_cell_that_evaluates_to_nothing(tmp_path, monkeypatch, raw):
+def test_verify_reports_a_cell_that_evaluates_to_nothing(tmp_path, formula_model, raw):
     # The formulas engine can hand back None or NaN for a cell; that is a
     # failure, never a silent match.
     import types
 
     from openpyxl import load_workbook
 
-    import pyfpa.excel.verify as v
-
     cfg = _simple_cfg()
     path = tmp_path / "m.xlsx"
     model_to_excel(cfg, path)
     row = _labelled_rows(load_workbook(path)["Model"])["gross_profit"]
-    real = v._load_formulas()
+    calculate = formula_model.calculate
 
-    class Model:
-        def loads(self, name):
-            self.inner = real.ExcelModel().loads(name)
-            return self
+    def with_empty_cell(**kwargs):
+        solution = dict(calculate(**kwargs))
+        solution[f"'[m.xlsx]MODEL'!C{row}"] = types.SimpleNamespace(value=[[raw]])
+        return solution
 
-        def finish(self):
-            self.inner.finish()
-            return self
-
-        def calculate(self, **kwargs):
-            solution = dict(self.inner.calculate(**kwargs))
-            solution[f"'[m.xlsx]MODEL'!C{row}"] = types.SimpleNamespace(value=[[raw]])
-            return solution
-
-    monkeypatch.setattr(v, "_load_formulas", lambda: types.SimpleNamespace(ExcelModel=Model))
+    formula_model.calculate = with_empty_cell
     report = verify_workbook(path, cashflow_from_config(cfg))
     assert not report.passed  # nosec B101: pytest outcome assertion
     assert "gross_profit month 2: workbook returned NaN/None" in report.failures  # nosec B101: pytest outcome assertion
