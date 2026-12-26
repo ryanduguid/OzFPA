@@ -3,9 +3,7 @@
 use cap_std::fs::Dir;
 use indexmap::IndexMap;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
-    fmt::Write as _,
     io::{self, Read},
     path::{Path, PathBuf},
 };
@@ -114,10 +112,7 @@ fn recurring_skill(
     }
     let (source, directory, agreed) = source_record.expect("minimum support is positive");
     verify_skill_source(&source, &directory, &agreed)?;
-    let mut source_sha256 = String::with_capacity(64);
-    for byte in Sha256::digest(agreed) {
-        write!(source_sha256, "{byte:02x}").expect("write to String");
-    }
+    let source_sha256 = crate::depreciation_json::sha256(&agreed);
     Ok(SkillCandidate {
         business_type: kind.into(),
         name,

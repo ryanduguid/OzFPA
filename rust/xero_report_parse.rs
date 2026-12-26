@@ -389,13 +389,7 @@ fn process_report_row(
     sign: &mut f64,
     accounts: &mut Vec<XeroRow>,
 ) -> Result<(), String> {
-    let cell = |index| {
-        row.cells
-            .get(index)
-            .map(String::as_str)
-            .unwrap_or_default()
-            .trim_matches(space)
-    };
+    let cell = |index| cell_text(row, index);
     let label = match cell(layout.name) {
         "" if layout.name != 0 => cell(0),
         label => label,
