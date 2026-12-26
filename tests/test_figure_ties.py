@@ -24,6 +24,22 @@ def test_every_figure_tied_gives_no_problems():
     assert figure_problems(TEXT, ties()) == []
 
 
+def test_one_group_must_cover_the_whole_figure_in_any_tie_order():
+    text = "Open 7\r\nCash 12 and 34\n\nSplit 5678 and 9\nClose 10"
+    checks = [
+        FigureTie("suffix", r"56(78)", ("78",)),
+        FigureTie("cash", r"(Cash (12) and 34)", ("Cash 12 and 34", 12)),
+        FigureTie("prefix", r"(567)8", ("567",)),
+        FigureTie("close", r"Close (10)", (11,)),
+    ]
+    assert figure_problems(text, checks) == [
+        "close: text 10, source 11",
+        "untied figure '7' on line 1",
+        "untied figure '5678' on line 4",
+        "untied figure '9' on line 4",
+    ]
+
+
 def test_a_changed_figure_is_reported():
     assert figure_problems(TEXT.replace("$60,000", "$60,001"), ties()) == ["revenue: text $60,001, source 60000"]
     assert figure_problems(TEXT.replace("12 jobs", "13 jobs"), ties()) == ["revenue: text 13, source 12"]
