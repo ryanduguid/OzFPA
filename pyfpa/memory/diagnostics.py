@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -96,34 +97,25 @@ def _check_model_registry(root: Path, workspace: Path) -> str:
     )
 
 
-def _check_entrypoint_registry(root: Path, workspace: Path) -> str:
-    from pyfpa.memory.entrypoints import load_entrypoint_registry
+def _check_registry(
+    workspace: Path,
+    kind: Literal["entrypoint", "source", "mapping"],
+    relative: str,
+) -> str:
+    path = workspace / relative
+    if not path.exists():
+        raise FileNotFoundError(f"{kind} registry not found: {path}")
+    if kind == "entrypoint":
+        from pyfpa.memory.entrypoints import load_entrypoint_registry
 
-    entrypoint_path = workspace / "models" / "entrypoints.yaml"
-    if not entrypoint_path.exists():
-        raise FileNotFoundError(f"entrypoint registry not found: {entrypoint_path}")
-    entrypoints = load_entrypoint_registry(entrypoint_path)
-    return f"{len(entrypoints.entrypoints)} registered entrypoints"
+        return f"{len(load_entrypoint_registry(path).entrypoints)} registered entrypoints"
+    if kind == "source":
+        from pyfpa.memory.lineage import load_source_registry
 
-
-def _check_source_registry(root: Path, workspace: Path) -> str:
-    from pyfpa.memory.lineage import load_source_registry
-
-    source_path = workspace / "sources" / "registry.yaml"
-    if not source_path.exists():
-        raise FileNotFoundError(f"source registry not found: {source_path}")
-    sources = load_source_registry(source_path)
-    return f"{len(sources.sources)} registered sources"
-
-
-def _check_mapping_registry(root: Path, workspace: Path) -> str:
+        return f"{len(load_source_registry(path).sources)} registered sources"
     from pyfpa.memory.lineage import load_mapping_registry
 
-    mapping_path = workspace / "mappings" / "registry.yaml"
-    if not mapping_path.exists():
-        raise FileNotFoundError(f"mapping registry not found: {mapping_path}")
-    mappings = load_mapping_registry(mapping_path)
-    return f"{len(mappings.mappings)} registered mappings"
+    return f"{len(load_mapping_registry(path).mappings)} registered mappings"
 
 
 def _check_connector_contracts(root: Path, workspace: Path) -> str:
@@ -155,9 +147,9 @@ _CHECKS: tuple[tuple[str, Callable[[Path, Path], str]], ...] = (
     ("intake", _check_intake),
     ("research_objective", _check_research_objective),
     ("model_registry", _check_model_registry),
-    ("entrypoint_registry", _check_entrypoint_registry),
-    ("source_registry", _check_source_registry),
-    ("mapping_registry", _check_mapping_registry),
+    ("entrypoint_registry", lambda _, ws: _check_registry(ws, "entrypoint", "models/entrypoints.yaml")),
+    ("source_registry", lambda _, ws: _check_registry(ws, "source", "sources/registry.yaml")),
+    ("mapping_registry", lambda _, ws: _check_registry(ws, "mapping", "mappings/registry.yaml")),
     ("generated_connector_contracts", _check_connector_contracts),
     ("corrections", _check_corrections),
     ("snapshots", _check_snapshots),
