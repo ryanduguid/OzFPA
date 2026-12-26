@@ -65,3 +65,55 @@ def test_same_skill_name_with_different_content_is_not_reusable(tmp_path):
     (Path(clients[0].path) / "skills/generated/rollup/SKILL.md").write_text("Different behaviour", encoding="utf-8")
     with pytest.raises(ValueError, match="different content"):
         find_recurring_skills(_portfolio(clients), "d2c")
+
+
+def test_mine_priors_loads_each_client_once_and_respects_first_override(tmp_path, monkeypatch):
+    from pyfpa.memory.corrections import (
+        Correction,
+        Override,
+        load_corrections,
+        save_correction,
+    )
+    from pyfpa.portfolio import mine
+    from pyfpa.portfolio.manifest import ClientRef
+    from pyfpa.portfolio.recover import best_snapshot
+
+    clients = [_make_client(tmp_path, n, dio) for n, dio in (("a", 46.0), ("b", 44.0), ("c", 46.0))]
+    corr_dir = Path(clients[0].path) / ".fpa" / "corrections"
+    save_correction(Correction(
+        slug="01-open", type="parametric", target="wc", status="open",
+        date="2026-01-01", override=Override(path="working_capital.dio_days", value=999.0),
+    ), corr_dir)
+    save_correction(Correction(
+        slug="02-first", type="parametric", target="wc", status="applied",
+        date="2026-01-02", override=Override(path="working_capital.dio_days", value=43.0),
+    ), corr_dir)
+    save_correction(Correction(
+        slug="03-second", type="parametric", target="wc", status="applied",
+        date="2026-01-03", override=Override(path="working_capital.dio_days", value=888.0),
+    ), corr_dir)
+    clients.append(ClientRef(path=str(tmp_path / "no-snapshot"), type="d2c"))
+
+    snap_calls = 0
+    corr_calls = 0
+
+    def counted_snap(path):
+        nonlocal snap_calls
+        snap_calls += 1
+        return best_snapshot(path)
+
+    def counted_corr(path):
+        nonlocal corr_calls
+        corr_calls += 1
+        return load_corrections(path)
+
+    monkeypatch.setattr(mine, "best_snapshot", counted_snap)
+    monkeypatch.setattr(mine, "load_corrections", counted_corr)
+
+    cands = mine_priors(_portfolio(clients), "d2c", min_support=3)
+    dio = [c for c in cands if c.driver == "working_capital.dio_days"]
+    assert len(dio) == 1
+    assert dio[0].value == 44.0
+    assert len(dio[0].support) == 3
+    assert snap_calls == 4
+    assert corr_calls == 3

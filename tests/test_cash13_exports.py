@@ -1423,3 +1423,18 @@ def test_paid_history_cutoff_across_csv_exports_cli_and_mcp(folder, run_cli):
     assert [(f.amount, f.start_week) for f in cfg_part.receipts] == [(5000.0, 1)]
     assert sum_part["receivables_prediction"]["eligible_paid_count"] == 5
     assert sum_part["receivables_prediction"]["excluded_future_clearances"] == 1
+
+
+def test_balance_with_identities_handles_empty_codes_duplicates_and_unselected_nan():
+    from pyfpa.cash13.exports import _balance_with_identities
+    from pyfpa.io.xero_au import XeroReport, XeroRow
+
+    report = XeroReport(rows=[
+        XeroRow(code="", account="Petty Cash", amount=10.25),
+        XeroRow(code="090", account="090", amount=20.50),
+        XeroRow(code="090", account="090", amount=1.25),
+        XeroRow(code="999", account="Ignored", amount=float("nan")),
+    ])
+    total, identities = _balance_with_identities(report, ["", "090"], "bank account")
+    assert total == Decimal("32.00")
+    assert identities == {("", "Petty Cash"), ("090", "090")}
