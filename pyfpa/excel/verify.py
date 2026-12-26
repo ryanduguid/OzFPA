@@ -15,8 +15,9 @@ from types import ModuleType, SimpleNamespace
 import pandas as pd
 from openpyxl import load_workbook
 from openpyxl.cell.cell import Cell, MergedCell
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, range_boundaries
 from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.xml.constants import MAX_ROW
 from pydantic import BaseModel
 
 
@@ -162,6 +163,35 @@ def _formula_sheet(ws: Worksheet) -> SimpleNamespace:
     )
 
 
+def _input_cell(ws: Worksheet, ref: str) -> object:
+    """Reject ranges before openpyxl allocates every cell in them."""
+    key = ref.replace("$", "")
+    col, row, end_col, end_row = range_boundaries(key)
+    if not any((col, row, end_col, end_row)) or (":" not in key and col and row is not None):
+        return ws[key]  # Preserve openpyxl's empty-key and single-cell errors.
+    # A forward range crossing the sheet boundary fails at its first invalid row.
+    if end_row and end_row > MAX_ROW and row <= end_row and (not col or col <= end_col):
+        ws.cell(row=max(row, MAX_ROW + 1), column=1)
+    return None
+
+
+def _model_labels(ws: Worksheet) -> dict[object, int]:
+    """Keep the last row per label, including implicit blanks, in first-seen order."""
+    labels: dict[object, int] = {}
+    previous = 1
+    for cell in _stored_cells(ws):
+        if cell.column != 1 or cell.row < 2:
+            continue
+        if cell.row > previous + 1:
+            labels[None] = cell.row - 1
+        previous = cell.row
+        labels[cell.value] = previous
+    last_row = ws.max_row
+    if previous < last_row:
+        labels[None] = last_row
+    return labels
+
+
 def _period_label(value: object, freq: str | None) -> str:
     """Normalise a Model-sheet header cell to the label form ``expected`` uses.
 
@@ -220,8 +250,7 @@ def verify_workbook(
     for target, value in (inputs or {}).items():
         sheet, _, ref = target.rpartition("!")
         ws = sheets.get(sheet.strip("'").upper())
-        cell = ws[ref.replace("$", "")] if ws is not None and ref else None
-        # A range gives a tuple; a formula or empty cell is not an input.
+        cell = _input_cell(ws, ref) if ws is not None and ref else None
         if ws is None or not isinstance(cell, Cell) or cell.value is None or cell.data_type == "f":
             raise ValueError(f"input {target!r} is not an existing value cell")
         overrides[f"'[{path.name}]{ws.title.upper()}'!{cell.coordinate}"] = value
@@ -231,10 +260,7 @@ def verify_workbook(
     solution = engine.finish().calculate(inputs=overrides)
 
     model_ws = wb["Model"]
-    labels = {
-        model_ws.cell(row=r, column=1).value: r
-        for r in range(2, model_ws.max_row + 1)
-    }
+    labels = _model_labels(model_ws)
 
     failures: list[str] = []
     max_dev = 0.0

@@ -203,6 +203,59 @@ def test_verify_reports_a_blank_header_and_unevaluated_cells(tmp_path):
     assert any(f.startswith("check_unlisted month 1: cell not evaluated") for f in report.failures)  # nosec B101: pytest outcome assertion
 
 
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "A1:A1", "$A$1:Z50", "Z50:A1", "A:A", "2:3", "C", "4", "A0:B2",
+        "Z1048576:A1048577", "A1048578:B1048577",
+    ],
+)
+def test_override_rejects_ranges_without_creating_cells(monkeypatch, ref):
+    import pandas as pd
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = 1
+    ws["Z50"] = 2
+    monkeypatch.setattr("pyfpa.excel.verify.load_workbook", lambda _: wb)
+    target = f"'Sheet'!{ref}"
+    with pytest.raises(ValueError) as error:
+        verify_workbook("unused.xlsx", pd.DataFrame({"amount": [1]}), inputs={target: 8})
+    assert str(error.value) == f"input {target!r} is not an existing value cell"
+    assert len(ws._cells) == 2
+
+
+@pytest.mark.parametrize("ref", ["$", "0", "0:0", "A0", "A:", "A:B2", "A1048576:A1048577", "1048578"])
+def test_override_preserves_coordinate_errors(ref):
+    from openpyxl import Workbook
+
+    from pyfpa.excel.verify import _input_cell
+
+    ws = Workbook().active
+    with pytest.raises((IndexError, ValueError)) as original:
+        _ = ws[ref.replace("$", "")]
+    with pytest.raises(type(original.value)) as error:
+        _input_cell(ws, ref)
+    assert str(error.value) == str(original.value)
+
+
+def test_sparse_model_labels_match_dense_order_and_last_duplicate():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    from pyfpa.excel.verify import _model_labels
+
+    ws = Workbook().active
+    ws["A1"] = "header"
+    ws["A6"] = "check_first"
+    ws["A5"] = "check_second"
+    ws["A2"] = "check_first"
+    ws["Z100"].font = Font(bold=True)
+    assert list(_model_labels(ws).items()) == [("check_first", 6), (None, 100), ("check_second", 5)]
+    assert (99, 1) not in ws._cells
+
+
 @pytest.fixture
 def formula_model(monkeypatch):
     from types import SimpleNamespace
