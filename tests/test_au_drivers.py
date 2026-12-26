@@ -616,3 +616,43 @@ def test_fetch_rba_missing_title_row_raises_value_error(monkeypatch):
     monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: b"Not a title row\nSeries ID,FIRMMCRTD\n")
     with pytest.raises(ValueError, match="no 'Title,' metadata row in f1-data.csv"):
         fetch_rba_series("cash_rate_target")
+
+
+def test_abs_monthly_fast_path_edge_cases(monkeypatch):
+    monkeypatch.setenv("ABS_API_KEY", "synthetic-unused")
+    raw = b"TIME_PERIOD,OBS_VALUE\n0000-01,1.0\n2026-13,2.0\n2026-01,3.5\n2026-02,4.0\n"
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: raw)
+    series = fetch_abs_series("cpi_monthly")
+    assert series.data == {"2026-01": 3.5, "2026-02": 4.0}
+    assert [(row.period, row.reason) for row in series.skipped_observations] == [
+        ("0000-01", "invalid period"),
+        ("2026-13", "invalid period"),
+    ]
+
+    dup_raw = b"TIME_PERIOD,OBS_VALUE\n2026-01,3.5\n2026-01,3.6\n"
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: dup_raw)
+    with pytest.raises(ValueError, match="duplicate ABS period 2026-01"):
+        fetch_abs_series("cpi_monthly")
+
+    q_raw = b"TIME_PERIOD,OBS_VALUE\n2026-Q1,3.5\n"
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: q_raw)
+    with pytest.raises(ValueError, match="returned Q observations"):
+        fetch_abs_series("cpi_monthly")
+
+
+def test_abs_monthly_fast_path_requires_ascii_digits(monkeypatch):
+    monkeypatch.setenv("ABS_API_KEY", "synthetic-unused")
+    # Arabic-Indic digits must fall back to pd.Period so invalid year-zero is
+    # skipped and valid digits normalise to ASCII YYYY-MM.
+    raw = "TIME_PERIOD,OBS_VALUE\n\u0660000-01,1.0\n\u0662\u0660\u0662\u0666-01,3.5\n".encode("utf-8")
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: raw)
+    series = fetch_abs_series("cpi_monthly")
+    assert series.data == {"2026-01": 3.5}
+    assert [(row.period, row.reason) for row in series.skipped_observations] == [
+        ("\u0660000-01", "invalid period"),
+    ]
+
+    dup_raw = "TIME_PERIOD,OBS_VALUE\n2026-01,3.5\n\u0662\u0660\u0662\u0666-01,3.6\n".encode("utf-8")
+    monkeypatch.setattr(drivers, "_fetch", lambda *args, **kwargs: dup_raw)
+    with pytest.raises(ValueError, match="duplicate ABS period 2026-01"):
+        fetch_abs_series("cpi_monthly")

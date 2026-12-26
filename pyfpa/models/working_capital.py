@@ -31,33 +31,60 @@ def _refuse_impossible_flows(
     inventory days, moves the balance by more than the month's flow. A collection
     profile can also imply a negative receipt from opening receivables.
     """
-    flows = pd.DataFrame(
-        {
-            "customer receipts": revenue - balances["d_ar"],
-            "purchases": cogs + balances["d_inventory"],
-        },
-        index=balances.index,
-    )
-    flows["supplier payments"] = flows["purchases"] - balances["d_ap"]
-    if "purchases" in balances:
-        flows["supplier payments"] = np.minimum(
-            flows["supplier payments"], balances["purchases"] - balances["d_ap"]
+    has_purchases = "purchases" in balances
+    receipts = (revenue - balances["d_ar"]).to_numpy(dtype=float)
+    purchases = (cogs + balances["d_inventory"]).to_numpy(dtype=float)
+    d_ap = balances["d_ap"].to_numpy(dtype=float)
+    payments = purchases - d_ap
+    if profile is None and not has_purchases:
+        bad = (
+            (receipts < -FLOW_TOLERANCE)
+            | (purchases < -FLOW_TOLERANCE)
+            | (payments < -FLOW_TOLERANCE)
         )
-    for i, (period, row) in enumerate(flows.iterrows()):
-        for flow, amount in row.items():
+        if bad.any():
+            i = int(np.flatnonzero(bad)[0])
+            period = balances.index[i]
+            if receipts[i] < -FLOW_TOLERANCE:
+                flow, amount = "customer receipts", receipts[i]
+            elif purchases[i] < -FLOW_TOLERANCE:
+                flow, amount = "purchases", purchases[i]
+            else:
+                flow, amount = "supplier payments", payments[i]
+            raise ValueError(
+                f"working capital implies negative {flow} of {amount:,.2f} in {period}: "
+                "the days-based balance moved by more than the month's flow"
+            )
+        return
+
+    bal_purchases = balances["purchases"].to_numpy(dtype=float) if has_purchases else None
+    if bal_purchases is not None:
+        payments = np.minimum(payments, bal_purchases - d_ap)
+    rev_vals = revenue.to_numpy(dtype=float)
+    cogs_vals = cogs.to_numpy(dtype=float)
+    d_ar_vals = balances["d_ar"].to_numpy(dtype=float)
+    d_inv_vals = balances["d_inventory"].to_numpy(dtype=float)
+    prof_receipts = profile["receipts"].to_numpy(dtype=float) if profile is not None else None
+    prof_bad_debts = profile["bad_debts"].to_numpy(dtype=float) if profile is not None else None
+    for i, period in enumerate(balances.index):
+        for flow, amount in (
+            ("customer receipts", receipts[i]),
+            ("purchases", purchases[i]),
+            ("supplier payments", payments[i]),
+        ):
             reason = "the days-based balance moved by more than the month's flow"
-            if flow == "customer receipts" and profile is not None:
-                scheduled = profile["receipts"].iat[i]
+            if flow == "customer receipts" and prof_receipts is not None and prof_bad_debts is not None:
+                scheduled = prof_receipts[i]
                 # Net receivables fall for bad debts as well as collections.
                 gap = _reconcile(
-                    (revenue.iat[i], -profile["bad_debts"].iat[i], -balances["d_ar"].iat[i], -scheduled),
+                    (rev_vals[i], -prof_bad_debts[i], -d_ar_vals[i], -scheduled),
                     "customer receipts", period,
                 )
                 amount = min(scheduled, scheduled + gap)
                 reason = "check the opening receivables and their collection profile"
-            if flow == "purchases" and "purchases" in balances:
+            if flow == "purchases" and bal_purchases is not None:
                 _reconcile(
-                    (cogs.iat[i], balances["d_inventory"].iat[i], -balances["purchases"].iat[i]),
+                    (cogs_vals[i], d_inv_vals[i], -bal_purchases[i]),
                     "purchases", period,
                 )
             if amount < -FLOW_TOLERANCE:

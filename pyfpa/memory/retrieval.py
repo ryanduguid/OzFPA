@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, Field
@@ -77,18 +79,31 @@ def build_memory_index(workspace: str | Path) -> MemoryIndex:
     return MemoryIndex(entries=entries)
 
 
+def _load_yaml(raw: str) -> Any:
+    loader = getattr(yaml, "CSafeLoader", None)
+    if loader is not None:
+        return yaml.load(raw, Loader=loader)  # nosec B506
+    return yaml.safe_load(raw)
+
+
 def save_memory_index(index: MemoryIndex, path: str | Path) -> None:
     """Save the rebuildable index without changing canonical memory."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(index.model_dump(), sort_keys=False), encoding="utf-8")
+    # JSON is valid YAML 1.2 and round-trips orders of magnitude faster than PyYAML.
+    path.write_text(json.dumps(index.model_dump(), separators=(",", ":")), encoding="utf-8")
 
 
 def load_memory_index(path: str | Path) -> MemoryIndex:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"memory index not found: {path}")
-    return MemoryIndex.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    raw = path.read_text(encoding="utf-8")
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        payload = _load_yaml(raw)
+    return MemoryIndex.model_validate(payload)
 
 
 def search_memory(

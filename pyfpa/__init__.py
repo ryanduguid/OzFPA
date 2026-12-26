@@ -1,172 +1,398 @@
-from pyfpa.analysis.divestiture import Carveout, divest, net_debt_to_ebitda
-from pyfpa.analysis.figures import FigureTie, figure_problems
-from pyfpa.analysis.pvm import PriceVolumeMix, price_volume_mix
-from pyfpa.analysis.reconcile import reconcile
-from pyfpa.analysis.segments import (
-    Segment,
-    roll_up_segments,
-    segment_pnl,
-    segments_to_channels,
-)
-from pyfpa.analysis.sku import Sku, pareto_breakpoint, sku_profitability
-from pyfpa.backtest import (
-    ScoreResult,
-    Snapshot,
-    WeeklyScore,
-    holdout_backtest,
-    load_snapshot,
-    magnitude_cap,
-    persistent_miss,
-    render_scorecard,
-    save_snapshot,
-    score_forecast,
-    snapshot_forecast,
-    weekly_actuals_score,
-)
-from pyfpa.cash13.actions import risk_week_actions
-from pyfpa.cash13.bands import CashFloorBands, DelayRange, cash_floor_bands
-from pyfpa.cash13.flows import expand_flow
-from pyfpa.cash13.forecast import cash13_forecast
-from pyfpa.cash13.levers import debtor_lateness, pull_forward_levers
-from pyfpa.cash13.receivables import predicted_receipt_flows, predicted_receipts
-from pyfpa.cash13.reforecast import Reforecast, reforecast_from_actuals
-from pyfpa.cash13.runway import funding_gap, runway_summary
-from pyfpa.cash13.scenarios import (
-    FlowChange,
-    Scenario,
-    apply_scenario,
-    compare_scenarios,
-    comparison_records,
-)
-from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
-from pyfpa.config.loader import load_config
-from pyfpa.config.schemas import (
-    Channel,
-    DebtInstrument,
-    EntityConfig,
-    OpeningBalances,
-    OpexLine,
-    WorkingCapitalConfig,
-)
-from pyfpa.excel.model_workbook import model_to_excel
-from pyfpa.excel.structure import verify_structure
-from pyfpa.excel.verify import hardcode_report, verify_workbook
-from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios, load_skus
-from pyfpa.io.pl_csv import read_pl_csv
-from pyfpa.io.reporting import forecast_to_excel, to_briefing_md
-from pyfpa.memory import (
-    ArchitectureProposal,
-    CompanyEntrypoint,
-    ConnectorAuth,
-    ConnectorManifest,
-    Correction,
-    EntrypointKind,
-    EntrypointRegistry,
-    Experiment,
-    ExperimentCheck,
-    ExperimentDecision,
-    Intake,
-    IntakeFact,
-    IntakeQuestion,
-    MappingRegistry,
-    MappingRule,
-    MappingStatus,
-    MemoryEntry,
-    MemoryHit,
-    MemoryIndex,
-    Override,
-    SourceKind,
-    SourceRecord,
-    SourceRegistry,
-    Workspace,
-    apply_corrections,
-    apply_override,
-    build_context_pack,
-    build_memory_index,
-    connector_bundle_path,
-    connector_generated_root,
-    flat_actuals_table,
-    initialize_workspace,
-    intake_ready,
-    load_connector_manifest,
-    load_connector_manifests,
-    load_corrections,
-    load_entrypoint_registry,
-    load_experiment,
-    load_experiments,
-    load_intake,
-    load_mapping_registry,
-    load_memory_index,
-    load_source_registry,
-    next_intake_questions,
-    profile_table,
-    reconcile_account_table,
-    record_intake_fact,
-    register_entrypoint,
-    register_mapping,
-    register_source,
-    render_architecture_proposal,
-    render_business_profile,
-    save_connector_manifest,
-    save_correction,
-    save_entrypoint_registry,
-    save_experiment,
-    save_intake,
-    save_mapping_registry,
-    save_memory_index,
-    save_source_registry,
-    scaffold_connector_bundle,
-    search_memory,
-    validate_connector_bundle,
-    write_onboarding_outputs,
-)
-from pyfpa.models.cashflow import cashflow_from_config
-from pyfpa.models.cogs import cogs_from_config
-from pyfpa.models.debt import debt_from_config
-from pyfpa.models.opex import opex_from_config
-from pyfpa.models.revenue import revenue_from_config
-from pyfpa.models.three_way import ThreeWayForecast, three_way_from_config
-from pyfpa.models.working_capital import (
-    collection_profile_from_history,
-    working_capital_from_config,
-)
-from pyfpa.portfolio import (
-    ApprovalScope,
-    ConfidentialityReview,
-    Portfolio,
-    PromotionApproval,
-    PromotionDenied,
-    candidate_digest,
-    find_recurring_skills,
-    load_portfolio,
-    mine_priors,
-    promote_prior,
-    promote_skill,
-    record_promotion_approval,
-    screen_candidate,
-    seed_from_library,
-    validate_prior,
-    withdraw_prior,
-)
-from pyfpa.research import (
-    EpochEvaluation,
-    MetricObjective,
-    ModelRegistry,
-    ModelVersion,
-    PromotionRecord,
-    ResearchEpoch,
-    ResearchObjective,
-    evaluate_challenger,
-    load_epoch,
-    load_epochs,
-    load_model_registry,
-    load_research_objective,
-    promote_challenger,
-    register_challenger,
-    save_epoch,
-    save_model_registry,
-    save_research_objective,
-)
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover
+    from pyfpa.analysis.divestiture import (
+        Carveout,
+        divest,
+        net_debt_to_ebitda,
+    )
+    from pyfpa.analysis.figures import (
+        FigureTie,
+        figure_problems,
+    )
+    from pyfpa.analysis.pvm import (
+        PriceVolumeMix,
+        price_volume_mix,
+    )
+    from pyfpa.analysis.reconcile import reconcile
+    from pyfpa.analysis.segments import (
+        Segment,
+        roll_up_segments,
+        segment_pnl,
+        segments_to_channels,
+    )
+    from pyfpa.analysis.sku import (
+        Sku,
+        pareto_breakpoint,
+        sku_profitability,
+    )
+    from pyfpa.backtest import (
+        ScoreResult,
+        Snapshot,
+        WeeklyScore,
+        holdout_backtest,
+        load_snapshot,
+        magnitude_cap,
+        persistent_miss,
+        render_scorecard,
+        save_snapshot,
+        score_forecast,
+        snapshot_forecast,
+        weekly_actuals_score,
+    )
+    from pyfpa.cash13.actions import risk_week_actions
+    from pyfpa.cash13.bands import (
+        CashFloorBands,
+        DelayRange,
+        cash_floor_bands,
+    )
+    from pyfpa.cash13.flows import expand_flow
+    from pyfpa.cash13.forecast import cash13_forecast
+    from pyfpa.cash13.levers import (
+        debtor_lateness,
+        pull_forward_levers,
+    )
+    from pyfpa.cash13.receivables import (
+        predicted_receipt_flows,
+        predicted_receipts,
+    )
+    from pyfpa.cash13.reforecast import (
+        Reforecast,
+        reforecast_from_actuals,
+    )
+    from pyfpa.cash13.runway import (
+        funding_gap,
+        runway_summary,
+    )
+    from pyfpa.cash13.scenarios import (
+        FlowChange,
+        Scenario,
+        apply_scenario,
+        compare_scenarios,
+        comparison_records,
+    )
+    from pyfpa.cash13.schemas import (
+        Cash13Config,
+        WeeklyFlow,
+    )
+    from pyfpa.config.loader import load_config
+    from pyfpa.config.schemas import (
+        Channel,
+        DebtInstrument,
+        EntityConfig,
+        OpeningBalances,
+        OpexLine,
+        WorkingCapitalConfig,
+    )
+    from pyfpa.excel.model_workbook import model_to_excel
+    from pyfpa.excel.structure import verify_structure
+    from pyfpa.excel.verify import (
+        hardcode_report,
+        verify_workbook,
+    )
+    from pyfpa.io.loaders import (
+        load_cash13_config,
+        load_cash13_scenarios,
+        load_skus,
+    )
+    from pyfpa.io.pl_csv import read_pl_csv
+    from pyfpa.io.reporting import (
+        forecast_to_excel,
+        to_briefing_md,
+    )
+    from pyfpa.memory import (
+        ArchitectureProposal,
+        CompanyEntrypoint,
+        ConnectorAuth,
+        ConnectorManifest,
+        Correction,
+        EntrypointKind,
+        EntrypointRegistry,
+        Experiment,
+        ExperimentCheck,
+        ExperimentDecision,
+        Intake,
+        IntakeFact,
+        IntakeQuestion,
+        MappingRegistry,
+        MappingRule,
+        MappingStatus,
+        MemoryEntry,
+        MemoryHit,
+        MemoryIndex,
+        Override,
+        SourceKind,
+        SourceRecord,
+        SourceRegistry,
+        Workspace,
+        apply_corrections,
+        apply_override,
+        build_context_pack,
+        build_memory_index,
+        connector_bundle_path,
+        connector_generated_root,
+        flat_actuals_table,
+        initialize_workspace,
+        intake_ready,
+        load_connector_manifest,
+        load_connector_manifests,
+        load_corrections,
+        load_entrypoint_registry,
+        load_experiment,
+        load_experiments,
+        load_intake,
+        load_mapping_registry,
+        load_memory_index,
+        load_source_registry,
+        next_intake_questions,
+        profile_table,
+        reconcile_account_table,
+        record_intake_fact,
+        register_entrypoint,
+        register_mapping,
+        register_source,
+        render_architecture_proposal,
+        render_business_profile,
+        save_connector_manifest,
+        save_correction,
+        save_entrypoint_registry,
+        save_experiment,
+        save_intake,
+        save_mapping_registry,
+        save_memory_index,
+        save_source_registry,
+        scaffold_connector_bundle,
+        search_memory,
+        validate_connector_bundle,
+        write_onboarding_outputs,
+    )
+    from pyfpa.models.cashflow import cashflow_from_config
+    from pyfpa.models.cogs import cogs_from_config
+    from pyfpa.models.debt import debt_from_config
+    from pyfpa.models.opex import opex_from_config
+    from pyfpa.models.revenue import revenue_from_config
+    from pyfpa.models.three_way import (
+        ThreeWayForecast,
+        three_way_from_config,
+    )
+    from pyfpa.models.working_capital import (
+        collection_profile_from_history,
+        working_capital_from_config,
+    )
+    from pyfpa.portfolio import (
+        ApprovalScope,
+        ConfidentialityReview,
+        Portfolio,
+        PromotionApproval,
+        PromotionDenied,
+        candidate_digest,
+        find_recurring_skills,
+        load_portfolio,
+        mine_priors,
+        promote_prior,
+        promote_skill,
+        record_promotion_approval,
+        screen_candidate,
+        seed_from_library,
+        validate_prior,
+        withdraw_prior,
+    )
+    from pyfpa.research import (
+        EpochEvaluation,
+        MetricObjective,
+        ModelRegistry,
+        ModelVersion,
+        PromotionRecord,
+        ResearchEpoch,
+        ResearchObjective,
+        evaluate_challenger,
+        load_epoch,
+        load_epochs,
+        load_model_registry,
+        load_research_objective,
+        promote_challenger,
+        register_challenger,
+        save_epoch,
+        save_model_registry,
+        save_research_objective,
+    )
+
+_LAZY_EXPORTS: dict[str, str] = {
+    "ApprovalScope": "pyfpa.portfolio",
+    "ArchitectureProposal": "pyfpa.memory",
+    "Carveout": "pyfpa.analysis.divestiture",
+    "Cash13Config": "pyfpa.cash13.schemas",
+    "CashFloorBands": "pyfpa.cash13.bands",
+    "Channel": "pyfpa.config.schemas",
+    "CompanyEntrypoint": "pyfpa.memory",
+    "ConfidentialityReview": "pyfpa.portfolio",
+    "ConnectorAuth": "pyfpa.memory",
+    "ConnectorManifest": "pyfpa.memory",
+    "Correction": "pyfpa.memory",
+    "DebtInstrument": "pyfpa.config.schemas",
+    "DelayRange": "pyfpa.cash13.bands",
+    "EntityConfig": "pyfpa.config.schemas",
+    "EntrypointKind": "pyfpa.memory",
+    "EntrypointRegistry": "pyfpa.memory",
+    "EpochEvaluation": "pyfpa.research",
+    "Experiment": "pyfpa.memory",
+    "ExperimentCheck": "pyfpa.memory",
+    "ExperimentDecision": "pyfpa.memory",
+    "FigureTie": "pyfpa.analysis.figures",
+    "FlowChange": "pyfpa.cash13.scenarios",
+    "Intake": "pyfpa.memory",
+    "IntakeFact": "pyfpa.memory",
+    "IntakeQuestion": "pyfpa.memory",
+    "MappingRegistry": "pyfpa.memory",
+    "MappingRule": "pyfpa.memory",
+    "MappingStatus": "pyfpa.memory",
+    "MemoryEntry": "pyfpa.memory",
+    "MemoryHit": "pyfpa.memory",
+    "MemoryIndex": "pyfpa.memory",
+    "MetricObjective": "pyfpa.research",
+    "ModelRegistry": "pyfpa.research",
+    "ModelVersion": "pyfpa.research",
+    "OpeningBalances": "pyfpa.config.schemas",
+    "OpexLine": "pyfpa.config.schemas",
+    "Override": "pyfpa.memory",
+    "Portfolio": "pyfpa.portfolio",
+    "PriceVolumeMix": "pyfpa.analysis.pvm",
+    "PromotionApproval": "pyfpa.portfolio",
+    "PromotionDenied": "pyfpa.portfolio",
+    "PromotionRecord": "pyfpa.research",
+    "Reforecast": "pyfpa.cash13.reforecast",
+    "ResearchEpoch": "pyfpa.research",
+    "ResearchObjective": "pyfpa.research",
+    "Scenario": "pyfpa.cash13.scenarios",
+    "ScoreResult": "pyfpa.backtest",
+    "Segment": "pyfpa.analysis.segments",
+    "Sku": "pyfpa.analysis.sku",
+    "Snapshot": "pyfpa.backtest",
+    "SourceKind": "pyfpa.memory",
+    "SourceRecord": "pyfpa.memory",
+    "SourceRegistry": "pyfpa.memory",
+    "ThreeWayForecast": "pyfpa.models.three_way",
+    "WeeklyFlow": "pyfpa.cash13.schemas",
+    "WeeklyScore": "pyfpa.backtest",
+    "WorkingCapitalConfig": "pyfpa.config.schemas",
+    "Workspace": "pyfpa.memory",
+    "apply_corrections": "pyfpa.memory",
+    "apply_override": "pyfpa.memory",
+    "apply_scenario": "pyfpa.cash13.scenarios",
+    "build_context_pack": "pyfpa.memory",
+    "build_memory_index": "pyfpa.memory",
+    "candidate_digest": "pyfpa.portfolio",
+    "cash13_forecast": "pyfpa.cash13.forecast",
+    "cash_floor_bands": "pyfpa.cash13.bands",
+    "cashflow_from_config": "pyfpa.models.cashflow",
+    "cogs_from_config": "pyfpa.models.cogs",
+    "collection_profile_from_history": "pyfpa.models.working_capital",
+    "compare_scenarios": "pyfpa.cash13.scenarios",
+    "comparison_records": "pyfpa.cash13.scenarios",
+    "connector_bundle_path": "pyfpa.memory",
+    "connector_generated_root": "pyfpa.memory",
+    "debt_from_config": "pyfpa.models.debt",
+    "debtor_lateness": "pyfpa.cash13.levers",
+    "divest": "pyfpa.analysis.divestiture",
+    "evaluate_challenger": "pyfpa.research",
+    "expand_flow": "pyfpa.cash13.flows",
+    "figure_problems": "pyfpa.analysis.figures",
+    "find_recurring_skills": "pyfpa.portfolio",
+    "flat_actuals_table": "pyfpa.memory",
+    "forecast_to_excel": "pyfpa.io.reporting",
+    "funding_gap": "pyfpa.cash13.runway",
+    "hardcode_report": "pyfpa.excel.verify",
+    "holdout_backtest": "pyfpa.backtest",
+    "initialize_workspace": "pyfpa.memory",
+    "intake_ready": "pyfpa.memory",
+    "load_cash13_config": "pyfpa.io.loaders",
+    "load_cash13_scenarios": "pyfpa.io.loaders",
+    "load_config": "pyfpa.config.loader",
+    "load_connector_manifest": "pyfpa.memory",
+    "load_connector_manifests": "pyfpa.memory",
+    "load_corrections": "pyfpa.memory",
+    "load_entrypoint_registry": "pyfpa.memory",
+    "load_epoch": "pyfpa.research",
+    "load_epochs": "pyfpa.research",
+    "load_experiment": "pyfpa.memory",
+    "load_experiments": "pyfpa.memory",
+    "load_intake": "pyfpa.memory",
+    "load_mapping_registry": "pyfpa.memory",
+    "load_memory_index": "pyfpa.memory",
+    "load_model_registry": "pyfpa.research",
+    "load_portfolio": "pyfpa.portfolio",
+    "load_research_objective": "pyfpa.research",
+    "load_skus": "pyfpa.io.loaders",
+    "load_snapshot": "pyfpa.backtest",
+    "load_source_registry": "pyfpa.memory",
+    "magnitude_cap": "pyfpa.backtest",
+    "mine_priors": "pyfpa.portfolio",
+    "model_to_excel": "pyfpa.excel.model_workbook",
+    "net_debt_to_ebitda": "pyfpa.analysis.divestiture",
+    "next_intake_questions": "pyfpa.memory",
+    "opex_from_config": "pyfpa.models.opex",
+    "pareto_breakpoint": "pyfpa.analysis.sku",
+    "persistent_miss": "pyfpa.backtest",
+    "predicted_receipt_flows": "pyfpa.cash13.receivables",
+    "predicted_receipts": "pyfpa.cash13.receivables",
+    "price_volume_mix": "pyfpa.analysis.pvm",
+    "profile_table": "pyfpa.memory",
+    "promote_challenger": "pyfpa.research",
+    "promote_prior": "pyfpa.portfolio",
+    "promote_skill": "pyfpa.portfolio",
+    "pull_forward_levers": "pyfpa.cash13.levers",
+    "read_pl_csv": "pyfpa.io.pl_csv",
+    "reconcile": "pyfpa.analysis.reconcile",
+    "reconcile_account_table": "pyfpa.memory",
+    "record_intake_fact": "pyfpa.memory",
+    "record_promotion_approval": "pyfpa.portfolio",
+    "reforecast_from_actuals": "pyfpa.cash13.reforecast",
+    "register_challenger": "pyfpa.research",
+    "register_entrypoint": "pyfpa.memory",
+    "register_mapping": "pyfpa.memory",
+    "register_source": "pyfpa.memory",
+    "render_architecture_proposal": "pyfpa.memory",
+    "render_business_profile": "pyfpa.memory",
+    "render_scorecard": "pyfpa.backtest",
+    "revenue_from_config": "pyfpa.models.revenue",
+    "risk_week_actions": "pyfpa.cash13.actions",
+    "roll_up_segments": "pyfpa.analysis.segments",
+    "runway_summary": "pyfpa.cash13.runway",
+    "save_connector_manifest": "pyfpa.memory",
+    "save_correction": "pyfpa.memory",
+    "save_entrypoint_registry": "pyfpa.memory",
+    "save_epoch": "pyfpa.research",
+    "save_experiment": "pyfpa.memory",
+    "save_intake": "pyfpa.memory",
+    "save_mapping_registry": "pyfpa.memory",
+    "save_memory_index": "pyfpa.memory",
+    "save_model_registry": "pyfpa.research",
+    "save_research_objective": "pyfpa.research",
+    "save_snapshot": "pyfpa.backtest",
+    "save_source_registry": "pyfpa.memory",
+    "scaffold_connector_bundle": "pyfpa.memory",
+    "score_forecast": "pyfpa.backtest",
+    "screen_candidate": "pyfpa.portfolio",
+    "search_memory": "pyfpa.memory",
+    "seed_from_library": "pyfpa.portfolio",
+    "segment_pnl": "pyfpa.analysis.segments",
+    "segments_to_channels": "pyfpa.analysis.segments",
+    "sku_profitability": "pyfpa.analysis.sku",
+    "snapshot_forecast": "pyfpa.backtest",
+    "three_way_from_config": "pyfpa.models.three_way",
+    "to_briefing_md": "pyfpa.io.reporting",
+    "validate_connector_bundle": "pyfpa.memory",
+    "validate_prior": "pyfpa.portfolio",
+    "verify_structure": "pyfpa.excel.structure",
+    "verify_workbook": "pyfpa.excel.verify",
+    "weekly_actuals_score": "pyfpa.backtest",
+    "withdraw_prior": "pyfpa.portfolio",
+    "working_capital_from_config": "pyfpa.models.working_capital",
+    "write_onboarding_outputs": "pyfpa.memory",
+}
 
 __all__ = [
     "ApprovalScope",
@@ -341,3 +567,16 @@ __all__ = [
     "working_capital_from_config",
     "write_onboarding_outputs",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

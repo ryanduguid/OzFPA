@@ -123,3 +123,16 @@ def test_a_config_copied_past_validation_without_receivables_is_refused(sample_c
     )
     with pytest.raises(ValueError, match="give dso_days or collection_profile"):
         working_capital_from_config(unvalidated, rev, cogs)
+
+
+def test_days_fast_path_reports_exact_month_and_flow_order(sample_config):
+    # Month 1 (July) is valid; month 2 (August) has valid receipts but negative
+    # purchases (-300.00) and negative supplier payments (-300.00). Purchases
+    # must be reported before supplier payments.
+    revenue, cogs = _frames([100, 100], [300, 100])
+    config = _config(sample_config, dio=60, inventory=600)
+    with pytest.raises(
+        ValueError,
+        match=r"negative purchases of -300\.00 in 2026-08: the days-based balance moved",
+    ):
+        working_capital_from_config(config, revenue, cogs)

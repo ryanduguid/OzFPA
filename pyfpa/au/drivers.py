@@ -85,6 +85,7 @@ ABS_FREQUENCIES = {
     "labour_force": "M",
 }
 
+_MONTH_RE = re.compile(r"^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])\Z")
 _SEMESTER_RE = re.compile(r"^(\d{4})-?S([12])$")
 
 _UA = "au-fpa-pack (github.com/ryanduguid/OzFPA)"
@@ -314,31 +315,35 @@ def fetch_abs_series(
     expected_frequency = ABS_FREQUENCIES[name]
     data: dict[str, float] = {}
     skipped: list[SkippedObservation] = []
-    for _, row in frame.iterrows():
-        period_raw = str(row[time_col]).strip()
-        value_raw = str(row[obs_col]).strip()
+    for raw_period, raw_value in zip(frame[time_col].tolist(), frame[obs_col].tolist(), strict=True):
+        period_raw = str(raw_period).strip()
+        value_raw = str(raw_value).strip()
         if not value_raw:
             skipped.append(SkippedObservation(period=period_raw, reason="missing value"))
             continue
         value = _observation_value(value_raw, dataflow, period_raw)
-        semester_match = _SEMESTER_RE.match(period_raw)
-        if semester_match:
-            year = int(semester_match.group(1))
-            if not 1 <= year <= 9999:
-                skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
-                continue
-            freq = "S"
-            period = f"{year:04d}-S{semester_match.group(2)}"
+        if _MONTH_RE.match(period_raw):
+            freq = "M"
+            period = period_raw
         else:
-            freq = "Q" if "Q" in period_raw else "M"
-            try:
-                source_period = pd.Period(period_raw, freq=freq)
-                if pd.isna(source_period):
-                    raise ValueError("missing period")
-            except (ValueError, TypeError):
-                skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
-                continue
-            period = str(source_period)
+            semester_match = _SEMESTER_RE.match(period_raw)
+            if semester_match:
+                year = int(semester_match.group(1))
+                if not 1 <= year <= 9999:
+                    skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
+                    continue
+                freq = "S"
+                period = f"{year:04d}-S{semester_match.group(2)}"
+            else:
+                freq = "Q" if "Q" in period_raw else "M"
+                try:
+                    source_period = pd.Period(period_raw, freq=freq)
+                    if pd.isna(source_period):
+                        raise ValueError("missing period")
+                except (ValueError, TypeError):
+                    skipped.append(SkippedObservation(period=period_raw, reason="invalid period"))
+                    continue
+                period = str(source_period)
         if freq != expected_frequency:
             raise ValueError(
                 f"ABS dataflow {dataflow} returned {freq} observations for {name!r}, "

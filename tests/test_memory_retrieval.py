@@ -59,3 +59,26 @@ def test_generated_index_does_not_index_itself(tmp_path):
     rebuilt = build_memory_index(tmp_path)
 
     assert [entry.path for entry in rebuilt.entries] == ["MEMORY.md"]
+
+
+def test_save_writes_json_and_load_falls_back_to_legacy_yaml(tmp_path, monkeypatch):
+    import json
+
+    import yaml
+
+    (tmp_path / "MEMORY.md").write_text("# Cash Forecast\n\nMonthly liquidity.\n")
+    index = build_memory_index(tmp_path)
+    json_path = tmp_path / "index.yaml"
+    save_memory_index(index, json_path)
+
+    # JSON is valid YAML 1.2; ensure we write compact JSON.
+    assert json.loads(json_path.read_text(encoding="utf-8")) == index.model_dump()
+    assert load_memory_index(json_path) == index
+
+    legacy_path = tmp_path / "legacy.yaml"
+    legacy_path.write_text(yaml.safe_dump(index.model_dump(), sort_keys=False), encoding="utf-8")
+    assert load_memory_index(legacy_path) == index
+
+    # Also exercise the safe_load branch when CSafeLoader is unavailable.
+    monkeypatch.setattr(yaml, "CSafeLoader", None)
+    assert load_memory_index(legacy_path) == index
