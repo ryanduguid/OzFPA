@@ -31,7 +31,6 @@ Fixed:
 - Borrowing base amounts beyond the supported range are refused in Python and Rust instead of reported as infinite.
 - The tax cash flow overlay refuses amounts over 28 digits with `ValueError` and keeps exact cents whatever decimal
   precision the calling program sets.
-- `verify_structure` reports a workbook whose cell styles it cannot read as a failure instead of raising `IndexError`.
 
 # v0.20.1
 

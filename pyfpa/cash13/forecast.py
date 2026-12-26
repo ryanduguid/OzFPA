@@ -63,6 +63,8 @@ def _debt_frame(
         "facility_draws": [],
         "facility_repayments": [],
     }
+    if cfg.facility_rate is not None:
+        cols["facility_interest"] = []
     if cfg.auto_draw or cfg.sweep_surplus:
         cols["auto_draws"] = []
         cols["auto_repayments"] = []
@@ -73,21 +75,28 @@ def _debt_frame(
         zip(receipts, disbursements, scheduled_draws, scheduled_repayments),
         start=1,
     ):
-        balance += (receipt - payment) + (draw - repay)
+        interest = (drawn * cfg.facility_rate / 52.0) + 0.0 if cfg.facility_rate is not None else 0.0
+        balance += (receipt - payment - interest) + (draw - repay)
         drawn += draw - repay
         if math.isfinite(drawn) and drawn < 0.0:
             if float(np.rint(drawn * 100.0)) < 0.0:
                 raise ValueError(f"facility repayments exceed drawn balance in week {week}")
             drawn = 0.0
+        if math.isfinite(drawn) and drawn > limit:
+            if float(np.rint((drawn - limit) * 100.0)) > 0.0:
+                raise ValueError(f"facility draws exceed facility_limit in week {week}")
+            drawn = limit
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg)
         week_draw, week_repay = draw + auto_d, repay + auto_r
         available = limit - drawn
         cols["facility_draws"].append(week_draw)
         cols["facility_repayments"].append(week_repay)
+        if "facility_interest" in cols:
+            cols["facility_interest"].append(interest)
         if "auto_draws" in cols:
             cols["auto_draws"].append(auto_d)
             cols["auto_repayments"].append(auto_r)
-        cols["net_cash"].append((receipt - payment) + (week_draw - week_repay))
+        cols["net_cash"].append((receipt - payment - interest) + (week_draw - week_repay))
         cols["ending_cash"].append(balance)
         cols["drawn_balance"].append(drawn)
         cols["available_facility"].append(available)
@@ -104,9 +113,10 @@ def _require_finite(frame: pd.DataFrame) -> None:
 def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     """Weekly direct-method cash forecast: receipts, disbursements, net, and
     cumulative ending cash, plus headroom when the config states a facility
-    limit. When opening_drawn, facility_draws, facility_repayments, auto_draw
-    or sweep_surplus are supplied, tracks drawn debt and unused credit
-    separately so cash plus unused credit stays reconciled. When min_liquidity
+    limit. When opening_drawn, facility_draws, facility_repayments,
+    facility_rate, auto_draw or sweep_surplus are supplied, tracks drawn debt
+    and unused credit separately so cash plus unused credit stays reconciled
+    (deducting weekly interest when facility_rate is set). When min_liquidity
     is supplied, adds weekly boolean `min_liquidity_breach` flags."""
     weeks = cfg.weeks
     receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start)
@@ -115,6 +125,7 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
         cfg.opening_drawn > 0
         or bool(cfg.facility_draws)
         or bool(cfg.facility_repayments)
+        or cfg.facility_rate is not None
         or cfg.auto_draw
         or cfg.sweep_surplus
     )

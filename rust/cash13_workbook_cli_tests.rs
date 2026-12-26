@@ -132,6 +132,33 @@ fn debt_reforecast_and_non_finite_projection_are_refused() {
             .unwrap_err()
             .contains("opening_drawn, facility_draws or facility_repayments")
     );
+    let rate_reforecast_yaml = "forecast:\n  opening_cash: 100\n  weeks: 2\n  window_start: 2026-11-02\n  facility_limit: 500\n  facility_rate: 0.052\nactuals_by_week:\n  2026-11-02: {receipts: 0, disbursements: 0, ending_cash: 100}\npredicted: []\ninvoices: []\nreceipts: []\nopen_invoices: []\n";
+    assert!(
+        au_fpa_pack::reforecast_from_actuals(rate_reforecast_yaml)
+            .unwrap_err()
+            .contains("facility_rate")
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let cfg_path = folder.path().join("rate.yaml");
+    let out_path = folder.path().join("rate.xlsx");
+    fs::write(
+        &cfg_path,
+        "opening_cash: 100\nweeks: 2\nfacility_limit: 500\nopening_drawn: 200\nfacility_rate: 0.052\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "cash13-workbook",
+        cfg_path.to_str().unwrap(),
+        out_path.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let mut wb: Xlsx<_> = open_workbook(&out_path).unwrap();
+    let sheet = wb.worksheet_range("Forecast").unwrap();
+    assert_eq!(
+        sheet.get((0, 5)),
+        Some(&Data::String("facility_interest".into()))
+    );
+    assert_eq!(sheet.get((1, 5)), Some(&Data::Float(0.2)));
     let overflow = "opening_cash: 1e308\nweeks: 1\nfacility_limit: 1e308\nopening_drawn: 0\nfacility_draws: [{name: Overflow, amount: 1e308, start_week: 1}]\n";
     assert!(
         au_fpa_pack::cash13(overflow, None)
@@ -411,6 +438,10 @@ fn liquidity_floor_and_automatic_draws_reach_the_receipt_and_both_sheets() {
         floor,
         [&Data::Bool(false), &Data::Bool(true), &Data::Bool(true)]
     );
+    let formulas = workbook.worksheet_formula("Forecast").unwrap();
+    let formula = |column| formulas.get_value((2, column)).map(String::as_str);
+    assert_eq!(formula(8), Some("I2+H3"));
+    assert_eq!(formula(12), Some("ROUND(L3,2)<ROUND(100,2)"));
     let scenarios = workbook.worksheet_range("Scenarios").unwrap();
     let rows: Vec<_> = scenarios.rows().collect();
     assert_eq!(

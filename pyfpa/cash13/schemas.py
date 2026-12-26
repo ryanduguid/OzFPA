@@ -111,6 +111,9 @@ class Cash13Config(BaseModel):
     # credit separately.
     facility_limit: float | None = Field(default=None, ge=0)
     opening_drawn: float = Field(default=0.0, ge=0)
+    # Optional annual nominal rate on the revolving facility (e.g. 0.08 for 8% p.a.).
+    # When supplied, deducts weekly interest `drawn * facility_rate / 52` from cash.
+    facility_rate: float | None = Field(default=None, ge=0, le=1)
     headroom_buffer: float = Field(default=0.0, ge=0)
     facility_draws: list[WeeklyFlow] = Field(default_factory=list)
     facility_repayments: list[WeeklyFlow] = Field(default_factory=list)
@@ -136,7 +139,7 @@ class Cash13Config(BaseModel):
     def _opening_drawn_number(cls, value: object) -> object:
         return require_number(value, "opening_drawn")
 
-    @field_validator("min_cash", "min_liquidity", mode="before")
+    @field_validator("facility_rate", "min_cash", "min_liquidity", mode="before")
     @classmethod
     def _optional_policy_number(cls, value: object, info: ValidationInfo) -> object:
         return require_number(value, str(info.field_name), allow_none=True)
@@ -155,8 +158,12 @@ class Cash13Config(BaseModel):
                 raise ValueError("headroom_buffer needs a facility_limit")
             if self.opening_drawn > 0 or self.facility_draws or self.facility_repayments:
                 raise ValueError("opening_drawn, facility_draws and facility_repayments need a facility_limit")
+            if self.facility_rate is not None:
+                raise ValueError("facility_rate needs a facility_limit")
             if self.auto_draw or self.sweep_surplus:
                 raise ValueError("auto_draw and sweep_surplus need a facility_limit")
+        elif self.opening_drawn > self.facility_limit:
+            raise ValueError("opening_drawn exceeds facility_limit")
         if self.auto_draw and self.min_cash is None:
             raise ValueError("auto_draw needs min_cash")
         return self

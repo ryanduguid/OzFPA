@@ -68,7 +68,17 @@ def figure_problems(text: str, ties: Sequence[FigureTie]) -> list[str]:
         problems += [f"{tie.name}: text {value}, source {source}"
                      for value, source in zip(found, tie.sources, strict=True)
                      if value is None or not _same(value, source)]
+    covered.sort()
+    group = last_end = previous = 0
+    line = 1
     for number in _NUMBER.finditer(text):
-        if not any(start <= number.start() and number.end() <= end for start, end in covered):
-            problems.append(f"untied figure {number.group()!r} on line {text.count(chr(10), 0, number.start()) + 1}")
+        # One group must cover the whole number. Ignore groups starting inside it.
+        start = number.start()
+        while group < len(covered) and covered[group][0] <= start:
+            last_end = max(last_end, covered[group][1])
+            group += 1
+        if number.end() > last_end:
+            line += text.count("\n", previous, start)
+            previous = start
+            problems.append(f"untied figure {number.group()!r} on line {line}")
     return problems

@@ -783,7 +783,7 @@ def test_read_aged_export_optional_and_required_invoice_date(tmp_path):
         read_aged_export(bad_order)
 
 
-def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_fallback_customer: bool = True) -> tuple[Path, Path]:
+def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True) -> tuple[Path, Path]:
     inv_rows = ["invoice,customer,issued_on,due_on,amount" if include_due_on else "invoice,customer,issued_on,amount"]
     rec_rows = ["invoice,received_on,amount"]
     for i, late in enumerate([2, 4, 6, 8, 10, 12]):
@@ -795,9 +795,7 @@ def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_
         else:
             inv_rows.append(f"P-V-{i},Varrock,{issued.isoformat()},1000.00")
         rec_rows.append(f"P-V-{i},{cleared.isoformat()},1000.00")
-    if include_fallback_customer:
-        # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
-        pass
+    # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
     inv_path = tmp_path / "paid_invoices.csv"
     rec_path = tmp_path / "paid_receipts.csv"
     inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
@@ -843,7 +841,7 @@ def test_paid_history_receivables_prediction_and_validation(tmp_path):
         _lumbridge(paid_invoices=paid_inv)
     with pytest.raises(ValueError, match="require a receivables export"):
         _lumbridge(receivables=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
-    no_due_inv, _ = _write_paid_history(tmp_path / "nodue" if False else tmp_path, include_due_on=False)
+    no_due_inv, _ = _write_paid_history(tmp_path, include_due_on=False)
     with pytest.raises(ValueError, match="paid_invoices needs a due_on column"):
         _lumbridge(receivables=aged_no_fb, paid_invoices=no_due_inv, paid_receipts=paid_rec)
     empty_csv = _csv(tmp_path, "", "empty.csv")

@@ -85,7 +85,13 @@ fn mcp_tools_covers_unknown_tool_large_int_and_non_utf8_summary() {
     let cfg = crate::load_cash13_config("opening_cash: 10\nweeks: 1\n").unwrap();
     let bad_out = PathBuf::from(non_utf8_os(".xlsx"));
     assert!(
-        mcp_tools::workbook_summary(&bad_out, &fc, &mcp_tools::Source::Saved(cfg), false).is_err()
+        mcp_tools::workbook_summary(
+            &bad_out,
+            &fc,
+            &mcp_tools::Source::Saved(Box::new(cfg)),
+            false
+        )
+        .is_err()
     );
 }
 

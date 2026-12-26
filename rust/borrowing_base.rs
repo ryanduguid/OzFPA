@@ -251,6 +251,9 @@ pub fn borrowing_base_forecast(
     base: &BorrowingBaseConfig,
     inventory_by_week: Option<&[f64]>,
 ) -> Result<Vec<BorrowingBaseForecastWeek>, String> {
+    if cfg.facility_rate.is_some() {
+        return Err("borrowing_base_forecast does not support facility_rate".to_string());
+    }
     let schedule = borrowing_base_schedule(cfg, receivables, base, inventory_by_week)?;
     let none = BTreeMap::new();
     let receipts = totals(cfg, &cfg.receipts, &[], &[], &none)?;

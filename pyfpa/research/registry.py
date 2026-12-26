@@ -50,10 +50,14 @@ class ModelRegistry(BaseModel):
             *self.retired,
             *([self.champion] if self.champion else []),
         ]
-        ids = [version.model_id for version in versions]
-        duplicates = sorted({model_id for model_id in ids if ids.count(model_id) > 1})
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for version in versions:
+            if version.model_id in seen:
+                duplicates.add(version.model_id)
+            seen.add(version.model_id)
         if duplicates:
-            raise ValueError(f"model ids must be unique, repeated: {duplicates}")
+            raise ValueError(f"model ids must be unique, repeated: {sorted(duplicates)}")
         return self
 
 

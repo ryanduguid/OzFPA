@@ -173,6 +173,8 @@ def borrowing_base_forecast(
     inventory_by_week: list[float] | None = None,
 ) -> pd.DataFrame:
     """Weekly 13-week forecast with revolver availability capped by the borrowing base."""
+    if cfg.facility_rate is not None:
+        raise ValueError("borrowing_base_forecast does not support facility_rate")
     schedule = borrowing_base_schedule(cfg, receivables, base, inventory_by_week=inventory_by_week)
     receipts = _sum_flows(cfg.receipts, cfg.weeks, cfg.window_start)
     disbursements = _sum_flows(cfg.disbursements, cfg.weeks, cfg.window_start)

@@ -12,8 +12,8 @@
 # refused because a rate that is not modelled applies.
 # deduction_taper_from: annual wages above which the deduction reduces
 # (annual_threshold when absent). higher_rate replaces rate on all wages.
-# extra_rates are added to the wages above each level. The Rust forecast
-# refuses wages above any of these 3 levels.
+# extra_rates are added to the wages above each level. Both Python and Rust
+# apply all 3 rules.
 # The maintainer verified this table to the date below. A lookup after it
 # raises until the sources are re-checked and the date is moved.
 reviewed_until: 2027-06-30

@@ -140,6 +140,8 @@ def test_borrowing_base_validation_errors() -> None:
         borrowing_base_schedule(_cfg(weeks=2), ar, BorrowingBaseConfig(), inventory_by_week=[10.0])
     with pytest.raises(ValueError, match="finite non-negative number"):
         borrowing_base_schedule(_cfg(weeks=1), ar, BorrowingBaseConfig(), inventory_by_week=[-1.0])
+    with pytest.raises(ValueError, match="borrowing_base_forecast does not support facility_rate"):
+        borrowing_base_forecast(_cfg(weeks=1, facility_rate=0.08), ar, BorrowingBaseConfig())
 
 
 def test_amounts_past_the_float_range_are_refused():
