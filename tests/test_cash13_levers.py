@@ -102,3 +102,107 @@ def test_a_receivable_with_no_expected_date_is_refused():
     events = EVENTS.assign(date=[pd.NaT, pd.Timestamp("2026-10-05"), pd.Timestamp("2026-10-03")])
     with pytest.raises(ValueError, match="expected date"):
         debtor_lateness(events, RECEIVABLES)
+
+
+@pytest.mark.parametrize(
+    ("opening", "start", "end", "message"),
+    [
+        (float("inf"), START, END, "opening_cash must be finite"),
+        (50.0, END, START, "window_end must not be before window_start"),
+    ],
+)
+def test_bad_window_or_opening_cash_is_refused(opening, start, end, message):
+    with pytest.raises(ValueError, match=message):
+        pull_forward_levers(opening, EVENTS, start, end, RECEIVABLES, [7])
+
+
+def test_empty_events_and_receivables_return_empty_table():
+    empty_events = pd.DataFrame(columns=["id", "date", "receipts", "payments"])
+    empty_rec = pd.DataFrame(columns=["debtor", "id", "due_date"])
+    table = pull_forward_levers(-200.0, empty_events, START, END, empty_rec, [7])
+    assert table.empty
+    assert table.columns.tolist() == ["debtor", "days_sooner", "floor_before", "floor_after", "gain"]
+
+
+def test_sub_cent_outside_window_and_early_receipt_edge_cases():
+    events = pd.DataFrame({
+        "id": ["SUB", "FAR", "EARLY", "BILL"],
+        "date": pd.to_datetime(["2026-10-10", "2026-11-30", "2026-10-02", "2026-10-03"]),
+        "receipts": [0.004, 100.0, 80.0, 0.0],
+        "payments": [0.0, 0.0, 0.0, 120.0],
+    })
+    receivables = pd.DataFrame({
+        "debtor": ["SubCent", "FarOut", "EarlyOut"],
+        "id": ["SUB", "FAR", "EARLY"],
+        "due_date": pd.to_datetime(["2026-10-01", "2026-10-01", "2026-10-20"]),
+    })
+    table = pull_forward_levers(-50.0, events, START, END, receivables, [7])
+    by_debtor = table.set_index("debtor")
+    # SubCent rounds to 0 cents so moving it changes nothing.
+    assert by_debtor.loc["SubCent", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -90.0, 0.0]
+    # FarOut stays beyond window_end (14 Oct) even after a 7-day shift.
+    assert by_debtor.loc["FarOut", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -90.0, 0.0]
+    # EarlyOut is expected before its due date, which is past window_end, so clamping leaves it out.
+    assert by_debtor.loc["EarlyOut", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -170.0, -80.0]
+
+
+def test_levers_match_cash_floor_bands_reference_on_random_schedules():
+    import random
+    from datetime import timedelta
+
+    from pyfpa.cash13.bands import cash_floor_bands
+
+    rng = random.Random(20261225)
+    for _ in range(15):
+        opening = round(rng.uniform(-500.0, 500.0), 2)
+        end = START + timedelta(days=rng.randint(0, 20))
+        first = pd.Timestamp(START)
+        n_debtors = rng.randint(1, 5)
+        ev_rows, rec_rows = [], []
+        for i in range(rng.randint(1, 12)):
+            inv_id = f"INV-{i}"
+            due = START + timedelta(days=rng.randint(-5, 25))
+            expected = START + timedelta(days=rng.randint(0, 28))
+            amount = rng.choice([0.004, 1.005, round(rng.uniform(0.01, 200.0), 2)])
+            ev_rows.append({"id": inv_id, "date": pd.Timestamp(expected), "receipts": amount, "payments": 0.0})
+            rec_rows.append({"debtor": f"D-{i % n_debtors}", "id": inv_id, "due_date": pd.Timestamp(due)})
+        for b in range(rng.randint(0, 4)):
+            ev_rows.append({
+                "id": f"BILL-{b}",
+                "date": pd.Timestamp(START + timedelta(days=rng.randint(0, 25))),
+                "receipts": 0.0,
+                "payments": round(rng.uniform(0.01, 200.0), 2),
+            })
+        events = pd.DataFrame(ev_rows)
+        receivables = pd.DataFrame(rec_rows)
+        days_sooner = sorted(rng.sample(range(1, 30), k=rng.randint(1, 3)))
+        actual = pull_forward_levers(opening, events, START, end, receivables, days_sooner)
+
+        before = float(cash_floor_bands(opening, events, START, end, [], seed=0, runs=1).summary["floor"]["p50"])
+        lateness = debtor_lateness(events, receivables)
+        by_id = events.set_index("id")
+        ref_rows = []
+        for days in days_sooner:
+            levers = []
+            for debtor in lateness["debtor"]:
+                own = receivables[receivables["debtor"] == debtor]
+                moved = {
+                    rid: max(
+                        (pd.Timestamp(by_id.loc[rid, "date"]).normalize() - pd.Timedelta(days=days)),
+                        pd.Timestamp(due).normalize(),
+                        first,
+                    )
+                    for rid, due in zip(own["id"], own["due_date"], strict=True)
+                }
+                dates = events["date"].copy()
+                mask = events["id"].isin(moved)
+                dates[mask] = events.loc[mask, "id"].map(moved)
+                after = float(
+                    cash_floor_bands(opening, events.assign(date=dates), START, end, [], seed=0, runs=1)
+                    .summary["floor"]["p50"]
+                )
+                levers.append({"debtor": debtor, "days_sooner": days, "floor_before": before,
+                               "floor_after": after, "gain": round(after - before, 2)})
+            ref_rows += sorted(levers, key=lambda row: -row["gain"])
+        expected_df = pd.DataFrame(ref_rows, columns=["debtor", "days_sooner", "floor_before", "floor_after", "gain"])
+        pd.testing.assert_frame_equal(actual, expected_df)

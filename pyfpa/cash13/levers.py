@@ -18,17 +18,23 @@ that the debtor will pay sooner.
 
 from __future__ import annotations
 
+import math
 from datetime import date
 
 import pandas as pd
 
-from pyfpa.cash13.bands import MAX_DELAY_DAYS, cash_floor_bands
+from pyfpa.cash13.bands import MAX_DELAY_DAYS, _schedule, _to_cents
 
 
-def _floor(opening_cash: float, events: pd.DataFrame, window_start: date, window_end: date) -> float:
-    """The lowest end-of-day cash with every flow on its stated date."""
-    bands = cash_floor_bands(opening_cash, events, window_start, window_end, [], seed=0, runs=1)
-    return float(bands.summary["floor"]["p50"])
+def _daily_floor(opening: int, net: list[int]) -> int:
+    """The lowest end-of-day cash balance in cents across the window."""
+    balance = opening
+    low = opening + net[0]
+    for amount in net:
+        balance += amount
+        if balance < low:
+            low = balance
+    return low
 
 
 def _receivables(events: pd.DataFrame, receivables: pd.DataFrame) -> pd.DataFrame:
@@ -57,11 +63,8 @@ def _receivables(events: pd.DataFrame, receivables: pd.DataFrame) -> pd.DataFram
     })
 
 
-def debtor_lateness(events: pd.DataFrame, receivables: pd.DataFrame) -> pd.DataFrame:
-    """One row per debtor, latest first: invoices, amount, late_amount (owed on
-    receipts expected after their due date), max_days_late and weighted_days_late
-    (days late weighted by amount, to 2 places). Ranked by amount times days late."""
-    table = _receivables(events, receivables)
+def _rank_debtors(table: pd.DataFrame) -> pd.DataFrame:
+    """Group validated receivables by debtor, latest first."""
     table["days_late"] = (table["expected"] - table["due"]).dt.days.clip(lower=0)
     table["late_amount"] = table["amount"].where(table["days_late"] > 0, 0.0)
     table["amount_days"] = table["amount"] * table["days_late"]
@@ -71,6 +74,13 @@ def debtor_lateness(events: pd.DataFrame, receivables: pd.DataFrame) -> pd.DataF
     summary["weighted_days_late"] = (summary["amount_days"] / summary["amount"]).round(2)
     summary = summary.sort_values(["amount_days", "debtor"], ascending=[False, True], kind="stable")
     return summary.drop(columns="amount_days").reset_index(drop=True)
+
+
+def debtor_lateness(events: pd.DataFrame, receivables: pd.DataFrame) -> pd.DataFrame:
+    """One row per debtor, latest first: invoices, amount, late_amount (owed on
+    receipts expected after their due date), max_days_late and weighted_days_late
+    (days late weighted by amount, to 2 places). Ranked by amount times days late."""
+    return _rank_debtors(_receivables(events, receivables))
 
 
 def pull_forward_levers(
@@ -89,17 +99,47 @@ def pull_forward_levers(
             isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_DELAY_DAYS for n in days_sooner):
         raise ValueError(f"days_sooner must be distinct whole numbers from 1 to {MAX_DELAY_DAYS}")
     table = _receivables(events, receivables)
-    before = _floor(opening_cash, events, window_start, window_end)
+    if not math.isfinite(opening_cash):
+        raise ValueError("opening_cash must be finite")
+    if window_end < window_start:
+        raise ValueError("window_end must not be before window_start")
+    horizon = (window_end - window_start).days + 1
+    net, _, _ = _schedule(events, [], window_start, horizon)
+    opening = _to_cents(opening_cash)
+    before_cents = _daily_floor(opening, net)
+    before = before_cents / 100
     first = pd.Timestamp(window_start)
+    debtors = _rank_debtors(table)["debtor"].tolist()
+    receipts_by_id = dict(zip(events["id"].tolist(), events["receipts"].tolist(), strict=True))
+    by_debtor: dict[str, list[tuple[int, int, int]]] = {}
+    expected_days = (table["expected"] - first).dt.days.tolist()
+    due_days = (table["due"] - first).dt.days.tolist()
+    for debtor, rid, expected_day, due_day in zip(
+        table["debtor"].tolist(), table["id"].tolist(), expected_days, due_days, strict=True
+    ):
+        by_debtor.setdefault(debtor, []).append((expected_day, due_day, _to_cents(receipts_by_id[rid])))
     rows = []
     for days in days_sooner:
         levers = []
-        for debtor in debtor_lateness(events, receivables)["debtor"]:
-            own = table[table["debtor"] == debtor]
-            moved = (own["expected"] - pd.Timedelta(days=days)).clip(lower=own["due"]).clip(lower=first)
-            dates = events["date"].copy()
-            dates[events["id"].isin(own["id"])] = events["id"].map(dict(zip(own["id"], moved, strict=True)))
-            after = _floor(opening_cash, events.assign(date=dates), window_start, window_end)
+        for debtor in debtors:
+            changes: list[tuple[int, int]] = []
+            for expected_day, due_day, cents in by_debtor[debtor]:
+                moved_day = max(expected_day - days, due_day, 0)
+                if moved_day == expected_day or cents == 0:
+                    continue
+                if expected_day < horizon:
+                    changes.append((expected_day, -cents))
+                if moved_day < horizon:
+                    changes.append((moved_day, cents))
+            if not changes:
+                after_cents = before_cents
+            else:
+                for day, delta in changes:
+                    net[day] += delta
+                after_cents = _daily_floor(opening, net)
+                for day, delta in changes:
+                    net[day] -= delta
+            after = after_cents / 100
             levers.append({"debtor": debtor, "days_sooner": days, "floor_before": before,
                            "floor_after": after, "gain": round(after - before, 2)})
         rows += sorted(levers, key=lambda row: -row["gain"])

@@ -127,11 +127,41 @@ def _validated_open_due(open_invoices: pd.DataFrame, issued: pd.Series) -> pd.Se
     return due
 
 
+def _index_history(customers: Sequence[str], values: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Globally sorted history values and each customer's sorted values."""
+    pooled = np.sort(values)
+    grouped: dict[str, list[int]] = {}
+    for customer, value in zip(customers, values.tolist(), strict=True):
+        grouped.setdefault(customer, []).append(value)
+    by_customer = {customer: np.sort(np.asarray(items, dtype=values.dtype)) for customer, items in grouped.items()}
+    return pooled, by_customer
+
+
+def _sample_value(
+    customer: str,
+    threshold: int,
+    pooled: np.ndarray,
+    by_customer: dict[str, np.ndarray],
+) -> tuple[str, int, int | None]:
+    """Nearest-rank percentile from the customer's values >= threshold, else pooled."""
+    own = by_customer.get(customer)
+    if own is not None:
+        start = int(np.searchsorted(own, threshold, side="left"))
+        count = len(own) - start
+        if count >= MIN_SAMPLE:
+            return "customer", count, int(own[start + math.ceil(count * PERCENTILE / 100) - 1])
+    start = int(np.searchsorted(pooled, threshold, side="left"))
+    count = len(pooled) - start
+    if count < MIN_SAMPLE:
+        return "none", count, None
+    return "all customers", count, int(pooled[start + math.ceil(count * PERCENTILE / 100) - 1])
+
+
 def _days_late_history(
     invoices: pd.DataFrame,
     cleared: pd.DataFrame,
     customer_of: dict[object, str],
-) -> pd.DataFrame:
+) -> tuple[list[str], np.ndarray]:
     if invoices["due_on"].isna().any():
         raise ValueError("every invoices row needs a due_on date")
     paid_issued = pd.Series(_dates(invoices["issued_on"], "issued_on").to_numpy(), index=invoices["invoice"])
@@ -140,50 +170,44 @@ def _days_late_history(
         raise ValueError("an invoice has due_on before issued_on")
     due_of = dict(zip(invoices["invoice"], paid_due, strict=True))
     cleared_due = pd.to_datetime([due_of[invoice] for invoice in cleared.index])
-    return pd.DataFrame(
-        {
-            "customer": [customer_of[invoice] for invoice in cleared.index],
-            "days_late": (cleared["cleared"] - cleared_due).dt.days.to_numpy(),
-        }
-    )
+    customers = [customer_of[invoice] for invoice in cleared.index]
+    days_late = (cleared["cleared"] - cleared_due).dt.days.to_numpy()
+    return customers, days_late
 
 
 def _days_late_row(
     customer: str,
     issued_on: date,
     due_on: date,
-    history: pd.DataFrame,
+    pooled: np.ndarray,
+    by_customer: dict[str, np.ndarray],
     window_start: date,
     weeks: int,
 ) -> dict[str, object]:
     age = (window_start - issued_on).days
     days_overdue = (window_start - due_on).days
-    comparable = history[history["days_late"] >= days_overdue]
-    own = sorted(comparable.loc[comparable["customer"] == customer, "days_late"])
-    pooled = sorted(comparable["days_late"])
-    basis, sample = ("customer", own) if len(own) >= MIN_SAMPLE else ("all customers", pooled)
-    if len(sample) < MIN_SAMPLE:
+    basis, sample_size, lateness = _sample_value(customer, days_overdue, pooled, by_customer)
+    if lateness is None:
         expected = due_on if due_on >= window_start else window_start
         week = (expected - window_start).days // 7 + 1
         return {
             "age_days": age,
             "days_overdue": days_overdue,
-            "basis": "none",
-            "sample_size": len(sample),
+            "basis": basis,
+            "sample_size": sample_size,
             "percentile": pd.NA,
             "days_late": pd.NA,
             "expected_on": expected,
             "week": week if week <= weeks else pd.NA,
             "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY,
         }
-    lateness = int(sample[math.ceil(len(sample) * PERCENTILE / 100) - 1])
     expected = due_on + timedelta(days=lateness)
     week = (expected - window_start).days // 7 + 1
     return {
         "age_days": age,
         "days_overdue": days_overdue,
         "basis": basis,
-        "sample_size": len(sample),
+        "sample_size": sample_size,
         "percentile": PERCENTILE,
         "days_late": lateness,
         "expected_on": expected,
@@ -225,7 +249,7 @@ def _predict_days_late(
     window_start: date,
     weeks: int,
 ) -> pd.DataFrame:
-    history = _days_late_history(invoices, cleared, customer_of)
+    customers, days_late = _days_late_history(invoices, cleared, customer_of)
     amounts, issued = _validated_open(
         open_invoices,
         paid,
@@ -234,9 +258,10 @@ def _predict_days_late(
         require_due_on=True,
     )
     open_due = _validated_open_due(open_invoices, issued)
-    _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
+    _require_distinct_customers(set(customers) | set(open_invoices["customer"]))
+    pooled, by_customer = _index_history(customers, days_late)
     rows = [
-        _days_late_row(customer, issued_on, due_on, history, window_start, weeks)
+        _days_late_row(customer, issued_on, due_on, pooled, by_customer, window_start, weeks)
         for customer, issued_on, due_on in zip(open_invoices["customer"], issued, open_due, strict=True)
     ]
     forecast = pd.DataFrame(rows, index=open_invoices.index, columns=DAYS_LATE_FORECAST_COLUMNS)
@@ -289,26 +314,23 @@ def _predict_with_paid(
     if "due_on" in invoices.columns:
         result = _predict_days_late(invoices, cleared, paid, customer_of, open_invoices, window_start, weeks)
         return _attach_cutoff_attrs(result, window_start, len(cleared), excluded), paid
-    history = pd.DataFrame({"customer": [customer_of[invoice] for invoice in cleared.index],
-                            "days": (cleared["cleared"] - cleared["issued"]).dt.days.to_numpy()})
+    customers = [customer_of[invoice] for invoice in cleared.index]
+    days_arr = (cleared["cleared"] - cleared["issued"]).dt.days.to_numpy()
     amounts, issued = _validated_open(open_invoices, paid, window_start)
-    _require_distinct_customers(set(history["customer"]) | set(open_invoices["customer"]))
+    _require_distinct_customers(set(customers) | set(open_invoices["customer"]))
+    pooled, by_customer = _index_history(customers, days_arr)
 
     rows: list[dict[str, object]] = []
     for customer, issued_on in zip(open_invoices["customer"], issued, strict=True):
         age = (window_start - issued_on).days
-        comparable = history[history["days"] >= age]
-        own = sorted(comparable.loc[comparable["customer"] == customer, "days"])
-        pooled = sorted(comparable["days"])
-        basis, sample = ("customer", own) if len(own) >= MIN_SAMPLE else ("all customers", pooled)
-        if len(sample) < MIN_SAMPLE:
-            rows.append({"age_days": age, "basis": "none", "sample_size": len(sample), "percentile": pd.NA,
+        basis, sample_size, days = _sample_value(customer, age, pooled, by_customer)
+        if days is None:
+            rows.append({"age_days": age, "basis": basis, "sample_size": sample_size, "percentile": pd.NA,
                          "days_to_pay": pd.NA, "expected_on": None, "week": pd.NA})
             continue
-        days = int(sample[math.ceil(len(sample) * PERCENTILE / 100) - 1])
         expected = issued_on + timedelta(days=days)
         week = (expected - window_start).days // 7 + 1
-        rows.append({"age_days": age, "basis": basis, "sample_size": len(sample), "percentile": PERCENTILE,
+        rows.append({"age_days": age, "basis": basis, "sample_size": sample_size, "percentile": PERCENTILE,
                      "days_to_pay": days, "expected_on": expected, "week": week if week <= weeks else pd.NA})
     forecast = pd.DataFrame(rows, index=open_invoices.index, columns=FORECAST_COLUMNS)
     integers = {"percentile": "Int64", "days_to_pay": "Int64", "week": "Int64"}
