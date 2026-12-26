@@ -202,6 +202,16 @@ def test_a_registry_that_names_one_model_twice_is_refused(tmp_path):
         load_model_registry(path)
 
 
+def test_every_repeated_id_is_reported_once_in_sorted_order():
+    first = _challenger()
+    last = first.model_copy(update={"model_id": "z"})
+    with pytest.raises(ValidationError) as exc:
+        ModelRegistry(champion=first, challengers=[last, first], retired=[last, first])
+    assert exc.value.errors()[0]["msg"] == (
+        "Value error, model ids must be unique, repeated: ['model-v2', 'z']"
+    )
+
+
 def test_promotion_requires_an_approval_timestamp():
     # Only approved_by was checked, so the promotion record could carry no date to
     # audit the decision against.
