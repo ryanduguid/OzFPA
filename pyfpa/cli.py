@@ -559,6 +559,12 @@ def build_parser() -> JsonArgumentParser:
     )
     cash13_export_parser.add_argument("--receivables")
     cash13_export_parser.add_argument("--payables")
+    cash13_export_parser.add_argument(
+        "--receivables-account", action="append",
+        help="Control account code or name to compare with the aged receivables; repeat for more than one")
+    cash13_export_parser.add_argument(
+        "--payables-account", action="append",
+        help="Control account code or name to compare with the aged payables; repeat for more than one")
     cash13_export_parser.add_argument("--bas-account", action="append")
     cash13_export_parser.add_argument("--bas-cycle", choices=("quarterly", "monthly"), default="quarterly")
     cash13_export_parser.add_argument("--lodgment-channel", choices=("original", "online", "agent"), default="original")

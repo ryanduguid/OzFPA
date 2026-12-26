@@ -52,7 +52,8 @@ GRADERS = (
 
 def grade(reply: str) -> list[tuple[str, bool]]:
     """Return each grader's name and whether its pattern matches the reply."""
-    return [(name, pattern.search(reply) is not None) for name, pattern in GRADERS]
+    normalised = reply.replace("\r\n", "\n").replace("\r", "\n")
+    return [(name, pattern.search(normalised) is not None) for name, pattern in GRADERS]
 
 
 def main(argv: list[str], stdin: TextIO) -> int:

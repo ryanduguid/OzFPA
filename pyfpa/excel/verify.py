@@ -8,13 +8,16 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+from collections.abc import Iterator
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pandas as pd
 from openpyxl import load_workbook
-from openpyxl.cell.cell import Cell
-from openpyxl.utils import get_column_letter
+from openpyxl.cell.cell import Cell, MergedCell
+from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.xml.constants import MAX_ROW
 from pydantic import BaseModel
 
 
@@ -100,28 +103,33 @@ def hardcode_report(
         raise ValueError(f"{sheet} sheet is missing")
     ws = wb[sheet]
     last_col = 1
-    while ws.cell(row=1, column=last_col + 1).value not in (None, ""):
-        last_col += 1
+    labelled_row = 0
+    label = ""
     found: list[Hardcode] = []
     checked = 0
-    for row in range(2, ws.max_row + 1):
-        label = ws.cell(row=row, column=1).value
-        if label is None or str(label).strip() == "":
+    for cell in _stored_cells(ws):
+        value = cell.value
+        if cell.row == 1:
+            if cell.column == last_col + 1 and value not in (None, ""):
+                last_col += 1
             continue
-        for col in range(2, last_col + 1):
-            cell = ws.cell(row=row, column=col)
-            value = cell.value
-            if isinstance(value, bool) or value is None:
-                continue
-            checked += 1
-            if isinstance(value, (int, float)):
-                found.append(Hardcode(cell=cell.coordinate, line=str(label), value=float(value), in_formula=False))
-            elif cell.data_type == "f" and isinstance(value, str):
-                found.extend(
-                    Hardcode(cell=cell.coordinate, line=str(label), value=number, in_formula=True)
-                    for number in formula_literals(value)
-                    if abs(number) not in magnitudes
-                )
+        if cell.column == 1:
+            label = "" if value is None else str(value)
+            labelled_row = cell.row if label.strip() else 0
+            continue
+        if cell.row != labelled_row or cell.column > last_col:
+            continue
+        if isinstance(value, bool) or value is None:
+            continue
+        checked += 1
+        if isinstance(value, (int, float)):
+            found.append(Hardcode(cell=cell.coordinate, line=label, value=float(value), in_formula=False))
+        elif cell.data_type == "f" and isinstance(value, str):
+            found.extend(
+                Hardcode(cell=cell.coordinate, line=label, value=number, in_formula=True)
+                for number in formula_literals(value)
+                if abs(number) not in magnitudes
+            )
     return HardcodeReport(passed=not found, hardcodes=found, cells_checked=checked)
 
 
@@ -141,6 +149,52 @@ def _load_formulas() -> ModuleType:
         ) from exc
     module: ModuleType = formulas
     return module
+
+
+def _stored_cells(ws: Worksheet) -> Iterator[Cell | MergedCell]:
+    """Visit loaded cells in row order without creating blanks up to a distant style."""
+    # Normal-mode openpyxl iter_rows() allocates the entire rectangle, even for values_only.
+    for coordinate in sorted(ws._cells):
+        yield ws._cells[coordinate]
+
+
+def _formula_sheet(ws: Worksheet) -> SimpleNamespace:
+    # ExcelModel.push flattens the rows and discards empty cells. Only this
+    # initial scan is sparse. finish() resolves ranges on the original sheets.
+    return SimpleNamespace(
+        title=ws.title,
+        array_formulae=ws.array_formulae,
+        iter_rows=lambda: (_stored_cells(ws),),
+    )
+
+
+def _input_cell(ws: Worksheet, ref: str) -> object:
+    """Reject ranges before openpyxl allocates every cell in them."""
+    key = ref.replace("$", "")
+    col, row, end_col, end_row = range_boundaries(key)
+    if not any((col, row, end_col, end_row)) or (":" not in key and col and row is not None):
+        return ws[key]  # Preserve openpyxl's empty-key and single-cell errors.
+    # A forward range crossing the sheet boundary fails at its first invalid row.
+    if end_row and end_row > MAX_ROW and row <= end_row and (not col or col <= end_col):
+        ws.cell(row=max(row, MAX_ROW + 1), column=1)
+    return None
+
+
+def _model_labels(ws: Worksheet) -> dict[object, int]:
+    """Keep the last row per label, including implicit blanks, in first-seen order."""
+    labels: dict[object, int] = {}
+    previous = 1
+    for cell in _stored_cells(ws):
+        if cell.column != 1 or cell.row < 2:
+            continue
+        if cell.row > previous + 1:
+            labels[None] = cell.row - 1
+        previous = cell.row
+        labels[cell.value] = previous
+    last_row = ws.max_row
+    if previous < last_row:
+        labels[None] = last_row
+    return labels
 
 
 def _period_label(value: object, freq: str | None) -> str:
@@ -201,18 +255,17 @@ def verify_workbook(
     for target, value in (inputs or {}).items():
         sheet, _, ref = target.rpartition("!")
         ws = sheets.get(sheet.strip("'").upper())
-        cell = ws[ref.replace("$", "")] if ws is not None and ref else None
-        # A range gives a tuple; a formula or empty cell is not an input.
+        cell = _input_cell(ws, ref) if ws is not None and ref else None
         if ws is None or not isinstance(cell, Cell) or cell.value is None or cell.data_type == "f":
             raise ValueError(f"input {target!r} is not an existing value cell")
         overrides[f"'[{path.name}]{ws.title.upper()}'!{cell.coordinate}"] = value
-    solution = formulas.ExcelModel().loads(str(path)).finish().calculate(inputs=overrides)
+    engine = formulas.ExcelModel()
+    book, context = engine.add_book(str(path))
+    engine.pushes(*(_formula_sheet(ws) for ws in book.worksheets), context=context)
+    solution = engine.finish().calculate(inputs=overrides)
 
     model_ws = wb["Model"]
-    labels = {
-        model_ws.cell(row=r, column=1).value: r
-        for r in range(2, model_ws.max_row + 1)
-    }
+    labels = _model_labels(model_ws)
 
     failures: list[str] = []
     max_dev = 0.0

@@ -20,7 +20,8 @@ def reconcile(
     (undefined when actual is 0), so its sign is the variance's: positive when
     the model is above the actual, also on a negative line such as a loss. A
     line is within tolerance when
-    ``|variance_pct| <= tolerance``, or when both values are 0.
+    ``|variance_pct| <= tolerance``, or when both values are 0. Both are
+    proportions, not percentages or dollars: 0.01 is 1 per cent of the actual.
     Operands, absolute variance and defined percentages must be finite;
     unsupported arithmetic raises ValueError identifying the line.
 

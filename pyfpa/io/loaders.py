@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from pyfpa.analysis.sku import Sku
 from pyfpa.cash13.scenarios import Scenario, check_scenarios
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.config.loader import _UniqueKeySafeLoader
+from pyfpa.io.atomic import staged_output
 
 
 def read_yaml(path: str | Path) -> Any:
@@ -45,8 +47,13 @@ def dump_yaml(data: Any) -> str:
 
 
 def write_yaml(path: str | Path, data: Any) -> None:
-    """Write `data` as UTF-8 YAML, preserving key order."""
-    Path(path).write_text(dump_yaml(data), encoding="utf-8")
+    """Write `data` as UTF-8 YAML atomically, preserving key order."""
+    payload = dump_yaml(data)
+    with staged_output(path) as staged:
+        with staged.open("w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
 
 
 def create_yaml(path: str | Path, data: Any) -> None:

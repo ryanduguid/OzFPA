@@ -27,9 +27,11 @@ const HELP: &str = "Usage: au-fpa-pack cash13-from-export [ROOT] --balance-sheet
        [--bas-cycle quarterly|monthly] [--lodgment-channel original|online|agent] [--december-agent-date]
        [--paygw-account NAME] [--paygw-withholder small|medium] [--deferred-bas-payer]
        [--payroll FILE] [--loans FILE] [--paid-invoices FILE --paid-receipts FILE]
+       [--receivables-account NAME] [--payables-account NAME]
 
 Opening balances must be dated the day before the forecast. Supply --balance-sheet-date for flat files.
-Repeat --bank-account, --bas-account and --paygw-account for each selected account.
+Repeat --bank-account, --bas-account, --paygw-account, --receivables-account and --payables-account
+for each selected account. The last 2 compare a control account with its aged listing.
 ROOT defaults to the current directory and identifies the workspace in the receipt.
 Input and output paths are relative to the current directory.
 The output must be a new .yaml or .yml file.";
@@ -42,6 +44,8 @@ const FLAGS: &[&str] = &[
     "--out",
     "--receivables",
     "--payables",
+    "--receivables-account",
+    "--payables-account",
     "--payroll",
     "--loans",
     "--paid-invoices",
@@ -110,6 +114,8 @@ impl<'a> Forecast<'a> {
             "--bank-account" => self.bank_accounts.push(value),
             "--bas-account" => self.bas_accounts.push(value),
             "--paygw-account" => self.tax.paygw_accounts.push(value.to_owned()),
+            "--receivables-account" => self.files.receivables_accounts.push(value.to_owned()),
+            "--payables-account" => self.files.payables_accounts.push(value.to_owned()),
             "--bas-cycle" => {
                 self.tax.bas_cycle = match value {
                     "quarterly" => BasCycle::Quarterly,

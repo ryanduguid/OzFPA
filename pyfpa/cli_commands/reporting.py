@@ -96,6 +96,8 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
             loans=args.loans,
             paid_invoices=args.paid_invoices,
             paid_receipts=args.paid_receipts,
+            receivables_accounts=args.receivables_account,
+            payables_accounts=args.payables_account,
         )
         write_cash13_config(args.out, config, summary["assumptions"])
     except (OSError, ValueError, OverflowError, yaml.YAMLError) as exc:
@@ -124,7 +126,7 @@ def command_cash13(args: argparse.Namespace) -> int:
         weekly = cash13_forecast(cfg)
         table = None if args.scenarios is None else compare_scenarios(cfg, load_cash13_scenarios(args.scenarios))
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table, overwrite=args.overwrite, notes=cfg.notes)
+        forecast_to_excel(weekly, out, table, overwrite=args.overwrite, notes=cfg.notes, cash13_config=cfg)
     except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as exc:
         return _failure("cash13", root, "invalid_cash13", str(exc))
     data = {"workbook_path": str(out), "weeks": cfg.weeks, "closing_cash": float(weekly["ending_cash"].iloc[-1]),

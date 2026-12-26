@@ -131,6 +131,8 @@ def _derive_config(root: Path, config: Path, out: Path, export: object) -> tuple
         bank_accounts=_account_names(export, "bank_accounts", required=True),
         bas_accounts=_account_names(export, "bas_accounts", required=False),
         paygw_accounts=_account_names(export, "paygw_accounts", required=False),
+        receivables_accounts=_account_names(export, "receivables_accounts", required=False),
+        payables_accounts=_account_names(export, "payables_accounts", required=False),
         window_start=window_start,
         weeks=weeks,
         balance_sheet_date=balance_sheet_date,
@@ -182,7 +184,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         write_cash13_config(config, cfg, derived["assumptions"])
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes)
+        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes, cash13_config=cfg)
     except Exception:
         if derived is not None:
             config.unlink(missing_ok=True)
@@ -296,6 +298,8 @@ _EXPORT_PROPERTIES = {
                                           "the report layout prints its own."},
     "receivables": _PATH,
     "payables": _PATH,
+    "receivables_accounts": {**_NAMES, "description": "Receivables control account codes or names to compare with the receivables export."},
+    "payables_accounts": {**_NAMES, "description": "Payables control account codes or names to compare with the payables export."},
     "paid_invoices": _PATH,
     "paid_receipts": _PATH,
     "bas_accounts": {**_NAMES, "description": "GST and PAYG liability account codes or names."},

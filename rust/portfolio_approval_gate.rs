@@ -251,7 +251,7 @@ pub fn record_screen_findings(
     updated.confidentiality_review.automated_checks = findings.to_vec();
     let mut yaml = serde_json::to_string_pretty(&updated).map_err(|error| error.to_string())?;
     yaml.push('\n');
-    fs::write(&path, yaml).map_err(|error| format!("{}: {error}", path.display()))
+    crate::portfolio::library::write_atomic_text(&path, &yaml)
 }
 
 fn check_contributors(approval: &PromotionApproval, support: &[String]) -> Result<(), String> {

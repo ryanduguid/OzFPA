@@ -132,6 +132,33 @@ fn debt_reforecast_and_non_finite_projection_are_refused() {
             .unwrap_err()
             .contains("opening_drawn, facility_draws or facility_repayments")
     );
+    let rate_reforecast_yaml = "forecast:\n  opening_cash: 100\n  weeks: 2\n  window_start: 2026-11-02\n  facility_limit: 500\n  facility_rate: 0.052\nactuals_by_week:\n  2026-11-02: {receipts: 0, disbursements: 0, ending_cash: 100}\npredicted: []\ninvoices: []\nreceipts: []\nopen_invoices: []\n";
+    assert!(
+        au_fpa_pack::reforecast_from_actuals(rate_reforecast_yaml)
+            .unwrap_err()
+            .contains("facility_rate")
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let cfg_path = folder.path().join("rate.yaml");
+    let out_path = folder.path().join("rate.xlsx");
+    fs::write(
+        &cfg_path,
+        "opening_cash: 100\nweeks: 2\nfacility_limit: 500\nopening_drawn: 200\nfacility_rate: 0.052\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "cash13-workbook",
+        cfg_path.to_str().unwrap(),
+        out_path.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let mut wb: Xlsx<_> = open_workbook(&out_path).unwrap();
+    let sheet = wb.worksheet_range("Forecast").unwrap();
+    assert_eq!(
+        sheet.get((0, 5)),
+        Some(&Data::String("facility_interest".into()))
+    );
+    assert_eq!(sheet.get((1, 5)), Some(&Data::Float(0.2)));
     let overflow = "opening_cash: 1e308\nweeks: 1\nfacility_limit: 1e308\nopening_drawn: 0\nfacility_draws: [{name: Overflow, amount: 1e308, start_week: 1}]\n";
     assert!(
         au_fpa_pack::cash13(overflow, None)
@@ -279,7 +306,88 @@ fn costs_that_are_not_derived_reach_the_workbook() {
     let sheet = workbook.worksheet_range("Notes").unwrap();
     assert_eq!(
         sheet.get_value((1, 0)).unwrap().to_string(),
-        "Payroll, super guarantee and other recurring costs are not derived: these exports do not date them, so add \
+        "When derived from exports as at 2026-09-30: Payroll, super guarantee and other recurring costs are not \
+         derived: these exports do not date them, so add \
          them to the config before relying on the forecast."
+    );
+}
+
+#[test]
+fn aged_tie_out_cli_flags_reach_the_workbook_and_reject_blank_names() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    fs::write(
+        file("balance.csv"),
+        "Code,Account,Amount\n090,Bank,5000\n610,Debtors,1000\n800,Creditors,-450\n",
+    )
+    .unwrap();
+    fs::write(
+        file("ar.csv"),
+        "Customer,Invoice,Due Date,Due\nA,1,2026-10-05,1250\n",
+    )
+    .unwrap();
+    fs::write(
+        file("ap.csv"),
+        "Supplier,Bill,Due Date,Due\nC,3,2026-10-05,450\n",
+    )
+    .unwrap();
+    let derived = run(&[
+        "cash13-from-export",
+        "--balance-sheet",
+        &file("balance.csv"),
+        "--balance-sheet-date",
+        "2026-09-30",
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-10-01",
+        "--receivables",
+        &file("ar.csv"),
+        "--receivables-account",
+        "610",
+        "--payables",
+        &file("ap.csv"),
+        "--payables-account",
+        "800",
+        "--out",
+        &file("cash.yaml"),
+    ]);
+    assert!(derived.status.success(), "{derived:?}");
+    let gap = "The aged receivables total 1250.00, but the balance of 610 as at 2026-09-30 is 1000.00. \
+               The listing is 250.00 higher: find the difference before relying on the forecast.";
+    let saved = run(&["cash13-workbook", &file("cash.yaml"), &file("cash.xlsx")]);
+    assert!(saved.status.success(), "{saved:?}");
+    let mut workbook: Xlsx<_> = open_workbook(file("cash.xlsx")).unwrap();
+    let sheet = workbook.worksheet_range("Notes").unwrap();
+    assert_eq!(sheet.get_value((1, 0)).unwrap().to_string(), gap);
+    let reply: serde_json::Value = serde_json::from_slice(&derived.stdout).unwrap();
+    let assumptions = reply["data"]["assumptions"].as_array().unwrap();
+    assert!(assumptions.iter().any(|entry| {
+        entry == "The aged payables total 450.00, which agrees with the balance of 800 as at 2026-09-30."
+    }));
+
+    let bad = run(&[
+        "cash13-from-export",
+        "--balance-sheet",
+        &file("balance.csv"),
+        "--balance-sheet-date",
+        "2026-09-30",
+        "--bank-account",
+        "090",
+        "--window-start",
+        "2026-10-01",
+        "--receivables",
+        &file("ar.csv"),
+        "--receivables-account",
+        "",
+        "--out",
+        &file("bad.yaml"),
+    ]);
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8_lossy(&bad.stdout);
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        format!("{stderr}{err}").contains("receivables_accounts cannot contain an empty or blank"),
+        "stdout={stderr} stderr={err}"
     );
 }

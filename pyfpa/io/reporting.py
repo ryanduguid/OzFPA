@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from openpyxl.utils import get_column_letter
 
 from pyfpa.io.atomic import staged_output
 
@@ -116,16 +117,100 @@ def _validate_excel_frame(frame: pd.DataFrame, *, nullable_columns: frozenset[st
                 _require_finite(value)
 
 
+def _excel_const(value: float) -> str:
+    """Format a finite numeric constant for an Excel formula."""
+    _require_finite(value)
+    if value == 0:
+        return "0"
+    return f"{float(value):.15g}".upper()
+
+
+def _require_cfg_const(value: Any, name: str, *, non_negative: bool = False) -> str:
+    if value is None:
+        raise ValueError(f"cash13_config.{name} is required for Excel formulas")
+    _require_finite(value)
+    if non_negative and value < 0:
+        raise ValueError(f"cash13_config.{name} must be non-negative")
+    return _excel_const(value)
+
+
+def _apply_debt_formulas(sheet: Any, rows: range, cols: dict[str, str], cfg: Any) -> None:
+    opening_drawn = _require_cfg_const(cfg.opening_drawn, "opening_drawn", non_negative=True)
+    limit = _require_cfg_const(cfg.facility_limit, "facility_limit", non_negative=True)
+    rate = (
+        _require_cfg_const(cfg.facility_rate, "facility_rate", non_negative=True)
+        if "facility_interest" in cols
+        else None
+    )
+    r_c, d_c = cols["receipts"], cols["disbursements"]
+    draw_c, repay_c = cols["facility_draws"], cols["facility_repayments"]
+    net_c, end_c = cols["net_cash"], cols["ending_cash"]
+    drawn_c, avail_c, head_c = cols["drawn_balance"], cols["available_facility"], cols["headroom"]
+    for r in rows:
+        prev_drawn = opening_drawn if r == 2 else f"{drawn_c}{r - 1}"
+        if rate is not None:
+            int_c = cols["facility_interest"]
+            sheet[f"{int_c}{r}"] = f"={prev_drawn}*{rate}/52"
+            sheet[f"{net_c}{r}"] = f"=({r_c}{r}-{d_c}{r}-{int_c}{r})+({draw_c}{r}-{repay_c}{r})"
+        else:
+            sheet[f"{net_c}{r}"] = f"=({r_c}{r}-{d_c}{r})+({draw_c}{r}-{repay_c}{r})"
+        sheet[f"{drawn_c}{r}"] = f"={prev_drawn}+{draw_c}{r}-{repay_c}{r}"
+        sheet[f"{avail_c}{r}"] = f"={limit}-{drawn_c}{r}"
+        sheet[f"{head_c}{r}"] = f"={end_c}{r}+{avail_c}{r}"
+
+
+def _apply_plain_formulas(sheet: Any, rows: range, cols: dict[str, str], cfg: Any) -> None:
+    r_c, d_c = cols["receipts"], cols["disbursements"]
+    net_c, end_c = cols["net_cash"], cols["ending_cash"]
+    limit = (
+        _require_cfg_const(cfg.facility_limit, "facility_limit", non_negative=True)
+        if "headroom" in cols
+        else None
+    )
+    for r in rows:
+        sheet[f"{net_c}{r}"] = f"={r_c}{r}-{d_c}{r}"
+        if limit is not None:
+            sheet[f"{cols['headroom']}{r}"] = f"={end_c}{r}+{limit}"
+
+
+def _apply_cash13_formulas(sheet: Any, forecast_df: pd.DataFrame, cfg: Any) -> None:
+    """Write recalculating Excel formulas for derived 13-week Forecast columns."""
+    cols = {str(name): get_column_letter(idx) for idx, name in enumerate(forecast_df.columns, start=2)}
+    rows = range(2, len(forecast_df) + 2)
+    opening_cash = _require_cfg_const(cfg.opening_cash, "opening_cash")
+    floor = (
+        _require_cfg_const(cfg.min_liquidity, "min_liquidity", non_negative=True)
+        if "min_liquidity_breach" in cols
+        else None
+    )
+    if "drawn_balance" in cols:
+        _apply_debt_formulas(sheet, rows, cols, cfg)
+    else:
+        _apply_plain_formulas(sheet, rows, cols, cfg)
+    net_c, end_c = cols["net_cash"], cols["ending_cash"]
+    for r in rows:
+        prev_cash = opening_cash if r == 2 else f"{end_c}{r - 1}"
+        sheet[f"{end_c}{r}"] = f"={prev_cash}+{net_c}{r}"
+    if floor is not None:
+        liq_c = cols.get("headroom", end_c)
+        breach_c = cols["min_liquidity_breach"]
+        for r in rows:
+            sheet[f"{breach_c}{r}"] = f"=ROUND({liq_c}{r},2)<ROUND({floor},2)"
+
+
 def forecast_to_excel(
     forecast_df: pd.DataFrame, path: str | Path, comparison: pd.DataFrame | None = None,
-    *, overwrite: bool = True, notes: Sequence[str] = (),
+    *, overwrite: bool = True, notes: Sequence[str] = (), cash13_config: Any = None,
 ) -> None:
     """Write a forecast DataFrame to an .xlsx workbook (sheet 'Forecast').
 
-    A scenario `comparison` from `compare_scenarios` adds a 'Scenarios' sheet with one
-    row a scenario, each list of weeks written as comma-separated numbers. Any `notes`
-    fill a 'Notes' sheet, one a row. An existing file is replaced unless `overwrite`
-    is false."""
+    When `cash13_config` is provided, derived Forecast columns (`net_cash`,
+    `ending_cash`, `facility_interest`, `drawn_balance`, `available_facility`,
+    `headroom` and `min_liquidity_breach`) are written as recalculating Excel
+    formulas. A scenario `comparison` from `compare_scenarios` adds a 'Scenarios'
+    sheet with one row a scenario, each list of weeks written as comma-separated
+    numbers. Any `notes` fill a 'Notes' sheet, one a row. An existing file is
+    replaced unless `overwrite` is false."""
     # The stream carries no suffix, so pandas always writes xlsx bytes.
     if Path(path).suffix.lower() != ".xlsx":
         raise ValueError(f"forecast_to_excel writes .xlsx only, not {Path(path).name}")
@@ -134,11 +219,13 @@ def forecast_to_excel(
         _validate_excel_frame(comparison, nullable_columns=_NULLABLE_COMPARISON_COLUMNS)
     with staged_output(path, overwrite=overwrite) as staged:
         with staged.open("wb") as stream:
-            if comparison is None and not notes:
+            if comparison is None and not notes and cash13_config is None:
                 forecast_df.to_excel(stream, sheet_name="Forecast")
                 return
             with pd.ExcelWriter(stream, engine="openpyxl") as writer:
                 forecast_df.to_excel(writer, sheet_name="Forecast")
+                if cash13_config is not None:
+                    _apply_cash13_formulas(writer.sheets["Forecast"], forecast_df, cash13_config)
                 if comparison is not None:
                     comparison.map(
                         lambda cell: ", ".join(map(str, cell)) if isinstance(cell, list) else cell

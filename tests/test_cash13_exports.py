@@ -781,7 +781,7 @@ def test_read_aged_export_optional_and_required_invoice_date(tmp_path):
         read_aged_export(bad_order)
 
 
-def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_fallback_customer: bool = True) -> tuple[Path, Path]:
+def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True) -> tuple[Path, Path]:
     inv_rows = ["invoice,customer,issued_on,due_on,amount" if include_due_on else "invoice,customer,issued_on,amount"]
     rec_rows = ["invoice,received_on,amount"]
     for i, late in enumerate([2, 4, 6, 8, 10, 12]):
@@ -793,9 +793,7 @@ def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_
         else:
             inv_rows.append(f"P-V-{i},Varrock,{issued.isoformat()},1000.00")
         rec_rows.append(f"P-V-{i},{cleared.isoformat()},1000.00")
-    if include_fallback_customer:
-        # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
-        pass
+    # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
     inv_path = tmp_path / "paid_invoices.csv"
     rec_path = tmp_path / "paid_receipts.csv"
     inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
@@ -841,7 +839,7 @@ def test_paid_history_receivables_prediction_and_validation(tmp_path):
         _lumbridge(paid_invoices=paid_inv)
     with pytest.raises(ValueError, match="require a receivables export"):
         _lumbridge(receivables=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
-    no_due_inv, _ = _write_paid_history(tmp_path / "nodue" if False else tmp_path, include_due_on=False)
+    no_due_inv, _ = _write_paid_history(tmp_path, include_due_on=False)
     with pytest.raises(ValueError, match="paid_invoices needs a due_on column"):
         _lumbridge(receivables=aged_no_fb, paid_invoices=no_due_inv, paid_receipts=paid_rec)
     empty_csv = _csv(tmp_path, "", "empty.csv")
@@ -898,10 +896,137 @@ def test_the_costs_that_are_not_derived_reach_the_briefing_and_the_workbook(tmp_
     assert json.loads(derived.stdout)["data"]["assumptions"][-1] == missing
     config = ("--config", str(tmp_path / "cash.yaml"))
     assert run_cli("cash13", str(tmp_path), *config, "--out", str(tmp_path / "a.xlsx")).returncode == 0
-    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", missing]
+    note = f"When derived from exports as at 2026-09-30: {missing}"
+    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", note]
     assert run_cli("cash13-briefing", str(tmp_path), *config, "--out", str(tmp_path / "a.html")).returncode == 0
-    assert f"<li>{missing}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
+    assert f"<li>{note}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
 
+
+def test_aged_listings_that_agree_with_the_ledger_say_so():
+    config, summary = _lumbridge(receivables_accounts=["620"], payables_accounts=["Accounts Payable"])
+    assert summary["assumptions"][-3:-1] == [
+        "The aged receivables total 66000.00, which agrees with the balance of 620 as at 2026-09-30.",
+        "The aged payables total 13200.00, which agrees with the balance of Accounts Payable as at 2026-09-30.",
+    ]
+    assert len(config.notes) == 1
+
+
+@pytest.mark.parametrize(("ledger", "found"), [
+    ("66250", "66250.00. The listing is 250.00 lower"),
+    ("65750", "65750.00. The listing is 250.00 higher"),
+])
+def test_an_aged_listing_gap_reaches_the_briefing_and_the_workbook(tmp_path, run_cli, ledger, found):
+    sheet = _csv(tmp_path, f"Code,Account,Amount\n090,Bank,30000\n620,Debtors,{ledger}\n", "bs.csv")
+    config = tmp_path / "cash.yaml"
+    derived = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(sheet), "--bank-account", "090",
+        "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30", "--receivables",
+        str(DATA / "aged-receivables.csv"), "--receivables-account", "620", "--out", str(config))
+    assert derived.returncode == 0, derived.stdout
+    gap = (f"The aged receivables total 66000.00, but the balance of 620 as at 2026-09-30 is {found}: find the "
+           "difference before relying on the forecast.")
+    assert gap in json.loads(derived.stdout)["data"]["assumptions"]
+    for command, name in (("cash13", "a.xlsx"), ("cash13-briefing", "a.html")):
+        result = run_cli(command, str(tmp_path), "--config", str(config), "--out", str(tmp_path / name))
+        assert result.returncode == 0, result.stdout
+    assert load_workbook(tmp_path / "a.xlsx")["Notes"]["A2"].value == gap
+    assert f"<li>{gap}</li>" in (tmp_path / "a.html").read_text(encoding="utf-8")
+
+
+def test_control_accounts_need_a_listing_and_a_ledger_row(folder, tmp_path, run_cli):
+    config, summary = _lumbridge()
+    assert summary["assumptions"][-3:-1] == [
+        f"The aged {kind} were not compared with the ledger, because no {kind} control account was named."
+        for kind in ("receivables", "payables")
+    ]
+    assert len(config.notes) == 1
+    with pytest.raises(ValueError, match="payables_accounts needs an aged payables export to compare"):
+        _lumbridge(payables=None, payables_accounts=["800"])
+    with pytest.raises(ValueError, match="receivables_accounts cannot contain an empty or blank"):
+        _lumbridge(receivables_accounts=[""])
+    with pytest.raises(ValueError, match="payables_accounts cannot contain an empty or blank"):
+        _lumbridge(payables_accounts=["   "])
+    with pytest.raises(ValueError, match="receivables account '999' is not an account code or name"):
+        _lumbridge(receivables_accounts=["999"])
+    export = EXPORT | {"receivables_accounts": ["620"], "payables_accounts": ["710"]}
+    data = _call(folder, "cash13_workbook", {"config": "c.yaml", "out": "c.xlsx", "export": export})["structuredContent"]
+    assert data["notes"][0].startswith("The aged payables total 13200.00, but the balance of 710 as at 2026-09-30 is "
+                                       "-12000.00. The listing is 25200.00 higher")
+    sheet = _csv(tmp_path, "Code,Account,Amount\n090,Bank,30000\n800,Creditors,0\n", "bs.csv")
+    pay_cli = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(sheet), "--bank-account", "090",
+        "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30",
+        "--payables", str(DATA / "aged-payables.csv"), "--payables-account", "800",
+        "--out", str(tmp_path / "pay.yaml"),
+    )
+    assert pay_cli.returncode == 0, pay_cli.stdout
+    pay_assumptions = json.loads(pay_cli.stdout)["data"]["assumptions"]
+    assert ("The aged payables total 13200.00, but the balance of 800 as at 2026-09-30 is 0.00. "
+            "The listing is 13200.00 higher: find the difference before relying on the forecast.") in pay_assumptions
+    bad_cli = run_cli(
+        "cash13-from-export", str(tmp_path), "--balance-sheet", str(sheet), "--bank-account", "090",
+        "--window-start", "2026-10-01", "--balance-sheet-date", "2026-09-30",
+        "--payables", str(DATA / "aged-payables.csv"), "--payables-account", "",
+        "--out", str(tmp_path / "bad.yaml"),
+    )
+    assert bad_cli.returncode == 1
+    assert "payables_accounts cannot contain an empty or blank" in bad_cli.stdout
+
+
+def test_aged_tie_out_report_layout_rounding_and_single_read(tmp_path, monkeypatch):
+    from pyfpa.cash13 import exports as exports_mod
+
+    report = _csv(
+        tmp_path,
+        "Balance Sheet\nFabricated Pty Ltd\nAs at 30 September 2026\n\n,Account,30 Sep 2026\n\nAssets\n"
+        ",Bank,\n,Business Bank Account (090),\"1,000.00\"\n,Total Bank,\"1,000.00\"\nLiabilities\n"
+        ",Accounts Payable (800),\"450.00\"\n,Total Liabilities,\"450.00\"\n",
+        "report.csv",
+    )
+    ap = _csv(tmp_path, "Supplier,Bill,Due Date,Due\nS,1,2026-10-05,700.00\n", "ap.csv")
+    calls: list[Path] = []
+    real_reader = exports_mod.read_aged_export
+
+    def counting_reader(path, **kwargs):
+        calls.append(Path(path))
+        return real_reader(path, **kwargs)
+
+    monkeypatch.setattr(exports_mod, "read_aged_export", counting_reader)
+    config, summary = cash13_config_from_exports(
+        balance_sheet=report, bank_accounts=["090"], window_start=START,
+        payables=ap, payables_accounts=["800"],
+    )
+    assert calls == [ap]
+    assert config.notes[0] == (
+        "The aged payables total 700.00, but the balance of 800 as at 2026-09-30 is 450.00. "
+        "The listing is 250.00 higher: find the difference before relying on the forecast."
+    )
+    assert summary["assumptions"][-2] == config.notes[0]
+
+    for listed, ledger, agrees, expected in (
+        ("100.004", "99.996", True, "The aged receivables total 100.00, which agrees with the balance of 620 as at 2026-09-30."),
+        ("100.015", "100.01", False, "The aged receivables total 100.02, but the balance of 620 as at 2026-09-30 is 100.01. The listing is 0.01 higher: find the difference before relying on the forecast."),
+    ):
+        sheet = _csv(tmp_path, f"Code,Account,Amount\n090,Bank,1000\n620,Debtors,{ledger}\n", "bs_r.csv")
+        ar = _csv(tmp_path, f"Customer,Invoice,Due Date,Due\nA,1,2026-10-05,{listed}\n", "ar_r.csv")
+        calls.clear()
+        cfg, sum_ = cash13_config_from_exports(
+            balance_sheet=sheet, bank_accounts=["090"], window_start=START,
+            balance_sheet_date=date(2026, 9, 30), receivables=ar, receivables_accounts=["620"],
+        )
+        assert calls == [ar]
+        assert sum_["assumptions"][-2] == expected
+        assert (len(cfg.notes) == 1) is agrees
+
+    paid_inv, paid_rec = _write_paid_history(tmp_path)
+    calls.clear()
+    cfg_h, _ = cash13_config_from_exports(
+        balance_sheet=DATA / "xero_bs.csv", bank_accounts=["090"], window_start=START,
+        balance_sheet_date=date(2026, 9, 30), receivables=DATA / "aged-receivables.csv",
+        paid_invoices=paid_inv, paid_receipts=paid_rec, receivables_accounts=["620"],
+    )
+    assert calls == [DATA / "aged-receivables.csv"]
+    assert len(cfg_h.notes) == 1
 
 
 def test_cli_cash13_from_export_with_new_flags_and_bad_yaml(tmp_path, run_cli):

@@ -4,10 +4,11 @@ pub(super) fn forecasts(rows: &mut Vec<Value>) {
     let sample = include_str!("../../rust/payroll-forecast.yaml");
     rows.push(json!(["payroll-forecast", sample, null]));
     for state in ["NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] {
-        // The Rust forecast refuses wages above a taper or further rate.
         let salaries = match state {
-            "VIC" => [0, 900_000, 1_600_000, 2_700_000],
-            "QLD" | "WA" | "TAS" => [0, 600_000, 800_000, 900_000],
+            "VIC" => [0, 900_000, 3_500_000, 12_000_000],
+            "QLD" => [0, 1_500_000, 7_000_000, 12_000_000],
+            "WA" => [0, 1_500_000, 4_000_000, 8_000_000],
+            "TAS" => [0, 1_500_000, 2_500_000, 5_000_000],
             _ => [0, 900_000, 1_600_000, 3_600_000],
         };
         for salary in salaries {

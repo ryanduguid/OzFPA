@@ -263,14 +263,98 @@ def test_repayment_edges_clamp_float_drift_and_refuse_over_repayment_and_overflo
         cash13_forecast(over)
     # Non-finite overflow in debt projection raises ValueError.
     overflow = Cash13Config(
-        opening_cash=0.0,
+        opening_cash=1e308,
         weeks=1,
-        facility_limit=500.0,
-        opening_drawn=1e308,
+        facility_limit=1e308,
+        opening_drawn=0.0,
         facility_draws=[WeeklyFlow(name="Huge", amount=1e308, start_week=1)],
     )
     with pytest.raises(ValueError, match="non-finite"):
         cash13_forecast(overflow)
+
+
+def test_drawn_debt_rejects_opening_and_scheduled_draws_above_facility_limit():
+    # Exact full draw at opening is allowed (available_facility == 0.0).
+    exact_open = Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, opening_drawn=500.0)
+    assert cash13_forecast(exact_open)["available_facility"].tolist() == [0.0]
+
+    # Opening drawn above facility_limit is refused at validation.
+    with pytest.raises(ValueError, match="opening_drawn exceeds facility_limit"):
+        Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, opening_drawn=600.0)
+
+    # Scheduled draw exceeding facility_limit by even 1 cent raises ValueError.
+    over_draw = Cash13Config(
+        opening_cash=100.0,
+        weeks=2,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_draws=[WeeklyFlow(name="Too big", amount=300.01, start_week=2)],
+    )
+    with pytest.raises(ValueError, match="facility draws exceed facility_limit in week 2"):
+        cash13_forecast(over_draw)
+
+    # Cent-exact draws hitting facility_limit with float drift clamp cleanly to facility_limit.
+    drift_limit = Cash13Config(
+        opening_cash=100.0,
+        weeks=1,
+        facility_limit=1000.30,
+        opening_drawn=0.0,
+        facility_draws=[
+            WeeklyFlow(name="Draw A", amount=1000.10, start_week=1),
+            WeeklyFlow(name="Draw B", amount=0.20, start_week=1),
+        ],
+    )
+    df = cash13_forecast(drift_limit)
+    assert df["drawn_balance"].tolist() == [1000.30]
+    assert df["available_facility"].tolist() == [0.0]
+
+
+def test_facility_rate_deducts_weekly_interest_and_interacts_with_liquidity_policy():
+    # Rate 0.052 -> 0.001 per week (exact):
+    # W1: opening_drawn 200 -> interest 0.20; draw 100 -> cash 199.80, drawn 300, avail 200, headroom 399.80.
+    # W2: opening_drawn 300 -> interest 0.30; repay 50 -> cash 149.50, drawn 250, avail 250, headroom 399.50.
+    cfg = Cash13Config(
+        opening_cash=100.0,
+        weeks=2,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_rate=0.052,
+        facility_draws=[WeeklyFlow(name="Draw", amount=100.0, start_week=1)],
+        facility_repayments=[WeeklyFlow(name="Repay", amount=50.0, start_week=2)],
+    )
+    df = cash13_forecast(cfg)
+    assert df["facility_interest"].tolist() == pytest.approx([0.20, 0.30])
+    assert df["net_cash"].tolist() == pytest.approx([99.80, -50.30])
+    assert df["ending_cash"].tolist() == pytest.approx([199.80, 149.50])
+    assert df["drawn_balance"].tolist() == pytest.approx([300.0, 250.0])
+    assert df["headroom"].tolist() == pytest.approx([399.80, 399.50])
+
+    # Auto-draw covers an interest outflow that pushes cash below min_cash.
+    auto_cfg = Cash13Config(
+        opening_cash=50.0,
+        weeks=1,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_rate=0.052,
+        min_cash=50.0,
+        auto_draw=True,
+    )
+    auto_df = cash13_forecast(auto_cfg)
+    assert auto_df["facility_interest"].tolist() == pytest.approx([0.20])
+    assert auto_df["auto_draws"].tolist() == pytest.approx([0.20])
+    assert auto_df["ending_cash"].tolist() == pytest.approx([50.0])
+    assert auto_df["drawn_balance"].tolist() == pytest.approx([200.20])
+
+    # Zero facility_rate still emits the facility_interest column with 0.0.
+    zero_df = cash13_forecast(Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, facility_rate=0.0))
+    assert zero_df["facility_interest"].tolist() == [0.0]
+
+    # Validation: requires facility_limit and finite number in [0, 1].
+    with pytest.raises(ValueError, match="facility_rate needs a facility_limit"):
+        Cash13Config(opening_cash=100.0, facility_rate=0.08)
+    for bad_rate in (-0.01, 1.01, True, "0.08", float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            Cash13Config.model_validate({"opening_cash": 100.0, "facility_limit": 500.0, "facility_rate": bad_rate})
 
 
 def test_debt_fields_require_facility_limit_and_valid_numbers():

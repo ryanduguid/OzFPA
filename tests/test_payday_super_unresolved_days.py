@@ -131,9 +131,10 @@ def test_super_left_out_at_opening_is_shown_in_every_output(tmp_path, run_cli, p
     [item] = data["payroll"]["unresolved_due_dates"]
     assert item["amount"] == 750 and item["treated_as_paid_before_opening"] is True
 
+    missing = f"When derived from exports as at {day_before}: {LOANS_NOT_DERIVED}"
     built = run_cli("cash13", str(tmp_path), "--config", str(tmp_path / "cash.yaml"), "--out", str(tmp_path / "a.xlsx"))
-    assert json.loads(built.stdout)["data"]["notes"] == [note, LOANS_NOT_DERIVED]
-    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", note, LOANS_NOT_DERIVED]
+    assert json.loads(built.stdout)["data"]["notes"] == [note, missing]
+    assert [row[0] for row in load_workbook(tmp_path / "a.xlsx")["Notes"].values] == ["note", note, missing]
 
     briefing = run_cli(
         "cash13-briefing", str(tmp_path), "--config", str(tmp_path / "cash.yaml"), "--out", str(tmp_path / "a.html"))
@@ -143,9 +144,9 @@ def test_super_left_out_at_opening_is_shown_in_every_output(tmp_path, run_cli, p
     export = {"balance_sheet": "balance.csv", "bank_accounts": ["090"], "window_start": opening,
               "balance_sheet_date": day_before, "payroll": [staff]}
     reply = call_mcp_tool(tmp_path, "cash13_workbook", {"config": "mcp.yaml", "out": "b.xlsx", "export": export})
-    assert reply["structuredContent"]["notes"] == [note, LOANS_NOT_DERIVED]
+    assert reply["structuredContent"]["notes"] == [note, missing]
     assert note in reply["structuredContent"]["derived"]["assumptions"]
-    assert [row[0] for row in load_workbook(tmp_path / "b.xlsx")["Notes"].values] == ["note", note, LOANS_NOT_DERIVED]
+    assert [row[0] for row in load_workbook(tmp_path / "b.xlsx")["Notes"].values] == ["note", note, missing]
 
 
 def test_a_configuration_without_notes_stays_readable_by_older_versions():

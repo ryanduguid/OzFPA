@@ -272,12 +272,41 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100 --profile minimal --component rustfmt,clippy,llvm-tools-preview
+      # Configure rust-lld before Swatinem/rust-cache so its key hashes the linker.
+      - name: Configure rust-lld linker
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          lld="$(cygpath -w "$(rustc --print sysroot | tr -d '\r')/lib/rustlib/$host/bin")\\rust-lld.exe"
+          if [[ "$host" == "x86_64-pc-windows-msvc" && -f "$lld" ]]; then
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" >> "$GITHUB_ENV"
+            echo "Using rust-lld at $lld"
+          else
+            echo "rust-lld not found for $host; falling back to default MSVC linker."
+          fi
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          workspaces: |
+            .
+            tools/driver-fetch
+            .github/mutation-score
+          cache-bin: ${{ runner.os != 'Windows' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Pull requests skip full LTO for faster compilation; set after rust-cache
+      # so PRs still restore main's cache whilst main keeps Cargo.toml lto = true.
+      - name: Use fast release profile on pull requests
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=false"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
       - name: Install the pinned audit and coverage tools
         if: runner.os == 'Linux'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-audit@0.23.0,cargo-llvm-cov@0.9.2
           fallback: none
@@ -305,12 +334,15 @@ jobs:
           version: "0.13.5"
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           prune-cache: true
+      # Run the already-compiled debug test harness against the release binary
+      # built above, avoiding a second full-LTO link of tests/python_tables.rs.
       - name: Compare the Rust cash commands with Python
         env:
           PYTHONPATH: ${{ github.workspace }}
+          AU_FPA_PACK_BIN: ${{ format('{0}/target/release/au-fpa-pack{1}', github.workspace, runner.os == 'Windows' && '.exe' || '') }}
         run: |
           uv sync --locked --no-install-project --no-build
-          uv run --no-sync --no-build cargo test --locked --release --test python_tables checkout -- --ignored
+          uv run --no-sync --no-build cargo test --locked --test python_tables checkout -- --ignored
       - name: Measure Rust coverage
         if: runner.os == 'Linux'
         run: cargo llvm-cov --locked --all-targets --ignore-filename-regex 'rust/tests[.]rs$' --lcov --output-path cash.lcov
@@ -387,7 +419,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cash-coverage
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           files: coverage-codecov.xml,cash.lcov
