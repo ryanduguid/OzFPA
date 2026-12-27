@@ -192,6 +192,17 @@ fn collections_rank_ties_and_reset_between_debtors() {
 }
 
 #[test]
+fn collecting_sooner_only_helps_when_the_receipt_enters_the_window() {
+    let source = RECEIVABLES
+        .replace("window_end: 2026-10-14", "window_end: 2026-10-03")
+        .replace("days_sooner: [7, 14]", "days_sooner: [1, 7]");
+    let rows = collections(&source).unwrap().levers;
+    // A pays on 10 October. Only a week earlier covers the rent on 3 October.
+    assert_eq!((rows[0].floor_after, rows[0].gain), (-70.0, 0.0));
+    assert_eq!((rows[2].floor_after, rows[2].gain), (30.0, 100.0));
+}
+
+#[test]
 fn collections_clip_to_start_and_due_even_across_the_window() {
     let result = collections(
         r#"

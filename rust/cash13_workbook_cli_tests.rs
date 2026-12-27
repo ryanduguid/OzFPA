@@ -396,7 +396,7 @@ fn aged_tie_out_cli_flags_reach_the_workbook_and_reject_blank_names() {
 fn liquidity_floor_and_automatic_draws_reach_the_receipt_and_both_sheets() {
     let folder = tempfile::tempdir().unwrap();
     let file = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
-    // Rent of 150 a week draws 50 in week 1 and the last 100 in week 2, so headroom runs 150, 0, -150.
+    // Rent of 150 a week draws 50 in week 1 and the last 50 in week 2, so headroom runs 150, 0, -150.
     fs::write(
         file("inputs.yaml"),
         "opening_cash: 200\nweeks: 3\nfacility_limit: 100\nmin_cash: 100\nauto_draw: true\nmin_liquidity: 100\n\
