@@ -17,7 +17,8 @@ use crate::workbook_output::{
     ExportResult, check_output, destination_with_missing_parents, save_workbook,
 };
 use crate::{
-    Config, Facility, Forecast, MonthlyTable, Summary, cash13_with_config, monthly::month_start,
+    Config, Facility, Forecast, LiquidityCovenant, MonthlyTable, Summary, cash13_with_config,
+    monthly::month_start,
 };
 
 /// The saved workbook, base results and requested scenario comparison.
@@ -34,7 +35,8 @@ pub struct Cash13Workbook {
     pub notes: Vec<String>,
 }
 
-/// Base cash trough and breach weeks, plus capacity when a facility is present.
+/// Base cash trough and breach weeks, plus capacity when a facility is present and
+/// floor breaches when the configuration sets `min_liquidity`.
 #[derive(Debug, Serialize)]
 pub struct Cash13Runway {
     pub min_cash: f64,
@@ -43,6 +45,8 @@ pub struct Cash13Runway {
     pub negative_weeks: Vec<usize>,
     #[serde(flatten)]
     pub facility: Option<Facility>,
+    #[serde(flatten)]
+    pub liquidity_covenant: Option<LiquidityCovenant>,
 }
 
 impl From<&Summary> for Cash13Runway {
@@ -53,6 +57,7 @@ impl From<&Summary> for Cash13Runway {
             first_negative_week: base.first_negative_week,
             negative_weeks: base.negative_weeks.clone(),
             facility: base.facility.clone(),
+            liquidity_covenant: base.liquidity_covenant.clone(),
         }
     }
 }
@@ -184,6 +189,9 @@ fn check_scenarios(scenarios: &[Summary]) -> ExportResult<()> {
         if s.facility.is_some() != first.facility.is_some() {
             return Err("scenario facility columns must match".into());
         }
+        if s.liquidity_covenant.is_some() != first.liquidity_covenant.is_some() {
+            return Err("scenario liquidity columns must match".into());
+        }
         if !s.min_cash.is_finite()
             || !s.ending_cash.is_finite()
             || s.facility
@@ -192,14 +200,16 @@ fn check_scenarios(scenarios: &[Summary]) -> ExportResult<()> {
         {
             return Err("financial reporting values must be finite numbers".into());
         }
-        u32::try_from(s.min_week)?;
-        if let Some(week) = s.first_negative_week {
-            u32::try_from(week)?;
-        }
-        if let Some(week) = s
-            .facility
-            .as_ref()
-            .and_then(|f| f.first_headroom_breach_week)
+        let facility = s.facility.as_ref();
+        let covenant = s.liquidity_covenant.as_ref();
+        for week in [
+            Some(s.min_week),
+            s.first_negative_week,
+            facility.and_then(|f| f.first_headroom_breach_week),
+            covenant.and_then(|c| c.first_min_liquidity_breach_week),
+        ]
+        .into_iter()
+        .flatten()
         {
             u32::try_from(week)?;
         }
@@ -317,59 +327,65 @@ pub(crate) fn build_workbook(
 
 fn scenarios_sheet(sheet: &mut Worksheet, scenarios: &[Summary]) -> Result<(), XlsxError> {
     sheet.set_name("Scenarios")?;
-    sheet.write_row(
-        0,
-        0,
-        [
-            "scenario",
-            "min_cash",
-            "min_week",
-            "first_negative_week",
-            "negative_weeks",
-        ],
-    )?;
-    let ending = if scenarios[0].facility.is_some() {
-        sheet.write_row(
-            0,
-            5,
-            [
-                "min_headroom",
-                "first_headroom_breach_week",
-                "headroom_breach_weeks",
-            ],
-        )?;
-        8
-    } else {
-        5
-    };
-    sheet.write_string(0, ending, "ending_cash")?;
+    let mut names = vec![
+        "scenario",
+        "min_cash",
+        "min_week",
+        "first_negative_week",
+        "negative_weeks",
+    ];
+    if scenarios[0].facility.is_some() {
+        names.extend([
+            "min_headroom",
+            "first_headroom_breach_week",
+            "headroom_breach_weeks",
+        ]);
+    }
+    if scenarios[0].liquidity_covenant.is_some() {
+        names.extend([
+            "first_min_liquidity_breach_week",
+            "min_liquidity_breach_weeks",
+        ]);
+    }
+    names.push("ending_cash");
+    sheet.write_row(0, 0, names)?;
     for (index, scenario) in scenarios.iter().enumerate() {
-        scenario_row(sheet, index as u32 + 1, ending, scenario)?;
+        scenario_row(sheet, index as u32 + 1, scenario)?;
     }
     Ok(())
 }
 
-fn scenario_row(
-    sheet: &mut Worksheet,
-    row: u32,
-    ending: u16,
-    scenario: &Summary,
-) -> Result<(), XlsxError> {
+fn scenario_row(sheet: &mut Worksheet, row: u32, scenario: &Summary) -> Result<(), XlsxError> {
     sheet.write_string(row, 0, &scenario.scenario)?;
     sheet.write_number(row, 1, workbook_number(scenario.min_cash))?;
     sheet.write_number(row, 2, scenario.min_week as u32)?;
-    if let Some(week) = scenario.first_negative_week {
-        sheet.write_number(row, 3, week as u32)?;
-    }
-    write_weeks(sheet, row, 4, &scenario.negative_weeks)?;
+    let first = scenario.first_negative_week;
+    write_weeks(sheet, row, 3, first, &scenario.negative_weeks)?;
+    let mut column = 5;
     if let Some(facility) = &scenario.facility {
-        sheet.write_number(row, 5, workbook_number(facility.min_headroom))?;
-        if let Some(week) = facility.first_headroom_breach_week {
-            sheet.write_number(row, 6, week as u32)?;
-        }
-        write_weeks(sheet, row, 7, &facility.headroom_breach_weeks)?;
+        sheet.write_number(row, column, workbook_number(facility.min_headroom))?;
+        let first = facility.first_headroom_breach_week;
+        write_weeks(
+            sheet,
+            row,
+            column + 1,
+            first,
+            &facility.headroom_breach_weeks,
+        )?;
+        column += 3;
     }
-    sheet.write_number(row, ending, workbook_number(scenario.ending_cash))?;
+    if let Some(covenant) = &scenario.liquidity_covenant {
+        let first = covenant.first_min_liquidity_breach_week;
+        write_weeks(
+            sheet,
+            row,
+            column,
+            first,
+            &covenant.min_liquidity_breach_weeks,
+        )?;
+        column += 2;
+    }
+    sheet.write_number(row, column, workbook_number(scenario.ending_cash))?;
     Ok(())
 }
 
@@ -381,19 +397,24 @@ fn workbook_number(value: f64) -> f64 {
     if rounded.is_finite() { rounded } else { value }
 }
 
+/// The first week as a number, then every week as text in the next column.
 fn write_weeks(
     sheet: &mut Worksheet,
     row: u32,
     column: u16,
+    first: Option<usize>,
     weeks: &[usize],
 ) -> Result<(), XlsxError> {
+    if let Some(week) = first {
+        sheet.write_number(row, column, week as u32)?;
+    }
     if !weeks.is_empty() {
         let text = weeks
             .iter()
             .map(usize::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        sheet.write_string(row, column, text)?;
+        sheet.write_string(row, column + 1, text)?;
     }
     Ok(())
 }

@@ -409,3 +409,41 @@ fn monthly_export_dates_its_inputs_in_the_zone_that_tz_names() {
         assert_eq!(receipt["inputs_updated"], expected, "{seconds} {zone}");
     }
 }
+
+#[test]
+fn exported_fixed_costs_escalate_every_12_months() {
+    use calamine::{Data, Reader, Xlsx, open_workbook};
+
+    let folder = tempfile::tempdir().unwrap();
+    let target = folder.path().join("model.xlsx");
+    let config = include_str!("model.yaml")
+        .replace("horizon_months: 3", "horizon_months: 25")
+        .replace(
+            "monthly_amount: 300}",
+            "monthly_amount: 300, escalation_rate: 0.04}",
+        )
+        .replace("monthly_principal: 100", "monthly_principal: 1");
+    au_fpa_pack::model_to_excel(&config, &target, None).unwrap();
+    assert!(au_fpa_pack::verify_structure(&target).unwrap().passed);
+
+    let mut book: Xlsx<_> = open_workbook(&target).unwrap();
+    let inputs = book.worksheet_range("Assumptions").unwrap();
+    let rate = inputs
+        .rows()
+        .find(|row| row[0] == Data::String("opex_escalation_1".into()))
+        .unwrap();
+    assert_eq!(rate[1], Data::Float(0.04));
+    let model = book.worksheet_formula("Model").unwrap();
+    let cells: Vec<_> = model
+        .cells()
+        .filter(|(_, _, formula)| formula.starts_with("opex_amount_1"))
+        .map(|(_, _, formula)| formula.as_str())
+        .collect();
+    assert_eq!(cells.len(), 25);
+    for (month, year) in [(0, 0), (11, 0), (12, 1), (23, 1), (24, 2)] {
+        assert_eq!(
+            cells[month],
+            format!("opex_amount_1*(1+opex_escalation_1)^{year}")
+        );
+    }
+}

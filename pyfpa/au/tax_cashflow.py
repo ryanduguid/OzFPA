@@ -22,7 +22,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation, localcontext
 from enum import Enum
 
 import pandas as pd
@@ -535,17 +535,16 @@ def _build_period_frame(
         total_tax = sum(month_taxes.values(), _ZERO)
         net_cf = op_cf - total_tax
         running_cash += net_cf
-        rows.append(
-            {
-                "operating_cashflow": op_cf,
-                **month_taxes,
-                "total_tax_cashflow": total_tax,
-                "net_cashflow_after_tax": net_cf,
-                "closing_cash": running_cash,
-                "fy_label": fy_label(month),
-                "fy_quarter": fy_quarter_label(month),
-            }
-        )
+        amounts = {
+            "operating_cashflow": op_cf,
+            **month_taxes,
+            "total_tax_cashflow": total_tax,
+            "net_cashflow_after_tax": net_cf,
+            "closing_cash": running_cash,
+        }
+        # A total too long to hold cents fails here instead of being rounded.
+        exact = {name: amount.quantize(_CENT) for name, amount in amounts.items()}
+        rows.append({**exact, "fy_label": fy_label(month), "fy_quarter": fy_quarter_label(month)})
     return pd.DataFrame(rows, index=months), unmapped
 
 
@@ -567,10 +566,13 @@ def build_tax_cashflow_overlay(
     gst._validate_monthly_series(operating_cashflow)
     if operating_cashflow.empty:
         raise ValueError("operating_cashflow must contain at least 1 monthly period")
-    opening = _require_finite_amount(opening_cash, "opening_cash", allow_negative=True)
-    ordered_cashflow = operating_cashflow.sort_index()
-    all_obligations = _collect_obligations(inputs or TaxOverlayInputs(), calendar)
-    table, unmapped = _build_period_frame(ordered_cashflow, all_obligations, opening)
+    try:
+        with localcontext(Context(prec=28)):  # the caller's precision must not round cents
+            opening = _require_finite_amount(opening_cash, "opening_cash", allow_negative=True)
+            all_obligations = _collect_obligations(inputs or TaxOverlayInputs(), calendar)
+            table, unmapped = _build_period_frame(operating_cashflow.sort_index(), all_obligations, opening)
+    except InvalidOperation as exc:
+        raise ValueError("cash amount exceeds 28 digits including cents") from exc
     return TaxCashflowOverlay(
         periods=table,
         obligations=tuple(all_obligations),

@@ -184,7 +184,7 @@ pub(super) fn payment_plans(rows: &mut Vec<Value>) {
         {"period_label":"instalment 2","due_date":"2026-11-21","amount":3000.0,"gic_accrued":48.93,"closing_balance":2126.38},
         {"period_label":"instalment 3","due_date":"2026-12-21","amount":2145.91,"gic_accrued":19.53,"closing_balance":0.0}
     ]);
-    for weeks in [0, 4] {
+    for weeks in [1, 4] {
         rows.push(json!([
             "payment-plan-weekly-flows",
             {"window_start":"2026-09-28","weeks":weeks,"schedule":schedule},
