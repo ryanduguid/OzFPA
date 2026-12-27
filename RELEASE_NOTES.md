@@ -14,6 +14,8 @@ Changed:
 
 Fixed:
 
+- Recording a promotion approval that fails part way, such as on a full disk, no longer leaves a partial file that
+  blocks the next try. The Python package also refuses a link at the approval's path, as the Rust crate does.
 - `model-export` and `model_to_excel` left out `escalation_rate` on fixed operating costs, in Python and Rust, so an
   exported model longer than 12 months understated costs and overstated cash from month 13. The workbook now has an
   `opex_escalation_N` input and matches the engine. Export any affected model again.

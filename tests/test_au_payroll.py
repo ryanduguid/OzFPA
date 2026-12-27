@@ -103,11 +103,7 @@ def test_below_threshold_pays_no_payroll_tax(months):
 def test_sa_threshold_deduction_and_variable_rate(months, annual_taxable_wages, annual_tax):
     # SA Payroll Tax Act 2009, Schedule 1 clauses 2 and 5: a full-year,
     # ungrouped SA employer. Ten employees keep each salary below the SG cap.
-    roles = [
-        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12,
-             jurisdiction="SA")
-        for i in range(10)
-    ]
+    roles = _team(annual_taxable_wages, "SA")
     frame = payroll_forecast(roles, months)
     assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
     assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
@@ -185,10 +181,7 @@ def test_staggered_sa_interstate_payroll_requires_apportionment(months, first, s
 def test_nt_threshold_and_deduction_taper(months, annual_taxable_wages, annual_tax):
     # Territory Revenue Office NT 2026-27 full-year ungrouped NT-only employer:
     # $2.5m deduction tapers $1 per $2 above $2.5m (zero at $7.5m+) at 5.5%.
-    roles = [
-        Role(name=f"Role {i}", annual_salary=annual_taxable_wages / 10 / 1.12, jurisdiction="NT")
-        for i in range(10)
-    ]
+    roles = _team(annual_taxable_wages, "NT")
     frame = payroll_forecast(roles, months)
     assert frame["payroll_tax"].sum() == pytest.approx(annual_tax, abs=0.01)
     assert frame["payroll_tax"].iloc[0] == pytest.approx(annual_tax / 12, abs=0.01)
@@ -455,3 +448,30 @@ def test_role_months_may_be_stated_as_none():
 def test_role_month_that_is_not_a_calendar_month_is_refused():
     with pytest.raises(ValueError, match="month must be YYYY-MM, got '2026-13'"):
         Role(name="Engineer", annual_salary=120000, jurisdiction="NSW", start_month="2026-13")
+
+
+def test_large_payroll_boundary_escalation_and_window():
+    months = pd.period_range("2025-06", periods=14, freq="M")
+    roles = [
+        Role(
+            name=f"Role-{i}",
+            annual_salary=120000.0,
+            jurisdiction="NSW",
+            start_month="2025-07" if i % 2 == 0 else None,
+            end_month="2026-05" if i % 3 == 0 else None,
+            annual_escalation_rate=0.10 if i % 4 == 0 else 0.0,
+            escalation_month=7,
+        )
+        for i in range(1000)
+    ]
+    frame = payroll_forecast(roles, months, PayrollAssumptions(payroll_tax_registered=False))
+    assert len(frame) == 14
+    # 500 odd roles active in 2025-06 at 10,000/month
+    assert frame.loc[months[0], "gross_wages"] == pytest.approx(5_000_000.0)
+    # 2025-07: all 1000 active; escalated roles start 2025-07 so 0 steps yet
+    assert frame.loc[months[1], "gross_wages"] == pytest.approx(10_000_000.0)
+    # 2026-07: roles with i%3!=0 active (666 roles); those with i%4==0 & i%3!=0 (166 roles) escalated once (+10%)
+    escalated_in_last = sum(1 for i in range(1000) if i % 3 != 0 and i % 4 == 0)
+    active_in_last = sum(1 for i in range(1000) if i % 3 != 0)
+    expected_last = active_in_last * 10_000.0 + escalated_in_last * 1_000.0
+    assert frame.loc[months[-1], "gross_wages"] == pytest.approx(expected_last)
