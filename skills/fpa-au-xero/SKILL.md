@@ -46,10 +46,12 @@ the operating loop.
    differences as corrections, not adjustments in the fixture.
 6. **Budget** (optional): read a Budget Manager budget from the Accounting API with
    `pyfpa.io.xero_budget.read_xero_budget`, from saved `GET /Budgets/{BudgetID}` and `GET /Accounts`
-   responses, as the recipe's Budget section sets out. Each month becomes a report that steps 3 to 5 apply
-   to. Settle the GST basis with `gst_inclusive` and monthly GST-exclusive controls; treat `None` as
-   unresolved. Not yet run against a live organisation; the recipe lists what is assumed. New Budgets
-   cannot export, and Xero's official MCP server has no budget tool.
+   responses. Include archived accounts and compare `budget.periods` with the months requested before
+   applying steps 3 to 5. The Australian Demo Company check on 27 December 2026 matched all 10 monthly
+   net results for an `OVERALL` budget. The API omitted 2 leading months that the CSV showed as zero.
+   The new Budgets tool (`CreatedIn: XERO_ANALYTICS`), GST on budgets seeded from actuals and `TRACKING`
+   budgets remain unverified. Check `gst_inclusive` against monthly GST-exclusive controls and treat
+   `None` as unresolved. See the recipe for export and MCP limits.
 7. **Connector** only for recurring pulls: `connector-scaffold` from
    the redacted fixture, `connector-validate` as the fixture-mode
    contract test, live OAuth 2.0 PKCE implemented per company with

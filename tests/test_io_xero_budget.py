@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import math
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -11,14 +12,14 @@ import pandas as pd
 import pytest
 
 from pyfpa.au.gst import bas_schedule, monthly_gst
-from pyfpa.io.xero_budget import read_xero_budget
+from pyfpa.io.xero_budget import XeroBudget, read_xero_budget
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BUDGET = FIXTURES / "xero_budget_documented.json"
 ACCOUNTS = FIXTURES / "xero_accounts_documented.json"
 
 
-def _read_with(tmp_path: Path, change: Callable[[dict[str, Any], dict[str, Any]], None]) -> None:
+def _read_with(tmp_path: Path, change: Callable[[dict[str, Any], dict[str, Any]], None]) -> XeroBudget:
     """Apply `change` to copies of both fixtures, then read them."""
     budget = json.loads(BUDGET.read_text(encoding="utf-8"))
     accounts = json.loads(ACCOUNTS.read_text(encoding="utf-8"))
@@ -27,7 +28,7 @@ def _read_with(tmp_path: Path, change: Callable[[dict[str, Any], dict[str, Any]]
     accounts_path = tmp_path / "accounts.json"
     budget_path.write_text(json.dumps(budget), encoding="utf-8")
     accounts_path.write_text(json.dumps(accounts), encoding="utf-8")
-    read_xero_budget(budget_path, accounts_path)
+    return read_xero_budget(budget_path, accounts_path)
 
 
 def _lines(budget: dict[str, Any]) -> list[dict[str, Any]]:
@@ -48,6 +49,30 @@ def test_documented_example_becomes_one_report_per_month() -> None:
     assert budget.reports["2019-09"].by_tracking() == {
         "Region: North; Salesperson: Daniel": {"Sales": 1050.0, "Entertainment": -505.0}
     }
+
+
+def test_budget_manager_omits_leading_months_and_archived_code(tmp_path: Path) -> None:
+    requested = ("2019-08", "2019-09", "2019-10")
+
+    def overall(budget: dict[str, Any], accounts: dict[str, Any]) -> None:
+        sales, expense = _lines(budget)
+        accounts["Accounts"][1]["Status"] = "ARCHIVED"
+        del expense["AccountCode"]
+        for line, values in ((sales, (87, 63)), (expense, (0, 0))):
+            line["BudgetBalances"] = [
+                {"Period": month, "Amount": amount}
+                for month, amount in zip(reversed(requested[1:]), values, strict=True)
+            ]
+        budget["Budgets"] = [dict(budget["Budgets"], Type="OVERALL", Tracking=[])]
+
+    result = _read_with(tmp_path, overall)
+    # The CSV shows zero in August. The API has no August entry to report.
+    assert result.periods == requested[1:]
+    assert result.reports["2019-09"].by_account()["Sales"] == 63
+    assert result.reports["2019-10"].by_account()["Sales"] == 87
+    archived = result.reports["2019-09"].rows[1]
+    assert archived.code == "420"
+    assert archived.amount == 0 and math.copysign(1, archived.amount) == 1
 
 
 def test_numeric_amounts_as_the_openapi_schema_types_them(tmp_path: Path) -> None:
