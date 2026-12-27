@@ -5,8 +5,9 @@ keep an AI register as part of its fourth practice, sharing essential informatio
 asks developers to share technical details, test results, limitations and risks with
 the organisations that deploy their systems. Items 4.1.1 and 4.3.2 of its
 [implementation guidance](https://www.ai.gov.au/staying-safe-and-responsible/essential-ai-practices/guidance-ai-adoption-implementation-guidance)
-set out both. The table below gives the supplier's side of that record for this pack,
-checked against the version it names on 29 September 2026.
+set out both. The table below gives the supplier's side of that record for this pack.
+The supplier information was checked on 29 September 2026. The package version has
+since changed.
 
 The first seven rows follow the columns of the National AI Centre's
 [AI register template](https://www.ai.gov.au/staying-safe-and-responsible/essential-ai-practices/ai-systems-register),
