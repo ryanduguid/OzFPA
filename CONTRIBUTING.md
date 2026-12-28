@@ -62,8 +62,8 @@ succeeded. These are the commands each job runs (`ci.yml` unless named):
   then `python -m fuzz.xero_import fuzz/corpus -max_total_time=60 -max_len=4096 -timeout=2 -rss_limit_mb=1024`.
 - **live-network** (weekly and on demand, not a gate):
   `uv run --locked --extra dev pytest -m network`.
-- **public-fixtures** (`joined-fixtures.yml`, Linux and Windows): builds Accounting
-  Review Pipeline's Rust `utility_workflows` example once and runs the close-forecast,
+- **public-fixtures** (`joined-fixtures.yml`, Linux and Windows): builds
+  MonthEndgame's Rust `utility_workflows` example once and runs the close-forecast,
   quarter, job-cash and grant-cash workflows. See 'The workflow' below.
 - **Analyze (python)** and **Analyze (actions)** (`codeql.yml`): CodeQL, with no build.
 - **secrets** (`secrets.yml`): the shared secrets scan, with this repository's `.gitleaks.toml`.
@@ -97,13 +97,13 @@ their destination. See [openpyxl issue 2149 in its release notes](https://openpy
 `joined-fixtures.yml` runs the fabricated close-to-forecast, quarter,
 job-to-cash and grant-to-cash examples on weekly scheduled runs, pull requests, pushes to `main` and manual
 runs. Linux and Windows jobs use the proposed FPA checkout with full commit pins for
-Accounting Review Pipeline and Australian Accounting. Update those pins deliberately
+MonthEndgame and Australian Accounting. Update those pins deliberately
 when adopting compatible changes. `joined-fixtures-heads.yml` runs the same jobs weekly
 with both companions at `main`; it gates nothing, and a failure there is the signal to
 look at the drift before moving a pin. Each owner runs in a separate process and fresh
 environment, using its workspace lock where applicable.
 
-The existing [joined example driver](https://github.com/ryanduguid/accounting-review-pipeline/blob/3dcb5304f4c67c01de98b34638999b5f274d1810/packages/monthly-close-control-plane/docs/utility-workflows.md)
+The existing [joined example driver](https://github.com/ryanduguid/MonthEndgame/blob/3dcb5304f4c67c01de98b34638999b5f274d1810/packages/monthly-close-control-plane/docs/utility-workflows.md)
 checks cash values and retained REVIEW findings. Separate operating-system artefacts
 retain fabricated results, failure diagnostics, the escaped summary, success manifest
 and replay record for seven days. These public routes require no

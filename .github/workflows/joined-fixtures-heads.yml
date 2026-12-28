@@ -24,12 +24,12 @@ jobs:
     steps:
       # All 3 repositories at main: this repository from the scheduled or
       # dispatched revision, both companions from their default branch.
-      - name: Check out accounting-review-pipeline
+      - name: Check out MonthEndgame
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ryanduguid/accounting-review-pipeline
+          repository: ryanduguid/MonthEndgame
           ref: main
-          path: sources/accounting-review-pipeline
+          path: sources/MonthEndgame
           persist-credentials: false
       - name: Check out au-fpa-pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

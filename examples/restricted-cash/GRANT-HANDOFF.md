@@ -1,6 +1,6 @@
 # Grant workpapers to restricted cash
 
-Build the fabricated workpaper with the grant workpapers CLI, `apps/grant-acquittal-workpapers/grant_workpaper.py` in Accounting Review Pipeline, then run this consumer from the OzFPA checkout:
+Build the fabricated workpaper with the grant workpapers CLI, `apps/grant-acquittal-workpapers/grant_workpaper.py` in MonthEndgame, then run this consumer from the OzFPA checkout:
 
 ```powershell
 cargo run --locked --bin au-fpa-pack -- grant-cash .\path\to\workpaper.json --workpaper-sha256 EXPECTED_SHA256 --plan .\examples\restricted-cash\grant-plan.json
