@@ -94,6 +94,71 @@ fn liquidity_guard_blocks_exhausted_revolver_and_manual_cash_breach() {
 }
 
 #[test]
+fn discounted_payment_includes_interest_on_automatic_draws() -> Result<(), String> {
+    let bills = [bill("Bill", "Supplier", 5100.0, d(2026, 7, 6), 0.02)];
+    // The week 2 draw of $4,998 costs $7.69 in week 3 at 8%.
+    for (limit, rate, weeks, floor, safe) in [
+        (4998.0, 0.0, 13, 3000.00, true),
+        (4998.0, 0.08, 13, 3000.00, false),
+        (5005.68, 0.08, 13, 3000.00, false),
+        (5005.69, 0.08, 13, 3000.00, true),
+        (5100.0, 0.08, 13, 3000.00, true),
+        (4998.0, 0.08, 3, 3000.00, false),
+        // Round half-cent interest the same way as the weekly forecast.
+        (5010.49, 0.13, 13, 3000.00, true),
+        (5010.49, 0.13, 13, 3000.01, false),
+    ] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: {floor}
+window_start: 2026-07-06
+weeks: {weeks}
+min_cash: {floor}
+min_liquidity: {floor}
+facility_limit: {limit}
+facility_rate: {rate}
+auto_draw: true
+sweep_surplus: true
+receipts:
+  - {{name: Receipt, amount: 5100, start_week: 4}}
+disbursements:
+  - {{name: Bill, amount: 5100, start_week: 5}}"
+        ))?;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
+        assert_eq!(rows[0].liquidity_safe, safe, "limit {limit}, rate {rate}");
+        assert_eq!(rows[0].recommend, safe, "limit {limit}, rate {rate}");
+    }
+    Ok(())
+}
+
+#[test]
+fn scheduled_draw_only_blocks_the_conflicting_discount() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 3000
+window_start: 2026-07-06
+min_cash: 3000
+auto_draw: true
+facility_limit: 5100
+facility_draws:
+  - {name: Committed, amount: 200, start_week: 3}
+receipts:
+  - {name: Receipt, amount: 5200, start_week: 4}
+disbursements:
+  - {name: Both bills, amount: 5200, start_week: 5}",
+    )?;
+    let bills = [
+        bill("Large", "Supplier", 5100.0, d(2026, 7, 6), 0.02),
+        bill("Small", "Supplier", 100.0, d(2026, 7, 6), 0.02),
+    ];
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
+    assert!(
+        !rows[0].recommend,
+        "the two draws exceed the facility limit"
+    );
+    assert!(rows[1].recommend, "the other discount still fits");
+    Ok(())
+}
+
+#[test]
 fn discount_validation_rejects_bad_inputs_and_handles_empty_and_no_facility_floor() {
     let no_start = load_cash13_config("opening_cash: 1000\nweeks: 2").unwrap();
     assert!(evaluate_early_pay_discounts(&no_start, &[], 0.08).is_err());

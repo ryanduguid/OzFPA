@@ -18,8 +18,9 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from pyfpa.cash13.forecast import cash13_forecast
+from pyfpa.cash13.forecast import _debt_frame, _require_finite, cash13_forecast
 from pyfpa.cash13.receivables import _any_bool
+from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.models.working_capital import _dates
 
@@ -108,9 +109,25 @@ def _liquidity_safe(
     net_week: int,
     net_payment: float,
     discount_amount: float,
+    amount: float,
 ) -> bool:
     if discount_week < 1 or discount_week > cfg.weeks:
         return False
+    # Moving a payment changes automatic draws, repayments and later interest.
+    if cfg.facility_limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
+        payments = weekly["disbursements"].tolist()
+        payments[discount_week - 1] += net_payment
+        if net_week <= cfg.weeks:
+            payments[net_week - 1] -= amount
+        try:
+            path = _debt_frame(cfg, cfg.facility_limit, weekly["receipts"].tolist(), payments)
+            weekly = pd.DataFrame(path, index=weekly.index)
+            _require_finite(weekly)
+        except ValueError:
+            # An otherwise valid scheduled draw or repayment may no longer fit.
+            return False
+        # The projected balances already include the change.
+        net_payment = discount_amount = 0.0
     has_facility = "headroom" in weekly.columns
     liq_col = "headroom" if has_facility else "ending_cash"
     if has_facility:
@@ -119,11 +136,13 @@ def _liquidity_safe(
     else:
         liq_floor = max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
     enforce_cash = has_facility and cfg.min_cash is not None and not cfg.auto_draw
+    liq_floor = _cent_floor(liq_floor)
+    cash_floor = _cent_floor(cfg.min_cash or 0.0)
     for week in range(discount_week, cfg.weeks + 1):
         delta = -net_payment if week < net_week else discount_amount
-        if round(float(weekly.at[week, liq_col]) + delta, 2) < round(liq_floor, 2):
+        if _cent_floor(float(weekly.at[week, liq_col]) + delta) < liq_floor:
             return False
-        if enforce_cash and round(float(weekly.at[week, "ending_cash"]) + delta, 2) < round(float(cfg.min_cash or 0.0), 2):
+        if enforce_cash and _cent_floor(float(weekly.at[week, "ending_cash"]) + delta) < cash_floor:
             return False
     return True
 
@@ -160,7 +179,7 @@ def evaluate_early_pay_discounts(
         apr = implied_annual_rate(float(row.discount_rate), int(row.discount_days), int(row.net_days))
         fin_cost = round(net_pay * float(annual_borrowing_rate) * days_acc / 365.0, 2)
         saving = round(disc_amt - fin_cost, 2)
-        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt)
+        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt, float(row.amount))
         rows.append({
             "bill": row.bill,
             "payee": row.payee,

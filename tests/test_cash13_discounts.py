@@ -91,6 +91,52 @@ def test_evaluate_discounts_respects_facility_headroom_and_cash_floor() -> None:
     assert empty.empty
 
 
+@pytest.mark.parametrize(("limit", "rate", "weeks", "floor", "safe"), [
+    (4998.00, 0.00, 13, 3000.00, True),
+    (4998.00, 0.08, 13, 3000.00, False),
+    (5005.68, 0.08, 13, 3000.00, False),
+    (5005.69, 0.08, 13, 3000.00, True),
+    (5100.00, 0.08, 13, 3000.00, True),
+    (4998.00, 0.08, 3, 3000.00, False),
+    # Half-cent interest must agree with the forecast on either side of a tie.
+    (5010.49, 0.13, 13, 3000.00, True),
+    (5010.49, 0.13, 13, 3000.01, False),
+])
+def test_discount_includes_interest_on_automatic_draws(
+    limit: float, rate: float, weeks: int, floor: float, safe: bool,
+) -> None:
+    # Paying $4,998 in week 2 incurs $7.69 in week 3 at 8%, before the receipt.
+    cfg = _cfg(
+        opening_cash=floor, min_cash=floor, min_liquidity=floor, weeks=weeks,
+        facility_limit=limit, facility_rate=rate, auto_draw=True, sweep_surplus=True,
+        receipts=[WeeklyFlow(name="Receipt", amount=5100.0, start_week=4)],
+        disbursements=[WeeklyFlow(name="Bill", amount=5100.0, start_week=5)],
+    )
+    bills = pd.DataFrame([{
+        "bill": "Bill", "payee": "Supplier", "amount": 5100.0, "issued_on": "2026-07-06",
+        "discount_rate": 0.02, "discount_days": 10, "net_days": 30,
+    }])
+    result = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.08)
+    assert bool(result.at[0, "liquidity_safe"]) is safe
+    assert bool(result.at[0, "recommend"]) is safe
+
+
+def test_a_conflicting_scheduled_draw_only_blocks_the_affected_discount() -> None:
+    cfg = _cfg(
+        opening_cash=3000.0, min_cash=3000.0, auto_draw=True, facility_limit=5100.0,
+        facility_draws=[WeeklyFlow(name="Committed", amount=200.0, start_week=3)],
+        receipts=[WeeklyFlow(name="Receipt", amount=5200.0, start_week=4)],
+        disbursements=[WeeklyFlow(name="Both bills", amount=5200.0, start_week=5)],
+    )
+    bills = pd.DataFrame([
+        {"bill": name, "payee": "Supplier", "amount": amount, "issued_on": "2026-07-06",
+         "discount_rate": 0.02, "discount_days": 10, "net_days": 30}
+        for name, amount in [("Large", 5100.0), ("Small", 100.0)]
+    ])
+    results = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.08)
+    assert results.set_index("bill")["recommend"].to_dict() == {"Large": False, "Small": True}
+
+
 def test_evaluate_discounts_validation_errors() -> None:
     good = pd.DataFrame([
         {"bill": "B-1", "payee": "Vendor", "amount": 1_000.0, "issued_on": "2026-07-06", "discount_rate": 0.02, "discount_days": 10, "net_days": 30},

@@ -113,6 +113,7 @@ fn liquidity_safe(
     net_week: i64,
     net_payment: f64,
     discount_amount: f64,
+    amount: f64,
 ) -> bool {
     let weeks = i64::try_from(cfg.weeks).expect("validated weeks fits i64");
     if discount_week < 1 || discount_week > weeks {
@@ -123,9 +124,29 @@ fn liquidity_safe(
     let cash_floor = cent_round(cfg.min_cash.unwrap_or(0.0));
     let rounded_liq_floor = cent_round(liquidity_floor(cfg, has_facility));
     let start_idx = usize::try_from(discount_week - 1).expect("positive week");
-    for row in &weekly[start_idx..] {
+    // Moving a payment changes automatic draws, repayments and later interest.
+    let projected = if cfg.has_liquidity_policy() {
+        let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
+        payments[start_idx] += net_payment;
+        let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
+        if let Some(full_payment) = payments.get_mut(due) {
+            *full_payment -= amount;
+        }
+        let receipts = weekly.iter().map(|w| w.receipts).collect();
+        let Ok(path) = cfg.path(cfg.opening_cash, receipts, payments) else {
+            // An otherwise valid scheduled draw or repayment may no longer fit.
+            return false;
+        };
+        Some(path)
+    } else {
+        None
+    };
+    let path = projected.as_deref().unwrap_or(weekly);
+    for row in &path[start_idx..] {
         let week_num = i64::try_from(row.week).expect("week fits i64");
-        let delta = if week_num < net_week {
+        let delta = if projected.is_some() {
+            0.0
+        } else if week_num < net_week {
             -net_payment
         } else {
             discount_amount
@@ -174,7 +195,15 @@ fn evaluate_bill(
     let apr = implied_annual_rate(bill.discount_rate, bill.discount_days, bill.net_days)?;
     let fin_cost = cent_round(net_pay * annual_borrowing_rate * f64::from(days_acc) / 365.0);
     let saving = cent_round(disc_amt - fin_cost);
-    let safe = liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt);
+    let safe = liquidity_safe(
+        weekly,
+        cfg,
+        disc_week,
+        net_week,
+        net_pay,
+        disc_amt,
+        bill.amount,
+    );
     Ok(DiscountEvaluation {
         bill: bill.bill.clone(),
         payee: bill.payee.clone(),
