@@ -119,34 +119,46 @@ fn liquidity_safe(
     if discount_week < 1 || discount_week > weeks {
         return false;
     }
+    let start_idx = usize::try_from(discount_week - 1).expect("positive week");
+    if !cfg.has_liquidity_policy() {
+        return meets_floors(
+            &weekly[start_idx..],
+            cfg,
+            net_week,
+            net_payment,
+            discount_amount,
+        );
+    }
+    // Moving a payment changes automatic draws, repayments and later interest.
+    let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
+    payments[start_idx] += net_payment;
+    let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
+    if let Some(full_payment) = payments.get_mut(due) {
+        *full_payment -= amount;
+    }
+    let receipts = weekly.iter().map(|w| w.receipts).collect();
+    let Ok(path) = cfg.path(cfg.opening_cash, receipts, payments) else {
+        // An otherwise valid scheduled draw or repayment may no longer fit.
+        return false;
+    };
+    // The projected balances already include the payment change.
+    meets_floors(&path[start_idx..], cfg, net_week, 0.0, 0.0)
+}
+
+fn meets_floors(
+    weekly: &[Week],
+    cfg: &Config,
+    net_week: i64,
+    net_payment: f64,
+    discount_amount: f64,
+) -> bool {
     let has_facility = weekly.first().is_some_and(|w| w.headroom.is_some());
     let enforce_cash = has_facility && cfg.min_cash.is_some() && !cfg.auto_draw;
     let cash_floor = cent_round(cfg.min_cash.unwrap_or(0.0));
     let rounded_liq_floor = cent_round(liquidity_floor(cfg, has_facility));
-    let start_idx = usize::try_from(discount_week - 1).expect("positive week");
-    // Moving a payment changes automatic draws, repayments and later interest.
-    let projected = if cfg.has_liquidity_policy() {
-        let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
-        payments[start_idx] += net_payment;
-        let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
-        if let Some(full_payment) = payments.get_mut(due) {
-            *full_payment -= amount;
-        }
-        let receipts = weekly.iter().map(|w| w.receipts).collect();
-        let Ok(path) = cfg.path(cfg.opening_cash, receipts, payments) else {
-            // An otherwise valid scheduled draw or repayment may no longer fit.
-            return false;
-        };
-        Some(path)
-    } else {
-        None
-    };
-    let path = projected.as_deref().unwrap_or(weekly);
-    for row in &path[start_idx..] {
+    for row in weekly {
         let week_num = i64::try_from(row.week).expect("week fits i64");
-        let delta = if projected.is_some() {
-            0.0
-        } else if week_num < net_week {
+        let delta = if week_num < net_week {
             -net_payment
         } else {
             discount_amount
@@ -170,6 +182,12 @@ fn round6(x: f64) -> f64 {
     (x * 1_000_000.0).round_ties_even() / 1_000_000.0
 }
 
+fn due_on(issued_on: Date, days: u32, field: &str) -> Result<Date, String> {
+    crate::calendar::add_days(issued_on, i64::from(days)).ok_or_else(|| {
+        format!("{field} date overflow: {days} days after {issued_on} is past 9999-12-31")
+    })
+}
+
 fn evaluate_bill(
     bill: &PayableBill,
     start: Date,
@@ -177,16 +195,8 @@ fn evaluate_bill(
     cfg: &Config,
     annual_borrowing_rate: f64,
 ) -> Result<DiscountEvaluation, String> {
-    let due = |field: &str, days: u32| {
-        crate::calendar::add_days(bill.issued_on, i64::from(days)).ok_or_else(|| {
-            format!(
-                "{field} date overflow: {days} days after {} is past 9999-12-31",
-                bill.issued_on
-            )
-        })
-    };
-    let disc_due = due("discount_due_on", bill.discount_days)?;
-    let net_due = due("net_due_on", bill.net_days)?;
+    let disc_due = due_on(bill.issued_on, bill.discount_days, "discount_due_on")?;
+    let net_due = due_on(bill.issued_on, bill.net_days, "net_due_on")?;
     let disc_week = week_of(disc_due, start);
     let net_week = week_of(net_due, start);
     let days_acc = bill.net_days - bill.discount_days;
