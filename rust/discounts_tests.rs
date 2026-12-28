@@ -254,6 +254,26 @@ facility_draws:
 }
 
 #[test]
+fn saving_can_overflow_headroom_even_when_cash_is_finite() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 1.785e308
+window_start: 2026-07-06
+weeks: 3
+facility_limit: 1e306
+sweep_surplus: true
+receipts:
+  - {name: Receipt, amount: 1e306, start_week: 2}
+disbursements:
+  - {name: Bill, amount: 1e306, start_week: 2}",
+    )?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.5)];
+    bills[0].net_days = 11;
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+    assert_eq!(error, "non-finite projection in week 2");
+    Ok(())
+}
+
+#[test]
 fn financing_cost_only_rejects_an_unrepresentable_result() -> Result<(), String> {
     let cfg = load_cash13_config("opening_cash: 0\nwindow_start: 2026-07-06")?;
     let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];

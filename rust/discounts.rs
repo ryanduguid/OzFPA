@@ -176,6 +176,18 @@ fn due_on(issued_on: Date, days: u32, field: &str) -> Result<Date, String> {
     })
 }
 
+fn financing_cost(payment: f64, rate: f64, days: u32) -> Result<f64, String> {
+    let mut cost = payment * rate * f64::from(days) / 365.0;
+    if !cost.is_finite() {
+        // Divide earlier only on overflow, preserving ordinary cent rounding.
+        cost = payment * (rate / 365.0) * f64::from(days);
+        if !cost.is_finite() {
+            return Err("non-finite financing cost".into());
+        }
+    }
+    Ok(rounded(cost, 2))
+}
+
 fn evaluate_bill(
     bill: &PayableBill,
     start: Date,
@@ -191,15 +203,7 @@ fn evaluate_bill(
     let disc_amt = rounded(bill.amount * bill.discount_rate, 2);
     let net_pay = rounded(bill.amount - disc_amt, 2);
     let apr = implied_annual_rate(bill.discount_rate, bill.discount_days, bill.net_days)?;
-    let mut cost = net_pay * annual_borrowing_rate * f64::from(days_acc) / 365.0;
-    if !cost.is_finite() {
-        // Divide earlier only on overflow, preserving ordinary cent rounding.
-        cost = net_pay * (annual_borrowing_rate / 365.0) * f64::from(days_acc);
-        if !cost.is_finite() {
-            return Err("non-finite financing cost".into());
-        }
-    }
-    let fin_cost = rounded(cost, 2);
+    let fin_cost = financing_cost(net_pay, annual_borrowing_rate, days_acc)?;
     let saving = rounded(disc_amt - fin_cost, 2);
     let safe = liquidity_safe(
         weekly,

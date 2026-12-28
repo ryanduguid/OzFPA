@@ -201,6 +201,17 @@ def test_overflow_precedes_a_draw_in_the_same_week() -> None:
         evaluate_early_pay_discounts(cfg, _large_bill(30), annual_borrowing_rate=0.0)
 
 
+def test_saving_can_overflow_headroom_even_when_cash_is_finite() -> None:
+    cfg = _cfg(
+        weeks=3, opening_cash=1.785e308, facility_limit=1e306, sweep_surplus=True,
+        receipts=[WeeklyFlow(name="Receipt", amount=1e306, start_week=2)],
+        disbursements=[WeeklyFlow(name="Bill", amount=1e306, start_week=2)],
+    )
+    bills = _large_bill(11).assign(discount_rate=0.5)
+    with pytest.raises(ValueError, match="headroom contains non-finite values"):
+        evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.0)
+
+
 def test_financing_cost_only_rejects_an_unrepresentable_result() -> None:
     bills = _large_bill(2010)
     for rate in (0.1, 1.0):
