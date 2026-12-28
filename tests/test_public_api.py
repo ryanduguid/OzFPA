@@ -23,6 +23,7 @@ def test_lazy_exports_cover_all_and_reject_unknown_attribute():
     import pytest
 
     exported = set(pyfpa.__all__)
+    assert pyfpa.__getattr__("models") is pyfpa.models
     assert exported.issubset(set(dir(pyfpa)))
     for name in pyfpa.__all__:
         assert getattr(pyfpa, name) is not None, name

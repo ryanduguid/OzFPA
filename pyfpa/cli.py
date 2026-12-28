@@ -4,8 +4,8 @@ import json
 from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import date
-from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
 from pyfpa.cli_helpers import (
@@ -36,9 +36,27 @@ _SOURCE_KINDS = (
 )
 
 
-def _lazy_handler(module: str, name: str) -> Callable[[Any], int]:
+def _lineage() -> ModuleType:
+    from pyfpa.cli_commands import lineage
+
+    return lineage
+
+
+def _reporting() -> ModuleType:
+    from pyfpa.cli_commands import reporting
+
+    return reporting
+
+
+def _learning() -> ModuleType:
+    from pyfpa.cli_commands import learning
+
+    return learning
+
+
+def _lazy_handler(load: Callable[[], ModuleType], name: str) -> Callable[[Any], int]:
     def _run(args: Any) -> int:
-        handler = cast("Callable[[Any], int]", getattr(import_module(module), name))
+        handler = cast("Callable[[Any], int]", getattr(load(), name))
         return handler(args)
 
     return _run
@@ -461,7 +479,7 @@ def build_parser() -> JsonArgumentParser:
     source_register_parser.add_argument("--notes", default="")
     source_register_parser.add_argument("--overwrite", action="store_true")
     source_register_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_source_register")
+        handler=_lazy_handler(_lineage, "command_source_register")
     )
 
     source_list_parser = subparsers.add_parser(
@@ -474,7 +492,7 @@ def build_parser() -> JsonArgumentParser:
         choices=_SOURCE_KINDS,
     )
     source_list_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_source_list")
+        handler=_lazy_handler(_lineage, "command_source_list")
     )
 
     profile_parser = subparsers.add_parser(
@@ -484,7 +502,7 @@ def build_parser() -> JsonArgumentParser:
     )
     profile_parser.add_argument("--file", required=True)
     profile_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_source_profile")
+        handler=_lazy_handler(_lineage, "command_source_profile")
     )
 
     mapping_register_parser = subparsers.add_parser(
@@ -501,7 +519,7 @@ def build_parser() -> JsonArgumentParser:
     mapping_register_parser.add_argument("--rationale", default="")
     mapping_register_parser.add_argument("--overwrite", action="store_true")
     mapping_register_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_mapping_register")
+        handler=_lazy_handler(_lineage, "command_mapping_register")
     )
 
     mapping_list_parser = subparsers.add_parser(
@@ -512,7 +530,7 @@ def build_parser() -> JsonArgumentParser:
     mapping_list_parser.add_argument("--source-id")
     mapping_list_parser.add_argument("--status", choices=("mapped", "ignored"))
     mapping_list_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_mapping_list")
+        handler=_lazy_handler(_lineage, "command_mapping_list")
     )
 
     reconcile_parser = subparsers.add_parser(
@@ -530,7 +548,7 @@ def build_parser() -> JsonArgumentParser:
     reconcile_parser.add_argument("--allow-unmapped", action="store_true")
     reconcile_parser.add_argument("--period-column", help="Read an unpivoted table, one row per account and month (YYYY-MM) in this column, and report each target's total by month; takes no --expected-json")
     reconcile_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_reconcile_source")
+        handler=_lazy_handler(_lineage, "command_reconcile_source")
     )
 
     connector_scaffold_parser = subparsers.add_parser(
@@ -551,7 +569,7 @@ def build_parser() -> JsonArgumentParser:
     connector_scaffold_parser.add_argument("--amount-column", default="Amount")
     connector_scaffold_parser.add_argument("--overwrite", action="store_true")
     connector_scaffold_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_connector_scaffold")
+        handler=_lazy_handler(_lineage, "command_connector_scaffold")
     )
 
     connector_list_parser = subparsers.add_parser(
@@ -561,7 +579,7 @@ def build_parser() -> JsonArgumentParser:
     )
     connector_list_parser.add_argument("--source-id")
     connector_list_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_connector_list")
+        handler=_lazy_handler(_lineage, "command_connector_list")
     )
 
     connector_validate_parser = subparsers.add_parser(
@@ -571,7 +589,7 @@ def build_parser() -> JsonArgumentParser:
     )
     connector_validate_parser.add_argument("--name", required=True)
     connector_validate_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.lineage", "command_connector_validate")
+        handler=_lazy_handler(_lineage, "command_connector_validate")
     )
 
     model_export_parser = subparsers.add_parser(
@@ -583,7 +601,7 @@ def build_parser() -> JsonArgumentParser:
     model_export_parser.add_argument("--out", required=True)
     model_export_parser.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
     model_export_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_model_export")
+        handler=_lazy_handler(_reporting, "command_model_export")
     )
 
     cash13_export_parser = subparsers.add_parser(
@@ -620,7 +638,7 @@ def build_parser() -> JsonArgumentParser:
     cash13_export_parser.add_argument("--weeks", type=int, default=13)
     cash13_export_parser.add_argument("--out", required=True)
     cash13_export_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_cash13_from_export")
+        handler=_lazy_handler(_reporting, "command_cash13_from_export")
     )
 
     cash13_parser = subparsers.add_parser(
@@ -634,7 +652,7 @@ def build_parser() -> JsonArgumentParser:
         "--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
     cash13_parser.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
     cash13_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_cash13")
+        handler=_lazy_handler(_reporting, "command_cash13")
     )
 
     briefing_parser = subparsers.add_parser(
@@ -647,7 +665,7 @@ def build_parser() -> JsonArgumentParser:
     briefing_parser.add_argument("--title", default="13-week cash briefing")
     briefing_parser.add_argument("--overwrite", action="store_true", help="Replace an existing briefing")
     briefing_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_cash13_briefing")
+        handler=_lazy_handler(_reporting, "command_cash13_briefing")
     )
 
     backtest_parser = subparsers.add_parser(
@@ -662,7 +680,7 @@ def build_parser() -> JsonArgumentParser:
         help="A historical cutoff date (YYYY-MM-DD); repeat for each snapshot")
     backtest_parser.add_argument("--weeks", type=int, default=13)
     backtest_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_cash13_backtest")
+        handler=_lazy_handler(_reporting, "command_cash13_backtest")
     )
 
     mcp_parser = subparsers.add_parser(
@@ -671,7 +689,7 @@ def build_parser() -> JsonArgumentParser:
         help="Serve the 13-week cash flow and variance tools over stdio MCP, confined to the folder",
     )
     mcp_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_mcp_serve")
+        handler=_lazy_handler(_reporting, "command_mcp_serve")
     )
 
     assumptions_parser = subparsers.add_parser(
@@ -680,7 +698,7 @@ def build_parser() -> JsonArgumentParser:
     assumptions_parser.add_argument('--config', required=True)
     assumptions_parser.add_argument('--previous-config')
     assumptions_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.reporting", "command_model_assumptions")
+        handler=_lazy_handler(_reporting, "command_model_assumptions")
     )
 
     doctor_parser = subparsers.add_parser("doctor", parents=[common], help="Validate workspace contracts")
@@ -704,7 +722,7 @@ def build_parser() -> JsonArgumentParser:
     correction_record_parser.add_argument("--override-path")
     correction_record_parser.add_argument("--override-value", type=float)
     correction_record_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_correction_record")
+        handler=_lazy_handler(_learning, "command_correction_record")
     )
 
     correction_list_parser = subparsers.add_parser(
@@ -716,7 +734,7 @@ def build_parser() -> JsonArgumentParser:
         "--status", choices=("open", "applied", "superseded")
     )
     correction_list_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_correction_list")
+        handler=_lazy_handler(_learning, "command_correction_list")
     )
 
     scorecard_parser = subparsers.add_parser(
@@ -725,7 +743,7 @@ def build_parser() -> JsonArgumentParser:
         help="Load all snapshots, render the scorecard, write .fpa/scorecard.md",
     )
     scorecard_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_scorecard_render")
+        handler=_lazy_handler(_learning, "command_scorecard_render")
     )
 
     experiment_list_parser = subparsers.add_parser(
@@ -738,7 +756,7 @@ def build_parser() -> JsonArgumentParser:
         choices=("draft", "proposed", "accepted", "rejected", "reverted"),
     )
     experiment_list_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_experiment_list")
+        handler=_lazy_handler(_learning, "command_experiment_list")
     )
 
     context_pack_parser = subparsers.add_parser(
@@ -750,7 +768,7 @@ def build_parser() -> JsonArgumentParser:
     context_pack_parser.add_argument("--category", action="append", default=[])
     context_pack_parser.add_argument("--limit", type=int, default=8)
     context_pack_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_context_pack")
+        handler=_lazy_handler(_learning, "command_context_pack")
     )
 
     onboarding_render_parser = subparsers.add_parser(
@@ -766,7 +784,7 @@ def build_parser() -> JsonArgumentParser:
     onboarding_render_parser.add_argument("--risk", action="append", default=[])
     onboarding_render_parser.add_argument("--validation-check", action="append", default=[])
     onboarding_render_parser.set_defaults(
-        handler=_lazy_handler("pyfpa.cli_commands.learning", "command_onboarding_render")
+        handler=_lazy_handler(_learning, "command_onboarding_render")
     )
 
     return parser
