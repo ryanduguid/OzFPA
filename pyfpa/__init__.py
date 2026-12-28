@@ -1,10 +1,7 @@
 """Load the public API on first use so CLI help needs no data libraries."""
 
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from pyfpa._api import *  # noqa: F403 - mirror the explicit public API
-    from pyfpa._api import __all__ as __all__
+import sys
+from typing import Any
 
 _SUBMODULES = {
     "analysis", "au", "backtest", "cash13", "config", "excel", "io",
@@ -16,11 +13,9 @@ def __getattr__(name: str) -> Any:
     import pyfpa._api as api
 
     if name in _SUBMODULES:
-        return globals()[name]
+        return sys.modules[f"{__name__}.{name}"]
     if name == "__all__" or name in api.__all__:
-        value = getattr(api, name)
-        globals()[name] = value
-        return value
+        return getattr(api, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

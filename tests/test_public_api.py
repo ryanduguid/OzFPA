@@ -28,7 +28,7 @@ def test_lazy_exports_cover_all_and_reject_unknown_attribute():
     for name in pyfpa.__all__:
         assert getattr(pyfpa, name) is not None, name
     with pytest.raises(AttributeError, match="no attribute 'does_not_exist'"):
-        _ = pyfpa.does_not_exist
+        getattr(pyfpa, "does_not_exist")
 
 
 def test_package_and_cli_import_without_heavy_dependencies():
