@@ -11,6 +11,10 @@ from pyfpa.cash13.flows import expand_flow
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 
 
+class _FacilityConflict(ValueError):
+    """A scheduled draw or repayment exceeds the available balance."""
+
+
 def _sum_flows(flows: list[WeeklyFlow], weeks: int, window_start: date | None) -> list[float]:
     """Sum each flow's weekly amounts into a single length-`weeks` list."""
     totals = [0.0] * weeks
@@ -80,11 +84,11 @@ def _debt_frame(
         drawn += draw - repay
         if math.isfinite(drawn) and drawn < 0.0:
             if float(np.rint(drawn * 100.0)) < 0.0:
-                raise ValueError(f"facility repayments exceed drawn balance in week {week}")
+                raise _FacilityConflict(f"facility repayments exceed drawn balance in week {week}")
             drawn = 0.0
         if math.isfinite(drawn) and drawn > limit:
             if float(np.rint((drawn - limit) * 100.0)) > 0.0:
-                raise ValueError(f"facility draws exceed facility_limit in week {week}")
+                raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
             drawn = limit
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg)
         week_draw, week_repay = draw + auto_d, repay + auto_r

@@ -131,30 +131,68 @@ disbursements:
 }
 
 #[test]
-fn scheduled_draw_only_blocks_the_conflicting_discount() -> Result<(), String> {
-    let cfg = load_cash13_config(
-        "opening_cash: 3000
-window_start: 2026-07-06
-min_cash: 3000
-auto_draw: true
-facility_limit: 5100
-facility_draws:
-  - {name: Committed, amount: 200, start_week: 3}
-receipts:
-  - {name: Receipt, amount: 5200, start_week: 4}
-disbursements:
-  - {name: Both bills, amount: 5200, start_week: 5}",
-    )?;
+fn scheduled_flows_only_block_the_conflicting_discount() -> Result<(), String> {
     let bills = [
         bill("Large", "Supplier", 5100.0, d(2026, 7, 6), 0.02),
         bill("Small", "Supplier", 100.0, d(2026, 7, 6), 0.02),
     ];
-    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
-    assert!(
-        !rows[0].recommend,
-        "the two draws exceed the facility limit"
-    );
-    assert!(rows[1].recommend, "the other discount still fits");
+    for (receipt_week, schedule) in [
+        (
+            4,
+            "facility_limit: 5100
+facility_draws:
+  - {name: Committed, amount: 200, start_week: 3}",
+        ),
+        // Sweeping the $102 saving leaves $98 drawn, short of the $150 repayment.
+        (
+            5,
+            "facility_limit: 6000
+opening_drawn: 200
+sweep_surplus: true
+facility_repayments:
+  - {name: Committed, amount: 150, start_week: 6}",
+        ),
+    ] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: 3000
+window_start: 2026-07-06
+min_cash: 3000
+auto_draw: true
+{schedule}
+receipts:
+  - {{name: Receipt, amount: 5200, start_week: {receipt_week}}}
+disbursements:
+  - {{name: Both bills, amount: 5200, start_week: 5}}"
+        ))?;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
+        assert_eq!(rows.len(), 2);
+        for (row, (name, safe)) in rows.iter().zip([("Large", false), ("Small", true)]) {
+            assert_eq!(row.bill, name);
+            assert_eq!(row.liquidity_safe, safe, "{name}, {schedule}");
+            assert_eq!(row.recommend, safe, "{name}, {schedule}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn non_finite_discount_projection_is_an_error() -> Result<(), String> {
+    // The base forecast balances. Moving the bill into week 2 overflows payments.
+    let cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+min_cash: 0
+facility_limit: 10000
+auto_draw: true
+receipts:
+  - {name: Receipt, amount: 1.79e308, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1.79e308, start_week: 2}",
+    )?;
+    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+    assert_eq!(error, "non-finite projection in week 2");
     Ok(())
 }
 

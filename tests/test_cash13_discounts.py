@@ -121,20 +121,47 @@ def test_discount_includes_interest_on_automatic_draws(
     assert bool(result.at[0, "recommend"]) is safe
 
 
-def test_a_conflicting_scheduled_draw_only_blocks_the_affected_discount() -> None:
-    cfg = _cfg(
+@pytest.mark.parametrize("cfg", [
+    _cfg(
         opening_cash=3000.0, min_cash=3000.0, auto_draw=True, facility_limit=5100.0,
         facility_draws=[WeeklyFlow(name="Committed", amount=200.0, start_week=3)],
         receipts=[WeeklyFlow(name="Receipt", amount=5200.0, start_week=4)],
         disbursements=[WeeklyFlow(name="Both bills", amount=5200.0, start_week=5)],
-    )
+    ),
+    # Sweeping the $102 saving leaves $98 drawn, short of the $150 repayment.
+    _cfg(
+        opening_cash=3000.0, min_cash=3000.0, auto_draw=True, facility_limit=6000.0,
+        opening_drawn=200.0, sweep_surplus=True,
+        facility_repayments=[WeeklyFlow(name="Committed", amount=150.0, start_week=6)],
+        receipts=[WeeklyFlow(name="Receipt", amount=5200.0, start_week=5)],
+        disbursements=[WeeklyFlow(name="Both bills", amount=5200.0, start_week=5)],
+    ),
+], ids=["draw", "repayment"])
+def test_scheduled_flows_only_block_the_conflicting_discount(cfg: Cash13Config) -> None:
     bills = pd.DataFrame([
         {"bill": name, "payee": "Supplier", "amount": amount, "issued_on": "2026-07-06",
          "discount_rate": 0.02, "discount_days": 10, "net_days": 30}
         for name, amount in [("Large", 5100.0), ("Small", 100.0)]
     ])
     results = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.08)
-    assert results.set_index("bill")["recommend"].to_dict() == {"Large": False, "Small": True}
+    by_bill = results.set_index("bill")
+    for column in ("liquidity_safe", "recommend"):
+        assert by_bill[column].to_dict() == {"Large": False, "Small": True}
+
+
+def test_non_finite_discount_projection_raises() -> None:
+    # The base forecast balances. Moving the bill into week 2 overflows payments.
+    cfg = _cfg(
+        opening_cash=0.0, weeks=3, min_cash=0.0, facility_limit=10_000.0, auto_draw=True,
+        receipts=[WeeklyFlow(name="Receipt", amount=1.79e308, start_week=2)],
+        disbursements=[WeeklyFlow(name="Payment", amount=1.79e308, start_week=2)],
+    )
+    bills = pd.DataFrame([{
+        "bill": "Bill", "payee": "Supplier", "amount": 1e306, "issued_on": "2026-07-06",
+        "discount_rate": 0.02, "discount_days": 10, "net_days": 30,
+    }])
+    with pytest.raises(ValueError, match="disbursements contains non-finite values"):
+        evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.0)
 
 
 def test_evaluate_discounts_validation_errors() -> None:

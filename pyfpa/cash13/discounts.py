@@ -18,7 +18,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from pyfpa.cash13.forecast import _debt_frame, _require_finite, cash13_forecast
+from pyfpa.cash13.forecast import _FacilityConflict, _debt_frame, _require_finite, cash13_forecast
 from pyfpa.cash13.receivables import _any_bool
 from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config
@@ -121,11 +121,10 @@ def _liquidity_safe(
             payments[net_week - 1] -= amount
         try:
             path = _debt_frame(cfg, cfg.facility_limit, weekly["receipts"].tolist(), payments)
-            weekly = pd.DataFrame(path, index=weekly.index)
-            _require_finite(weekly)
-        except ValueError:
-            # An otherwise valid scheduled draw or repayment may no longer fit.
+        except _FacilityConflict:
             return False
+        weekly = pd.DataFrame(path, index=weekly.index)
+        _require_finite(weekly)
         # The projected balances already include the change.
         net_payment = discount_amount = 0.0
     has_facility = "headroom" in weekly.columns

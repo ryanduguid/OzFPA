@@ -114,20 +114,20 @@ fn liquidity_safe(
     net_payment: f64,
     discount_amount: f64,
     amount: f64,
-) -> bool {
+) -> Result<bool, String> {
     let weeks = i64::try_from(cfg.weeks).expect("validated weeks fits i64");
     if discount_week < 1 || discount_week > weeks {
-        return false;
+        return Ok(false);
     }
     let start_idx = usize::try_from(discount_week - 1).expect("positive week");
     if !cfg.has_liquidity_policy() {
-        return meets_floors(
+        return Ok(meets_floors(
             &weekly[start_idx..],
             cfg,
             net_week,
             net_payment,
             discount_amount,
-        );
+        ));
     }
     // Moving a payment changes automatic draws, repayments and later interest.
     let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
@@ -137,12 +137,19 @@ fn liquidity_safe(
         *full_payment -= amount;
     }
     let receipts = weekly.iter().map(|w| w.receipts).collect();
-    let Ok(path) = cfg.path(cfg.opening_cash, receipts, payments) else {
-        // An otherwise valid scheduled draw or repayment may no longer fit.
-        return false;
+    let path = match cfg.path(cfg.opening_cash, receipts, payments) {
+        Ok(path) => path,
+        // Only a scheduled draw or repayment that no longer fits rules out this offer.
+        Err(error)
+            if error.starts_with("facility draws exceed facility_limit in week ")
+                || error.starts_with("facility repayments exceed drawn balance in week ") =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     };
     // The projected balances already include the payment change.
-    meets_floors(&path[start_idx..], cfg, net_week, 0.0, 0.0)
+    Ok(meets_floors(&path[start_idx..], cfg, net_week, 0.0, 0.0))
 }
 
 fn meets_floors(
@@ -213,7 +220,7 @@ fn evaluate_bill(
         net_pay,
         disc_amt,
         bill.amount,
-    );
+    )?;
     Ok(DiscountEvaluation {
         bill: bill.bill.clone(),
         payee: bill.payee.clone(),
