@@ -142,8 +142,8 @@ def test_sub_cent_outside_window_and_early_receipt_edge_cases():
     assert by_debtor.loc["SubCent", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -90.0, 0.0]
     # FarOut stays beyond window_end (14 Oct) even after a 7-day shift.
     assert by_debtor.loc["FarOut", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -90.0, 0.0]
-    # EarlyOut is expected before its due date, which is past window_end, so clamping leaves it out.
-    assert by_debtor.loc["EarlyOut", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -170.0, -80.0]
+    # An early receipt stays on its expected date even if it is due outside the window.
+    assert by_debtor.loc["EarlyOut", ["floor_before", "floor_after", "gain"]].tolist() == [-90.0, -90.0, 0.0]
 
 
 def test_levers_match_cash_floor_bands_reference_on_random_schedules():
@@ -187,10 +187,9 @@ def test_levers_match_cash_floor_bands_reference_on_random_schedules():
             for debtor in lateness["debtor"]:
                 own = receivables[receivables["debtor"] == debtor]
                 moved = {
-                    rid: max(
-                        (pd.Timestamp(by_id.loc[rid, "date"]).normalize() - pd.Timedelta(days=days)),
-                        pd.Timestamp(due).normalize(),
-                        first,
+                    rid: min(
+                        by_id.loc[rid, "date"],
+                        max(by_id.loc[rid, "date"] - pd.Timedelta(days=days), due, first),
                     )
                     for rid, due in zip(own["id"], own["due_date"], strict=True)
                 }
@@ -206,3 +205,14 @@ def test_levers_match_cash_floor_bands_reference_on_random_schedules():
             ref_rows += sorted(levers, key=lambda row: -row["gain"])
         expected_df = pd.DataFrame(ref_rows, columns=["debtor", "days_sooner", "floor_before", "floor_after", "gain"])
         pd.testing.assert_frame_equal(actual, expected_df)
+
+
+def test_a_receipt_expected_before_its_due_date_never_moves_later():
+    # Bolt's 50 is expected 5 October but due 20 October: 'sooner' leaves it on 5 October.
+    early = RECEIVABLES.assign(due_date=pd.to_datetime(["2026-10-01", "2026-10-20"]))
+    # Moved to its due date, the 50 would miss a second bill and lower the floor to -80.
+    events = pd.concat([EVENTS, pd.DataFrame({"id": ["BILL-2"], "date": pd.to_datetime(["2026-10-06"]),
+                                              "receipts": [0.0], "payments": [10.0]})], ignore_index=True)
+    levers = pull_forward_levers(50.0, events, START, END, early, [1, 30]).set_index("debtor")
+    assert levers.loc["Bolt", ["floor_before", "floor_after", "gain"]].to_numpy().tolist() == [[-70.0, -70.0, 0.0]] * 2
+    assert (levers["gain"] >= 0).all()

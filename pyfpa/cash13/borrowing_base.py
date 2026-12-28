@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pyfpa.cash13.forecast import _apply_policy, _sum_flows
+from pyfpa.cash13.forecast import _apply_policy, _require_finite, _sum_flows
 from pyfpa.cash13.receivables import _any_bool
 from pyfpa.cash13.schemas import Cash13Config, require_int, require_number
 from pyfpa.models.working_capital import _dates
@@ -125,7 +125,9 @@ def borrowing_base_schedule(
             "borrowing_base": round(bb, 2),
             "effective_limit": round(eff, 2),
         })
-    return pd.DataFrame(rows, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
+    frame = pd.DataFrame(rows, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
+    _require_finite(frame)
+    return frame
 
 
 def _week_record(
@@ -171,6 +173,8 @@ def borrowing_base_forecast(
     inventory_by_week: list[float] | None = None,
 ) -> pd.DataFrame:
     """Weekly 13-week forecast with revolver availability capped by the borrowing base."""
+    if cfg.facility_rate is not None:
+        raise ValueError("borrowing_base_forecast does not support facility_rate")
     schedule = borrowing_base_schedule(cfg, receivables, base, inventory_by_week=inventory_by_week)
     receipts = _sum_flows(cfg.receipts, cfg.weeks, cfg.window_start)
     disbursements = _sum_flows(cfg.disbursements, cfg.weeks, cfg.window_start)
@@ -190,4 +194,6 @@ def borrowing_base_forecast(
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, eff_limit, cfg)
         flows = (receipts[i], disbursements[i], sched_draws[i] + auto_d, sched_repay[i] + auto_r)
         records.append(_week_record(flows, balance, drawn, schedule.loc[week], cfg))
-    return pd.DataFrame(records, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
+    frame = pd.DataFrame(records, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
+    _require_finite(frame)
+    return frame

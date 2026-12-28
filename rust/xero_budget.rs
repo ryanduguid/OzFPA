@@ -432,7 +432,11 @@ fn collect_budget_reports(
             reports.entry(period).or_default().rows.push(XeroRow {
                 code: entry.code.clone(),
                 account: entry.name.clone(),
-                amount: entry.sign * amount,
+                amount: if amount == 0.0 {
+                    0.0
+                } else {
+                    entry.sign * amount
+                },
                 tracking_option: tracking.to_string(),
             });
         }

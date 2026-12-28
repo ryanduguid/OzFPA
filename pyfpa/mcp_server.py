@@ -184,7 +184,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         write_cash13_config(config, cfg, derived["assumptions"])
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes)
+        forecast_to_excel(weekly, out, table, overwrite=overwrite, notes=cfg.notes, cash13_config=cfg)
     except Exception:
         if derived is not None:
             config.unlink(missing_ok=True)
@@ -193,7 +193,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
         "closing_cash": float(weekly["ending_cash"].iloc[-1]),
-        "runway": runway_summary(weekly, cfg.headroom_buffer),
+        "runway": runway_summary(weekly, cfg.headroom_buffer, min_liquidity=cfg.min_liquidity),
     }
     if derived is not None:
         result["derived"] = derived

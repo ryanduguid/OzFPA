@@ -176,9 +176,6 @@ def _lev(x: float) -> str:
     return "net cash" if x < 0 else f"{x:.2f}x"
 
 
-# --------------------------------------------------------------------------- #
-# Phase A - actual-driver reproduction
-# --------------------------------------------------------------------------- #
 def phase_a() -> str:
     lines = [
         "# Phase A - Actual-driver accounting reproduction",
@@ -226,9 +223,6 @@ def phase_a() -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- #
-# Phase B - historical holdout research
-# --------------------------------------------------------------------------- #
 def phase_b() -> str:
     epochs = fm.historical_research_epochs()
     lines = [
@@ -380,9 +374,6 @@ def register_demo_lineage(workspace: Path) -> None:
     )
 
 
-# --------------------------------------------------------------------------- #
-# Phase C - forward forecast
-# --------------------------------------------------------------------------- #
 def _annual(forecast: pd.DataFrame, year: int) -> pd.Series:
     return forecast[forecast.index.year == year].sum()
 
@@ -425,9 +416,6 @@ def phase_c(forecast: pd.DataFrame, segs: dict) -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- #
-# Phase D - Marucci sensitivity
-# --------------------------------------------------------------------------- #
 def phase_d(forecast: pd.DataFrame) -> tuple[str, pd.DataFrame, pd.DataFrame]:
     debt = fm.total_debt("FY2025")
     grid = fm.divestiture_grid(forecast, debt_balance=debt)
@@ -488,7 +476,6 @@ def phase_d(forecast: pd.DataFrame) -> tuple[str, pd.DataFrame, pd.DataFrame]:
     return "\n".join(lines), grid, proceeds_grid
 
 
-# --------------------------------------------------------------------------- #
 def export_forecast_workbook(destination, forecast, segs, grid, proceeds_grid):
     """Check every exported value before replacing the static report workbook."""
     sheets = {

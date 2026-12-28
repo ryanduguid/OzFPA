@@ -8,6 +8,8 @@ inputs styled and confined to Assumptions, formula-only Model rows, a
 restricted formula vocabulary, aligned period headers and a checks row.
 """
 
+import zipfile
+
 import pytest
 
 from pyfpa.config.schemas import EntityConfig
@@ -347,6 +349,36 @@ def test_formatting_only_cells_do_not_expand_the_model(tmp_path):
     assert report.passed, report.failures
 
 
+def test_sparse_checks_preserve_diagnostics_without_filling_blanks(tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+    from openpyxl.styles import Font
+    from openpyxl.worksheet.formula import DataTableFormula
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Model"]["Z1000"].font = Font(bold=True)
+    assumptions = wb["Assumptions"]
+    assumptions["Z1000"] = 12
+    assumptions["A900"] = 34
+    hidden = wb.create_sheet("Hidden")
+    hidden.sheet_state = "hidden"
+    hidden.merge_cells("B2:D2")
+    hidden["Z1000"] = DataTableFormula(ref="Z1000:Z1001", r1="A1")
+    wb.save(path)
+
+    loaded = load_workbook(path)
+    monkeypatch.setattr("pyfpa.excel.structure.load_workbook", lambda _: loaded)
+    report = verify_structure(path)
+    assert not report.passed
+    assert report.failures == [
+        "Assumptions!A900: numeric driver is not covered by a named input",
+        "Assumptions!Z1000: numeric driver is not covered by a named input",
+        "Hidden!Z1000: what-if Data Table formula is not allowed",
+    ]
+    for sheet in ("Model", "Assumptions", "Hidden"):
+        assert (800, 20) not in loaded[sheet]._cells
+
+
 def test_check_row_of_literal_zeros_fails(tmp_path):
     from openpyxl import load_workbook
     path = _build(tmp_path)
@@ -510,3 +542,38 @@ def test_data_table_formula_fails(tmp_path):
     assert any("Model!C2" in f and "Data Table" in f for f in report.failures)
     assert any("HiddenCalc!B4" in f and "Data Table" in f for f in report.failures)
     assert any("value is not a formula ('what-if Data Table')" in f for f in report.failures)
+
+
+def test_moved_stylesheet_and_corrupt_workbook_return_structure_failure(tmp_path):
+    source = _build(tmp_path)
+    moved = tmp_path / "moved-styles.xlsx"
+    moved_styles = False
+    rewrote_rels = False
+    with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(moved, "w") as dst:
+        for info in src.infolist():
+            name = info.filename
+            data = src.read(name)
+            if name == "xl/styles.xml":
+                name = "xl/custom/styles.xml"
+                moved_styles = True
+            elif name == "xl/_rels/workbook.xml.rels":
+                raw = data.decode("utf-8")
+                updated = raw.replace("styles.xml", "custom/styles.xml")
+                assert updated != raw
+                data = updated.encode("utf-8")
+                rewrote_rels = True
+            dst.writestr(name, data)
+    assert moved_styles and rewrote_rels
+    report = verify_structure(moved)
+    assert not report.passed
+    assert report.checks_run == 1
+    assert len(report.failures) == 1
+    assert "workbook could not be loaded: IndexError:" in report.failures[0]
+
+    broken = tmp_path / "broken.xlsx"
+    broken.write_bytes(b"not a zip workbook")
+    broken_report = verify_structure(broken)
+    assert not broken_report.passed
+    assert broken_report.checks_run == 1
+    assert len(broken_report.failures) == 1
+    assert "workbook could not be loaded: BadZipFile:" in broken_report.failures[0]

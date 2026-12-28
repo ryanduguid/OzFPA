@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 from numbers import Integral
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -38,7 +39,12 @@ def _finite_columns(
 ) -> None:
     for column in columns:
         if column in frame.columns:
-            frame[column] = [_finite(value, column) for value in frame[column]]
+            series = frame[column]
+            if series.dtype == np.float64:
+                arr = series.to_numpy(dtype=np.float64, copy=False)
+                if bool(np.all(np.isfinite(arr))):
+                    continue
+            frame[column] = [_finite(value, column) for value in series]
 
 
 class Carveout(BaseModel):
@@ -108,39 +114,47 @@ def divest(
     )
     _finite(opening_cash, "opening cash")
 
-    for i in range(sale_month, n):
-        label = out.index[i]
-        row = out.loc[label]
-
-        gross_profit = row["gross_profit"] - carve_out.gross_profit
-        opex = row["opex"] - carve_out.opex
-        da = row["da"] - carve_out.da
-        capex = row["capex"] - carve_out.capex
-        bad_debts = row["bad_debts"] if "bad_debts" in out.columns else 0.0
-        ebitda = gross_profit - opex - bad_debts
-        interest = max(0.0, row["interest"] - monthly_interest_saved)
-        pretax = ebitda - da - interest   # EBIT (= EBITDA - D&A) less interest
-        tax = max(0.0, pretax) * tax_rate
-        net_income = pretax - tax
-        ocf = net_income + da + row["wc_cash_impact"]
-        fcf = ocf - capex
-        change_in_cash = fcf - row["principal"]
-
-        updates = {
-            "revenue": row["revenue"] - carve_out.revenue,
-            "gross_profit": gross_profit, "opex": opex, "da": da, "ebitda": ebitda,
-            "interest": interest, "pretax_income": pretax, "tax": tax,
-            "net_income": net_income, "capex": capex, "operating_cash_flow": ocf,
-            "free_cash_flow": fcf, "change_in_cash": change_in_cash,
-        }
-        for col in _CASH_COLUMNS:
-            out.at[label, col] = float(updates[col])
-        # The kernel forecast carries cogs too; the sold unit's cogs is its
-        # revenue less gross profit, so revenue - cogs = gross_profit still holds.
-        if "cogs" in out.columns:
-            out.at[label, "cogs"] = float(
-                row["cogs"] - (carve_out.revenue - carve_out.gross_profit)
+    if sale_month < n:
+        s = slice(sale_month, None)
+        with np.errstate(over="ignore", invalid="ignore"):
+            revenue = out["revenue"].to_numpy(dtype=np.float64)[s] - carve_out.revenue
+            gross_profit = out["gross_profit"].to_numpy(dtype=np.float64)[s] - carve_out.gross_profit
+            opex = out["opex"].to_numpy(dtype=np.float64)[s] - carve_out.opex
+            da = out["da"].to_numpy(dtype=np.float64)[s] - carve_out.da
+            capex = out["capex"].to_numpy(dtype=np.float64)[s] - carve_out.capex
+            bad_debts = (
+                out["bad_debts"].to_numpy(dtype=np.float64)[s]
+                if "bad_debts" in out.columns
+                else 0.0
             )
+            ebitda = gross_profit - opex - bad_debts
+            interest = np.maximum(
+                0.0, out["interest"].to_numpy(dtype=np.float64)[s] - monthly_interest_saved
+            )
+            pretax = ebitda - da - interest
+            tax = np.maximum(0.0, pretax) * tax_rate
+            net_income = pretax - tax
+            ocf = net_income + da + out["wc_cash_impact"].to_numpy(dtype=np.float64)[s]
+            fcf = ocf - capex
+            change_in_cash = fcf - out["principal"].to_numpy(dtype=np.float64)[s]
+
+            updates = {
+                "revenue": revenue,
+                "gross_profit": gross_profit, "opex": opex, "da": da, "ebitda": ebitda,
+                "interest": interest, "pretax_income": pretax, "tax": tax,
+                "net_income": net_income, "capex": capex, "operating_cash_flow": ocf,
+                "free_cash_flow": fcf, "change_in_cash": change_in_cash,
+            }
+            for col, values in updates.items():
+                col_arr = out[col].to_numpy(dtype=np.float64, copy=True)
+                col_arr[s] = values
+                out[col] = col_arr
+            # The kernel forecast carries cogs too; the sold unit's cogs is its
+            # revenue less gross profit, so revenue - cogs = gross_profit still holds.
+            if "cogs" in out.columns:
+                cogs_arr = out["cogs"].to_numpy(dtype=np.float64, copy=True)
+                cogs_arr[s] -= carve_out.revenue - carve_out.gross_profit
+                out["cogs"] = cogs_arr
 
     _finite_columns(out, _CASH_COLUMNS)
     closing = opening_cash

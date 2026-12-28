@@ -21,6 +21,8 @@ use crate::{
 
 #[path = "xero_report_parse.rs"]
 mod parse;
+#[path = "xero_tb_v1.rs"]
+mod tb_v1;
 
 pub(crate) use parse::printed_day;
 use parse::{column, flat, report};
@@ -168,7 +170,7 @@ fn income_code(code: &str) -> bool {
     digits.len() == 3 && digits.starts_with('2') && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Read a saved, UTF-8 Xero P&L or balance-sheet CSV.
+/// Read a saved, UTF-8 Xero P&L, balance-sheet or canonical `xero-tb-csv.v1` trial-balance CSV.
 ///
 /// Set `tracking_comparison` for a standard P&L whose amount columns hold
 /// tracking options. Otherwise use the first period of a report export.
@@ -207,15 +209,19 @@ pub(crate) fn read_report(
         .iter()
         .map(|cell| cell.trim_matches(space))
         .collect();
-    let report = match (column(&fields, "Account"), column(&fields, "Amount")) {
-        (Some(_), Some(_)) if tracking => {
-            return Err("tracking_comparison requires the standard P&L report layout".into());
+    let report = if tb_v1::is_candidate(&fields) {
+        tb_v1::parse(&rows[1..], &fields, path, tracking)?
+    } else {
+        match (column(&fields, "Account"), column(&fields, "Amount")) {
+            (Some(_), Some(_)) if tracking => {
+                return Err("tracking_comparison requires the standard P&L report layout".into());
+            }
+            (Some(account), Some(amount)) => XeroReport {
+                rows: flat(&rows[1..], &fields, account, amount, path)?,
+                period: String::new(),
+            },
+            _ => report(&rows, &fields, path, tracking)?,
         }
-        (Some(account), Some(amount)) => XeroReport {
-            rows: flat(&rows[1..], &fields, account, amount, path)?,
-            period: String::new(),
-        },
-        _ => report(&rows, &fields, path, tracking)?,
     };
     if report.rows.is_empty() {
         Err(empty())

@@ -1,7 +1,6 @@
 import runpy
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -11,10 +10,20 @@ from pyfpa.memory.connectors import (
     connector_bundle_path,
     load_connector_manifest,
     load_connector_manifests,
-    scaffold_connector_bundle,
     validate_connector_bundle,
 )
-from pyfpa.memory.lineage import MappingRegistry, MappingRule
+from tests.conftest import (
+    connector_fixture as fixture,
+)
+from tests.conftest import (
+    connector_manifest_values as manifest_values,
+)
+from tests.conftest import (
+    connector_mappings as mappings,
+)
+from tests.conftest import (
+    scaffold_connector as _scaffold,
+)
 
 
 @pytest.fixture
@@ -54,39 +63,6 @@ def test_generated_connector_preserves_amounts_and_utf8_round_trip(
     output = tmp_path / "normalised.csv"
     generated_connector["write_normalized"](values, output)
     assert read_pl_csv(output) == expected
-
-
-def mappings() -> MappingRegistry:
-    return MappingRegistry(mappings=[
-        MappingRule(
-            source_id="gl-actuals",
-            source_value="Product Revenue",
-            target="revenue.product",
-        ),
-        MappingRule(
-            source_id="gl-actuals",
-            source_value="Rent",
-            target="opex.rent",
-        ),
-    ])
-
-
-def fixture(path: Path) -> Path:
-    path.write_text("Account,Amount\nProduct Revenue,100\nRent,(20)\n")
-    return path
-
-
-def manifest_values() -> dict:
-    return {
-        "name": "quickbooks-pl",
-        "source_id": "gl-actuals",
-        "description": "Pull the monthly P&L.",
-        "auth_method": "host_environment",
-        "source_account_column": "Account",
-        "source_amount_column": "Amount",
-        "fixture_path": "fixtures/source.csv",
-        "expected_totals": {"revenue.product": 100.0},
-    }
 
 
 def test_connector_manifest_rejects_unsafe_fixture_paths():
@@ -134,21 +110,6 @@ def test_connector_listing_rejects_bundle_without_manifest(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="manifest not found"):
         load_connector_manifests(tmp_path)
-
-
-def _scaffold(root: Path, source_fixture: Path, **changes: Any):
-    params: dict[str, Any] = {
-        "name": "quickbooks-pl",
-        "source_id": "gl-actuals",
-        "description": "Pull and normalize the monthly P&L.",
-        "auth_method": "host_environment",
-        "fixture": source_fixture,
-        "account_column": "Account",
-        "amount_column": "Amount",
-        "mappings": mappings(),
-        **changes,
-    }
-    return scaffold_connector_bundle(root, **params)
 
 
 def test_scaffold_and_validate_connector_bundle(tmp_path):

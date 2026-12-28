@@ -224,7 +224,7 @@ def test_drawn_debt_triggers_collection_actions_before_the_headroom_trough():
         facility_limit=500.0,
         opening_drawn=400.0,
         headroom_buffer=250.0,
-        facility_draws=[WeeklyFlow(name="Line draw", amount=200.0, start_week=2)],
+        facility_draws=[WeeklyFlow(name="Line draw", amount=100.0, start_week=2)],
         facility_repayments=[WeeklyFlow(name="Line repay", amount=80.0, start_week=3)],
     )
     actions = risk_week_actions(cfg, receivables, payables)

@@ -203,8 +203,12 @@ def read_aged_export(path: str | Path, *, require_invoice_date: bool = False) ->
     ]
 
 
-def _read_paid_history_csv(path: str | Path) -> pd.DataFrame:
-    """Read a paid-invoices or paid-receipts CSV strictly, keeping ISO date strings intact."""
+_PAID_INVOICE_COLUMNS = ("invoice", "customer", "issued_on", "due_on", "amount")
+_PAID_RECEIPT_COLUMNS = ("invoice", "received_on", "amount")
+
+
+def _read_paid_history_csv(path: str | Path, used: tuple[str, ...]) -> pd.DataFrame:
+    """Read a paid history CSV strictly, keeping ISO date strings intact. No `used` column may repeat."""
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.reader(handle, strict=True)
@@ -215,6 +219,8 @@ def _read_paid_history_csv(path: str | Path) -> pd.DataFrame:
     if not records:
         raise ValueError(f"{path.name} is empty")
     headers = [cell.strip() for cell in records[0][1]]
+    if repeated := [name for name in used if headers.count(name) > 1]:
+        raise ValueError(f"{path.name} has multiple {repeated[0]} columns")
     rows: list[list[str]] = []
     for line_num, row in records[1:]:
         if not any(cell.strip() for cell in row):
@@ -381,10 +387,10 @@ def _predicted_receivables_flows(
 ) -> tuple[list[WeeklyFlow], dict[str, Any], list[str], Decimal]:
     """Predict open receivables receipt weeks from paid history using conditional days-late medians."""
     lines = read_aged_export(receivables, require_invoice_date=True)
-    invoices_df = _read_paid_history_csv(paid_invoices)
+    invoices_df = _read_paid_history_csv(paid_invoices, _PAID_INVOICE_COLUMNS)
     if "due_on" not in invoices_df.columns:
         raise ValueError("paid_invoices needs a due_on column for days-late receipt prediction")
-    receipts_df = _read_paid_history_csv(paid_receipts)
+    receipts_df = _read_paid_history_csv(paid_receipts, _PAID_RECEIPT_COLUMNS)
     predicted = predicted_receipts(invoices_df, receipts_df, _open_invoices_frame(lines), window_start, weeks)
     flows = predicted_receipt_flows(predicted)
     fallbacks = predicted[predicted["fallback_reason"].notna()]
@@ -406,98 +412,35 @@ def _predicted_receivables_flows(
     )
 
 
-def _bas_monthly(
-    accounts: list[str],
+def _bas_cycle(
     balance_date: date,
-    payable: Decimal,
-    window_start: date,
-    weeks: int,
     gst_assumptions: GstAssumptions,
-) -> tuple[dict[str, Any], WeeklyFlow | None, str]:
-    month = pd.Period(balance_date, freq="M")
-    if balance_date != month.end_time.date():
-        raise ValueError(
-            f"monthly BAS accounts need a balance sheet at a month end; {balance_date.isoformat()} is not one, "
-            "so its BAS balance would mix 2 months")
-    due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
-    week = (due - window_start).days // 7 + 1
-    inside = week <= weeks
-    amount = _finite_float(payable, "BAS balance")
-    bas: dict[str, Any] = {
-        "period_end": balance_date.isoformat(),
-        "due_date": due.isoformat(),
-        "amount": amount,
-        "week": week if inside else None,
-    }
-    flow = (
-        WeeklyFlow(name=f"BAS month ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
-        if payable and inside
-        else None
-    )
-    if not payable:
-        return bas, flow, (
-            f"The balance of {', '.join(accounts)} is nil, so no monthly BAS is paid or refunded for "
-            f"the month ending {balance_date.isoformat()}."
+) -> tuple[date, str, str, str, str, str]:
+    if gst_assumptions.bas_cycle is BasCycle.MONTHLY:
+        month = pd.Period(balance_date, freq="M")
+        if balance_date != month.end_time.date():
+            raise ValueError(
+                f"monthly BAS accounts need a balance sheet at a month end; {balance_date.isoformat()} is not one, "
+                "so its BAS balance would mix 2 months")
+        due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
+        due_phrase = (
+            f"its December agent due date {due.isoformat()}"
+            if gst_assumptions.december_agent_date and month.month == 12
+            else f"its monthly due date {due.isoformat()}"
         )
-    settled = "paid" if payable > 0 else "refunded and banked"
-    due_desc = (
-        f"its December agent due date {due.isoformat()}"
-        if gst_assumptions.december_agent_date and month.month == 12
-        else f"its monthly due date {due.isoformat()}"
-    )
-    sentence = (
-        f"The balance of {', '.join(accounts)} is the monthly BAS for the month ending "
-        f"{balance_date.isoformat()}, {settled} on {due_desc}"
-        + ("." if inside else f", after week {weeks}, so it is left out.")
-    )
-    return bas, flow, sentence
-
-
-def _bas_quarterly(
-    accounts: list[str],
-    balance_date: date,
-    payable: Decimal,
-    window_start: date,
-    weeks: int,
-    gst_assumptions: GstAssumptions,
-) -> tuple[dict[str, Any], WeeklyFlow | None, str]:
+        return due, "period_end", "month", "monthly ", "monthly BAS", due_phrase
     quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
     if balance_date != quarter_end.end_time.date():
         raise ValueError(
             f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
             "so its BAS balance would mix 2 quarters")
     due = quarterly_bas_due_date(quarter_end, gst_assumptions.lodgment_channel)
-    week = (due - window_start).days // 7 + 1
-    inside = week <= weeks
-    amount = _finite_float(payable, "BAS balance")
-    bas: dict[str, Any] = {
-        "quarter_end": balance_date.isoformat(),
-        "due_date": due.isoformat(),
-        "amount": amount,
-        "week": week if inside else None,
-    }
-    flow = (
-        WeeklyFlow(name=f"BAS quarter ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
-        if payable and inside
-        else None
-    )
-    if not payable:
-        return bas, flow, (
-            f"The balance of {', '.join(accounts)} is nil, so no BAS is paid or refunded for "
-            f"the quarter ending {balance_date.isoformat()}."
-        )
-    settled = "paid" if payable > 0 else "refunded and banked"
     due_phrase = (
         f"its original due date {due.isoformat()}, the earliest the rule allows"
         if gst_assumptions.lodgment_channel is LodgmentChannel.ORIGINAL
         else f"its {gst_assumptions.lodgment_channel.value} lodgment due date {due.isoformat()}"
     )
-    sentence = (
-        f"The balance of {', '.join(accounts)} is the quarterly BAS for the quarter ending "
-        f"{balance_date.isoformat()}, {settled} on {due_phrase}"
-        + ("." if inside else f", after week {weeks}, so it is left out.")
-    )
-    return bas, flow, sentence
+    return due, "quarter_end", "quarter", "quarterly ", "BAS", due_phrase
 
 
 def _bas(
@@ -513,8 +456,33 @@ def _bas(
     raw_total, identities = _balance_with_identities(report, accounts, "BAS account")
     _require_disjoint(bank_identities, identities, "bank_accounts and bas_accounts")
     payable = raw_total.copy_negate() if raw_total else Decimal(0)
-    builder = _bas_monthly if gst_assumptions.bas_cycle is BasCycle.MONTHLY else _bas_quarterly
-    bas, flow, sentence = builder(accounts, balance_date, payable, window_start, weeks, gst_assumptions)
+    due, key, label, cycle_prefix, nil_label, due_phrase = _bas_cycle(balance_date, gst_assumptions)
+    week = (due - window_start).days // 7 + 1
+    inside = week <= weeks
+    amount = _finite_float(payable, "BAS balance")
+    bas: dict[str, Any] = {
+        key: balance_date.isoformat(),
+        "due_date": due.isoformat(),
+        "amount": amount,
+        "week": week if inside else None,
+    }
+    flow = (
+        WeeklyFlow(name=f"BAS {label} ending {balance_date.isoformat()}", amount=abs(amount), start_week=week)
+        if payable and inside
+        else None
+    )
+    if not payable:
+        sentence = (
+            f"The balance of {', '.join(accounts)} is nil, so no {nil_label} is paid or refunded for "
+            f"the {label} ending {balance_date.isoformat()}."
+        )
+    else:
+        settled = "paid" if payable > 0 else "refunded and banked"
+        sentence = (
+            f"The balance of {', '.join(accounts)} is the {cycle_prefix}BAS for the {label} ending "
+            f"{balance_date.isoformat()}, {settled} on {due_phrase}"
+            + ("." if inside else f", after week {weeks}, so it is left out.")
+        )
     return bas, flow, sentence, identities
 
 

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Context, Decimal, DecimalException, Inexact, localcontext
 
+import numpy as np
 import pandas as pd
 
 from pyfpa._totals import check_gap
@@ -267,50 +268,77 @@ def _settlement(
     """Keep the opening balances for the balance sheet, before the first month's movements."""
     _validate_months(months)
     first = months[0]
+    n_months = len(months)
+    first_ym = int(first.year) * 12 + int(first.month) - 1
     outstanding: dict[str, list[float]] = defaultdict(list)
-    accrued: dict[tuple[str, pd.Period], list[float]] = defaultdict(list)
-    paid: dict[tuple[str, pd.Period], list[float]] = defaultdict(list)
+    accrued: dict[str, list[list[float]]] = {c: [[] for _ in range(n_months)] for c in COMPONENTS}
+    paid: dict[str, list[list[float]]] = {c: [[] for _ in range(n_months)] for c in COMPONENTS}
     for event in events:
-        start = pd.Period(event.obligation_date, freq="M")
-        end = pd.Period(event.cash_date, freq="M")
-        if start < first <= end:
-            outstanding[event.component].append(event.amount)
-        if first <= start <= months[-1]:
-            accrued[event.component, start].append(event.amount)
-        if first <= end <= months[-1]:
-            paid[event.component, end].append(event.amount)
+        ob = event.obligation_date
+        cd = event.cash_date
+        start_idx = ob.year * 12 + ob.month - 1 - first_ym
+        end_idx = cd.year * 12 + cd.month - 1 - first_ym
+        comp = event.component
+        amt = event.amount
+        if start_idx < 0 <= end_idx:
+            outstanding[comp].append(amt)
+        if 0 <= start_idx < n_months:
+            accrued[comp][start_idx].append(amt)
+        if 0 <= end_idx < n_months:
+            paid[comp][end_idx].append(amt)
 
-    columns: dict[str, list[float]] = {}
-    opening = {}
+    month_labels = months.astype(str).tolist()
+    columns: dict[str, np.ndarray] = {}
+    opening: dict[str, float] = {}
+    cash_cols: list[np.ndarray] = []
     for component in COMPONENTS:
-        balances: list[float] = []
-        costs: list[float] = []
-        payments: list[float] = []
-        opening[component] = closing = sum(outstanding[component], 0.0)
-        residual = check_gap([*outstanding[component], -closing], f"opening {component}")
-        for month in months:
-            due = accrued[component, month]
-            cash = paid[component, month]
-            cost, payment = sum(due, 0.0), sum(cash, 0.0)
-            label = f"{component} in {month}"
-            cost_gap = check_gap([*due, -cost], f"obligations for {label}")
-            cash_gap = check_gap([*cash, -payment], f"payments for {label}")
-            end_balance = closing + (cost - payment)
+        open_items = outstanding[component]
+        opening[component] = closing = sum(open_items, 0.0)
+        residual = check_gap([*open_items, -closing], f"opening {component}")
+        costs = np.zeros(n_months, dtype=np.float64)
+        payments = np.zeros(n_months, dtype=np.float64)
+        acc_buckets = accrued[component]
+        pay_buckets = paid[component]
+        for idx, due in enumerate(acc_buckets):
+            if due:
+                costs[idx] = sum(due, 0.0)
+        for idx, cash in enumerate(pay_buckets):
+            if cash:
+                payments[idx] = sum(cash, 0.0)
+        deltas = np.empty(n_months + 1, dtype=np.float64)
+        deltas[0] = closing
+        deltas[1:] = costs - payments
+        with np.errstate(over="ignore", invalid="ignore"):
+            balances = np.cumsum(deltas)[1:]
+        costs_list = costs.tolist()
+        payments_list = payments.tolist()
+        balances_list = balances.tolist()
+        for idx in range(n_months):
+            due = acc_buckets[idx]
+            cash = pay_buckets[idx]
+            cost = costs_list[idx]
+            payment = payments_list[idx]
+            label = f"{component} in {month_labels[idx]}"
+            cost_gap = check_gap([*due, -cost], f"obligations for {label}") if due else 0.0
+            cash_gap = check_gap([*cash, -payment], f"payments for {label}") if cash else 0.0
+            end_balance = balances_list[idx]
             residual = check_gap(
-                [closing, cost, -payment, -end_balance, residual, cost_gap, -cash_gap], f"closing {label}"
+                [closing, cost, -payment, -end_balance, residual, cost_gap, -cash_gap],
+                f"closing {label}",
             )
             closing = end_balance
-            costs.append(cost)
-            payments.append(payment)
-            balances.append(closing)
         columns[f"{component}_obligations"] = costs
         columns[f"{component}_cash"] = payments
         columns[f"{component}_closing"] = balances
-    table = pd.DataFrame(columns, index=months)
-    table["total_cash"] = table[[f"{c}_cash" for c in COMPONENTS]].sum(axis=1)
-    for month, row in table.iterrows():
-        check_gap([*(row[f"{c}_cash"] for c in COMPONENTS), -row["total_cash"]], f"payroll cash in {month}")
-    return table, opening
+        cash_cols.append(payments)
+    with np.errstate(over="ignore", invalid="ignore"):
+        total_cash = np.sum(cash_cols, axis=0)
+    columns["total_cash"] = total_cash
+    cash_lists = [c.tolist() for c in cash_cols]
+    total_list = total_cash.tolist()
+    for idx, row_vals in enumerate(zip(*cash_lists, total_list, strict=True)):
+        check_gap([*row_vals[:-1], -row_vals[-1]], f"payroll cash in {month_labels[idx]}")
+    return pd.DataFrame(columns, index=months), opening
 
 
 def settlement_weekly_flows(events: Sequence[SettlementEvent], window_start: date,

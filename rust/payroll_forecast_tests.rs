@@ -331,7 +331,7 @@ fn applies_nt_deduction_taper_and_refuses_interstate_nt_wages() {
 }
 
 #[test]
-fn matches_the_annual_worksheets_or_refuses_wages_above_a_taper_or_further_rate() {
+fn matches_all_annual_worksheets_including_tapers_higher_rates_and_surcharges() {
     let months = [
         "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02",
         "2027-03", "2027-04", "2027-05", "2027-06",
@@ -342,7 +342,6 @@ fn matches_the_annual_worksheets_or_refuses_wages_above_a_taper_or_further_rate(
     .unwrap();
     let cases = fixture["results"].as_array().unwrap();
     assert_eq!(cases.len(), 48);
-    let mut refused = 0;
     for case in cases {
         let state = case["jurisdiction"].as_str().unwrap();
         let wages = case["annual_wages"].as_f64().unwrap();
@@ -350,29 +349,17 @@ fn matches_the_annual_worksheets_or_refuses_wages_above_a_taper_or_further_rate(
             "months": months,
             "roles": [{"name": "Team", "annual_salary": wages / 1.12, "jurisdiction": state}],
         });
-        let limit = match state {
-            "VIC" => 3_000_000.0,
-            "QLD" => 1_300_000.0,
-            "WA" => 1_000_000.0,
-            "TAS" => 2_000_000.0,
-            _ => f64::INFINITY,
-        };
-        let result = payroll_forecast_from_config(&config.to_string());
-        if wages > limit {
-            let error = result.unwrap_err();
-            let reason = format!("{state} payroll tax on annual wages above ${limit} needs");
-            assert!(error.contains(&reason), "{case}: {error}");
-            refused += 1;
-        } else {
-            let total: f64 = result.unwrap().iter().map(|r| r.payroll.payroll_tax).sum();
-            assert_eq!(
-                format!("{total:.2}"),
-                case["total"].as_str().unwrap(),
-                "{case}"
-            );
-        }
+        let total: f64 = payroll_forecast_from_config(&config.to_string())
+            .unwrap()
+            .iter()
+            .map(|r| r.payroll.payroll_tax)
+            .sum();
+        assert_eq!(
+            format!("{total:.2}"),
+            case["total"].as_str().unwrap(),
+            "{case}"
+        );
     }
-    assert_eq!(refused, 19);
 }
 
 #[test]

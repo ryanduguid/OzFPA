@@ -130,6 +130,7 @@ pub(crate) fn adjusted(cfg: &Config, case: &Scenario) -> Result<Config, String> 
         disbursements,
         facility_limit: cfg.facility_limit,
         opening_drawn: cfg.opening_drawn,
+        facility_rate: cfg.facility_rate,
         headroom_buffer: cfg.headroom_buffer,
         facility_draws: cfg.facility_draws.clone(),
         facility_repayments: cfg.facility_repayments.clone(),

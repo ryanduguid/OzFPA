@@ -124,7 +124,7 @@ def pull_forward_levers(
         for debtor in debtors:
             changes: list[tuple[int, int]] = []
             for expected_day, due_day, cents in by_debtor[debtor]:
-                moved_day = max(expected_day - days, due_day, 0)
+                moved_day = min(expected_day, max(expected_day - days, due_day, 0))
                 if moved_day == expected_day or cents == 0:
                     continue
                 if expected_day < horizon:

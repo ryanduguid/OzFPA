@@ -859,11 +859,12 @@ day of each month and enforces their review dates. Supply `sg_table` or
 `payroll_tax_table` with `entries` and an optional `reviewed_until` to use
 reviewed assumptions of your own. The forecast rejects taxable wages in 2 or
 more jurisdictions if any month's annualised total passes the lowest threshold
-among them. It also rejects annual wages above $3 million in Victoria,
-$1.3 million in Queensland, $1 million in WA and $2 million in Tasmania, where
-the deduction reduces or a further rate starts; the Python forecast calculates
-those. Both reject ACT wages above $20 million ($50 million before July 2026)
-and NT wages from $100 million (from July 2026). Set
+among them. It models the Victoria, Queensland, WA and NT deduction tapers,
+SA rate ramp, Queensland higher rate above $6.5 million, Tasmania 2-rate
+structure and Victoria and Queensland surcharges and levies above $10 million
+and $100 million, matching the Python forecast. Both reject ACT wages above
+$20 million ($50 million before July 2026) and NT wages from $100 million
+(from July 2026). Set
 `assumptions.payroll_tax_registered` to `false` only for an employer
 that is not liable in any jurisdiction in any month, because it removes payroll
 tax from the whole forecast.

@@ -18,17 +18,7 @@ from pyfpa.portfolio.library import (
 )
 from pyfpa.portfolio.mine import PriorCandidate, SkillCandidate
 from pyfpa.portfolio.validate import ValidationResult
-
-
-def _cfg(dio=30.0):
-    return EntityConfig.model_validate({
-        "name": "c", "start_month": "2026-01", "horizon_months": 12, "tax_rate": 0.0,
-        "channels": [{"name": "C", "annual_revenue": 1_000_000.0, "growth_rate": 0.0,
-                      "seasonality": [1.0] * 12, "cogs_pct": 0.5}],
-        "opex": [], "debt": [],
-        "working_capital": {"dso_days": 30.0, "dpo_days": 30.0, "dio_days": dio},
-        "opening_balances": {"cash": 0.0},
-    })
+from tests.conftest import base_cfg
 
 
 def _support(tmp_path):
@@ -96,10 +86,10 @@ def test_promote_prior_and_seed(tmp_path):
     _approve(lib, cand)
     promote_prior(lib, cand, _validation(cand))
     assert "working_capital.dio_days" in (lib / "library-log.md").read_text()
-    seeded = seed_from_library(lib, "d2c", _cfg(dio=30.0),
+    seeded = seed_from_library(lib, "d2c", base_cfg(30.0),
                               company_root=tmp_path / "fourth", seeded_at="2026-09-20")
     assert seeded.working_capital.dio_days == 45.0
-    assert _cfg(dio=30.0).working_capital.dio_days == 30.0     # base unmutated
+    assert base_cfg(30.0).working_capital.dio_days == 30.0     # base unmutated
 
 
 def test_a_prior_the_config_cannot_take_is_refused_before_any_seed_is_recorded(tmp_path):
@@ -110,7 +100,7 @@ def test_a_prior_the_config_cannot_take_is_refused_before_any_seed_is_recorded(t
     _approve(lib, cand)
     promote_prior(lib, cand, _validation(cand))
     profile_client = EntityConfig.model_validate({
-        **_cfg().model_dump(),
+        **base_cfg(30.0).model_dump(),
         "working_capital": {"collection_profile": [0.5, 0.5], "dpo_days": 30.0, "dio_days": 30.0},
     })
     with pytest.raises(ValueError, match="not both"):
@@ -122,7 +112,7 @@ def test_a_prior_the_config_cannot_take_is_refused_before_any_seed_is_recorded(t
 
 def test_seed_unknown_type_is_noop(tmp_path):
     lib = tmp_path / "library"
-    out = seed_from_library(lib, "saas", _cfg(dio=30.0),
+    out = seed_from_library(lib, "saas", base_cfg(30.0),
                             company_root=tmp_path / "fourth", seeded_at="2026-09-20")
     assert out.working_capital.dio_days == 30.0
     assert not (tmp_path / "fourth" / ".fpa" / "library-seeds.yaml").exists()

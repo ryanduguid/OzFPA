@@ -532,6 +532,93 @@ facility_repayments: [{name: Repay, amount: 200, start_week: 2}]";
         cash13(exact, None).unwrap().weekly[0].drawn_balance,
         Some(0.0)
     );
+
+    // Drawn debt exceeding facility_limit is refused at opening and on scheduled draws;
+    // cent-exact float drift at the limit clamps cleanly.
+    let over_open = "opening_cash: 100\nweeks: 1\nfacility_limit: 500\nopening_drawn: 600";
+    assert!(
+        cash13(over_open, None)
+            .unwrap_err()
+            .contains("opening_drawn exceeds facility_limit")
+    );
+    let over_draw = "opening_cash: 100\nweeks: 2\nfacility_limit: 500\nopening_drawn: 200\nfacility_draws: [{name: Too big, amount: 300.01, start_week: 2}]";
+    assert!(
+        cash13(over_draw, None)
+            .unwrap_err()
+            .contains("facility draws exceed facility_limit in week 2")
+    );
+    let exact_draw = "opening_cash: 100\nweeks: 1\nfacility_limit: 1000.30\nfacility_draws: [{name: A, amount: 1000.10, start_week: 1}, {name: B, amount: 0.20, start_week: 1}]";
+    let exact_res = cash13(exact_draw, None).unwrap();
+    assert_eq!(exact_res.weekly[0].drawn_balance, Some(1000.30));
+    assert_eq!(exact_res.weekly[0].available_facility, Some(0.0));
+    let at_cap = cash13(
+        "opening_cash: 100\nweeks: 1\nfacility_limit: 500\nopening_drawn: 500",
+        None,
+    )
+    .unwrap();
+    assert_eq!(at_cap.weekly[0].available_facility, Some(0.0));
+}
+
+#[test]
+fn facility_rate_deducts_weekly_interest_and_validates_bounds() {
+    let yaml = "opening_cash: 100
+weeks: 2
+facility_limit: 500
+opening_drawn: 200
+facility_rate: 0.052
+facility_draws: [{name: Draw, amount: 100, start_week: 1}]
+facility_repayments: [{name: Repay, amount: 50, start_week: 2}]";
+    let res = cash13(yaml, None).unwrap();
+    assert!((res.weekly[0].facility_interest.unwrap() - 0.20).abs() < 1e-12);
+    assert!((res.weekly[1].facility_interest.unwrap() - 0.30).abs() < 1e-12);
+    assert!((res.weekly[0].ending_cash - 199.80).abs() < 1e-12);
+    assert!((res.weekly[1].ending_cash - 149.50).abs() < 1e-12);
+    assert!((res.weekly[1].headroom.unwrap() - 399.50).abs() < 1e-12);
+
+    let neg_zero = cash13(
+        "opening_cash: 100\nweeks: 1\nfacility_limit: 500\nopening_drawn: 200\nfacility_rate: -0.0",
+        None,
+    )
+    .unwrap();
+    let nz = neg_zero.weekly[0].facility_interest.unwrap();
+    assert_eq!(nz, 0.0);
+    assert!(!nz.is_sign_negative());
+
+    let full_rate = cash13(
+        "opening_cash: 100\nweeks: 1\nfacility_limit: 500\nopening_drawn: 52\nfacility_rate: 1.0",
+        None,
+    )
+    .unwrap();
+    assert!((full_rate.weekly[0].facility_interest.unwrap() - 1.0).abs() < 1e-12);
+
+    for (bad, msg) in [
+        (
+            "opening_cash: 100\nfacility_rate: 0.08",
+            "facility_rate needs a facility_limit",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 500\nfacility_rate: -0.01",
+            "between 0 and 1",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 500\nfacility_rate: 1.01",
+            "between 0 and 1",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 500\nfacility_rate: .nan",
+            "finite",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 500\nfacility_rate: .inf",
+            "finite",
+        ),
+        (
+            "opening_cash: 100\nfacility_limit: 500\nfacility_rate: -.inf",
+            "finite",
+        ),
+    ] {
+        assert!(cash13(bad, None).unwrap_err().contains(msg), "{bad}");
+    }
 }
 
 fn run(args: &[&str]) -> std::process::Output {

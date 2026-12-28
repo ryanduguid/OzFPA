@@ -317,7 +317,7 @@ fn derive(
 }
 
 pub(crate) enum Source {
-    Saved(Config),
+    Saved(Box<Config>),
     Derived(Box<Cash13TaxExport>),
 }
 
@@ -447,7 +447,9 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
         None => {
             let yaml = read(workspace, &config_path, &mut protected, config_message)
                 .map_err(|error| file_error(&config_path, error))?;
-            Source::Saved(parse(&yaml).map_err(|error| format!("forecast: {error}"))?)
+            Source::Saved(Box::new(
+                parse(&yaml).map_err(|error| format!("forecast: {error}"))?,
+            ))
         }
     };
     let config = match &source {
@@ -462,8 +464,9 @@ fn workbook(workspace: &Workspace, args: &Fields<'_>) -> Result<Value, String> {
         })
         .transpose()?;
     let forecast = cash13_from_config(config, scenarios.as_deref())?;
-    let result = workbook_summary(&out, &forecast, &source, scenarios.is_some())?;
-    let xlsx = build_workbook(&forecast, scenarios.is_some()).map_err(|error| error.to_string())?;
+    let has_scenarios = scenarios.is_some();
+    let result = workbook_summary(&out, &forecast, &source, has_scenarios)?;
+    let xlsx = build_workbook(&forecast, config, has_scenarios).map_err(|e| e.to_string())?;
     write_workbook_outputs(
         workspace,
         &out,
