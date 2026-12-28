@@ -133,10 +133,6 @@ def opening_balances(prior_fy: str) -> OpeningBalances:
     )
 
 
-def _start_month(fy: str) -> str:
-    year = int(fy[-4:])
-    return f"{year - 1}-07"
-
 
 def reconciliation_config(fy: str, prior_fy: str) -> EntityConfig:
     inc, cf = income_statement(), cash_flow()
@@ -147,7 +143,7 @@ def reconciliation_config(fy: str, prior_fy: str) -> EntityConfig:
     segments = segments_for_year(fy)
     return EntityConfig(
         name=f"ARB Corporation {fy} (operating)",
-        start_month=_start_month(fy),
+        start_month=f"{int(fy[-4:]) - 1}-07",
         horizon_months=12,
         tax_rate=0.0,
         channels=segments_to_channels(segments, cogs_pct=cogs / revenue),

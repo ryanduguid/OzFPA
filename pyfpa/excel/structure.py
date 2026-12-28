@@ -19,7 +19,7 @@ from pathlib import Path
 from zipfile import BadZipFile, LargeZipFile
 
 from openpyxl import load_workbook
-from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils import column_index_from_string
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
@@ -27,7 +27,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
 
 from pyfpa.excel.toolkit import INPUT_FONT_COLOR
-from pyfpa.excel.verify import _TOKEN
+from pyfpa.excel.verify import _TOKEN, _stored_cells
 
 _ALLOWED_FUNCTIONS = frozenset({"SUM", "MIN", "MAX", "IF"})
 _BUILTIN_SHEET_NAMES = frozenset({
@@ -69,11 +69,10 @@ def _content_bounds(ws: Worksheet) -> tuple[int, int]:
     """Last row and column carrying a value; formatting-only cells do not count."""
     last_row = 0
     last_col = 0
-    for row in ws.iter_rows():
-        for cell in row:
-            if cell.value is not None:
-                last_row = max(last_row, cell.row)
-                last_col = max(last_col, cell.column)
+    for cell in _stored_cells(ws):
+        if cell.value is not None:
+            last_row = max(last_row, cell.row)
+            last_col = max(last_col, cell.column)
     return last_row, last_col
 
 
@@ -171,19 +170,15 @@ def _named_input_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
             )
             failures.extend(target_failures)
             checks += target_checks
-    last_row, last_col = _content_bounds(assumptions)
-    for row in range(1, last_row + 1):
-        for col in range(1, last_col + 1):
-            cell = assumptions.cell(row=row, column=col)
-            value = cell.value
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                continue
-            checks += 1
-            if (row, col) not in covered:
-                failures.append(
-                    f"Assumptions!{get_column_letter(col)}{row}: numeric driver is not "
-                    f"covered by a named input"
-                )
+    for cell in _stored_cells(assumptions):
+        value = cell.value
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        checks += 1
+        if (cell.row, cell.column) not in covered:
+            failures.append(
+                f"Assumptions!{cell.coordinate}: numeric driver is not covered by a named input"
+            )
     return failures, checks
 
 
@@ -214,13 +209,11 @@ def _data_table_failures(wb: Workbook, checks: int) -> tuple[list[str], int]:
     failures: list[str] = []
     for ws in wb.worksheets:
         checks += 1
-        for row in ws.iter_rows():
-            for cell in row:
-                if isinstance(cell.value, DataTableFormula):
-                    failures.append(
-                        f"{ws.title}!{cell.coordinate}: what-if Data Table "
-                        f"formula is not allowed"
-                    )
+        for cell in _stored_cells(ws):
+            if isinstance(cell.value, DataTableFormula):
+                failures.append(
+                    f"{ws.title}!{cell.coordinate}: what-if Data Table formula is not allowed"
+                )
     return failures, checks
 
 

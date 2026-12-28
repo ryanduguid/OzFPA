@@ -193,6 +193,46 @@ fn xero_budget_cli_checks_monthly_controls_without_altering_files() {
 }
 
 #[test]
+fn xero_budget_manager_omits_leading_months_and_archived_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut data: Value = serde_json::from_str(BUDGET).unwrap();
+    let budget = &mut data["Budgets"];
+    budget["Type"] = json!("OVERALL");
+    budget["Tracking"] = json!([]);
+    // Both lines run newest first. The archived rent line has no AccountCode.
+    budget["BudgetLines"][1]["BudgetBalances"] = json!([
+        {"Period": "2026-09", "Amount": 0},
+        {"Period": "2026-08", "Amount": 0}
+    ]);
+    let mut chart: Value = serde_json::from_str(ACCOUNTS).unwrap();
+    chart["Accounts"][1]["Status"] = json!("ARCHIVED");
+    let path = write(
+        dir.path(),
+        "budget.json",
+        &json!({"Budgets": [budget]}).to_string(),
+    );
+    let accounts = write(dir.path(), "accounts.json", &chart.to_string());
+    let result = success(&[
+        "xero-budget",
+        path.to_str().unwrap(),
+        accounts.to_str().unwrap(),
+    ]);
+
+    // The CSV shows zero in July. The API has no July entry to report.
+    let requested = ["2026-07", "2026-08", "2026-09"];
+    assert_eq!(result["periods"], json!(requested[1..]));
+    let reports = &result["reports"];
+    assert_eq!(reports["2026-08"]["by_account"]["Sales"], 100.0);
+    assert_eq!(reports["2026-09"]["by_account"]["Sales"], 110.0);
+    let archived = &reports["2026-08"]["rows"][1];
+    assert_eq!(archived["code"], "0450");
+    assert_eq!(
+        archived["amount"].as_f64().unwrap().to_bits(),
+        0.0_f64.to_bits()
+    );
+}
+
+#[test]
 fn xero_budget_accepts_a_single_overall_budget_across_year_end() {
     let dir = tempfile::tempdir().unwrap();
     let mut data: Value = serde_json::from_str(BUDGET).unwrap();

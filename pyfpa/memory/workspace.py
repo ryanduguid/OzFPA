@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,106 +151,58 @@ class Workspace:
             yield memory
 
 
-def _seed_source_registry(business_name: str) -> str:
-    from pyfpa.memory.lineage import SourceRegistry
-
-    return yaml.safe_dump(SourceRegistry().model_dump(), sort_keys=False)
-
-
-def _seed_mapping_registry(business_name: str) -> str:
-    from pyfpa.memory.lineage import MappingRegistry
-
-    return yaml.safe_dump(MappingRegistry().model_dump(), sort_keys=False)
-
-
-def _seed_research_objective(business_name: str) -> str:
-    from pyfpa.research.objective import (
-        MetricObjective,
-        ResearchObjective,
-    )
-
-    return yaml.safe_dump(
-        ResearchObjective(
-            metrics=[
-                MetricObjective(name="ending_cash_error", weight=0.4),
-                MetricObjective(name="ebitda_error", weight=0.3),
-                MetricObjective(name="revenue_error", weight=0.2),
-                MetricObjective(name="gross_margin_error", weight=0.1),
-            ],
-            hard_checks=[
-                "source reconciliation",
-                "accounting invariants",
-                "holdout separation",
-            ],
-            min_improvement=0.02,
-            complexity_penalty=0.01,
-        ).model_dump(),
-        sort_keys=False,
-    )
-
-
-def _seed_model_registry(business_name: str) -> str:
+def _seed_files(business_name: str) -> tuple[tuple[str, str], ...]:
+    """Files seeded on first run, in creation order (lazy imports avoid cycles)."""
+    from pyfpa.memory.entrypoints import EntrypointRegistry
+    from pyfpa.memory.lineage import MappingRegistry, SourceRegistry
+    from pyfpa.memory.onboarding import render_business_profile
+    from pyfpa.research.objective import MetricObjective, ResearchObjective
     from pyfpa.research.registry import ModelRegistry
 
-    return yaml.safe_dump(ModelRegistry().model_dump(), sort_keys=False)
-
-
-def _seed_entrypoints(business_name: str) -> str:
-    from pyfpa.memory.entrypoints import EntrypointRegistry
-
-    return yaml.safe_dump(EntrypointRegistry().model_dump(), sort_keys=False)
-
-
-def _seed_intake(business_name: str) -> str:
-    return _intake_text(Intake(business_name=business_name))
-
-
-def _seed_profile(business_name: str) -> str:
-    from pyfpa.memory.onboarding import render_business_profile
-
-    return render_business_profile(Intake(business_name=business_name))
-
-
-def _seed_scorecard(business_name: str) -> str:
-    return "# Forecast Scorecard\n"
-
-
-def _seed_learnings(business_name: str) -> str:
-    return "# Learnings\n"
-
-
-def _seed_memory_index(business_name: str) -> str:
-    return (
-        f"# {business_name} FP&A Memory\n\n"
-        "- `intake.md`: onboarding facts, evidence, confidence, and open questions\n"
-        "- `business-profile.md`: durable business context derived from intake\n"
-        "- `sources/`: source inventory and data provenance\n"
-        "- `mappings/`: account and operational-data mappings\n"
-        "- `corrections/`: typed human corrections recorded by fpa-capture-correction, applied via pyfpa.apply_corrections\n"
-        "- `forecasts/`: immutable forecast snapshots and their scores, written by pyfpa.backtest\n"
-        "- `scorecard.md`: rendered forecast track record across all scored periods\n"
-        "- `learnings.md`: accepted model changes with evidence and backtest delta\n"
-        "- `experiments/`: model hypotheses, evidence, checks, and ratification decisions\n"
-        "- `decisions/`: material CFO decisions and approvals\n"
-        "- `models/`: champion/challenger history and generated entrypoints\n"
-        "- `research/`: immutable autonomous research epochs\n"
-        "- `../connectors/generated/`: fixture-tested company data access\n"
+    intake = Intake(business_name=business_name)
+    objective = ResearchObjective(
+        metrics=[
+            MetricObjective(name="ending_cash_error", weight=0.4),
+            MetricObjective(name="ebitda_error", weight=0.3),
+            MetricObjective(name="revenue_error", weight=0.2),
+            MetricObjective(name="gross_margin_error", weight=0.1),
+        ],
+        hard_checks=[
+            "source reconciliation",
+            "accounting invariants",
+            "holdout separation",
+        ],
+        min_improvement=0.02,
+        complexity_penalty=0.01,
     )
-
-
-# Files seeded on first run, in creation order.
-_SEED_FILES: tuple[tuple[str, Callable[[str], str]], ...] = (
-    ("sources/registry.yaml", _seed_source_registry),
-    ("mappings/registry.yaml", _seed_mapping_registry),
-    ("research/objective.yaml", _seed_research_objective),
-    ("models/registry.yaml", _seed_model_registry),
-    ("models/entrypoints.yaml", _seed_entrypoints),
-    ("intake.md", _seed_intake),
-    ("business-profile.md", _seed_profile),
-    ("scorecard.md", _seed_scorecard),
-    ("learnings.md", _seed_learnings),
-    ("MEMORY.md", _seed_memory_index),
-)
+    return (
+        ("sources/registry.yaml", yaml.safe_dump(SourceRegistry().model_dump(), sort_keys=False)),
+        ("mappings/registry.yaml", yaml.safe_dump(MappingRegistry().model_dump(), sort_keys=False)),
+        ("research/objective.yaml", yaml.safe_dump(objective.model_dump(), sort_keys=False)),
+        ("models/registry.yaml", yaml.safe_dump(ModelRegistry().model_dump(), sort_keys=False)),
+        ("models/entrypoints.yaml", yaml.safe_dump(EntrypointRegistry().model_dump(), sort_keys=False)),
+        ("intake.md", _intake_text(intake)),
+        ("business-profile.md", render_business_profile(intake)),
+        ("scorecard.md", "# Forecast Scorecard\n"),
+        ("learnings.md", "# Learnings\n"),
+        (
+            "MEMORY.md",
+            f"# {business_name} FP&A Memory\n\n"
+            "- `intake.md`: onboarding facts, evidence, confidence, and open questions\n"
+            "- `business-profile.md`: durable business context derived from intake\n"
+            "- `sources/`: source inventory and data provenance\n"
+            "- `mappings/`: account and operational-data mappings\n"
+            "- `corrections/`: typed human corrections recorded by fpa-capture-correction, applied via pyfpa.apply_corrections\n"
+            "- `forecasts/`: immutable forecast snapshots and their scores, written by pyfpa.backtest\n"
+            "- `scorecard.md`: rendered forecast track record across all scored periods\n"
+            "- `learnings.md`: accepted model changes with evidence and backtest delta\n"
+            "- `experiments/`: model hypotheses, evidence, checks, and ratification decisions\n"
+            "- `decisions/`: material CFO decisions and approvals\n"
+            "- `models/`: champion/challenger history and generated entrypoints\n"
+            "- `research/`: immutable autonomous research epochs\n"
+            "- `../connectors/generated/`: fixture-tested company data access\n",
+        ),
+    )
 
 
 def initialize_workspace(
@@ -275,11 +227,11 @@ def _initialize(opened: Workspace, business_name: str) -> tuple[Path, bool]:
                 with company.directory(namespace, create=True) as generated:
                     with generated.directory("generated", create=True):
                         pass
-            for relative, seed in _SEED_FILES:
+            for relative, content in _seed_files(business_name):
                 folder, _, leaf = relative.rpartition("/")
                 if folder:
                     with memory.directory(folder) as parent:
-                        parent.write(leaf, seed(business_name))
+                        parent.write(leaf, content)
                 else:
-                    memory.write(leaf, seed(business_name))
+                    memory.write(leaf, content)
     return opened.memory, created

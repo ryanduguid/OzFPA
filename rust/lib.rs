@@ -381,8 +381,16 @@ pub struct LiquidityCovenant {
 /// # Ok::<(), String>(())
 /// ```
 pub fn cash13(config: &str, scenarios: Option<&str>) -> Result<Forecast, String> {
+    cash13_with_config(config, scenarios).map(|(report, _)| report)
+}
+
+pub(crate) fn cash13_with_config(
+    config: &str,
+    scenarios: Option<&str>,
+) -> Result<(Forecast, Config), String> {
     let cfg: Config = parse(config).map_err(|e| format!("forecast: {e}"))?;
-    cash13_from_config(&cfg, scenarios)
+    let report = cash13_from_config(&cfg, scenarios)?;
+    Ok((report, cfg))
 }
 
 /// Forecast already loaded weekly inputs, optionally comparing a YAML list of scenarios.

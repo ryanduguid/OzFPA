@@ -174,7 +174,8 @@ impl Input {
         for invoice in &account.invoices {
             let moved = (invoice.expected - i64::from(days).days())
                 .max(invoice.due)
-                .max(self.window_start);
+                .max(self.window_start)
+                .min(invoice.expected);
             if moved == invoice.expected || invoice.cents == 0 {
                 continue;
             }
@@ -201,7 +202,8 @@ impl Input {
 }
 
 /// Read a dated cash schedule and compare the effect of collecting each debtor
-/// sooner. Receipts cannot move before their due date or the first day.
+/// sooner. Receipts cannot move before their due date or the first day, and one
+/// expected by its due date does not move.
 pub fn collections(config: &str) -> Result<Collections, String> {
     let input: Input = parse(config)?;
     let mut seen = BTreeSet::new();

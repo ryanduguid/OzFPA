@@ -229,3 +229,9 @@ def test_bas_rejects_amounts_that_are_not_numbers():
     series = pd.Series([6000.0, "6000", 6000.0], index=pd.period_range("2026-07", periods=3, freq="M"))
     with pytest.raises(ValueError, match="monthly amounts must be finite numbers"):
         bas_schedule(series)
+
+
+@pytest.mark.parametrize("weeks", [0, -1, True, 1.5])
+def test_weekly_flows_refuse_a_window_that_would_drop_every_payment(net_gst, weeks):
+    with pytest.raises(ValueError, match="whole number of weeks, 1 or more"):
+        gst_weekly_flows(bas_schedule(net_gst["net_gst"]), date(2026, 10, 26), weeks)

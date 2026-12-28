@@ -245,26 +245,28 @@ API, saved by the company connector (scope `accounting.budgets.read` for the fir
 
 1. `GET /Budgets/{BudgetID}` with `DateFrom` and `DateTo`. Without them Xero returns 3 months; one request returns at
    most 24. Only a single-budget request returns budget lines.
-2. `GET /Accounts`, because a budget line carries an account ID and code but no account name or type.
+2. `GET /Accounts` to look up each line's code, name and type by `AccountID`. Include archived accounts.
 
-**Not yet run against a live Xero organisation.** The reader is built and tested against the shape Xero publishes: the
-Budgets, Accounts and Types and Codes pages on developer.xero.com and the budget schemas in Xero's OpenAPI file
-(version 20.1.0), all read on 15 November 2026. Until it has been checked on a live organisation, these points are
-assumptions or refusals:
+**Live check on 27 December 2026.** The Python and Rust readers read the saved replies for an `OVERALL` budget in
+Xero's Australian Demo Company. Both matched the Budget Summary's net profit in all 10 months the API returned.
 
-- Expense lines are taken as positive natural balances, as in Xero's 2 published examples, and negated to this
-  module's convention (income positive, expenses negative).
-- Every line must hold the same unbroken run of months, so a month with no budget must come back as a zero. A month
-  missing from some lines, or from inside the run, is refused rather than filled with zeros. A month missing from the
-  start or end of every line cannot be told from a month outside the request, so compare `budget.periods` with the
-  months requested, as the example below does.
-- Xero's OpenAPI types the single-budget response as a list of budgets, whilst both examples show one object. Either
-  is read; a list holding more than one budget is refused.
-- The Budgets page describes `Amount` as 'LineItem Quantity' and `UnitAmount` as 'Budgeted amount', but both examples
-  carry the budget in `Amount` alone. A balance holding both is refused.
-- Lines on balance-sheet accounts and account types the Types and Codes page does not list are refused.
+- Budget Manager returned a one-item `Budgets` list with `CreatedIn: BUDGETS_MANAGER`. Each balance had a numeric
+  `Amount` only. Expenses were positive. The readers negate expenses and keep zero unsigned.
+- Months came newest first. A saved zero came back as zero. The API omitted the first 2 requested months from
+  every line even though the Budget Manager CSV showed zero for both. **Compare `budget.periods` with the requested
+  months** before using the reports. The readers cannot infer missing months at either end. They return months in
+  chronological order and reject gaps inside the range or months missing from only some lines.
+- An archived account's line had no `AccountCode`. Its chart entry supplied the code. The CSV omitted that account
+  and showed zeros for accounts with no budget line.
 
-Neither the response nor Xero's documentation states a GST basis for budget amounts. With a GST-exclusive control for
+The readers also accept the single object in Xero's published examples. They reject multiple budgets, balances
+with `UnitAmount`, balance-sheet accounts and unknown account types. See the Budgets, Accounts and Types and Codes
+pages on developer.xero.com and the budget schemas in Xero's OpenAPI file (version 20.1.0, read 15 November 2026).
+
+**Still unverified.** The Demo Company lacked the new Budgets tool, so the check did not cover its API responses
+(`CreatedIn: XERO_ANALYTICS`), the GST basis of a budget seeded from actuals or a `TRACKING` budget.
+
+Neither saved response states a GST basis for budget amounts. With a GST-exclusive control for
 each month, such as last year's revenue for a budget seeded from actuals, `gst_inclusive` runs `detect_gst_inclusive`
 month by month. It returns `True` if any month reads inclusive, `False` only when every month has a control and reads
 exclusive, and `None` otherwise. It refuses a budget whose months disagree. Treat `None` as unresolved, as for exports:
@@ -310,8 +312,7 @@ Not supported, as read on 15 November 2026:
 
 - New Budgets (early access) cannot export a budget, according to Xero Central's 'Export a budget' article. Whether
   its budgets appear in the Budgets endpoint is unconfirmed.
-- Xero Central documents what a Budget Manager import file must look like, not the layout of the file Budget Manager
-  exports, so the export is not read.
+- The readers take saved API replies. Use the Budget Manager CSV as a cross-check only.
 - Xero's official MCP server (`XeroAPI/xero-mcp-server` 0.0.18) has no budget tool. Its `list-accounts` tool returns
   text, not JSON.
 - MYOB: the MYOB MCP connector (beta) lists no budget tool. MYOB documents the fields of the

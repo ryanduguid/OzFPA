@@ -1,7 +1,16 @@
-# Unreleased
+# v0.21.0
+
+Released 28 December 2026.
 
 Added:
 
+- Set `facility_rate` to charge weekly interest on the opening drawn balance in Python and Rust. The forecast
+  shows the charge as `facility_interest` (#494).
+- `read_xero_report` and `cash13-from-export` accept trial balances in `xero-tb-csv.v1` format (#496).
+- Rust payroll forecasts now model deduction tapers, higher rates and surcharges for the states and territories
+  where they apply (#499).
+- The 13-week Forecast sheet now uses Excel formulas for cash balances and, where applicable, drawn debt,
+  available credit and headroom in both Python and Rust exports (#502).
 - `cash13-from-export` compares each aged listing with its ledger control accounts when you name them with
   `--receivables-account` and `--payables-account`. A difference is a note in the briefing and the workbook that names
   the accounts, both totals and the gap. The MCP `cash13_workbook` export takes `receivables_accounts` and
@@ -11,6 +20,31 @@ Changed:
 
 - The note on costs that `cash13-from-export` does not derive now gives the date of the exports.
 - `cash13-from-export` says in its assumptions when an aged listing was not compared with the ledger.
+
+Fixed:
+
+- `cash13` now rejects opening debt or scheduled draws that exceed the facility limit. For example, if $200 is
+  already drawn on a $500 facility, a $300 draw is allowed and a $900 draw is refused. Rerun forecasts that
+  include scheduled draws (#494).
+- Recording a promotion approval that fails part way, such as on a full disk, no longer leaves a partial file that
+  blocks the next try. The Python package also refuses a link at the approval's path, as the Rust crate does.
+- `model-export` and `model_to_excel` left out `escalation_rate` on fixed operating costs, in Python and Rust, so an
+  exported model kept costs flat from month 13 even when the rate was positive or negative. The workbook now has an
+  `opex_escalation_N` input and matches the engine. Export any affected model again.
+- `cash13`, `cash13-briefing` and the MCP `cash13_workbook` tool left out the weeks below a `min_liquidity` floor. They now
+  report them in `runway`, and the briefing flags them. The Rust workbook gains the floor and automatic draw columns that
+  the Python workbook has.
+- `cash13 --scenarios` no longer refuses a comparison in which the base case or a scenario stays above the
+  `min_liquidity` floor.
+- `pull_forward_levers` and the Rust `collections` command moved a receipt expected before its due date later, to that
+  date, and could report a loss from collecting sooner. Such a receipt now stays on its expected date.
+- `gst_weekly_flows` and `fbt_weekly_flows` in Python, and `payment_plan_weekly_flows` in Python and Rust, refuse a
+  `weeks` below 1 instead of returning no payments.
+- `cash13-backtest` and `cash13-from-export` name a repeated column in a paid history file instead of giving an unrelated
+  pandas error, as the Rust `cash13-from-export` does.
+- Borrowing base amounts beyond the supported range are refused in Python and Rust instead of reported as infinite.
+- The tax cash flow overlay refuses amounts over 28 digits with `ValueError` and keeps exact cents whatever decimal
+  precision the calling program sets.
 
 # v0.20.1
 

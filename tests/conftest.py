@@ -4,6 +4,7 @@ import subprocess
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -21,7 +22,9 @@ from pyfpa.config.schemas import (
     WorkingCapitalConfig,
 )
 from pyfpa.mcp_server import handle
+from pyfpa.memory.connectors import scaffold_connector_bundle
 from pyfpa.memory.intake import Intake, next_intake_questions, record_intake_fact
+from pyfpa.memory.lineage import MappingRegistry, MappingRule
 from pyfpa.models.cashflow import cashflow_from_config
 from pyfpa.portfolio.manifest import ClientRef
 
@@ -171,6 +174,59 @@ def call_mcp_tool(folder, name: str, arguments: dict) -> dict:
     })
     assert reply is not None
     return reply["result"]
+
+
+def connector_mappings(*, include_ignored: bool = False) -> MappingRegistry:
+    rules = [
+        MappingRule(source_id="gl-actuals", source_value="Product Revenue", target="revenue.product"),
+        MappingRule(source_id="gl-actuals", source_value="Rent", target="opex.rent"),
+    ]
+    if include_ignored:
+        rules.append(
+            MappingRule(
+                source_id="gl-actuals",
+                source_value="Suspense",
+                target="",
+                status="ignored",
+                rationale="Cleared before close",
+            )
+        )
+    return MappingRegistry(mappings=rules)
+
+
+def connector_fixture(path: Path, body: str = "Product Revenue,100\nRent,(20)\n") -> Path:
+    path.write_text("Account,Amount\n" + body, encoding="utf-8")
+    return path
+
+
+def connector_manifest_values(**changes: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "name": "quickbooks-pl",
+        "source_id": "gl-actuals",
+        "description": "Pull the monthly P&L.",
+        "auth_method": "host_environment",
+        "source_account_column": "Account",
+        "source_amount_column": "Amount",
+        "fixture_path": "fixtures/source.csv",
+        "expected_totals": {"revenue.product": 100.0},
+    }
+    values.update(changes)
+    return values
+
+
+def scaffold_connector(company_root: Path, fixture: Path, **changes: Any):
+    kwargs: dict[str, Any] = {
+        "name": "quickbooks-pl",
+        "source_id": "gl-actuals",
+        "description": "Pull and normalize the monthly P&L.",
+        "auth_method": "host_environment",
+        "fixture": fixture,
+        "account_column": "Account",
+        "amount_column": "Amount",
+        "mappings": connector_mappings(),
+    }
+    kwargs.update(changes)
+    return scaffold_connector_bundle(company_root, **kwargs)
 
 
 @pytest.fixture

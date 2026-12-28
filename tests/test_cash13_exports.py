@@ -12,6 +12,8 @@ import yaml
 from openpyxl import load_workbook
 
 from pyfpa.cash13.exports import (
+    _PAID_RECEIPT_COLUMNS,
+    _read_paid_history_csv,
     cash13_config_from_exports,
     read_aged_export,
     write_cash13_config,
@@ -781,7 +783,7 @@ def test_read_aged_export_optional_and_required_invoice_date(tmp_path):
         read_aged_export(bad_order)
 
 
-def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_fallback_customer: bool = True) -> tuple[Path, Path]:
+def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True) -> tuple[Path, Path]:
     inv_rows = ["invoice,customer,issued_on,due_on,amount" if include_due_on else "invoice,customer,issued_on,amount"]
     rec_rows = ["invoice,received_on,amount"]
     for i, late in enumerate([2, 4, 6, 8, 10, 12]):
@@ -793,9 +795,7 @@ def _write_paid_history(tmp_path: Path, *, include_due_on: bool = True, include_
         else:
             inv_rows.append(f"P-V-{i},Varrock,{issued.isoformat()},1000.00")
         rec_rows.append(f"P-V-{i},{cleared.isoformat()},1000.00")
-    if include_fallback_customer:
-        # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
-        pass
+    # Leave Falador with no own history; pooled has 6 observations >= 2, so an invoice overdue by 20 days triggers fallback.
     inv_path = tmp_path / "paid_invoices.csv"
     rec_path = tmp_path / "paid_receipts.csv"
     inv_path.write_text("\n".join(inv_rows) + "\n\n", encoding="utf-8")
@@ -841,7 +841,7 @@ def test_paid_history_receivables_prediction_and_validation(tmp_path):
         _lumbridge(paid_invoices=paid_inv)
     with pytest.raises(ValueError, match="require a receivables export"):
         _lumbridge(receivables=None, paid_invoices=paid_inv, paid_receipts=paid_rec)
-    no_due_inv, _ = _write_paid_history(tmp_path / "nodue" if False else tmp_path, include_due_on=False)
+    no_due_inv, _ = _write_paid_history(tmp_path, include_due_on=False)
     with pytest.raises(ValueError, match="paid_invoices needs a due_on column"):
         _lumbridge(receivables=aged_no_fb, paid_invoices=no_due_inv, paid_receipts=paid_rec)
     empty_csv = _csv(tmp_path, "", "empty.csv")
@@ -1425,3 +1425,15 @@ def test_paid_history_cutoff_across_csv_exports_cli_and_mcp(folder, run_cli):
     assert [(f.amount, f.start_week) for f in cfg_part.receipts] == [(5000.0, 1)]
     assert sum_part["receivables_prediction"]["eligible_paid_count"] == 5
     assert sum_part["receivables_prediction"]["excluded_future_clearances"] == 1
+
+
+def test_a_repeated_history_heading_is_refused_by_name(tmp_path, run_cli):
+    invoices = _csv(tmp_path, "invoice,customer,issued_on,due_on,amount,amount\n"
+                              "A,Fictional,2026-05-01,2026-05-31,100,999\n", "paid-invoices.csv")
+    receipts = _csv(tmp_path, "invoice,customer,customer,received_on,amount\nA,x,y,2026-05-20,100\n", "paid-receipts.csv")
+    result = run_cli("cash13-backtest", str(tmp_path), "--paid-invoices", str(invoices),
+                     "--paid-receipts", str(receipts), "--as-of", "2026-06-01")
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["error"]["message"] == "paid-invoices.csv has multiple amount columns"
+    # Receipts are matched on the invoice, so a repeated customer column there stays harmless.
+    assert len(_read_paid_history_csv(receipts, _PAID_RECEIPT_COLUMNS)) == 1

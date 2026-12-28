@@ -11,12 +11,14 @@ exports (``by_account``, ``account_identities``, ``detect_gst_inclusive`` and
 The input shape is the one Xero publishes: the Budgets, Accounts and Types and
 Codes pages at developer.xero.com/documentation/api/accounting/ and the Budget,
 BudgetLine and BudgetBalance schemas in Xero's OpenAPI file xero_accounting.yaml
-(version 20.1.0), all read on 15 November 2026. This reader has not been run
-against a live organisation; docs/recipes/xero-au.md lists what a demo-company
-check must still confirm.
+(version 20.1.0), all read on 15 November 2026. On 27 December 2026 the Python
+and Rust readers matched all 10 monthly net results in the Budget Summary for
+Xero's Australian Demo Company (Budget Manager, OVERALL). The new Budgets tool
+(``CreatedIn: XERO_ANALYTICS``), GST on budgets seeded from actuals and TRACKING
+budgets remain unverified. See docs/recipes/xero-au.md.
 
-A budget line carries an AccountID and AccountCode but no account name or
-type, so the chart of accounts supplies both. Refused rather than guessed:
+A budget line carries an AccountID and may omit AccountCode. The chart of
+accounts supplies the code, name and type. The reader rejects
 a JSON object that repeats a key, a budget without a BudgetID,
 a list of more than one budget (lines come back only for a single budget), a line on an
 account the chart lacks or on a balance-sheet or unknown account type, a code
@@ -221,11 +223,10 @@ def _balances(line: Mapping[str, Any], name: str) -> dict[str, float]:
 def read_xero_budget(budget_path: str | Path, accounts_path: str | Path) -> XeroBudget:
     """Read a single-budget response and the chart of accounts into monthly reports.
 
-    Amounts are taken as natural balances, as both published examples show
-    (a sales line and an expense line, both positive), and expense lines are
-    negated to the convention ``read_xero_report`` uses: income positive,
-    expenses negative. Whether a live budget returns expenses positive is
-    unconfirmed; see docs/recipes/xero-au.md.
+    Budget Manager returned positive expenses in the Australian Demo Company.
+    Convert them to negative amounts for ``read_xero_report`` and keep zero
+    unsigned. Compare ``periods`` with the months requested. The API can omit
+    leading months even when the CSV shows zero.
     """
     budget = _single_budget(budget_path)
     if budget.get("Type") not in {"OVERALL", "TRACKING"}:
@@ -252,8 +253,9 @@ def read_xero_budget(budget_path: str | Path, accounts_path: str | Path) -> Xero
             raise ValueError(f"budget line for {name!r} has missing periods: "
                              f"{sorted(expected ^ set(balances))}")
         for period, amount in balances.items():
+            signed = 0.0 if amount == 0 else sign * amount
             rows.setdefault(period, []).append(
-                XeroRow(code=code, account=name, amount=sign * amount, tracking_option=tracking)
+                XeroRow(code=code, account=name, amount=signed, tracking_option=tracking)
             )
 
     periods = tuple(sorted(rows))

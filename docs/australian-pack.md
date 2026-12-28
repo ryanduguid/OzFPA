@@ -44,7 +44,8 @@ data-access-recipe and industry-pack paths in CONTRIBUTING:
   detection plus the full register/map/reconcile recipe
   (`pyfpa.io.xero_au`, [`docs/recipes/xero-au.md`](../docs/recipes/xero-au.md)),
   and a Budget Manager budget read from the Accounting API into the same
-  monthly reports, not yet run against a live organisation (`pyfpa.io.xero_budget`)
+  monthly reports (`pyfpa.io.xero_budget`). Both readers matched all 10 monthly net
+  results for the Australian Demo Company's overall budget on 27 December 2026.
 - **Accounting depreciation** - an opt-in charge read from a calculation-evidence
   file on disk, with the asset movement reconciled or refused and expense,
   purchases and tax kept apart (`pyfpa.au.depreciation`,
