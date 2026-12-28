@@ -176,7 +176,7 @@ disbursements:
 }
 
 #[test]
-fn non_finite_discount_projection_is_an_error() -> Result<(), String> {
+fn large_payment_only_overflows_when_moved_to_another_week() -> Result<(), String> {
     // The base forecast balances. Moving the bill into week 2 overflows payments.
     let cfg = load_cash13_config(
         "opening_cash: 0
@@ -190,9 +190,40 @@ receipts:
 disbursements:
   - {name: Payment, amount: 1.79e308, start_week: 2}",
     )?;
-    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
     let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
     assert_eq!(error, "non-finite projection in week 2");
+
+    // Days 10 and 11 fall in week 2. Only the saving changes the week's total.
+    bills[0].net_days = 11;
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(rows[0].liquidity_safe && rows[0].recommend);
+    Ok(())
+}
+
+#[test]
+fn overflow_precedes_a_later_draw() -> Result<(), String> {
+    // On the base path the receipt clears the debt before the scheduled draw.
+    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    for (prior, payment) in [("0", "1.79e308"), ("1e306", "1.78e308")] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: 0
+window_start: 2026-07-06
+weeks: 4
+opening_drawn: 10000
+facility_limit: 10000
+sweep_surplus: true
+disbursements:
+  - {{name: Prior, amount: {prior}, start_week: 1}}
+  - {{name: Payment, amount: {payment}, start_week: 2}}
+receipts:
+  - {{name: Receipt, amount: 1.795e308, start_week: 3}}
+facility_draws:
+  - {{name: Committed, amount: 10000, start_week: 4}}"
+        ))?;
+        let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+        assert_eq!(error, "non-finite projection in week 2");
+    }
     Ok(())
 }
 

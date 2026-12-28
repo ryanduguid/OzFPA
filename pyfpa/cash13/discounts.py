@@ -121,9 +121,12 @@ def _liquidity_safe(
     # Moving a payment changes automatic draws, repayments and later interest.
     if cfg.facility_limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
         payments = weekly["disbursements"].tolist()
-        payments[discount_week - 1] += net_payment
-        if net_week <= cfg.weeks:
-            payments[net_week - 1] -= amount
+        if discount_week == net_week:
+            payments[discount_week - 1] -= discount_amount
+        else:
+            payments[discount_week - 1] += net_payment
+            if net_week <= cfg.weeks:
+                payments[net_week - 1] -= amount
         try:
             path = _debt_frame(cfg, cfg.facility_limit, weekly["receipts"].tolist(), payments)
         except _FacilityConflict:

@@ -131,10 +131,14 @@ fn liquidity_safe(
     }
     // Moving a payment changes automatic draws, repayments and later interest.
     let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
-    payments[start_idx] += net_payment;
-    let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
-    if let Some(full_payment) = payments.get_mut(due) {
-        *full_payment -= amount;
+    if discount_week == net_week {
+        payments[start_idx] -= discount_amount;
+    } else {
+        payments[start_idx] += net_payment;
+        let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
+        if let Some(full_payment) = payments.get_mut(due) {
+            *full_payment -= amount;
+        }
     }
     let receipts = weekly.iter().map(|w| w.receipts).collect();
     let path = match cfg.path(cfg.opening_cash, receipts, payments) {

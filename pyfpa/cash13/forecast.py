@@ -84,10 +84,12 @@ def _debt_frame(
         drawn += draw - repay
         if math.isfinite(drawn) and drawn < 0.0:
             if float(np.rint(drawn * 100.0)) < 0.0:
+                _require_finite(cols)
                 raise _FacilityConflict(f"facility repayments exceed drawn balance in week {week}")
             drawn = 0.0
         if math.isfinite(drawn) and drawn > limit:
             if float(np.rint((drawn - limit) * 100.0)) > 0.0:
+                _require_finite(cols)
                 raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
             drawn = limit
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg)
@@ -108,9 +110,10 @@ def _debt_frame(
     return cols
 
 
-def _require_finite(frame: pd.DataFrame) -> None:
-    for column in frame:
-        if not all(math.isfinite(value) for value in frame[column]):
+def _require_finite(frame: pd.DataFrame | dict[str, list[float]]) -> None:
+    """Check completed forecasts and partial paths before a conflict can hide an overflow."""
+    for column, values in frame.items():
+        if not all(math.isfinite(value) for value in values):
             raise ValueError(f"{column} contains non-finite values")
 
 
