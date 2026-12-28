@@ -18,7 +18,12 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from pyfpa.cash13.forecast import _FacilityConflict, _debt_frame, _require_finite, cash13_forecast
+from pyfpa.cash13.forecast import (
+    _debt_frame,
+    _FacilityConflict,
+    _require_finite,
+    cash13_forecast,
+)
 from pyfpa.cash13.receivables import _any_bool
 from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config
