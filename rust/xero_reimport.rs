@@ -91,12 +91,6 @@ fn metadata(source: SourceRecord) -> [(&'static str, XeroSourceValue); 6] {
     ]
 }
 
-/// Compare two exports with exact account-code mapping keys.
-///
-/// An account absent from the new export may still exist in the chart. The
-/// comparison covers the supplied files and makes no change to mappings.
-///
-/// # Errors
 fn validate_reimport_sources(
     previous: &SourceRecord,
     current: &SourceRecord,
@@ -197,6 +191,12 @@ fn diff_reimport_accounts(
     comparison
 }
 
+/// Compare two exports with exact account-code mapping keys.
+///
+/// An account absent from the new export may still exist in the chart. The
+/// comparison covers the supplied files and makes no change to mappings.
+///
+/// # Errors
 ///
 /// Returns an error for invalid records or differences in source ID, entity
 /// or currency.

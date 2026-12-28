@@ -277,3 +277,50 @@ def test_components_with_no_cost_need_no_rule():
     payroll = _payroll(workers_comp=[0.0, 0.0, 0.0])
     rules = {k: v for k, v in RULES.items() if k != "workers_comp"}
     assert not _of(_events(payroll=payroll, rules=rules), "workers_comp")
+
+
+def test_large_multi_year_settlement_matches_boundary_roll_forward():
+    months = pd.period_range("2020-01", periods=120, freq="M")
+    first_day = months[0].start_time.date()
+    last_day = months[-1].end_time.date()
+    events = [
+        # Opens before first month, paid in first month.
+        SettlementEvent(
+            "payg_withholding",
+            months[0] - 1,
+            date(2019, 12, 20),
+            date(2020, 1, 21),
+            date(2020, 1, 21),
+            500.0,
+        ),
+        # Starts on last month, paid after horizon (remains in closing liability).
+        SettlementEvent(
+            "super_guarantee",
+            months[-1],
+            last_day,
+            date(2030, 1, 15),
+            date(2030, 1, 15),
+            250.0,
+        ),
+    ]
+    for i, month in enumerate(months):
+        day = month.start_time.date()
+        end = month.end_time.date()
+        for j in range(14):
+            events.append(
+                SettlementEvent("net_wages", month, day, day, day, 100.0 + (i + j) % 5)
+            )
+        events.append(
+            SettlementEvent("payroll_tax", month, end, end, end, 300.0)
+        )
+    table = monthly_settlement(events, months)
+    assert len(table) == 120
+    assert table.loc[months[0], "payg_withholding_cash"] == pytest.approx(500.0)
+    assert table.loc[months[0], "payg_withholding_closing"] == pytest.approx(0.0)
+    assert table.loc[months[-1], "super_guarantee_closing"] == pytest.approx(250.0)
+    expected_first_net = sum(100.0 + (0 + j) % 5 for j in range(14))
+    assert table.loc[months[0], "net_wages_cash"] == pytest.approx(expected_first_net)
+    assert table.loc[months[0], "total_cash"] == pytest.approx(
+        expected_first_net + 500.0 + 300.0
+    )
+    assert first_day == date(2020, 1, 1)

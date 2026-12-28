@@ -157,6 +157,9 @@ pub fn reforecast_from_actuals(config: &str) -> Result<Reforecast, String> {
                 .into(),
         );
     }
+    if cfg.facility_rate.is_some() {
+        return Err("reforecast_from_actuals does not support facility_rate".into());
+    }
     if cfg.has_liquidity_policy() {
         return Err("reforecast_from_actuals does not support auto_draw or sweep_surplus".into());
     }

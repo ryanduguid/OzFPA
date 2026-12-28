@@ -91,7 +91,7 @@ def save_memory_index(index: MemoryIndex, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # JSON is valid YAML 1.2 and round-trips orders of magnitude faster than PyYAML.
-    path.write_text(json.dumps(index.model_dump(), separators=(",", ":")), encoding="utf-8")
+    path.write_text(index.model_dump_json(), encoding="utf-8")
 
 
 def load_memory_index(path: str | Path) -> MemoryIndex:

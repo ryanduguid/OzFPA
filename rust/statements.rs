@@ -81,8 +81,7 @@ impl Gst {
                 "{:04}-{:02}",
                 payment.due_date.year(),
                 payment.due_date.month()
-            )
-            .to_string();
+            );
             let due = self.due.entry(key).or_default();
             let total = *due + payment.amount;
             check_gap([*due, payment.amount, -total], "GST payments")?;

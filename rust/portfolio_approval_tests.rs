@@ -1155,7 +1155,7 @@ fn edge_coverage_for_nan_validation_empty_seeds_and_screen_without_profile() {
     .expect("other prior");
     assert!(withdraw_prior(&lib, &digest).expect("withdraw").is_empty());
 
-    // Open error other than AlreadyExists when approvals/<digest>.yaml is a directory.
+    // Anything already at approvals/<digest>.yaml, even a directory, is refused.
     let lib_err = dir.path().join("lib-err");
     let dir_target = approval_path(&lib_err, &digest);
     fs::create_dir_all(&dir_target).expect("mkdir conflict");
@@ -1167,8 +1167,7 @@ fn edge_coverage_for_nan_validation_empty_seeds_and_screen_without_profile() {
         .is_err()
     );
 
-    // On Unix, O_CREAT | O_EXCL on an existing directory returns EEXIST (AlreadyExists).
-    // Use a read-only approvals directory to exercise the non-AlreadyExists open error branch.
+    // A write that cannot start is not reported as an approval already recorded.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -569,7 +569,15 @@ __all__ = [
 ]
 
 
+_SUBMODULES = {
+    "analysis", "au", "backtest", "cash13", "config", "excel", "io",
+    "memory", "models", "portfolio", "research",
+}
+
+
 def __getattr__(name: str) -> Any:
+    if name in _SUBMODULES:
+        return importlib.import_module(f".{name}", __name__)
     module_name = _LAZY_EXPORTS.get(name)
     if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -579,4 +587,4 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *__all__})
+    return sorted({*globals(), *__all__, *_SUBMODULES})

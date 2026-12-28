@@ -173,3 +173,9 @@ def test_reforecast_refuses_debt_inputs_until_actual_drawn_balances_are_tracked(
     cfg = CONFIG.model_copy(update={"facility_limit": 500.0, **debt_fields})
     with pytest.raises(ValueError, match="opening_drawn, facility_draws or facility_repayments"):
         reforecast_from_actuals(cfg, CLOSED, PREDICTED, *_history(PAID_SINCE), _open(STILL_OPEN))
+
+
+def test_reforecast_refuses_facility_rate():
+    cfg = CONFIG.model_copy(update={"facility_limit": 500.0, "facility_rate": 0.052})
+    with pytest.raises(ValueError, match="facility_rate"):
+        reforecast_from_actuals(cfg, CLOSED, PREDICTED, *_history(PAID_SINCE), _open(STILL_OPEN))

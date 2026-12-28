@@ -52,6 +52,37 @@ def test_a_typed_number_and_plugs_inside_formulas_are_each_listed(tmp_path):
                      (f"E{o}", "opex", 1.1, True), (f"E{o}", "opex", 500.0, True)]
 
 
+def test_sparse_hardcodes_keep_row_order_and_stop_at_the_header_gap(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Model"
+    ws.append(["Label", "Jan", "Feb", "Mar", None, "May"])
+    ws["Z10000"].font = Font(bold=True)
+    ws["D500"] = 42
+    ws["A500"] = 0
+    ws["B501"] = 99
+    ws["A4"], ws["C4"] = "   ", 88
+    ws["A3"], ws["B3"], ws["D3"] = "cost", False, "n/a"
+    ws["A2"], ws["B2"], ws["D2"] = " sales ", 25, "=B2+71+71"
+    ws.merge_cells("B2:C2")
+    ws["F2"] = 77
+    before = set(ws._cells)
+    monkeypatch.setattr("pyfpa.excel.verify.load_workbook", lambda _: wb)
+
+    report = hardcode_report(tmp_path / "model.xlsx")
+    assert report.cells_checked == 4
+    assert [(h.cell, h.line, h.value, h.in_formula) for h in report.hardcodes] == [
+        ("B2", " sales ", 25, False),
+        ("D2", " sales ", 71, True),
+        ("D2", " sales ", 71, True),
+        ("D500", "0", 42, False),
+    ]
+    assert set(ws._cells) == before
+
+
 def test_an_allowed_constant_is_allowed_with_either_sign(tmp_path):
     path = _model(tmp_path)
     wb = load_workbook(path)

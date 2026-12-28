@@ -66,13 +66,15 @@ def test_save_writes_json_and_load_falls_back_to_legacy_yaml(tmp_path, monkeypat
 
     import yaml
 
-    (tmp_path / "MEMORY.md").write_text("# Cash Forecast\n\nMonthly liquidity.\n")
+    (tmp_path / "MEMORY.md").write_text("# Cash Forecast 📈\n\nMonthly liquidity.\n", encoding="utf-8")
     index = build_memory_index(tmp_path)
     json_path = tmp_path / "index.yaml"
     save_memory_index(index, json_path)
 
     # JSON is valid YAML 1.2; ensure we write compact JSON.
-    assert json.loads(json_path.read_text(encoding="utf-8")) == index.model_dump()
+    raw = json_path.read_text(encoding="utf-8")
+    assert "📈" in raw  # The Rust YAML reader rejects escaped surrogate pairs.
+    assert json.loads(raw) == index.model_dump()
     assert load_memory_index(json_path) == index
 
     legacy_path = tmp_path / "legacy.yaml"

@@ -97,8 +97,7 @@ pub struct RateAbove {
 
 /// A jurisdiction's forecast threshold, deduction and rate from an inclusive date.
 ///
-/// Wages above `deduction_taper_from`, `higher_rate`, any of `extra_rates` or `refuse_above`
-/// are refused.
+/// Wages above `refuse_above` are refused.
 #[derive(Debug, Deserialize)]
 pub struct PayrollTaxRate {
     pub jurisdiction: String,
@@ -285,17 +284,17 @@ impl PayrollTaxRate {
         }
         Ok(())
     }
+}
 
-    /// Annual wages above which this forecast does not calculate the tax.
-    fn limit(&self) -> f64 {
-        self.higher_rate
-            .iter()
-            .chain(&self.extra_rates)
-            .map(|step| step.above)
-            .chain(self.deduction_taper_from)
-            .chain(self.refuse_above)
-            .fold(f64::INFINITY, f64::min)
-    }
+fn annual_excess(wages: f64, start: f64) -> f64 {
+    let annualised = wages * MONTHS;
+    let excess = if annualised.is_finite() {
+        annualised - start
+    } else {
+        // Fuse the product and subtraction when the excess could still fit.
+        wages.mul_add(MONTHS, -start)
+    };
+    excess.max(0.0)
 }
 
 fn tax_rate<'t>(
@@ -341,7 +340,7 @@ impl TaxableWages<'_> {
             for jurisdiction in &self.jurisdictions {
                 lowest = lowest.min(tax_rate(table, jurisdiction, day)?.annual_threshold);
             }
-            if total * MONTHS - lowest > 0.005 {
+            if annual_excess(total, lowest) > 0.005 {
                 let states = self
                     .jurisdictions
                     .iter()
@@ -367,40 +366,37 @@ fn payroll_tax(
 ) -> Result<f64, String> {
     let entry = tax_rate(table, jurisdiction, day)?;
     magnitude(wages, "monthly payroll tax wages")?;
-    let annualised = wages * MONTHS;
-    if annualised <= entry.annual_threshold {
+    if wages * MONTHS <= entry.annual_threshold {
         return Ok(0.0);
     }
     // The half-cent stops float noise from moving wages at the limit past it.
-    let limit = entry.limit();
-    if limit.is_finite() && annualised - limit > 0.005 {
+    if let Some(above) = entry.refuse_above
+        && annual_excess(wages, above) > 0.005
+    {
         return Err(format!(
-            "{jurisdiction} payroll tax on annual wages above ${limit} needs a reduced deduction or further rate that this forecast does not calculate; use the revenue office's calculator"
+            "{jurisdiction} payroll tax on annual wages above ${above} has further rates that this forecast does not calculate; use the revenue office's calculator"
         ));
     }
     let mut rate = entry.rate;
     let mut deduction = entry.annual_deduction.unwrap_or(entry.annual_threshold);
-    // Wages past `deduction_taper_from` are refused above, so the deduction is still whole.
-    let taper = if entry.deduction_taper_from.is_some() {
-        0.0
-    } else {
-        entry.deduction_taper_rate
-    };
-    if entry.annual_rate_ramp_width > 0.0 || taper > 0.0 {
-        let excess = if annualised.is_finite() {
-            annualised - entry.annual_threshold
-        } else {
-            // Fuse the product and subtraction when the excess could still fit.
-            wages.mul_add(MONTHS, -entry.annual_threshold)
-        };
-        if entry.annual_rate_ramp_width > 0.0 {
-            rate *= (excess / entry.annual_rate_ramp_width).min(1.0);
-        }
-        if taper > 0.0 {
-            deduction = (deduction - excess * taper).max(0.0);
-        }
+    if let Some(step) = &entry.higher_rate
+        && annual_excess(wages, step.above) > 0.005
+    {
+        rate = step.rate;
     }
-    Ok((wages - deduction / MONTHS).max(0.0) * rate)
+    if entry.annual_rate_ramp_width > 0.0 {
+        rate *=
+            (annual_excess(wages, entry.annual_threshold) / entry.annual_rate_ramp_width).min(1.0);
+    }
+    if entry.deduction_taper_rate > 0.0 {
+        let start = entry.deduction_taper_from.unwrap_or(entry.annual_threshold);
+        deduction = (deduction - annual_excess(wages, start) * entry.deduction_taper_rate).max(0.0);
+    }
+    let mut tax = (wages - deduction / MONTHS).max(0.0) * rate;
+    for extra in &entry.extra_rates {
+        tax += (wages - extra.above / MONTHS).max(0.0) * extra.rate;
+    }
+    Ok(tax)
 }
 
 fn accumulate_roles<'a>(
@@ -515,8 +511,8 @@ fn resolve_rate_tables(
 }
 
 /// Forecast payroll in the supplied month order. Both embedded schedules use the first day
-/// of each month. Missing rates, expired schedules and wages above an entry's taper or further
-/// rate return errors. So do taxable wages in 2 or more jurisdictions, unless every month's
+/// of each month. Missing rates, expired schedules and wages above `refuse_above` return
+/// errors. So do taxable wages in 2 or more jurisdictions, unless every month's
 /// annualised total is within the lowest threshold among them. The resulting payroll costs can
 /// be passed to [crate::settlement_events].
 pub fn payroll_forecast(input: &PayrollForecast) -> Result<Vec<PayrollForecastRow>, String> {

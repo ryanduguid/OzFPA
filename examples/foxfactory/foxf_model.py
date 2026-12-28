@@ -32,9 +32,7 @@ DATA = Path(__file__).parent / "data"
 SEGMENT_NAMES = ("PVG", "AAG", "SSG")
 
 
-# --------------------------------------------------------------------------- #
 # Data access
-# --------------------------------------------------------------------------- #
 def income_statement() -> pd.DataFrame:
     return pd.read_csv(DATA / "income_statement.csv").set_index("line")
 
@@ -69,9 +67,7 @@ def segments_for_year(fy: str) -> list[Segment]:
     return out
 
 
-# --------------------------------------------------------------------------- #
 # Driver derivation
-# --------------------------------------------------------------------------- #
 # The engine models months as 30 days (360-day year); derive WC days on the same
 # convention so day-count-implied balances match the reported balance sheet.
 _DAYS_PER_YEAR = 360.0
@@ -153,9 +149,7 @@ def reconciliation_config(fy: str, prior_fy: str, *, start_month: str) -> Entity
     )
 
 
-# --------------------------------------------------------------------------- #
 # Phase A - actual-driver reproduction
-# --------------------------------------------------------------------------- #
 def phase_a_model(fy: str, prior_fy: str) -> dict[str, float]:
     """Run the engine on a year's actual drivers; return the annual model lines
     that Phase A reconciles against the reported actuals."""
@@ -194,9 +188,7 @@ def phase_a_actual(fy: str, prior_fy: str) -> dict[str, float]:
     }
 
 
-# --------------------------------------------------------------------------- #
 # Phase B - historical holdout research (fit through FY2024, predict FY2025)
-# --------------------------------------------------------------------------- #
 # Unallocated corporate expense from the FY2025 10-K segment reconciliation (R106),
 # the step from segment Adjusted EBITDA to consolidated Adjusted EBITDA.
 CORPORATE_EXPENSE = {"FY2023": 62_661_000.0, "FY2024": 56_362_000.0, "FY2025": 57_338_000.0}
@@ -449,9 +441,7 @@ def historical_research_epochs() -> list[ResearchEpoch]:
     return [broad, refined]
 
 
-# --------------------------------------------------------------------------- #
 # Phase C - forecast (FY2026 + FY2027), segment-level
-# --------------------------------------------------------------------------- #
 # Assumptions are explicit and defensible. FY2026 net-sales growth is anchored to
 # the reported Q1 FY2026 print (+3.8% YoY versus Q1 FY2025; the segment blend below is
 # +3.6%). Adjusted-EBITDA margins step modestly off the FY2025 actuals as volume
@@ -560,9 +550,7 @@ def build_forecast() -> tuple[pd.DataFrame, dict[str, list[Segment]]]:
     return forecast, {"FY2026": segs26, "FY2027": segs27}
 
 
-# --------------------------------------------------------------------------- #
 # Phase D - Marucci divestiture sensitivity
-# --------------------------------------------------------------------------- #
 # Marucci sits inside SSG and is NOT reported standalone, so these are estimates
 # anchored to the acquisition disclosures (paid $567M Nov-2023; $279M intangibles).
 # This is the most assumption-heavy part of the exercise - a labelled sensitivity.

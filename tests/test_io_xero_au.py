@@ -535,3 +535,201 @@ def test_gst_detector_is_undetermined_without_income(tmp_path):
     p = tmp_path / "costs.csv"
     p.write_text("Code,Account,Amount\n627,Rent,(6500.00)\n", encoding="utf-8")
     assert detect_gst_inclusive(read_xero_report(p), control_total=1000.0) is None  # nosec B101: pytest outcome assertion
+
+
+def test_xero_tb_v1_parses_signed_sections_and_feeds_cash13_from_export(tmp_path):
+    from datetime import date
+
+    from pyfpa.cash13.exports import cash13_config_from_exports
+
+    tb = tmp_path / "xero_tb_v1.csv"
+    tb.write_text(
+        "\ufeffReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+        " 2026-06-30 , Catherby Fisheries Pty Ltd , Assets , 00000000-0000-0000-0000-000000000001 , Business Bank Account , 090 , 1200.0 , 0.0 , 15234.5 , 0.0 \n"
+        "2026-06-30,Catherby Fisheries Pty Ltd,Liabilities,00000000-0000-0000-0000-000000000002,Trade Creditors,800,0.0,1200.0,0.0,15234.5\n"
+        "2026-06-30,Catherby Fisheries Pty Ltd,Revenue,00000000-0000-0000-0000-000000000003,Sales,200,0.0,500.0,0.0,5000.0\n"
+        "2026-06-30,Catherby Fisheries Pty Ltd,Expenses,00000000-0000-0000-0000-000000000004,Rent,400,500.0,0.0,5000.0,0.0\n"
+        "2026-06-30,Catherby Fisheries Pty Ltd,Equity,00000000-0000-0000-0000-000000000005,Suspense,,0.0,0.0,0.0,0.0\n",
+        encoding="utf-8",
+    )
+    report = read_xero_report(tb)
+    assert report.period == "30 Jun 2026"
+    assert report.by_account() == {
+        "Business Bank Account": 15234.5,
+        "Trade Creditors": -15234.5,
+        "Sales": 5000.0,
+        "Rent": -5000.0,
+        "Suspense": 0.0,
+    }
+    assert detect_gst_inclusive(report, control_total=5000.0) is False
+    cfg, summary = cash13_config_from_exports(
+        balance_sheet=tb,
+        bank_accounts=["090"],
+        window_start=date(2026, 7, 1),
+        balance_sheet_date=date(2026, 6, 30),
+        weeks=4,
+    )
+    assert cfg.opening_cash == 15234.5
+    assert summary["opening_cash"] == 15234.5
+    with pytest.raises(ValueError, match="conflicts with the balance sheet export"):
+        cash13_config_from_exports(
+            balance_sheet=tb,
+            bank_accounts=["090"],
+            window_start=date(2026, 7, 1),
+            balance_sheet_date=date(2026, 6, 29),
+            weeks=4,
+        )
+
+    coded = tmp_path / "coded_tb.csv"
+    coded.write_text(
+        "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+        "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,100,0\n"
+        "2026-06-30,Demo,Liabilities,id-2,Creditors,800,0,0,0,100\n",
+        encoding="utf-8",
+    )
+    assert [(a.code, a.name) for a in read_xero_report(coded).account_identities()] == [
+        ("090", "Bank"),
+        ("800", "Creditors"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("csv_text", "tracking", "match"),
+    [
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,0,0\n",
+            True,
+            "P&L report layout",
+        ),
+        (
+            "Tenant,ReportDate,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "Demo,2026-06-30,Assets,id-1,Bank,090,0,0,0,0\n",
+            False,
+            "exact column order",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n",
+            False,
+            "no rows parsed",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,0,0,extra\n",
+            False,
+            "extra fields",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,,Assets,id-1,Bank,090,0,0,0,0\n",
+            False,
+            "missing xero-tb-csv.v1 Tenant",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "20260630,Demo,Assets,id-1,Bank,090,0,0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 ReportDate",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-02-30,Demo,Assets,id-1,Bank,090,0,0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 ReportDate",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Prepaid Expenses,id-1,Prepaid,120,0,0,0,0\n",
+            False,
+            "unrecognised xero-tb-csv.v1 Section",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Deferred Revenue,id-1,Unearned,810,0,0,0,0\n",
+            False,
+            "unrecognised xero-tb-csv.v1 Section",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n"
+            "2026-07-31,Demo,Liabilities,id-2,AP,800,0,0,0,10\n",
+            False,
+            "multiple ReportDate",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n"
+            "2026-06-30,Other,Liabilities,id-2,AP,800,0,0,0,10\n",
+            False,
+            "multiple Tenant",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,0,0,10,0\n"
+            "2026-06-30,Demo,Liabilities,id-1,AP,800,0,0,0,10\n",
+            False,
+            "duplicate AccountID",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,-0.00,0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,(-10.00),0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,(0.00),0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,$10.00,0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,1e2,0,0,0\n",
+            False,
+            "invalid xero-tb-csv.v1 Debit",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            f"2026-06-30,Demo,Assets,id-1,Bank,090,0,0,{'9' * 310},0\n",
+            False,
+            "non-finite xero-tb-csv.v1 balance",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,10.00,0.00,10.00,0.00\n"
+            "2026-06-30,Demo,Liabilities,id-2,AP,800,0.00,9.99,0.00,10.00\n",
+            False,
+            "movement Debit and Credit totals do not balance",
+        ),
+        (
+            "ReportDate,Tenant,Section,AccountID,AccountName,AccountCode,Debit,Credit,YTDDebit,YTDCredit\n"
+            "2026-06-30,Demo,Assets,id-1,Bank,090,10.00,0.00,10.00,0.00\n"
+            "2026-06-30,Demo,Liabilities,id-2,AP,800,0.00,10.00,0.00,9.99\n",
+            False,
+            "YTD Debit and Credit totals do not balance",
+        ),
+    ],
+)
+def test_xero_tb_v1_rejects_malformed_or_unbalanced_files(tmp_path, csv_text, tracking, match):
+    p = tmp_path / "bad_tb.csv"
+    p.write_text(csv_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        read_xero_report(p, tracking_comparison=tracking)

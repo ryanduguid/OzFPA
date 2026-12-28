@@ -174,7 +174,7 @@ pub(super) fn append_log(library: &Path, line: &str) -> Result<(), String> {
     path_err(&log, writeln!(file, "{header}{line}"))
 }
 
-pub(in crate::portfolio) fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
+fn staged_text(path: &Path, text: &str) -> Result<NamedTempFile, String> {
     let parent = path.parent().expect("yaml file has parent directory");
     let mut temp = path_err(parent, NamedTempFile::new_in(parent))?;
     path_err(path, temp.write_all(text.as_bytes()))?;
@@ -185,7 +185,23 @@ pub(in crate::portfolio) fn write_atomic_text(path: &Path, text: &str) -> Result
         path_err(path, temp.as_file().set_permissions(meta.permissions()))?;
     }
     path_err(path, temp.as_file().sync_all())?;
+    Ok(temp)
+}
+
+pub(in crate::portfolio) fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
+    let temp = staged_text(path, text)?;
     path_err(path, temp.persist(path).map(|_| ()).map_err(|e| e.error))
+}
+
+/// Create `path` with all of `text`, or not at all. A file already there is kept and refused.
+pub(in crate::portfolio) fn create_atomic_text(path: &Path, text: &str) -> Result<(), String> {
+    let temp = staged_text(path, text)?;
+    path_err(
+        path,
+        temp.persist_noclobber(path)
+            .map(|_| ())
+            .map_err(|e| e.error),
+    )
 }
 
 fn write_yaml_file<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -435,6 +451,10 @@ mod unit_tests {
             items.sort();
             items
         };
+        assert_eq!(names(dir.path()), vec!["record.yaml"]);
+
+        assert!(create_atomic_text(&file, "third: 3\n").is_err());
+        assert_eq!(fs::read_to_string(&file).expect("read"), "second: 2\n");
         assert_eq!(names(dir.path()), vec!["record.yaml"]);
 
         let conflict = dir.path().join("conflict.yaml");

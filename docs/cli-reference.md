@@ -251,7 +251,10 @@ top-level `scenarios:` list of up to 8 named overrides (`receipts`,
 `scenarios` comparing the base and each scenario side by side with
 `ending_cash` and `min_week`. An existing `--out` is refused as `invalid_cash13`
 unless `--overwrite` is passed. `model-export` follows the same rule and
-reports `export_failed`.
+reports `export_failed`. With `min_liquidity` set, `runway` also gives
+`first_min_liquidity_breach_week` and `min_liquidity_breach_weeks`: the weeks
+headroom, or closing cash without a facility, is below that floor. The workbook
+and the briefing show the same weeks.
 
 A configuration can hold `notes`, a list of things the reader must check. The
 command output, the MCP reply, the briefing and a `Notes` sheet repeat them.

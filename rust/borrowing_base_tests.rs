@@ -175,6 +175,14 @@ fn borrowing_base_validation_rejects_bad_receivables_overflow_and_over_repay() {
         .facility_repayments
         .push(Flow::once("TooMuch".into(), 25_000.0, 1));
     assert!(borrowing_base_forecast(&over_repay, &[], &ok, None).is_err());
+
+    let mut with_rate = base_cfg();
+    with_rate.facility_rate = Some(0.08);
+    assert!(
+        borrowing_base_forecast(&with_rate, &[], &ok, None)
+            .unwrap_err()
+            .contains("borrowing_base_forecast does not support facility_rate")
+    );
 }
 
 #[test]
@@ -228,4 +236,17 @@ fn schedule_ages_receivables_past_the_last_calendar_day() {
             (204.0, 1_000.0),
         ]
     );
+}
+
+#[test]
+fn amounts_past_the_float_range_are_refused() {
+    let issued = d(2026, 7, 1);
+    let huge = [
+        ar_item("A", 1.7e308, issued, None),
+        ar_item("B", 1.7e308, issued, None),
+    ];
+    let base = BorrowingBaseConfig::default();
+    // The facility limit caps the available credit but must not hide the overflow.
+    let error = borrowing_base_schedule(&base_cfg(), &huge, &base, None).unwrap_err();
+    assert_eq!(error, "non-finite borrowing base in week 1");
 }

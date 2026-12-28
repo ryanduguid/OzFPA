@@ -11,9 +11,9 @@ by then.
 
 A lever collects every receipt of one debtor a stated number of days sooner,
 but never before its due date or the window's first day, and leaves every
-other flow where it is. Its gain is the change in the lowest end-of-day cash
-in the window. A lever is arithmetic on the stated dates, not a prediction
-that the debtor will pay sooner.
+other flow where it is. A receipt expected by its due date does not move. Its
+gain is the change in the lowest end-of-day cash in the window. A lever is
+arithmetic on the stated dates, not a prediction that the debtor will pay sooner.
 """
 
 from __future__ import annotations
@@ -97,6 +97,7 @@ def pull_forward_levers(
         for debtor in debtor_lateness(events, receivables)["debtor"]:
             own = table[table["debtor"] == debtor]
             moved = (own["expected"] - pd.Timedelta(days=days)).clip(lower=own["due"]).clip(lower=first)
+            moved = moved.clip(upper=own["expected"])
             dates = events["date"].copy()
             dates[events["id"].isin(own["id"])] = events["id"].map(dict(zip(own["id"], moved, strict=True)))
             after = _floor(opening_cash, events.assign(date=dates), window_start, window_end)

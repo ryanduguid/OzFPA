@@ -30,7 +30,7 @@ from pyfpa.cash13.schedules import (
 )
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.io.reporting import forecast_to_excel
-from tests.conftest import call_mcp_tool
+from tests.conftest import Weekdays, call_mcp_tool
 
 FIXTURE = Path(__file__).parent / "fixtures/payday-super-due-dates-2026-27.csv"
 PAYDAY = date(2026, 12, 18)
@@ -63,16 +63,6 @@ def test_cash_is_planned_for_the_earliest_date_and_the_later_dates_are_shown():
 
 
 def test_a_supplied_calendar_settles_every_day():
-    class Weekdays:
-        def add_business_days(self, day, count):
-            while count:
-                day += timedelta(days=1)
-                count -= day.weekday() < 5
-            return day
-
-        def check_horizon(self, day):
-            return None
-
     deadline = payday_super_deadline(PAYDAY, calendar=Weekdays())
     assert deadline.due_date == date(2026, 12, 29)
     assert deadline.later_possible_due_dates == ()

@@ -192,6 +192,17 @@ fn collections_rank_ties_and_reset_between_debtors() {
 }
 
 #[test]
+fn collecting_sooner_only_helps_when_the_receipt_enters_the_window() {
+    let source = RECEIVABLES
+        .replace("window_end: 2026-10-14", "window_end: 2026-10-03")
+        .replace("days_sooner: [7, 14]", "days_sooner: [1, 7]");
+    let rows = collections(&source).unwrap().levers;
+    // A pays on 10 October. Only a week earlier covers the rent on 3 October.
+    assert_eq!((rows[0].floor_after, rows[0].gain), (-70.0, 0.0));
+    assert_eq!((rows[2].floor_after, rows[2].gain), (30.0, 100.0));
+}
+
+#[test]
 fn collections_clip_to_start_and_due_even_across_the_window() {
     let result = collections(
         r#"
@@ -225,7 +236,8 @@ days_sooner: [366]
         (rows[0].floor_before, rows[0].floor_after, rows[0].gain),
         (1.0, 2.01, 1.01)
     );
-    assert_eq!((rows[1].floor_after, rows[1].gain), (-19.0, -20.0));
+    // X pays on 1 March, before its due date, so collecting sooner cannot move it later.
+    assert_eq!((rows[1].floor_after, rows[1].gain), (1.0, 0.0));
 }
 
 #[test]
@@ -267,4 +279,21 @@ fn collections_reject_invalid_schedules() {
     let bad = run(&["collections", "rust/delays.yaml"]);
     assert_eq!(bad.status.code(), Some(2));
     assert!(bad.stdout.is_empty());
+}
+
+#[test]
+fn a_receipt_expected_before_its_due_date_never_moves_later() {
+    let result = collections(
+        "opening_cash: 50\nwindow_start: 2026-10-01\nwindow_end: 2026-10-14\ndays_sooner: [1, 30]\n\
+         events:\n\
+         - {id: sale, date: 2026-10-05, receipts: 50, payments: 0}\n\
+         - {id: bill, date: 2026-10-06, receipts: 0, payments: 90}\n\
+         receivables: [{debtor: Bolt, id: sale, due_date: 2026-10-20}]\n",
+    )
+    .unwrap();
+    for lever in &result.levers {
+        assert_eq!((lever.floor_before, lever.floor_after), (10.0, 10.0));
+        assert_eq!(lever.gain, 0.0);
+    }
+    assert_eq!(result.levers.len(), 2);
 }

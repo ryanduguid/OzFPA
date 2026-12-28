@@ -37,7 +37,11 @@ def test_package_and_cli_import_without_heavy_dependencies():
     code = (
         "import sys, pyfpa, pyfpa.cli; "
         "heavy = sorted(m for m in ('pandas', 'numpy', 'pydantic', 'openpyxl', 'yaml') if m in sys.modules); "
-        "assert heavy == [], heavy"
+        "assert heavy == [], heavy; "
+        "assert pyfpa.models.__name__ == 'pyfpa.models'; "
+        "names = 'analysis au backtest cash13 config excel io memory models portfolio research'.split(); "
+        "assert set(names) <= set(dir(pyfpa)); "
+        "assert all(getattr(pyfpa, n).__name__ == 'pyfpa.' + n for n in names)"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 

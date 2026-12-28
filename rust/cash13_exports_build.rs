@@ -409,6 +409,7 @@ fn finalize_export(
         disbursements,
         facility_limit: None,
         opening_drawn: 0.0,
+        facility_rate: None,
         headroom_buffer: 0.0,
         facility_draws: Vec::new(),
         facility_repayments: Vec::new(),

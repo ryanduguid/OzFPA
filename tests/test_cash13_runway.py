@@ -1,3 +1,6 @@
+import json
+
+import pandas as pd
 import pytest
 
 from pyfpa.cash13.briefing import _require_whole_cents
@@ -6,6 +9,7 @@ from pyfpa.cash13.reforecast import reforecast_from_actuals
 from pyfpa.cash13.runway import funding_gap, runway_summary
 from pyfpa.cash13.scenarios import Scenario, compare_scenarios
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
+from pyfpa.mcp_server import _cash13_workbook
 
 
 def test_runway_identifies_trough_and_first_negative():
@@ -263,14 +267,98 @@ def test_repayment_edges_clamp_float_drift_and_refuse_over_repayment_and_overflo
         cash13_forecast(over)
     # Non-finite overflow in debt projection raises ValueError.
     overflow = Cash13Config(
-        opening_cash=0.0,
+        opening_cash=1e308,
         weeks=1,
-        facility_limit=500.0,
-        opening_drawn=1e308,
+        facility_limit=1e308,
+        opening_drawn=0.0,
         facility_draws=[WeeklyFlow(name="Huge", amount=1e308, start_week=1)],
     )
     with pytest.raises(ValueError, match="non-finite"):
         cash13_forecast(overflow)
+
+
+def test_drawn_debt_rejects_opening_and_scheduled_draws_above_facility_limit():
+    # Exact full draw at opening is allowed (available_facility == 0.0).
+    exact_open = Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, opening_drawn=500.0)
+    assert cash13_forecast(exact_open)["available_facility"].tolist() == [0.0]
+
+    # Opening drawn above facility_limit is refused at validation.
+    with pytest.raises(ValueError, match="opening_drawn exceeds facility_limit"):
+        Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, opening_drawn=600.0)
+
+    # Scheduled draw exceeding facility_limit by even 1 cent raises ValueError.
+    over_draw = Cash13Config(
+        opening_cash=100.0,
+        weeks=2,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_draws=[WeeklyFlow(name="Too big", amount=300.01, start_week=2)],
+    )
+    with pytest.raises(ValueError, match="facility draws exceed facility_limit in week 2"):
+        cash13_forecast(over_draw)
+
+    # Cent-exact draws hitting facility_limit with float drift clamp cleanly to facility_limit.
+    drift_limit = Cash13Config(
+        opening_cash=100.0,
+        weeks=1,
+        facility_limit=1000.30,
+        opening_drawn=0.0,
+        facility_draws=[
+            WeeklyFlow(name="Draw A", amount=1000.10, start_week=1),
+            WeeklyFlow(name="Draw B", amount=0.20, start_week=1),
+        ],
+    )
+    df = cash13_forecast(drift_limit)
+    assert df["drawn_balance"].tolist() == [1000.30]
+    assert df["available_facility"].tolist() == [0.0]
+
+
+def test_facility_rate_deducts_weekly_interest_and_interacts_with_liquidity_policy():
+    # Rate 0.052 -> 0.001 per week (exact):
+    # W1: opening_drawn 200 -> interest 0.20; draw 100 -> cash 199.80, drawn 300, avail 200, headroom 399.80.
+    # W2: opening_drawn 300 -> interest 0.30; repay 50 -> cash 149.50, drawn 250, avail 250, headroom 399.50.
+    cfg = Cash13Config(
+        opening_cash=100.0,
+        weeks=2,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_rate=0.052,
+        facility_draws=[WeeklyFlow(name="Draw", amount=100.0, start_week=1)],
+        facility_repayments=[WeeklyFlow(name="Repay", amount=50.0, start_week=2)],
+    )
+    df = cash13_forecast(cfg)
+    assert df["facility_interest"].tolist() == pytest.approx([0.20, 0.30])
+    assert df["net_cash"].tolist() == pytest.approx([99.80, -50.30])
+    assert df["ending_cash"].tolist() == pytest.approx([199.80, 149.50])
+    assert df["drawn_balance"].tolist() == pytest.approx([300.0, 250.0])
+    assert df["headroom"].tolist() == pytest.approx([399.80, 399.50])
+
+    # Auto-draw covers an interest outflow that pushes cash below min_cash.
+    auto_cfg = Cash13Config(
+        opening_cash=50.0,
+        weeks=1,
+        facility_limit=500.0,
+        opening_drawn=200.0,
+        facility_rate=0.052,
+        min_cash=50.0,
+        auto_draw=True,
+    )
+    auto_df = cash13_forecast(auto_cfg)
+    assert auto_df["facility_interest"].tolist() == pytest.approx([0.20])
+    assert auto_df["auto_draws"].tolist() == pytest.approx([0.20])
+    assert auto_df["ending_cash"].tolist() == pytest.approx([50.0])
+    assert auto_df["drawn_balance"].tolist() == pytest.approx([200.20])
+
+    # Zero facility_rate still emits the facility_interest column with 0.0.
+    zero_df = cash13_forecast(Cash13Config(opening_cash=100.0, weeks=1, facility_limit=500.0, facility_rate=0.0))
+    assert zero_df["facility_interest"].tolist() == [0.0]
+
+    # Validation: requires facility_limit and finite number in [0, 1].
+    with pytest.raises(ValueError, match="facility_rate needs a facility_limit"):
+        Cash13Config(opening_cash=100.0, facility_rate=0.08)
+    for bad_rate in (-0.01, 1.01, True, "0.08", float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            Cash13Config.model_validate({"opening_cash": 100.0, "facility_limit": 500.0, "facility_rate": bad_rate})
 
 
 def test_debt_fields_require_facility_limit_and_valid_numbers():
@@ -509,3 +597,25 @@ def test_liquidity_policy_validation_and_downstream_boundaries():
         _require_whole_cents(Cash13Config(opening_cash=100.0, min_cash=10.005))
     with pytest.raises(ValueError, match="min_liquidity"):
         _require_whole_cents(Cash13Config(opening_cash=100.0, min_liquidity=10.005))
+
+
+@pytest.mark.parametrize("opening, breaches, late", [(500, [2, 3], "3"), (5000, [], None)])
+def test_the_liquidity_floor_reaches_the_command_the_mcp_tool_and_the_workbook(tmp_path, run_cli, opening, breaches, late):
+    (tmp_path / "cash13.yaml").write_text(
+        f"opening_cash: {opening}\nweeks: 3\nmin_liquidity: 400\nfacility_limit: 100\n"
+        "disbursements:\n  - {name: Rent, amount: 150, start_week: 1, recurrence: weekly}\n", encoding="utf-8")
+    (tmp_path / "scenarios.yaml").write_text(
+        "scenarios:\n  - name: Late rent\n    disbursements:\n      - {name: Rent, delay_weeks: 1}\n", encoding="utf-8")
+    out = tmp_path / "cash13.xlsx"
+    result = run_cli("cash13", str(tmp_path), "--config", str(tmp_path / "cash13.yaml"), "--out", str(out),
+                     "--scenarios", str(tmp_path / "scenarios.yaml"))
+    # Before the fix a plan that never broke the floor was refused as 'missing cells are not reportable'.
+    assert result.returncode == 0, result.stdout
+    runway = json.loads(result.stdout)["data"]["runway"]
+    assert runway["min_liquidity_breach_weeks"] == breaches
+    assert runway["first_min_liquidity_breach_week"] == (breaches[0] if breaches else None)
+    scenarios = pd.read_excel(out, sheet_name="Scenarios", dtype=object).set_index("scenario")
+    shown = scenarios.at["Late rent", "min_liquidity_breach_weeks"]
+    assert (None if pd.isna(shown) else str(shown)) == late
+    reply = _cash13_workbook(tmp_path, {"config": "cash13.yaml", "out": "mcp.xlsx"})
+    assert reply["runway"] == runway

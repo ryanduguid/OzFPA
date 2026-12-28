@@ -7,7 +7,8 @@ pytest.importorskip("formulas")
 from pyfpa.config.loader import load_config
 from pyfpa.config.schemas import EntityConfig
 from pyfpa.excel.model_workbook import model_to_excel
-from pyfpa.excel.verify import verify_workbook
+from pyfpa.excel.structure import verify_structure
+from pyfpa.excel.verify import hardcode_report, verify_workbook
 from pyfpa.models.cashflow import cashflow_from_config
 
 REPO = Path(__file__).resolve().parents[1]
@@ -53,3 +54,26 @@ def test_edge_config_nol_debt_seasonality_reproduces_engine(tmp_path):
     model_to_excel(cfg, path)
     report = verify_workbook(path, cashflow_from_config(cfg))
     assert report.passed, report.failures[:10]
+
+
+def test_fixed_opex_escalation_reproduces_engine_in_every_year(tmp_path):
+    cfg = EntityConfig.model_validate({
+        "name": "Escalating", "start_month": "2026-07", "horizon_months": 26, "tax_rate": 0.25,
+        "channels": [{"name": "A", "annual_revenue": 1_200_000.0, "seasonality": [1] * 12, "cogs_pct": 0.4}],
+        "opex": [
+            {"name": "rent", "kind": "fixed", "monthly_amount": 10_000.0, "escalation_rate": 0.04},
+            {"name": "licence", "kind": "fixed", "monthly_amount": 2_000.0, "escalation_rate": -0.1},
+            {"name": "insurance", "kind": "fixed", "monthly_amount": 500.0},
+            {"name": "fees", "kind": "variable", "pct_of_revenue": 0.02},
+        ],
+        "working_capital": {"dso_days": 0, "dpo_days": 0, "dio_days": 0},
+    })
+    path = tmp_path / "escalating.xlsx"
+    model_to_excel(cfg, path)
+    engine = cashflow_from_config(cfg)
+    # Year 3: 10,000 x 1.04^2 + 2,000 x 0.9^2 + 500 + 2% of 100,000.
+    assert engine["opex"].iloc[24] == pytest.approx(10_816 + 1_620 + 500 + 2_000)
+    report = verify_workbook(path, engine)
+    assert report.passed, report.failures[:10]
+    assert verify_structure(path).passed
+    assert hardcode_report(path).passed
