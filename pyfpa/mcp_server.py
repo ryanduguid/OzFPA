@@ -193,7 +193,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
         "workbook": out.relative_to(root).as_posix(),
         "weeks": cfg.weeks,
         "closing_cash": float(weekly["ending_cash"].iloc[-1]),
-        "runway": runway_summary(weekly, cfg.headroom_buffer),
+        "runway": runway_summary(weekly, cfg.headroom_buffer, min_liquidity=cfg.min_liquidity),
     }
     if derived is not None:
         result["derived"] = derived

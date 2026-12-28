@@ -28,7 +28,6 @@ written at the head of the YAML file.
 from __future__ import annotations
 
 import csv
-from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
@@ -204,8 +203,12 @@ def read_aged_export(path: str | Path, *, require_invoice_date: bool = False) ->
     ]
 
 
-def _read_paid_history_csv(path: str | Path) -> pd.DataFrame:
-    """Read a paid-invoices or paid-receipts CSV strictly, keeping ISO date strings intact."""
+_PAID_INVOICE_COLUMNS = ("invoice", "customer", "issued_on", "due_on", "amount")
+_PAID_RECEIPT_COLUMNS = ("invoice", "received_on", "amount")
+
+
+def _read_paid_history_csv(path: str | Path, used: tuple[str, ...]) -> pd.DataFrame:
+    """Read a paid history CSV strictly, keeping ISO date strings intact. No `used` column may repeat."""
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.reader(handle, strict=True)
@@ -216,6 +219,8 @@ def _read_paid_history_csv(path: str | Path) -> pd.DataFrame:
     if not records:
         raise ValueError(f"{path.name} is empty")
     headers = [cell.strip() for cell in records[0][1]]
+    if repeated := [name for name in used if headers.count(name) > 1]:
+        raise ValueError(f"{path.name} has multiple {repeated[0]} columns")
     rows: list[list[str]] = []
     for line_num, row in records[1:]:
         if not any(cell.strip() for cell in row):
@@ -230,14 +235,9 @@ def _balance_with_identities(
     report: XeroReport, keys: list[str], label: str
 ) -> tuple[Decimal, set[tuple[str, str]]]:
     """The sum and resolved (code, account) identities of the balance sheet rows each key names."""
-    by_key: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    for row in report.rows:
-        identity = (row.code, row.account)
-        by_key[row.code].add(identity)
-        by_key[row.account].add(identity)
     taken: set[tuple[str, str]] = set()
     for key in keys:
-        identities = by_key.get(key)
+        identities = {(row.code, row.account) for row in report.rows if key in (row.code, row.account)}
         if not identities:
             raise ValueError(f"{label} {key!r} is not an account code or name in the balance sheet export")
         if len(identities) > 1:
@@ -387,10 +387,10 @@ def _predicted_receivables_flows(
 ) -> tuple[list[WeeklyFlow], dict[str, Any], list[str], Decimal]:
     """Predict open receivables receipt weeks from paid history using conditional days-late medians."""
     lines = read_aged_export(receivables, require_invoice_date=True)
-    invoices_df = _read_paid_history_csv(paid_invoices)
+    invoices_df = _read_paid_history_csv(paid_invoices, _PAID_INVOICE_COLUMNS)
     if "due_on" not in invoices_df.columns:
         raise ValueError("paid_invoices needs a due_on column for days-late receipt prediction")
-    receipts_df = _read_paid_history_csv(paid_receipts)
+    receipts_df = _read_paid_history_csv(paid_receipts, _PAID_RECEIPT_COLUMNS)
     predicted = predicted_receipts(invoices_df, receipts_df, _open_invoices_frame(lines), window_start, weeks)
     flows = predicted_receipt_flows(predicted)
     fallbacks = predicted[predicted["fallback_reason"].notna()]

@@ -119,13 +119,13 @@ On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install 
 ### Connect a local MCP client
 
 Install the release that includes the stdio server with
-`python -m pip install au-fpa-pack==0.20.1`. Configure the client's command
+`python -m pip install au-fpa-pack==0.21.0`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
 existing working folder. To launch the server manually from that folder,
 run `openfpa mcp-serve .`. The client sends one JSON-RPC message per line
 on standard input.
 
-Version 0.20.1 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
+Version 0.21.0 negotiates `2025-11-25`, `2025-06-18`, `2025-03-26` and
 `2024-11-05` through `initialize`. An unknown version receives an offer of
 `2025-11-25`. Versions 0.9.0 and later also answer revision `2026-07-28`, which
 has no handshake: `server/discover` lists the supported revisions, each request
@@ -234,7 +234,7 @@ OzFPA is built for local Australian cash, GST, BAS and tax-timing modelling from
 
 - [openfpa](https://github.com/JeffBrines/openfpa): the upstream workbench, for work that needs no Australian rules.
 - **Offline receipts, actions and reforecasting:** `predicted_receipts` times open invoices from observed customer payment lag, `risk_week_actions` ranks debtor-chase and payment-timing levers (never facility draws), `weekly_actuals_score` checks closed weeks against actuals, and `reforecast_from_actuals` rolls the 13-week forecast forward without nightly polling or live bank feeds.
-- **Budgets and BAS timing:** `pyfpa.io.xero_budget` reads 2 saved JSON responses from Xero's Accounting API (`GET /Budgets/{BudgetID}` and `GET /Accounts`, without credentials or network calls; see the [Xero recipe](docs/recipes/xero-au.md#budget-from-the-xero-api)) and carries them through BAS, PAYG, FBT and public-holiday-adjusted payment dates (built to published API documentation; not run against a live Xero organisation).
+- **Budgets and BAS timing:** `pyfpa.io.xero_budget` reads 2 saved JSON responses from Xero's Accounting API (`GET /Budgets/{BudgetID}` and `GET /Accounts`) without credentials or network calls. The budget feeds BAS, PAYG, FBT and payment dates adjusted for public holidays. The [Xero recipe](docs/recipes/xero-au.md#budget-from-the-xero-api) records the Australian Demo Company check and its limits.
 
 <details>
 <summary>Kernel packages, upstream workbench and reference</summary>
@@ -301,7 +301,7 @@ CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a
 It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
 
 **Does my data leave my computer?**
-Not through OzFPA itself, but if an AI assistant calls the tools, that assistant's provider receives the inputs and results. Calculations run locally: the export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
+Not through OzFPA itself, but if an AI assistant calls the tools, that assistant's provider receives the inputs and results. You may use de-identified client figures, but get the client's permission before connecting a cloud AI app, and never send it tax file numbers. Calculations run locally: the export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
 
 **What does it not do?**
 It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The [limits of the export step](docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.

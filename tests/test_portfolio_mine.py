@@ -67,6 +67,14 @@ def test_same_skill_name_with_different_content_is_not_reusable(tmp_path):
         find_recurring_skills(_portfolio(clients), "d2c")
 
 
+def test_unrepresentable_driver_can_still_be_overridden():
+    from pyfpa.portfolio.mine import _driver_value
+
+    assumptions = {"capex_monthly": 10**400}
+    assert _driver_value(assumptions, {}, "capex_monthly") is None
+    assert _driver_value(assumptions, {"capex_monthly": 0.0}, "capex_monthly") == 0.0
+
+
 def test_mine_priors_loads_each_client_once_and_respects_first_override(tmp_path, monkeypatch):
     from pyfpa.memory.corrections import (
         Correction,

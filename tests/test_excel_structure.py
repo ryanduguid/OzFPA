@@ -349,6 +349,36 @@ def test_formatting_only_cells_do_not_expand_the_model(tmp_path):
     assert report.passed, report.failures
 
 
+def test_sparse_checks_preserve_diagnostics_without_filling_blanks(tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+    from openpyxl.styles import Font
+    from openpyxl.worksheet.formula import DataTableFormula
+
+    path = _build(tmp_path)
+    wb = load_workbook(path)
+    wb["Model"]["Z1000"].font = Font(bold=True)
+    assumptions = wb["Assumptions"]
+    assumptions["Z1000"] = 12
+    assumptions["A900"] = 34
+    hidden = wb.create_sheet("Hidden")
+    hidden.sheet_state = "hidden"
+    hidden.merge_cells("B2:D2")
+    hidden["Z1000"] = DataTableFormula(ref="Z1000:Z1001", r1="A1")
+    wb.save(path)
+
+    loaded = load_workbook(path)
+    monkeypatch.setattr("pyfpa.excel.structure.load_workbook", lambda _: loaded)
+    report = verify_structure(path)
+    assert not report.passed
+    assert report.failures == [
+        "Assumptions!A900: numeric driver is not covered by a named input",
+        "Assumptions!Z1000: numeric driver is not covered by a named input",
+        "Hidden!Z1000: what-if Data Table formula is not allowed",
+    ]
+    for sheet in ("Model", "Assumptions", "Hidden"):
+        assert (800, 20) not in loaded[sheet]._cells
+
+
 def test_check_row_of_literal_zeros_fails(tmp_path):
     from openpyxl import load_workbook
     path = _build(tmp_path)

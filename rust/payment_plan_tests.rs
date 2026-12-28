@@ -179,4 +179,9 @@ schedule:
         payment_plan_weekly_flows(&input.replace("amount: -10", "amount: .inf")).unwrap_err(),
         "payment plan amount must be finite"
     );
+    // A window of no weeks would drop every payment without saying so.
+    assert_eq!(
+        payment_plan_weekly_flows(&input.replace("weeks: 2", "weeks: 0")).unwrap_err(),
+        "weeks must be a whole number of weeks, 1 or more"
+    );
 }

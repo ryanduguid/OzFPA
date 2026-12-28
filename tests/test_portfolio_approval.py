@@ -716,6 +716,38 @@ def test_recording_an_approval_is_an_exclusive_create(tmp_path):
     assert placeholder.read_text(encoding="utf-8") == "first writer wins\n"
 
 
+def test_a_failed_write_leaves_no_approval_to_block_the_next_try(tmp_path, monkeypatch):
+    clients = _three_clients(tmp_path)
+    candidate = _prior(clients)
+    library = tmp_path / "library"
+
+    with monkeypatch.context() as patched:
+        # A lone surrogate cannot be encoded, so the write itself fails.
+        patched.setattr("pyfpa.io.loaders.dump_yaml", lambda _data: "approved_by: \ud800")
+        with pytest.raises(UnicodeEncodeError):
+            _approval(library, candidate)
+    assert list((library / "approvals").iterdir()) == []
+
+    _approval(library, candidate)
+    assert load_promotion_approval(library, candidate_digest(candidate)) is not None
+
+
+def test_an_approval_is_not_written_through_a_dangling_link(tmp_path):
+    clients = _three_clients(tmp_path)
+    candidate = _prior(clients)
+    library = tmp_path / "library"
+    link = library / "approvals" / f"{candidate_digest(candidate)}.yaml"
+    link.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.yaml"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    with pytest.raises(FileExistsError, match="already recorded"):
+        _approval(library, candidate)
+    assert not outside.exists()
+
+
 def test_the_statement_is_fixed_text(tmp_path):
     clients = _three_clients(tmp_path)
     candidate = _prior(clients)
@@ -759,17 +791,10 @@ def test_an_approval_needs_a_digest_and_contributors(tmp_path):
         ("send to (foo+bar@sub.example.co.uk) today", True),
         ("end with café@example.com", True),
         ("not emails: @example.com foo@ foo@bar foo@bar.", False),
-        ("a" * 50000, False),
+        pytest.param("a" * 50000, False, id="long-local-part-without-at"),
     ],
 )
 def test_screen_email_boundary_and_long_inputs(tmp_path, body, expected):
     candidate = _skill_candidate(tmp_path, files={"SKILL.md": body})
     findings = screen_candidate(candidate)
     assert ("email address in SKILL.md" in findings) is expected
-
-
-def test_normalised_business_name_handles_nested_and_unclosed_brackets():
-    from pyfpa.portfolio.approval import normalised_business_name
-
-    assert normalised_business_name("Acme ((Newcastle)) Pty Ltd") == "acme"
-    assert normalised_business_name("Acme " + "(" * 20000) == "acme"

@@ -8,6 +8,7 @@ use super::workbook_number;
 
 struct DebtCols {
     interest: Option<u16>,
+    auto_draws: Option<u16>,
     net: u16,
     ending: u16,
     drawn: u16,
@@ -53,7 +54,7 @@ fn prev_ref(r: u32, col: &str, opening: f64) -> String {
     }
 }
 
-fn write_debt_headers(sheet: &mut Worksheet, has_interest: bool) -> Result<DebtCols, XlsxError> {
+fn write_debt_headers(sheet: &mut Worksheet, first: &Week) -> Result<DebtCols, XlsxError> {
     let mut headers = vec![
         "week",
         "receipts",
@@ -67,7 +68,12 @@ fn write_debt_headers(sheet: &mut Worksheet, has_interest: bool) -> Result<DebtC
         col
     };
     let cols = DebtCols {
-        interest: has_interest.then(|| push("facility_interest")),
+        interest: first.facility_interest.map(|_| push("facility_interest")),
+        auto_draws: first.auto_draws.map(|_| {
+            let col = push("auto_draws");
+            push("auto_repayments");
+            col
+        }),
         net: push("net_cash"),
         ending: push("ending_cash"),
         drawn: push("drawn_balance"),
@@ -112,6 +118,10 @@ fn write_debt_row(
         week.facility_repayments.unwrap_or(0.0),
     ];
     sheet.write_row(row, 1, inputs.map(workbook_number))?;
+    if let Some(col) = cols.auto_draws {
+        let auto = [week.auto_draws, week.auto_repayments];
+        sheet.write_row(row, col, auto.map(|x| workbook_number(x.unwrap_or(0.0))))?;
+    }
     let (net_l, end_l, drawn_l, avail_l) = cols.letters();
     let net_expr = match cols.interest {
         Some(int_col) => write_debt_interest(sheet, row, &drawn_l, week, cfg, int_col)?,
@@ -168,11 +178,9 @@ pub(super) fn forecast_sheet(
     cfg: &Config,
 ) -> Result<(), XlsxError> {
     sheet.set_name("Forecast")?;
-    let debt_cols = if forecast.weekly[0].drawn_balance.is_some() {
-        Some(write_debt_headers(
-            sheet,
-            forecast.weekly[0].facility_interest.is_some(),
-        )?)
+    let first = &forecast.weekly[0];
+    let debt_cols = if first.drawn_balance.is_some() {
+        Some(write_debt_headers(sheet, first)?)
     } else {
         let mut headers = vec![
             "week",
@@ -181,12 +189,20 @@ pub(super) fn forecast_sheet(
             "net_cash",
             "ending_cash",
         ];
-        if forecast.weekly[0].headroom.is_some() {
+        if first.headroom.is_some() {
             headers.push("headroom");
         }
         sheet.write_row(0, 0, headers)?;
         None
     };
+    // The floor applies to headroom with a facility, otherwise to closing cash.
+    let liquidity = match &debt_cols {
+        Some(cols) => cols.headroom,
+        None => 4 + u16::from(first.headroom.is_some()),
+    };
+    if cfg.min_liquidity.is_some() {
+        sheet.write_string(0, liquidity + 1, "min_liquidity_breach")?;
+    }
     for (index, week) in forecast.weekly.iter().enumerate() {
         let row = (index + 1) as u32;
         sheet.write_number(row, 0, week.week as u32)?;
@@ -194,6 +210,12 @@ pub(super) fn forecast_sheet(
             write_debt_row(sheet, row, week, cfg, cols)?;
         } else {
             write_plain_row(sheet, row, week, cfg)?;
+        }
+        if let (Some(floor), Some(breach)) = (cfg.min_liquidity, week.min_liquidity_breach) {
+            let cell = format!("{}{}", column_number_to_name(liquidity), row + 1);
+            let expr = format!("=ROUND({cell},2)<ROUND({},2)", excel_const(floor));
+            let result = if breach { "TRUE" } else { "FALSE" };
+            sheet.write_formula(row, liquidity + 1, Formula::new(expr).set_result(result))?;
         }
     }
     Ok(())
