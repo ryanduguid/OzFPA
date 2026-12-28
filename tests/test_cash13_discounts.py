@@ -9,6 +9,8 @@ import pandas as pd
 import pytest
 
 from pyfpa.cash13.discounts import evaluate_early_pay_discounts, implied_annual_rate
+from pyfpa.cash13.forecast import cash13_forecast
+from pyfpa.cash13.runway import runway_summary
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 
 
@@ -234,6 +236,31 @@ def test_large_balances_do_not_round_to_infinity_at_the_cash_floor() -> None:
     cfg = _cfg(opening_cash=1e307, min_cash=9.5e306)
     row = evaluate_early_pay_discounts(cfg, _large_bill(60), annual_borrowing_rate=0.0).iloc[0]
     assert not row.liquidity_safe
+
+
+def test_auto_draw_still_requires_the_rounded_cash_floor() -> None:
+    cfg = _cfg(opening_cash=99.125, min_cash=1.13, facility_limit=10.0, auto_draw=True)
+    bills = _large_bill(60).assign(amount=100.0)
+    row = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.0).iloc[0]
+    assert not row.liquidity_safe and not row.recommend
+
+
+def test_offsetting_large_flows_do_not_hide_an_early_payment() -> None:
+    cfg = _cfg(
+        opening_cash=0.0,
+        receipts=[WeeklyFlow(name="Receipt", amount=1e19, start_week=2)],
+        disbursements=[WeeklyFlow(name="Payment", amount=1e19, start_week=2)],
+    )
+    bills = _large_bill(60).assign(amount=100.0)
+    row = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.0).iloc[0]
+    assert not row.liquidity_safe and not row.recommend
+
+
+def test_large_liquidity_covenant_stays_finite() -> None:
+    cfg = _cfg(opening_cash=9e306, min_liquidity=9.5e306, weeks=2)
+    frame = cash13_forecast(cfg)
+    assert frame["min_liquidity_breach"].tolist() == [True, True]
+    assert runway_summary(frame, min_liquidity=cfg.min_liquidity)["min_liquidity_breach_weeks"] == [1, 2]
 
 
 def test_evaluate_discounts_validation_errors() -> None:

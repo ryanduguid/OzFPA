@@ -313,6 +313,50 @@ fn large_balances_do_not_round_to_infinity_at_the_cash_floor() -> Result<(), Str
 }
 
 #[test]
+fn auto_draw_still_requires_the_rounded_cash_floor() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 99.125
+window_start: 2026-07-06
+weeks: 3
+facility_limit: 10
+min_cash: 1.13
+auto_draw: true",
+    )?;
+    let bills = [bill("Bill", "Supplier", 100.0, d(2026, 7, 6), 0.02)];
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe && !rows[0].recommend);
+    Ok(())
+}
+
+#[test]
+fn offsetting_large_flows_do_not_hide_an_early_payment() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+receipts:
+  - {name: Receipt, amount: 1e19, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1e19, start_week: 2}",
+    )?;
+    let bills = [bill("Bill", "Supplier", 100.0, d(2026, 7, 6), 0.02)];
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe && !rows[0].recommend);
+    Ok(())
+}
+
+#[test]
+fn large_liquidity_covenant_stays_finite() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 9e306\nmin_liquidity: 9.5e306\nweeks: 2")?;
+    let path = crate::cash13_from_config(&cfg, None)?;
+    assert_eq!(path.weekly.len(), 2);
+    for week in path.weekly {
+        assert_eq!(week.min_liquidity_breach, Some(true));
+    }
+    Ok(())
+}
+
+#[test]
 fn discount_validation_rejects_bad_inputs_and_handles_empty_and_no_facility_floor() {
     let no_start = load_cash13_config("opening_cash: 1000\nweeks: 2").unwrap();
     assert!(evaluate_early_pay_discounts(&no_start, &[], 0.08).is_err());

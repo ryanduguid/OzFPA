@@ -113,26 +113,30 @@ def _liquidity_safe(
 ) -> bool:
     if discount_week < 1 or discount_week > cfg.weeks:
         return False
-    # Validate the adjusted flows even without a revolver. A balance delta can hide overflow.
-    payments = weekly["disbursements"].tolist()
+    # Net the existing flows first so a small payment cannot disappear into two large totals.
+    changes = [0.0] * cfg.weeks
     if discount_week == net_week:
-        payments[discount_week - 1] -= discount_amount
+        changes[discount_week - 1] = -discount_amount
     else:
-        payments[discount_week - 1] += net_payment
+        changes[discount_week - 1] = net_payment
         if net_week <= cfg.weeks:
-            payments[net_week - 1] -= amount
+            changes[net_week - 1] = -amount
+    receipts = weekly["receipts"].tolist()
+    for i, payment in enumerate(weekly["disbursements"]):
+        if not math.isfinite(payment + changes[i]):
+            raise ValueError("disbursements contains non-finite values")
+        receipts[i] -= payment
     try:
-        path = _cash_path(cfg, weekly["receipts"].tolist(), payments)
+        path = _cash_path(cfg, receipts, changes)
     except _FacilityConflict:
         return False
     has_facility = "headroom" in path
     liq_col = "headroom" if has_facility else "ending_cash"
     if has_facility:
-        auto_floor = float(cfg.min_cash) if cfg.auto_draw and cfg.min_cash is not None else 0.0
-        liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0, auto_floor)
+        liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0)
     else:
         liq_floor = max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
-    enforce_cash = has_facility and cfg.min_cash is not None and not cfg.auto_draw
+    enforce_cash = has_facility and cfg.min_cash is not None
     liq_floor = _cent_floor(liq_floor)
     cash_floor = _cent_floor(cfg.min_cash or 0.0)
     for i in range(discount_week - 1, cfg.weeks):

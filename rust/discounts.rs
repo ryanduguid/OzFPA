@@ -91,14 +91,7 @@ fn week_of(target: Date, start: Date) -> i64 {
 
 fn liquidity_floor(cfg: &Config, has_facility: bool) -> f64 {
     if has_facility {
-        let auto_floor = if cfg.auto_draw {
-            cfg.min_cash.unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        cfg.headroom_buffer
-            .max(cfg.min_liquidity.unwrap_or(0.0))
-            .max(auto_floor)
+        cfg.headroom_buffer.max(cfg.min_liquidity.unwrap_or(0.0))
     } else {
         cfg.min_cash
             .unwrap_or(0.0)
@@ -120,19 +113,25 @@ fn liquidity_safe(
         return Ok(false);
     }
     let start_idx = usize::try_from(discount_week - 1).expect("positive week");
-    // Validate the adjusted flows even without a revolver. A balance delta can hide overflow.
-    let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
+    // Net the existing flows first so a small payment cannot disappear into two large totals.
+    let mut changes = vec![0.0; cfg.weeks];
     if discount_week == net_week {
-        payments[start_idx] -= discount_amount;
+        changes[start_idx] = -discount_amount;
     } else {
-        payments[start_idx] += net_payment;
+        changes[start_idx] = net_payment;
         let due = usize::try_from(net_week - 1).expect("due week follows a valid discount week");
-        if let Some(full_payment) = payments.get_mut(due) {
-            *full_payment -= amount;
+        if let Some(full_payment) = changes.get_mut(due) {
+            *full_payment = -amount;
         }
     }
-    let receipts = weekly.iter().map(|w| w.receipts).collect();
-    let path = match cfg.path(cfg.opening_cash, receipts, payments) {
+    let mut net = Vec::with_capacity(cfg.weeks);
+    for (row, change) in weekly.iter().zip(&changes) {
+        if !(row.disbursements + change).is_finite() {
+            return Err(format!("non-finite projection in week {}", row.week));
+        }
+        net.push(row.receipts - row.disbursements);
+    }
+    let path = match cfg.path(cfg.opening_cash, net, changes) {
         Ok(path) => path,
         // Only a scheduled draw or repayment that no longer fits rules out this offer.
         Err(error)
@@ -148,7 +147,7 @@ fn liquidity_safe(
 
 fn meets_floors(weekly: &[Week], cfg: &Config) -> bool {
     let has_facility = weekly.first().is_some_and(|w| w.headroom.is_some());
-    let enforce_cash = has_facility && cfg.min_cash.is_some() && !cfg.auto_draw;
+    let enforce_cash = has_facility && cfg.min_cash.is_some();
     let cash_floor = cent_round(cfg.min_cash.unwrap_or(0.0));
     let rounded_liq_floor = cent_round(liquidity_floor(cfg, has_facility));
     for row in weekly {

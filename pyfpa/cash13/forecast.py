@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from pyfpa.cash13.flows import expand_flow
+from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
 
 
@@ -164,6 +165,5 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     frame = pd.DataFrame(_cash_path(cfg, receipts, disbursements), index=idx)
     if cfg.min_liquidity is not None:
         liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
-        floor = float(np.rint(cfg.min_liquidity * 100.0)) / 100.0
-        frame["min_liquidity_breach"] = liquidity.round(2) < floor
+        frame["min_liquidity_breach"] = liquidity.map(_cent_floor) < _cent_floor(cfg.min_liquidity)
     return frame
