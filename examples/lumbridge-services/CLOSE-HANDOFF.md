@@ -9,7 +9,7 @@ python models/generated/close_handoff.py --output /local/demo/close-inputs
 ```
 
 With `close-control` on your PATH from a
-[Monthly Close Controls release](https://github.com/ryanduguid/accounting-review-pipeline/releases):
+[Monthly Close Controls release](https://github.com/ryanduguid/MonthEndgame/releases):
 
 ```powershell
 close-control review --current /local/demo/close-inputs/current.csv --prior /local/demo/close-inputs/prior.csv --mapping /local/demo/close-inputs/mapping.csv --subledger /local/demo/close-inputs/subledger.csv --output /local/demo/close-pack
