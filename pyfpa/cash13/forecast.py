@@ -82,6 +82,9 @@ def _debt_frame(
         interest = (drawn * cfg.facility_rate / 52.0) + 0.0 if cfg.facility_rate is not None else 0.0
         balance += (receipt - payment - interest) + (draw - repay)
         drawn += draw - repay
+        if not math.isfinite(balance):
+            _require_finite(cols)
+            raise ValueError("ending_cash contains non-finite values")
         if math.isfinite(drawn) and drawn < 0.0:
             if float(np.rint(drawn * 100.0)) < 0.0:
                 _require_finite(cols)
@@ -117,6 +120,35 @@ def _require_finite(frame: pd.DataFrame | dict[str, list[float]]) -> None:
             raise ValueError(f"{column} contains non-finite values")
 
 
+def _cash_path(
+    cfg: Cash13Config, receipts: list[float], disbursements: list[float],
+) -> dict[str, list[float]]:
+    has_debt = (
+        cfg.opening_drawn > 0
+        or bool(cfg.facility_draws)
+        or bool(cfg.facility_repayments)
+        or cfg.facility_rate is not None
+        or cfg.auto_draw
+        or cfg.sweep_surplus
+    )
+    limit = cfg.facility_limit
+    if limit is not None and has_debt:
+        cols = _debt_frame(cfg, limit, receipts, disbursements)
+    else:
+        net_cash = [r - d for r, d in zip(receipts, disbursements)]
+        ending_cash = list(accumulate(net_cash, initial=cfg.opening_cash))[1:]
+        cols = {
+            "receipts": receipts,
+            "disbursements": disbursements,
+            "net_cash": net_cash,
+            "ending_cash": ending_cash,
+        }
+        if limit is not None:
+            cols["headroom"] = [cash + limit for cash in ending_cash]
+    _require_finite(cols)
+    return cols
+
+
 def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     """Weekly direct-method cash forecast: receipts, disbursements, net, and
     cumulative ending cash, plus headroom when the config states a facility
@@ -128,32 +160,8 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     weeks = cfg.weeks
     receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start)
     disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start)
-    has_debt = (
-        cfg.opening_drawn > 0
-        or bool(cfg.facility_draws)
-        or bool(cfg.facility_repayments)
-        or cfg.facility_rate is not None
-        or cfg.auto_draw
-        or cfg.sweep_surplus
-    )
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
-    if cfg.facility_limit is not None and has_debt:
-        frame = pd.DataFrame(_debt_frame(cfg, cfg.facility_limit, receipts, disbursements), index=idx)
-    else:
-        net_cash = [r - d for r, d in zip(receipts, disbursements)]
-        ending_cash = list(accumulate(net_cash, initial=cfg.opening_cash))[1:]
-        frame = pd.DataFrame(
-            {
-                "receipts": receipts,
-                "disbursements": disbursements,
-                "net_cash": net_cash,
-                "ending_cash": ending_cash,
-            },
-            index=idx,
-        )
-        if cfg.facility_limit is not None:
-            frame["headroom"] = frame["ending_cash"] + cfg.facility_limit
-    _require_finite(frame)
+    frame = pd.DataFrame(_cash_path(cfg, receipts, disbursements), index=idx)
     if cfg.min_liquidity is not None:
         liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
         floor = float(np.rint(cfg.min_liquidity * 100.0)) / 100.0

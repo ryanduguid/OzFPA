@@ -178,7 +178,7 @@ disbursements:
 #[test]
 fn large_payment_only_overflows_when_moved_to_another_week() -> Result<(), String> {
     // The base forecast balances. Moving the bill into week 2 overflows payments.
-    let cfg = load_cash13_config(
+    let mut cfg = load_cash13_config(
         "opening_cash: 0
 window_start: 2026-07-06
 weeks: 3
@@ -190,14 +190,17 @@ receipts:
 disbursements:
   - {name: Payment, amount: 1.79e308, start_week: 2}",
     )?;
-    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
-    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
-    assert_eq!(error, "non-finite projection in week 2");
+    for auto_draw in [false, true] {
+        cfg.auto_draw = auto_draw;
+        let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+        let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+        assert_eq!(error, "non-finite projection in week 2");
 
-    // Days 10 and 11 fall in week 2. Only the saving changes the week's total.
-    bills[0].net_days = 11;
-    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
-    assert!(rows[0].liquidity_safe && rows[0].recommend);
+        // Days 10 and 11 fall in week 2. Only the saving changes the week's total.
+        bills[0].net_days = 11;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+        assert!(rows[0].liquidity_safe && rows[0].recommend);
+    }
     Ok(())
 }
 
@@ -224,6 +227,68 @@ facility_draws:
         let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
         assert_eq!(error, "non-finite projection in week 2");
     }
+    Ok(())
+}
+
+#[test]
+fn overflow_precedes_a_draw_in_the_same_week() -> Result<(), String> {
+    // Paying early prevents the sweep in week 2, so the week 3 draw also exceeds the limit.
+    let cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+opening_drawn: 10000
+facility_limit: 10000
+sweep_surplus: true
+receipts:
+  - {name: Receipt, amount: 10000, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1.79e308, start_week: 3}
+facility_draws:
+  - {name: Committed, amount: 10000, start_week: 3}",
+    )?;
+    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+    assert_eq!(error, "non-finite projection in week 3");
+    Ok(())
+}
+
+#[test]
+fn financing_cost_only_rejects_an_unrepresentable_result() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 0\nwindow_start: 2026-07-06")?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    bills[0].net_days = 2010;
+    for rate in [0.1, 1.0] {
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, rate)?;
+        let expected = 9.8e305 * rate * (2000.0 / 365.0);
+        assert!((rows[0].financing_cost / expected - 1.0).abs() < 1e-14);
+        assert!((rows[0].net_saving / (2e304 - expected) - 1.0).abs() < 1e-14);
+    }
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 100.0).unwrap_err();
+    assert_eq!(error, "non-finite financing cost");
+    Ok(())
+}
+
+#[test]
+fn discount_rounds_the_unscaled_amount_to_cents() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 100\nwindow_start: 2026-07-06\nweeks: 6")?;
+    let mut bills = [bill("Bill", "Supplier", 5.35, d(2026, 7, 6), 0.5)];
+    bills[0].net_days = 60;
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert_eq!(rows[0].discount_amount, 2.67);
+    assert_eq!(rows[0].net_payment, 2.68);
+    Ok(())
+}
+
+#[test]
+fn large_balances_do_not_round_to_infinity_at_the_cash_floor() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 1e307\nwindow_start: 2026-07-06\nweeks: 6\nmin_cash: 9.5e306",
+    )?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    bills[0].net_days = 60;
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe);
     Ok(())
 }
 

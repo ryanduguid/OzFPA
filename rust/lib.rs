@@ -441,7 +441,12 @@ fn forecast_cases(
 }
 
 pub(crate) fn cent_round(x: f64) -> f64 {
-    (x * 100.0).round_ties_even() / 100.0
+    let scaled = x * 100.0;
+    if scaled.is_finite() {
+        scaled.round_ties_even() / 100.0
+    } else {
+        x
+    }
 }
 
 pub(crate) fn next_drawn(drawn: f64, week: usize) -> Result<f64, String> {
@@ -604,6 +609,9 @@ impl Config {
             });
             let delta = draw - repay;
             balance += (r - d - interest) + delta;
+            if !balance.is_finite() {
+                return Err(format!("non-finite projection in week {}", i + 1));
+            }
             drawn = next_drawn_capped(drawn + delta, limit, i + 1)?;
             let (next_balance, next_drawn_val, auto_d, auto_r) =
                 self.apply_policy(balance, drawn, limit);

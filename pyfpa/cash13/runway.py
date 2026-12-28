@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -17,7 +18,8 @@ def _require_non_negative(value: float, name: str) -> None:
 
 def _cent_floor(value: float) -> float:
     # The series round half to even on x * 100, so round thresholds the same way, not with round().
-    return float(np.rint(value * 100)) / 100
+    scaled = value * 100
+    return float(np.rint(scaled)) / 100 if math.isfinite(scaled) else value
 
 
 def runway_summary(

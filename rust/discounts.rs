@@ -120,16 +120,7 @@ fn liquidity_safe(
         return Ok(false);
     }
     let start_idx = usize::try_from(discount_week - 1).expect("positive week");
-    if !cfg.has_liquidity_policy() {
-        return Ok(meets_floors(
-            &weekly[start_idx..],
-            cfg,
-            net_week,
-            net_payment,
-            discount_amount,
-        ));
-    }
-    // Moving a payment changes automatic draws, repayments and later interest.
+    // Validate the adjusted flows even without a revolver. A balance delta can hide overflow.
     let mut payments: Vec<_> = weekly.iter().map(|w| w.disbursements).collect();
     if discount_week == net_week {
         payments[start_idx] -= discount_amount;
@@ -152,45 +143,31 @@ fn liquidity_safe(
         }
         Err(error) => return Err(error),
     };
-    // The projected balances already include the payment change.
-    Ok(meets_floors(&path[start_idx..], cfg, net_week, 0.0, 0.0))
+    Ok(meets_floors(&path[start_idx..], cfg))
 }
 
-fn meets_floors(
-    weekly: &[Week],
-    cfg: &Config,
-    net_week: i64,
-    net_payment: f64,
-    discount_amount: f64,
-) -> bool {
+fn meets_floors(weekly: &[Week], cfg: &Config) -> bool {
     let has_facility = weekly.first().is_some_and(|w| w.headroom.is_some());
     let enforce_cash = has_facility && cfg.min_cash.is_some() && !cfg.auto_draw;
     let cash_floor = cent_round(cfg.min_cash.unwrap_or(0.0));
     let rounded_liq_floor = cent_round(liquidity_floor(cfg, has_facility));
     for row in weekly {
-        let week_num = i64::try_from(row.week).expect("week fits i64");
-        let delta = if week_num < net_week {
-            -net_payment
-        } else {
-            discount_amount
-        };
-        let liq_val = if has_facility {
-            row.headroom.expect("facility headroom present")
-        } else {
-            row.ending_cash
-        };
-        if cent_round(liq_val + delta) < rounded_liq_floor {
+        let liq_val = row.headroom.unwrap_or(row.ending_cash);
+        if cent_round(liq_val) < rounded_liq_floor {
             return false;
         }
-        if enforce_cash && cent_round(row.ending_cash + delta) < cash_floor {
+        if enforce_cash && cent_round(row.ending_cash) < cash_floor {
             return false;
         }
     }
     true
 }
 
-fn round6(x: f64) -> f64 {
-    (x * 1_000_000.0).round_ties_even() / 1_000_000.0
+// Python round() rounds the original binary value. Multiplying first can change a tie.
+fn rounded(value: f64, digits: usize) -> f64 {
+    format!("{value:.digits$}")
+        .parse()
+        .expect("a formatted float parses as a float")
 }
 
 fn due_on(issued_on: Date, days: u32, field: &str) -> Result<Date, String> {
@@ -211,11 +188,19 @@ fn evaluate_bill(
     let disc_week = week_of(disc_due, start);
     let net_week = week_of(net_due, start);
     let days_acc = bill.net_days - bill.discount_days;
-    let disc_amt = cent_round(bill.amount * bill.discount_rate);
-    let net_pay = cent_round(bill.amount - disc_amt);
+    let disc_amt = rounded(bill.amount * bill.discount_rate, 2);
+    let net_pay = rounded(bill.amount - disc_amt, 2);
     let apr = implied_annual_rate(bill.discount_rate, bill.discount_days, bill.net_days)?;
-    let fin_cost = cent_round(net_pay * annual_borrowing_rate * f64::from(days_acc) / 365.0);
-    let saving = cent_round(disc_amt - fin_cost);
+    let mut cost = net_pay * annual_borrowing_rate * f64::from(days_acc) / 365.0;
+    if !cost.is_finite() {
+        // Divide earlier only on overflow, preserving ordinary cent rounding.
+        cost = net_pay * (annual_borrowing_rate / 365.0) * f64::from(days_acc);
+        if !cost.is_finite() {
+            return Err("non-finite financing cost".into());
+        }
+    }
+    let fin_cost = rounded(cost, 2);
+    let saving = rounded(disc_amt - fin_cost, 2);
     let safe = liquidity_safe(
         weekly,
         cfg,
@@ -236,7 +221,7 @@ fn evaluate_bill(
         days_accelerated: days_acc,
         discount_amount: disc_amt,
         net_payment: net_pay,
-        implied_apr: round6(apr),
+        implied_apr: rounded(apr, 6),
         financing_cost: fin_cost,
         net_saving: saving,
         liquidity_safe: safe,

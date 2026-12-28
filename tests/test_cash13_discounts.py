@@ -156,10 +156,11 @@ def _large_bill(net_days: int) -> pd.DataFrame:
     }])
 
 
-def test_large_payment_only_overflows_when_moved_to_another_week() -> None:
+@pytest.mark.parametrize("auto_draw", [False, True])
+def test_large_payment_only_overflows_when_moved_to_another_week(auto_draw: bool) -> None:
     # The base forecast balances. Moving the bill into week 2 overflows payments.
     cfg = _cfg(
-        opening_cash=0.0, weeks=3, min_cash=0.0, facility_limit=10_000.0, auto_draw=True,
+        opening_cash=0.0, weeks=3, min_cash=0.0, facility_limit=10_000.0, auto_draw=auto_draw,
         receipts=[WeeklyFlow(name="Receipt", amount=1.79e308, start_week=2)],
         disbursements=[WeeklyFlow(name="Payment", amount=1.79e308, start_week=2)],
     )
@@ -186,6 +187,42 @@ def test_overflow_precedes_a_later_draw(prior: float, payment: float, column: st
     )
     with pytest.raises(ValueError, match=f"{column} contains non-finite values"):
         evaluate_early_pay_discounts(cfg, _large_bill(30), annual_borrowing_rate=0.0)
+
+
+def test_overflow_precedes_a_draw_in_the_same_week() -> None:
+    # Paying early prevents the sweep in week 2, so the week 3 draw also exceeds the limit.
+    cfg = _cfg(
+        opening_cash=0.0, weeks=3, opening_drawn=10_000.0, facility_limit=10_000.0, sweep_surplus=True,
+        receipts=[WeeklyFlow(name="Receipt", amount=10_000.0, start_week=2)],
+        disbursements=[WeeklyFlow(name="Payment", amount=1.79e308, start_week=3)],
+        facility_draws=[WeeklyFlow(name="Committed", amount=10_000.0, start_week=3)],
+    )
+    with pytest.raises(ValueError, match="ending_cash contains non-finite values"):
+        evaluate_early_pay_discounts(cfg, _large_bill(30), annual_borrowing_rate=0.0)
+
+
+def test_financing_cost_only_rejects_an_unrepresentable_result() -> None:
+    bills = _large_bill(2010)
+    for rate in (0.1, 1.0):
+        row = evaluate_early_pay_discounts(_cfg(), bills, annual_borrowing_rate=rate).iloc[0]
+        expected = 9.8e305 * rate * (2000 / 365)
+        assert row.financing_cost == pytest.approx(expected)
+        assert row.net_saving == pytest.approx(2e304 - expected)
+    with pytest.raises(ValueError, match="non-finite financing cost"):
+        evaluate_early_pay_discounts(_cfg(), bills, annual_borrowing_rate=100.0)
+
+
+def test_discount_rounds_the_unscaled_amount_to_cents() -> None:
+    bills = _large_bill(60).assign(amount=5.35, discount_rate=0.5)
+    row = evaluate_early_pay_discounts(_cfg(), bills, annual_borrowing_rate=0.0).iloc[0]
+    assert row.discount_amount == 2.67
+    assert row.net_payment == 2.68
+
+
+def test_large_balances_do_not_round_to_infinity_at_the_cash_floor() -> None:
+    cfg = _cfg(opening_cash=1e307, min_cash=9.5e306)
+    row = evaluate_early_pay_discounts(cfg, _large_bill(60), annual_borrowing_rate=0.0).iloc[0]
+    assert not row.liquidity_safe
 
 
 def test_evaluate_discounts_validation_errors() -> None:
