@@ -26,7 +26,7 @@ jurisdictions:
       Flat 5.45% above threshold; $1.2m / 5.45% confirmed unchanged for
       2025-26 and 2026-27. Threshold apportioned for part-year and
       interstate employers (not modelled).
-    source_url: https://www.revenue.nsw.gov.au/taxes-duties-levies-royalties/payroll-tax/rates-and-thresholds
+    source_url: https://www.revenue.nsw.gov.au/taxes-duties-levies-royalties/payroll-tax/lodge-and-pay-returns/thresholds-and-rates
   - jurisdiction: VIC
     from: 2025-07-01
     rate: 0.0485
