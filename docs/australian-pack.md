@@ -315,11 +315,12 @@ implies no ATO approval: the Commissioner decides whether to permit instalments,
 does not change the due date (Taxation Administration Act 1953 Schedule 1 s 255-15).
 GIC runs from the effective due date, on each day's closing balance, at the rates in
 `gic.yaml`, each divided by the days in the calendar year. Each schedule row stands
-at the end of its day, with that day's GIC included. A due date before that
-table starts (1 January 2026) or a date past its `reviewed_until` (31 December 2026,
-the end of the last quarter the ATO has published) raises, so a plan that runs longer
-waits for the next rate: say the cost can't be estimated yet, and why. It does not cover super
-guarantee charge debts or the remission on an interest-free plan.
+at the end of its day, with that day's GIC included. The estimate fails if a due date
+falls before the table starts (1 January 2026) or any day falls after its
+`reviewed_until` (the end of the last quarter in the table with a rate published
+by the ATO). If a plan runs longer, explain why you cannot estimate its cost yet.
+The estimate does not cover super guarantee charge debts or the remission on an
+interest-free plan.
 
 ### Comparing external calculators and policy models
 

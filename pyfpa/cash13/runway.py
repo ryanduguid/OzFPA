@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -17,7 +18,8 @@ def _require_non_negative(value: float, name: str) -> None:
 
 def _cent_floor(value: float) -> float:
     # The series round half to even on x * 100, so round thresholds the same way, not with round().
-    return float(np.rint(value * 100)) / 100
+    scaled = value * 100
+    return float(np.rint(scaled)) / 100 if math.isfinite(scaled) else value
 
 
 def runway_summary(
@@ -42,7 +44,7 @@ def runway_summary(
     if min_liquidity is not None:
         _require_non_negative(min_liquidity, "min_liquidity")
     ending = forecast_df["ending_cash"]
-    cents = ending.round(2)
+    cents = ending.map(_cent_floor)
     negative = cents.index[cents < 0]
     summary: dict[str, Any] = {
         "min_cash": float(ending.min()),
@@ -52,13 +54,13 @@ def runway_summary(
     }
     if "headroom" in forecast_df.columns:
         headroom = forecast_df["headroom"]
-        breach = headroom.index[headroom.round(2) < _cent_floor(headroom_buffer)]
+        breach = headroom.index[headroom.map(_cent_floor) < _cent_floor(headroom_buffer)]
         summary["min_headroom"] = float(headroom.min())
         summary["first_headroom_breach_week"] = _first_week(breach)
         summary["headroom_breach_weeks"] = [int(week) for week in breach]
     if min_liquidity is not None:
         liquidity = forecast_df["headroom"] if "headroom" in forecast_df.columns else ending
-        covenant = liquidity.index[liquidity.round(2) < _cent_floor(min_liquidity)]
+        covenant = liquidity.index[liquidity.map(_cent_floor) < _cent_floor(min_liquidity)]
         summary["first_min_liquidity_breach_week"] = _first_week(covenant)
         summary["min_liquidity_breach_weeks"] = [int(week) for week in covenant]
     return summary

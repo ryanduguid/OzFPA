@@ -94,6 +94,269 @@ fn liquidity_guard_blocks_exhausted_revolver_and_manual_cash_breach() {
 }
 
 #[test]
+fn discounted_payment_includes_interest_on_automatic_draws() -> Result<(), String> {
+    let bills = [bill("Bill", "Supplier", 5100.0, d(2026, 7, 6), 0.02)];
+    // The week 2 draw of $4,998 costs $7.69 in week 3 at 8%.
+    for (limit, rate, weeks, floor, safe) in [
+        (4998.0, 0.0, 13, 3000.00, true),
+        (4998.0, 0.08, 13, 3000.00, false),
+        (5005.68, 0.08, 13, 3000.00, false),
+        (5005.69, 0.08, 13, 3000.00, true),
+        (5100.0, 0.08, 13, 3000.00, true),
+        (4998.0, 0.08, 3, 3000.00, false),
+        // Round half-cent interest the same way as the weekly forecast.
+        (5010.49, 0.13, 13, 3000.00, true),
+        (5010.49, 0.13, 13, 3000.01, false),
+    ] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: {floor}
+window_start: 2026-07-06
+weeks: {weeks}
+min_cash: {floor}
+min_liquidity: {floor}
+facility_limit: {limit}
+facility_rate: {rate}
+auto_draw: true
+sweep_surplus: true
+receipts:
+  - {{name: Receipt, amount: 5100, start_week: 4}}
+disbursements:
+  - {{name: Bill, amount: 5100, start_week: 5}}"
+        ))?;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
+        assert_eq!(rows[0].liquidity_safe, safe, "limit {limit}, rate {rate}");
+        assert_eq!(rows[0].recommend, safe, "limit {limit}, rate {rate}");
+    }
+    Ok(())
+}
+
+#[test]
+fn scheduled_flows_only_block_the_conflicting_discount() -> Result<(), String> {
+    let bills = [
+        bill("Large", "Supplier", 5100.0, d(2026, 7, 6), 0.02),
+        bill("Small", "Supplier", 100.0, d(2026, 7, 6), 0.02),
+    ];
+    for (receipt_week, schedule) in [
+        (
+            4,
+            "facility_limit: 5100
+facility_draws:
+  - {name: Committed, amount: 200, start_week: 3}",
+        ),
+        // Sweeping the $102 saving leaves $98 drawn, short of the $150 repayment.
+        (
+            5,
+            "facility_limit: 6000
+opening_drawn: 200
+sweep_surplus: true
+facility_repayments:
+  - {name: Committed, amount: 150, start_week: 6}",
+        ),
+    ] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: 3000
+window_start: 2026-07-06
+min_cash: 3000
+auto_draw: true
+{schedule}
+receipts:
+  - {{name: Receipt, amount: 5200, start_week: {receipt_week}}}
+disbursements:
+  - {{name: Both bills, amount: 5200, start_week: 5}}"
+        ))?;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.08)?;
+        assert_eq!(rows.len(), 2);
+        for (row, (name, safe)) in rows.iter().zip([("Large", false), ("Small", true)]) {
+            assert_eq!(row.bill, name);
+            assert_eq!(row.liquidity_safe, safe, "{name}, {schedule}");
+            assert_eq!(row.recommend, safe, "{name}, {schedule}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn large_payment_only_overflows_when_moved_to_another_week() -> Result<(), String> {
+    // The base forecast balances. Moving the bill into week 2 overflows payments.
+    let mut cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+min_cash: 0
+facility_limit: 10000
+auto_draw: true
+receipts:
+  - {name: Receipt, amount: 1.79e308, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1.79e308, start_week: 2}",
+    )?;
+    for auto_draw in [false, true] {
+        cfg.auto_draw = auto_draw;
+        let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+        let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+        assert_eq!(error, "non-finite projection in week 2");
+
+        // Days 10 and 11 fall in week 2. Only the saving changes the week's total.
+        bills[0].net_days = 11;
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+        assert!(rows[0].liquidity_safe && rows[0].recommend);
+    }
+    Ok(())
+}
+
+#[test]
+fn overflow_precedes_a_later_draw() -> Result<(), String> {
+    // On the base path the receipt clears the debt before the scheduled draw.
+    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    for (prior, payment) in [("0", "1.79e308"), ("1e306", "1.78e308")] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: 0
+window_start: 2026-07-06
+weeks: 4
+opening_drawn: 10000
+facility_limit: 10000
+sweep_surplus: true
+disbursements:
+  - {{name: Prior, amount: {prior}, start_week: 1}}
+  - {{name: Payment, amount: {payment}, start_week: 2}}
+receipts:
+  - {{name: Receipt, amount: 1.795e308, start_week: 3}}
+facility_draws:
+  - {{name: Committed, amount: 10000, start_week: 4}}"
+        ))?;
+        let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+        assert_eq!(error, "non-finite projection in week 2");
+    }
+    Ok(())
+}
+
+#[test]
+fn overflow_precedes_a_draw_in_the_same_week() -> Result<(), String> {
+    // Paying early prevents the sweep in week 2, so the week 3 draw also exceeds the limit.
+    let cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+opening_drawn: 10000
+facility_limit: 10000
+sweep_surplus: true
+receipts:
+  - {name: Receipt, amount: 10000, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1.79e308, start_week: 3}
+facility_draws:
+  - {name: Committed, amount: 10000, start_week: 3}",
+    )?;
+    let bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+    assert_eq!(error, "non-finite projection in week 3");
+    Ok(())
+}
+
+#[test]
+fn saving_can_overflow_headroom_even_when_cash_is_finite() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 1.785e308
+window_start: 2026-07-06
+weeks: 3
+facility_limit: 1e306
+sweep_surplus: true
+receipts:
+  - {name: Receipt, amount: 1e306, start_week: 2}
+disbursements:
+  - {name: Bill, amount: 1e306, start_week: 2}",
+    )?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.5)];
+    bills[0].net_days = 11;
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 0.0).unwrap_err();
+    assert_eq!(error, "non-finite projection in week 2");
+    Ok(())
+}
+
+#[test]
+fn financing_cost_only_rejects_an_unrepresentable_result() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 0\nwindow_start: 2026-07-06")?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    bills[0].net_days = 2010;
+    for rate in [0.1, 1.0] {
+        let rows = evaluate_early_pay_discounts(&cfg, &bills, rate)?;
+        let expected = 9.8e305 * rate * (2000.0 / 365.0);
+        assert!((rows[0].financing_cost / expected - 1.0).abs() < 1e-14);
+        assert!((rows[0].net_saving / (2e304 - expected) - 1.0).abs() < 1e-14);
+    }
+    let error = evaluate_early_pay_discounts(&cfg, &bills, 100.0).unwrap_err();
+    assert_eq!(error, "non-finite financing cost");
+    Ok(())
+}
+
+#[test]
+fn discount_rounds_the_unscaled_amount_to_cents() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 100\nwindow_start: 2026-07-06\nweeks: 6")?;
+    let mut bills = [bill("Bill", "Supplier", 5.35, d(2026, 7, 6), 0.5)];
+    bills[0].net_days = 60;
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert_eq!(rows[0].discount_amount, 2.67);
+    assert_eq!(rows[0].net_payment, 2.68);
+    Ok(())
+}
+
+#[test]
+fn large_balances_do_not_round_to_infinity_at_the_cash_floor() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 1e307\nwindow_start: 2026-07-06\nweeks: 6\nmin_cash: 9.5e306",
+    )?;
+    let mut bills = [bill("Bill", "Supplier", 1e306, d(2026, 7, 6), 0.02)];
+    bills[0].net_days = 60;
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe);
+    Ok(())
+}
+
+#[test]
+fn auto_draw_still_requires_the_rounded_cash_floor() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 99.125
+window_start: 2026-07-06
+weeks: 3
+facility_limit: 10
+min_cash: 1.13
+auto_draw: true",
+    )?;
+    let bills = [bill("Bill", "Supplier", 100.0, d(2026, 7, 6), 0.02)];
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe && !rows[0].recommend);
+    Ok(())
+}
+
+#[test]
+fn offsetting_large_flows_do_not_hide_an_early_payment() -> Result<(), String> {
+    let cfg = load_cash13_config(
+        "opening_cash: 0
+window_start: 2026-07-06
+weeks: 3
+receipts:
+  - {name: Receipt, amount: 1e19, start_week: 2}
+disbursements:
+  - {name: Payment, amount: 1e19, start_week: 2}",
+    )?;
+    let bills = [bill("Bill", "Supplier", 100.0, d(2026, 7, 6), 0.02)];
+    let rows = evaluate_early_pay_discounts(&cfg, &bills, 0.0)?;
+    assert!(!rows[0].liquidity_safe && !rows[0].recommend);
+    Ok(())
+}
+
+#[test]
+fn large_liquidity_covenant_stays_finite() -> Result<(), String> {
+    let cfg = load_cash13_config("opening_cash: 9e306\nmin_liquidity: 9.5e306\nweeks: 2")?;
+    let path = crate::cash13_from_config(&cfg, None)?;
+    assert_eq!(path.weekly.len(), 2);
+    for week in path.weekly {
+        assert_eq!(week.min_liquidity_breach, Some(true));
+    }
+    Ok(())
+}
+
+#[test]
 fn discount_validation_rejects_bad_inputs_and_handles_empty_and_no_facility_floor() {
     let no_start = load_cash13_config("opening_cash: 1000\nweeks: 2").unwrap();
     assert!(evaluate_early_pay_discounts(&no_start, &[], 0.08).is_err());

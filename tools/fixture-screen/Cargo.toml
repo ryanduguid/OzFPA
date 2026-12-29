@@ -9,9 +9,9 @@ repository = "https://github.com/ryanduguid/OzFPA"
 publish = false
 
 # evatt's detectors and check digits, pinned to the commit whose fixture screen
-# tests/fixture_screen.rs copies (accounting-review-pipeline#492).
+# tests/fixture_screen.rs copies (MonthEndgame#492).
 [dev-dependencies]
-evatt = { git = "https://github.com/ryanduguid/accounting-review-pipeline", rev = "40aac54df997491c9ae4c0475118cb36b908b36b" }
+evatt = { git = "https://github.com/ryanduguid/MonthEndgame", rev = "40aac54df997491c9ae4c0475118cb36b908b36b" }
 
 [profile.release]
 lto = true
