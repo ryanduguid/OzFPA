@@ -623,6 +623,32 @@ receipts: [{{name: Payment, amount: {receipt}, start_week: 1}}]"
 }
 
 #[test]
+fn split_receipts_preserve_half_cent_ties() {
+    for (opening, second, next_draw) in [(29.50, 0.20, 0.29), (80.50, 0.70, 0.81)] {
+        let yaml = format!(
+            "weeks: 2
+opening_cash: 3000
+min_cash: 3000
+opening_drawn: {opening}
+facility_limit: 100
+facility_rate: 0.52
+auto_draw: true
+sweep_surplus: true
+receipts:
+  - {{name: First, amount: 0.10, start_week: 1}}
+  - {{name: Second, amount: {second}, start_week: 1}}"
+        );
+        let result = cash13(&yaml, None).unwrap();
+        let week = &result.weekly[0];
+        assert_eq!(week.auto_draws, Some(0.0));
+        assert_eq!(week.auto_repayments, Some(0.0));
+        assert_eq!(week.drawn_balance, Some(opening));
+        assert_eq!(result.weekly[1].receipts, 0.0);
+        assert!((result.weekly[1].auto_draws.unwrap() - next_draw).abs() < 1e-15);
+    }
+}
+
+#[test]
 fn facility_rate_deducts_weekly_interest_and_validates_bounds() {
     let yaml = "opening_cash: 100
 weeks: 2

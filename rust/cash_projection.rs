@@ -3,8 +3,10 @@
 use bigdecimal::{BigDecimal, Zero};
 
 use crate::{
-    Config, Facility, LiquidityCovenant, Summary, Week, cent_round, inputs::Scenario,
-    next_drawn_capped, python_text::float_text, weekly::totals,
+    Config, Facility, LiquidityCovenant, Summary, Week, cent_round,
+    inputs::Scenario,
+    next_drawn_capped,
+    weekly::{decimal, totals},
 };
 
 impl Week {
@@ -32,14 +34,13 @@ impl Week {
 }
 
 impl Config {
+    pub(crate) fn interest_policy(&self) -> bool {
+        self.has_liquidity_policy() && self.facility_rate.unwrap_or(0.0) > 0.0
+    }
+
     // Compare at 52 times the weekly amount before adding interest to a large
     // balance. A positive request draws, a negative one sweeps. Ties stay put.
     fn interest_request(&self, principal: f64, interest: f64, cash: [f64; 5]) -> f64 {
-        let decimal = |x| {
-            float_text(x)
-                .parse::<BigDecimal>()
-                .expect("finite decimal amount")
-        };
         let margin = cash.into_iter().map(decimal).sum::<BigDecimal>()
             - decimal(self.min_cash.unwrap_or(0.0));
         let weeks = BigDecimal::from(52);
@@ -141,7 +142,7 @@ impl Config {
         let repayments = totals(self, &self.facility_repayments, &[], &[], &none)?;
         let show_auto = self.has_liquidity_policy();
         let rate = self.facility_rate.unwrap_or(0.0);
-        let interest_policy = show_auto && rate > 0.0;
+        let interest_policy = self.interest_policy();
         let covenant_floor = self.min_liquidity.map(cent_round);
         let mut drawn = self.opening_drawn;
         let mut path = Vec::with_capacity(self.weeks);

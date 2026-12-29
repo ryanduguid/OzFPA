@@ -100,6 +100,25 @@ def test_facility_interest_respects_the_cap_and_sweep_threshold(receipt, limit, 
     assert week["ending_cash"] == 3000 + (receipt - 0.015 + draw - sweep)
 
 
+@pytest.mark.parametrize("opening, second, next_draw", [(29.50, 0.20, 0.29), (80.50, 0.70, 0.81)])
+def test_split_receipts_preserve_half_cent_ties(opening, second, next_draw):
+    # $0.30 less $0.295 must not sweep. $0.80 less $0.805 must not draw.
+    cfg = Cash13Config(
+        weeks=2, opening_cash=3000, min_cash=3000, opening_drawn=opening,
+        facility_limit=100, facility_rate=0.52, auto_draw=True, sweep_surplus=True,
+        receipts=[
+            WeeklyFlow(name="First", amount=0.10, start_week=1),
+            WeeklyFlow(name="Second", amount=second, start_week=1),
+        ],
+    )
+    forecast = cash13_forecast(cfg)
+    week = forecast.loc[1]
+    assert week["auto_draws"] == week["auto_repayments"] == 0.0
+    assert week["drawn_balance"] == opening
+    assert forecast.loc[2, "receipts"] == 0.0
+    assert forecast.loc[2, "auto_draws"] == pytest.approx(next_draw, abs=1e-15)
+
+
 def test_forecast_biweekly_and_same_week_merge():
     cfg = Cash13Config(
         opening_cash=0.0,

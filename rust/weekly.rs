@@ -1,11 +1,17 @@
 //! Single weekly flows and scenarios for callers that need the adjusted inputs.
 use std::collections::BTreeMap;
 
+use bigdecimal::{BigDecimal, Zero};
 use jiff::civil::Date;
 
 use crate::entity::finite;
 use crate::inputs::{Change, Scenario, magnitude, name, parse, validate_date, visit_flows};
+use crate::python_text::float_text;
 use crate::{Config, Flow};
+
+pub(crate) fn decimal(value: f64) -> BigDecimal {
+    float_text(value).parse().expect("finite decimal amount")
+}
 
 pub(crate) fn window(weeks: usize, start: Option<Date>) -> Result<(), String> {
     if !(1..=52).contains(&weeks) {
@@ -48,14 +54,24 @@ pub(crate) fn totals(
     extras: &BTreeMap<usize, f64>,
 ) -> Result<Vec<f64>, String> {
     let mut amounts = vec![0.0; cfg.weeks];
+    // A split receipt must reach the same half-cent decision as a single one.
+    let mut exact = (cfg.interest_policy() && base.len() + additions.len() + extras.len() > 1)
+        .then(|| vec![BigDecimal::zero(); cfg.weeks]);
+    let mut post = |week: usize, amount: f64| match &mut exact {
+        Some(sums) => sums[week] += decimal(amount),
+        None => amounts[week] += amount,
+    };
     visit_flows(base, changes, additions, |flow, change| {
-        flow.post(cfg.window_start, change, cfg.weeks, |i, amount| {
-            amounts[i] += amount
-        })
+        flow.post(cfg.window_start, change, cfg.weeks, &mut post)
     })?;
     for (&week, &amount) in extras {
         extra(cfg.weeks, week, amount)?;
-        amounts[week - 1] += amount;
+        post(week - 1, amount);
+    }
+    if let Some(sums) = exact {
+        for (amount, sum) in amounts.iter_mut().zip(sums) {
+            *amount = sum.to_string().parse().expect("decimal total");
+        }
     }
     Ok(amounts)
 }

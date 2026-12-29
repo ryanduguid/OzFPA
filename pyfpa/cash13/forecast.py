@@ -17,11 +17,27 @@ class _FacilityConflict(ValueError):
     """A scheduled draw or repayment exceeds the available balance."""
 
 
-def _sum_flows(flows: list[WeeklyFlow], weeks: int, window_start: date | None) -> list[float]:
+def _interest_policy(cfg: Cash13Config) -> bool:
+    return bool(cfg.facility_rate) and (cfg.auto_draw or cfg.sweep_surplus)
+
+
+def _sum_flows(
+    flows: list[WeeklyFlow], weeks: int, window_start: date | None, *, exact: bool = False,
+) -> list[float]:
     """Sum each flow's weekly amounts into a single length-`weeks` list."""
+    rows = (expand_flow(flow, weeks, window_start) for flow in flows)
+    # Split and single receipts must agree at a half-cent interest tie.
+    if exact and len(flows) > 1:
+        with localcontext(Context(prec=1000)):
+            amounts = [Decimal(0)] * weeks
+            for row in rows:
+                for i, amount in enumerate(row):
+                    if amount:
+                        amounts[i] += Decimal(str(amount))
+            return [float(total) for total in amounts]
     totals = [0.0] * weeks
-    for flow in flows:
-        for i, amount in enumerate(expand_flow(flow, weeks, window_start)):
+    for row in rows:
+        for i, amount in enumerate(row):
             totals[i] += amount
     return totals
 
@@ -78,8 +94,9 @@ def _debt_frame(
     disbursements: list[float],
 ) -> dict[str, list[float]]:
     weeks = cfg.weeks
-    scheduled_draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start)
-    scheduled_repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start)
+    exact = _interest_policy(cfg)
+    scheduled_draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start, exact=exact)
+    scheduled_repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start, exact=exact)
     cols: dict[str, list[float]] = {
         "receipts": receipts,
         "disbursements": disbursements,
@@ -116,7 +133,7 @@ def _debt_frame(
                 raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
             drawn = limit
         request = None
-        if cfg.facility_rate and (cfg.auto_draw or cfg.sweep_surplus):
+        if exact:
             request = _interest_request(cfg, principal, interest, (opening, receipt, -payment, draw, -repay))
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg, request)
         week_draw, week_repay = draw + auto_d, repay + auto_r
@@ -184,8 +201,9 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     (deducting weekly interest when facility_rate is set). When min_liquidity
     is supplied, adds weekly boolean `min_liquidity_breach` flags."""
     weeks = cfg.weeks
-    receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start)
-    disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start)
+    exact = _interest_policy(cfg)
+    receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start, exact=exact)
+    disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start, exact=exact)
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
     frame = pd.DataFrame(_cash_path(cfg, receipts, disbursements), index=idx)
     if cfg.min_liquidity is not None:
