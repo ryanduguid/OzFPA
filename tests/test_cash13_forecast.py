@@ -56,6 +56,22 @@ def test_forecast_empty_flows_holds_opening_cash():
     assert df["receipts"].sum() == 0.0
 
 
+@pytest.mark.parametrize(
+    "opening, closing",
+    [(0.49, 0.49), (0.50, 0.50), (0.51, 0.5151), (946.50, 955.965), (947.50, 956.975)],
+)
+def test_auto_draw_keeps_unrounded_interest_at_the_cash_floor(opening, closing):
+    # At 1% a week, exactly half a cent rounds to zero for the draw decision.
+    cfg = Cash13Config(
+        weeks=1, opening_cash=0, min_cash=0, auto_draw=True,
+        opening_drawn=opening, facility_limit=5100, facility_rate=0.52,
+    )
+    week = cash13_forecast(cfg).loc[1]
+    assert week["drawn_balance"] == closing
+    assert week["auto_draws"] == (0.0 if opening == closing else week["facility_interest"])
+    assert week["ending_cash"] == (-week["facility_interest"] if opening == closing else 0.0)
+
+
 def test_forecast_biweekly_and_same_week_merge():
     cfg = Cash13Config(
         opening_cash=0.0,

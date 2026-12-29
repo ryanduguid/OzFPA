@@ -560,6 +560,35 @@ facility_repayments: [{name: Repay, amount: 200, start_week: 2}]";
 }
 
 #[test]
+fn auto_draw_keeps_unrounded_interest_at_the_cash_floor() {
+    // At 1% a week, exactly half a cent rounds to zero for the draw decision.
+    for (opening, closing) in [
+        (0.49, 0.49),
+        (0.50, 0.50),
+        (0.51, 0.5151),
+        (946.50, 955.965),
+        (947.50, 956.975),
+    ] {
+        let yaml = format!(
+            "weeks: 1
+opening_cash: 0
+min_cash: 0
+auto_draw: true
+opening_drawn: {opening}
+facility_limit: 5100
+facility_rate: 0.52"
+        );
+        let result = cash13(&yaml, None).unwrap();
+        let week = &result.weekly[0];
+        let interest = week.facility_interest.unwrap();
+        let draw = if opening == closing { 0.0 } else { interest };
+        assert_eq!(week.drawn_balance, Some(closing));
+        assert_eq!(week.auto_draws, Some(draw));
+        assert_eq!(week.ending_cash, draw - interest);
+    }
+}
+
+#[test]
 fn facility_rate_deducts_weekly_interest_and_validates_bounds() {
     let yaml = "opening_cash: 100
 weeks: 2
