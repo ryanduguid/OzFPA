@@ -101,20 +101,23 @@ def borrowing_base_schedule(
         raise ValueError("borrowing_base_schedule needs cfg.window_start to age receivables each week")
     ar = _checked_receivables(receivables, cfg.weeks)
     inventory = _checked_inventory(inventory_by_week, cfg.weeks)
+    # Keep invoice order so half-cent ties round as they did in the weekly loop.
+    invoices = list(zip(
+        ar["amount"].tolist(), ar["issued_on"].tolist(),
+        ar["week"].fillna(cfg.weeks + 1).tolist(), strict=True,
+    ))
     rows: list[dict[str, float]] = []
     for week in range(1, cfg.weeks + 1):
         as_of: date = cfg.window_start + timedelta(days=7 * week - 1)
         eligible = 0.0
         ineligible = 0.0
-        for row in ar.itertuples(index=False):
-            if row.issued_on > as_of:
+        for amount, issued_on, collected in invoices:
+            if issued_on > as_of or collected <= week:
                 continue
-            if pd.notna(row.week) and int(row.week) <= week:
-                continue
-            if (as_of - row.issued_on).days < base.max_ar_age_days:
-                eligible += float(row.amount)
+            if (as_of - issued_on).days < base.max_ar_age_days:
+                eligible += amount
             else:
-                ineligible += float(row.amount)
+                ineligible += amount
         ar_avail = eligible * base.ar_advance_rate
         inv_avail = inventory[week - 1] * base.inventory_advance_rate
         bb = max(0.0, ar_avail + inv_avail - base.reserves)
