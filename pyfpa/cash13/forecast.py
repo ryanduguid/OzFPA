@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
-from decimal import Context, Decimal, localcontext
+from fractions import Fraction
 from itertools import accumulate
 
 import numpy as np
@@ -17,44 +17,13 @@ class _FacilityConflict(ValueError):
     """A scheduled draw or repayment exceeds the available balance."""
 
 
-def _interest_policy(cfg: Cash13Config) -> bool:
-    return bool(cfg.facility_rate) and (cfg.auto_draw or cfg.sweep_surplus)
-
-
-def _sum_flows(
-    flows: list[WeeklyFlow], weeks: int, window_start: date | None, *, exact: bool = False,
-) -> list[float]:
+def _sum_flows(flows: list[WeeklyFlow], weeks: int, window_start: date | None) -> list[float]:
     """Sum each flow's weekly amounts into a single length-`weeks` list."""
-    rows = (expand_flow(flow, weeks, window_start) for flow in flows)
-    # Split and single receipts must agree at a half-cent interest tie.
-    if exact and len(flows) > 1:
-        with localcontext(Context(prec=1000)):
-            amounts = [Decimal(0)] * weeks
-            for row in rows:
-                for i, amount in enumerate(row):
-                    if amount:
-                        amounts[i] += Decimal(str(amount))
-            return [float(total) for total in amounts]
     totals = [0.0] * weeks
-    for row in rows:
-        for i, amount in enumerate(row):
+    for flow in flows:
+        for i, amount in enumerate(expand_flow(flow, weeks, window_start)):
             totals[i] += amount
     return totals
-
-
-def _interest_request(
-    cfg: Cash13Config, principal: float, interest: float, cash: tuple[float, ...],
-) -> float:
-    """Return a positive draw or negative sweep before the facility caps."""
-    # Compare at 52 times the weekly amount. Exactly half a cent rounds to zero.
-    # Allow 309 integer digits and two factors of up to 324 fractional places.
-    with localcontext(Context(prec=1000)):
-        margin = sum(Decimal(str(x)) for x in cash) - Decimal(str(cfg.min_cash or 0.0))
-        needed = Decimal(str(principal)) * Decimal(str(cfg.facility_rate)) - 52 * margin
-        if needed > Decimal("0.26"):
-            return interest if not margin else float(needed / 52)
-        needed += 52 * Decimal(str(cfg.headroom_buffer))
-        return float(needed / 52) if needed < Decimal("-0.26") else 0.0
 
 
 def _apply_policy(
@@ -62,41 +31,32 @@ def _apply_policy(
     drawn: float,
     limit: float,
     cfg: Cash13Config,
-    request: float | None = None,
 ) -> tuple[float, float, float, float]:
     """Apply opt-in auto-draw to `min_cash` and surplus sweep above buffer."""
     auto_draw = 0.0
     auto_repay = 0.0
     if not (math.isfinite(balance) and math.isfinite(drawn)):
         return balance, drawn, auto_draw, auto_repay
-    if request is None:
-        floor = cfg.min_cash or 0.0
-        request = floor - balance if balance < floor else min(0.0, floor + cfg.headroom_buffer - balance)
-        if np.rint(request * 100.0) == 0:
-            request = 0.0
-    if cfg.auto_draw and request > 0.0:
+    if cfg.auto_draw and cfg.min_cash is not None:
+        deficit = cfg.min_cash - balance
         available = max(0.0, limit - drawn)
-        if np.rint(available * 100.0) > 0.0:
-            auto_draw = min(request, available)
+        if deficit > 0.0 and float(np.rint(deficit * 100.0)) > 0.0 and float(np.rint(available * 100.0)) > 0.0:
+            auto_draw = min(deficit, available)
             balance += auto_draw
             drawn += auto_draw
-    if cfg.sweep_surplus and request < 0.0 and np.rint(drawn * 100.0) > 0.0:
-        auto_repay = min(-request, drawn)
-        balance -= auto_repay
-        drawn = max(0.0, drawn - auto_repay)
+    if cfg.sweep_surplus:
+        keep = (cfg.min_cash or 0.0) + cfg.headroom_buffer
+        surplus = balance - keep
+        if surplus > 0.0 and float(np.rint(surplus * 100.0)) > 0.0 and float(np.rint(drawn * 100.0)) > 0.0:
+            auto_repay = min(surplus, drawn)
+            balance -= auto_repay
+            drawn = max(0.0, drawn - auto_repay)
     return balance, drawn, auto_draw, auto_repay
 
 
-def _debt_frame(
-    cfg: Cash13Config,
-    limit: float,
-    receipts: list[float],
-    disbursements: list[float],
+def _debt_columns(
+    cfg: Cash13Config, receipts: list[float], disbursements: list[float],
 ) -> dict[str, list[float]]:
-    weeks = cfg.weeks
-    exact = _interest_policy(cfg)
-    scheduled_draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start, exact=exact)
-    scheduled_repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start, exact=exact)
     cols: dict[str, list[float]] = {
         "receipts": receipts,
         "disbursements": disbursements,
@@ -110,13 +70,106 @@ def _debt_frame(
         cols["auto_repayments"] = []
     for name in ("net_cash", "ending_cash", "drawn_balance", "available_facility", "headroom"):
         cols[name] = []
+    return cols
+
+
+def _reported(value: Fraction, column: str) -> float:
+    try:
+        return float(value)
+    except OverflowError as error:
+        raise ValueError(f"{column} contains non-finite values") from error
+
+
+def _policy_totals(
+    cfg: Cash13Config, flows: list[WeeklyFlow], replacements: list[float] | None = None,
+) -> list[Fraction]:
+    """Sum decimal postings before converting the reported amounts to floats."""
+    if replacements is not None:
+        return [Fraction(str(value)) for value in replacements]
+    totals = [Fraction(0)] * cfg.weeks
+    for flow in flows:
+        for i, amount in enumerate(expand_flow(flow, cfg.weeks, cfg.window_start)):
+            if amount:
+                totals[i] += Fraction(str(amount))
+    return totals
+
+
+def _policy_frame(
+    cfg: Cash13Config, limit: float, receipts: list[float] | None, payments: list[float] | None,
+) -> dict[str, list[float]]:
+    # Weekly interest can repeat indefinitely in decimal. Keep it and both
+    # balances as fractions until reporting, including after a capped draw.
+    cash = Fraction(str(cfg.opening_cash))
+    drawn = Fraction(str(cfg.opening_drawn))
+    cap = Fraction(str(limit))
+    floor = Fraction(str(cfg.min_cash or 0))
+    keep = floor + Fraction(str(cfg.headroom_buffer))
+    rate = Fraction(str(cfg.facility_rate or 0)) / 52
+    half_cent = Fraction(1, 200)
+    incoming = _policy_totals(cfg, cfg.receipts, receipts)
+    outgoing = _policy_totals(cfg, cfg.disbursements, payments)
+    draws = _policy_totals(cfg, cfg.facility_draws)
+    repayments = _policy_totals(cfg, cfg.facility_repayments)
+    cols = _debt_columns(cfg, [_reported(x, "receipts") for x in incoming],
+                         [_reported(x, "disbursements") for x in outgoing])
+    for week, (receipt, payment, draw, repay) in enumerate(
+        zip(incoming, outgoing, draws, repayments, strict=True), start=1,
+    ):
+        charge = drawn * rate
+        interest = float(drawn) * (cfg.facility_rate or 0.0) / 52
+        opening = cash
+        cash += receipt - payment + draw - repay - charge
+        drawn += draw - repay
+        _reported(cash, "ending_cash")  # Check overflow before a conflict can mask it.
+        if drawn < -half_cent:
+            raise _FacilityConflict(f"facility repayments exceed drawn balance in week {week}")
+        if drawn > cap + half_cent:
+            raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
+        drawn = min(cap, max(Fraction(0), drawn))
+
+        # Clip first. A movement of exactly half a cent rounds to even (zero).
+        auto_draw = min(floor - cash, cap - drawn)
+        auto_repay = min(cash - keep, drawn)
+        if not cfg.auto_draw or auto_draw <= half_cent:
+            auto_draw = Fraction(0)
+        if not cfg.sweep_surplus or auto_repay <= half_cent:
+            auto_repay = Fraction(0)
+        cash += auto_draw - auto_repay
+        drawn += auto_draw - auto_repay
+
+        # Preserve the reported floating-point interest when it is the entire
+        # draw or deficit. Reported amounts never feed the following week.
+        drawn_now = interest if auto_draw == charge else float(auto_draw)
+        cols["facility_draws"].append(_reported(draw + auto_draw, "facility_draws") if draw else drawn_now)
+        cols["facility_repayments"].append(_reported(repay + auto_repay, "facility_repayments"))
+        if "facility_interest" in cols:
+            cols["facility_interest"].append(interest)
+        cols["auto_draws"].append(drawn_now)
+        cols["auto_repayments"].append(float(auto_repay))
+        cols["net_cash"].append(_reported(cash - opening, "net_cash"))
+        cols["ending_cash"].append(0.0 - interest if cash == -charge else _reported(cash, "ending_cash"))
+        cols["drawn_balance"].append(float(drawn))
+        cols["available_facility"].append(float(cap - drawn))
+        cols["headroom"].append(_reported(cash + cap - drawn, "headroom"))
+    return cols
+
+
+def _debt_frame(
+    cfg: Cash13Config,
+    limit: float,
+    receipts: list[float],
+    disbursements: list[float],
+) -> dict[str, list[float]]:
+    weeks = cfg.weeks
+    scheduled_draws = _sum_flows(cfg.facility_draws, weeks, cfg.window_start)
+    scheduled_repayments = _sum_flows(cfg.facility_repayments, weeks, cfg.window_start)
+    cols = _debt_columns(cfg, receipts, disbursements)
     balance, drawn = cfg.opening_cash, cfg.opening_drawn
     for week, (receipt, payment, draw, repay) in enumerate(
         zip(receipts, disbursements, scheduled_draws, scheduled_repayments),
         start=1,
     ):
         interest = (drawn * cfg.facility_rate / 52.0) + 0.0 if cfg.facility_rate is not None else 0.0
-        opening, principal = balance, drawn
         balance += (receipt - payment - interest) + (draw - repay)
         drawn += draw - repay
         if not math.isfinite(balance):
@@ -132,23 +185,12 @@ def _debt_frame(
                 _require_finite(cols)
                 raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
             drawn = limit
-        request = None
-        if exact:
-            request = _interest_request(cfg, principal, interest, (opening, receipt, -payment, draw, -repay))
-        balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, limit, cfg, request)
-        week_draw, week_repay = draw + auto_d, repay + auto_r
-        net_cash = (receipt - payment - interest) + (week_draw - week_repay)
-        if request is not None:
-            balance = opening + net_cash
         available = limit - drawn
-        cols["facility_draws"].append(week_draw)
-        cols["facility_repayments"].append(week_repay)
+        cols["facility_draws"].append(draw)
+        cols["facility_repayments"].append(repay)
         if "facility_interest" in cols:
             cols["facility_interest"].append(interest)
-        if "auto_draws" in cols:
-            cols["auto_draws"].append(auto_d)
-            cols["auto_repayments"].append(auto_r)
-        cols["net_cash"].append(net_cash)
+        cols["net_cash"].append((receipt - payment - interest) + (draw - repay))
         cols["ending_cash"].append(balance)
         cols["drawn_balance"].append(drawn)
         cols["available_facility"].append(available)
@@ -164,17 +206,21 @@ def _require_finite(frame: pd.DataFrame | dict[str, list[float]]) -> None:
 
 
 def _cash_path(
-    cfg: Cash13Config, receipts: list[float], disbursements: list[float],
+    cfg: Cash13Config, receipts: list[float] | None = None, disbursements: list[float] | None = None,
 ) -> dict[str, list[float]]:
+    limit = cfg.facility_limit
+    if limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
+        return _policy_frame(cfg, limit, receipts, disbursements)
+    if receipts is None:
+        receipts = _sum_flows(cfg.receipts, cfg.weeks, cfg.window_start)
+    if disbursements is None:
+        disbursements = _sum_flows(cfg.disbursements, cfg.weeks, cfg.window_start)
     has_debt = (
         cfg.opening_drawn > 0
         or bool(cfg.facility_draws)
         or bool(cfg.facility_repayments)
         or cfg.facility_rate is not None
-        or cfg.auto_draw
-        or cfg.sweep_surplus
     )
-    limit = cfg.facility_limit
     if limit is not None and has_debt:
         cols = _debt_frame(cfg, limit, receipts, disbursements)
     else:
@@ -201,11 +247,8 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     (deducting weekly interest when facility_rate is set). When min_liquidity
     is supplied, adds weekly boolean `min_liquidity_breach` flags."""
     weeks = cfg.weeks
-    exact = _interest_policy(cfg)
-    receipts = _sum_flows(cfg.receipts, weeks, cfg.window_start, exact=exact)
-    disbursements = _sum_flows(cfg.disbursements, weeks, cfg.window_start, exact=exact)
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
-    frame = pd.DataFrame(_cash_path(cfg, receipts, disbursements), index=idx)
+    frame = pd.DataFrame(_cash_path(cfg), index=idx)
     if cfg.min_liquidity is not None:
         liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
         frame["min_liquidity_breach"] = liquidity.map(_cent_floor) < _cent_floor(cfg.min_liquidity)
