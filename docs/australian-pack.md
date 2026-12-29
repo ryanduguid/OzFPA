@@ -317,9 +317,9 @@ GIC runs from the effective due date, on each day's closing balance, at the rate
 `gic.yaml`, each divided by the days in the calendar year. Each schedule row stands
 at the end of its day, with that day's GIC included. The estimate fails if a due date
 falls before the table starts (1 January 2026) or any day falls after its
-`reviewed_until` (the end of the last quarter for which the ATO has published a
-rate). If a plan runs longer, explain why you cannot estimate its cost yet. The
-estimate does not cover super guarantee charge debts or the remission on an
+`reviewed_until` (the end of the last quarter in the table with a rate published
+by the ATO). If a plan runs longer, explain why you cannot estimate its cost yet.
+The estimate does not cover super guarantee charge debts or the remission on an
 interest-free plan.
 
 ### Comparing external calculators and policy models
