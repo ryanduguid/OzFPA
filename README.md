@@ -12,12 +12,12 @@
 [![tests](https://github.com/ryanduguid/OzFPA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/ci.yml)
 [![Codecov](https://codecov.io/gh/ryanduguid/OzFPA/graph/badge.svg)](https://codecov.io/gh/ryanduguid/OzFPA)
 [![Mutation score (AU calendar cases)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fryanduguid%2FOzFPA%2Fmain%2F.github%2Fmutation-score%2Fbadge.json)](.github/mutation-score/report.md)
-[![CodeQL](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml)
 [![SonarCloud](https://sonarcloud.io/api/project_badges/measure?project=ryanduguid_au-fpa-pack&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ryanduguid_au-fpa-pack)
 [![Codacy code quality](https://app.codacy.com/project/badge/Grade/04c98b58f66e4339b598720a05aa6bc7)](https://app.codacy.com/gh/ryanduguid/OzFPA/dashboard)<br>
+[![SLSA build provenance](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/slsa.svg)](https://github.com/ryanduguid/OzFPA/attestations)
 [![OpenSSF Scorecard](https://raw.githubusercontent.com/ryanduguid/.github/badges/ryanduguid/OzFPA.svg)](https://scorecard.dev/viewer/?uri=github.com/ryanduguid/OzFPA)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15426/badge)](https://www.bestpractices.dev/projects/15426)
-[![SLSA provenance](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/slsa.svg)](https://github.com/ryanduguid/OzFPA/attestations)
+[![CodeQL](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml)
 [![VirusTotal](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/virustotal.svg)](https://github.com/ryanduguid/OzFPA/releases/latest)
 [![Socket Badge](https://socket.dev/api/badge/pypi/package/au-fpa-pack)](https://socket.dev/pypi/package/au-fpa-pack)
 [![dependency status](https://deps.rs/repo/github/ryanduguid/OzFPA/status.svg)](https://deps.rs/repo/github/ryanduguid/OzFPA)<br>
@@ -26,47 +26,43 @@
 [![licence: Apache-2.0](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/licence.svg)](LICENSE)
 [![Oz Fpa on AI Agents Listing](https://aiagentslisting.com/oz-fpa/badge.svg)](https://aiagentslisting.com/mcp/oz-fpa)
 
-[Worked example](#worked-example) · [Package](#package) · [Skills](#skills) · [Licence](#licence)
+[Worked example](#worked-example) · [Package](#package) · [Skills](#skills) · [Scope and limits](#alternatives-and-scope) · [Questions](#frequently-asked-questions) · [Licence](#licence)
 
 </div>
 
-OzFPA is an Australian extension of [openfpa](https://github.com/JeffBrines/openfpa),
-by Guiderail, for accountants and analysts doing forecasting and month-end work: 30 June
-financial years, Xero AU account mapping, GST and BAS cash timing and payroll on-costs.
+OzFPA is an open source cash flow forecasting and FP&A (financial planning and analysis) tool for Australian accountants and analysts. It turns a company's own accounting exports into a 13-week cash forecast in Excel, with BAS on its quarterly due date. It extends [openfpa](https://github.com/JeffBrines/openfpa), by Guiderail.
 
-OzFPA builds monthly, weekly and daily cash forecasts, a three-way monthly forecast
-(profit and loss, balance sheet and cash flow, with GST and payroll liabilities paid on
-their due dates) and a management briefing from a company's own records. Every assumption is declared in a file you can read, and
-the funding decision stays with a person.
+- **Australian timing:** 30 June financial years, Xero AU account mapping, GST and BAS cash timing and payroll on-costs.
+- **More than cash:** monthly, weekly and daily cash forecasts, a three-way monthly forecast (profit and loss, balance sheet and cash flow, with GST and payroll liabilities paid on their due dates) and a management briefing.
+- **Visible assumptions:** every assumption is declared in a file you can read, and the funding decision stays with a person.
+- **Local:** calculations run on your computer, from a command line, a local MCP server or 17 agent skills.
+- **Simple to try:** `python -m pip install au-fpa-pack` on Python 3.14 or newer, or download the [Excel example](#worked-example). Ryan Duguid's work is Apache-2.0 and the upstream code is MIT.
 
-**Start here:** [the worked Lumbridge case](examples/lumbridge-services/README.md) ·
-[setup](docs/installation.md) ·
-[Australian scope and source dates](docs/australian-pack.md) ·
+**Start here:** [the worked Lumbridge case](https://github.com/ryanduguid/OzFPA/blob/main/examples/lumbridge-services/README.md) ·
+[setup](https://github.com/ryanduguid/OzFPA/blob/main/docs/installation.md) ·
+[Australian scope and source dates](https://github.com/ryanduguid/OzFPA/blob/main/docs/australian-pack.md) ·
 [the case explained on the web](https://duguid.com.au/examples/profit-vs-cash-flow/)
 
-`cash13-from-export` does not derive every recurring cost, and the YAML it writes makes the
-cash briefing and workbook say which ones are missing.
-
-Run the [native cash planning commands](rust/README.md#reconcile-cash-plans)
+Run the [native cash planning commands](https://github.com/ryanduguid/OzFPA/blob/main/rust/README.md#reconcile-cash-plans)
 without Python. From a source checkout, `cargo run --locked --example utility_demo`
 reconciles the fictional invoice book and shows why the change in ledger
 revenue is $50 below the amount explained by jobs and prices.
 
-Source examples also cover [refreshing the cash forecast from actuals](examples/lumbridge-services/RECURRING.md),
-[passing the opening balances to close controls](examples/lumbridge-services/CLOSE-HANDOFF.md),
-[tracing WIP into project cash](examples/job-to-cash/README.md) and
-[separating restricted cash](examples/restricted-cash/README.md).
+Source examples also cover [refreshing the cash forecast from actuals](https://github.com/ryanduguid/OzFPA/blob/main/examples/lumbridge-services/RECURRING.md),
+[passing the opening balances to close controls](https://github.com/ryanduguid/OzFPA/blob/main/examples/lumbridge-services/CLOSE-HANDOFF.md),
+[tracing WIP into project cash](https://github.com/ryanduguid/OzFPA/blob/main/examples/job-to-cash/README.md) and
+[separating restricted cash](https://github.com/ryanduguid/OzFPA/blob/main/examples/restricted-cash/README.md).
 
-Continue with the [3-month close simulation](examples/quarter-close/README.md),
-[supplier payment plans](examples/creditor-cash/README.md),
-[grant-to-cash handoff](examples/restricted-cash/GRANT-HANDOFF.md) and
-[Ridgeline receipt-delay and hiring sensitivities](examples/ridgeline/README.md).
+Continue with the [3-month close simulation](https://github.com/ryanduguid/OzFPA/blob/main/examples/quarter-close/README.md),
+[supplier payment plans](https://github.com/ryanduguid/OzFPA/blob/main/examples/creditor-cash/README.md),
+[grant-to-cash handoff](https://github.com/ryanduguid/OzFPA/blob/main/examples/restricted-cash/GRANT-HANDOFF.md) and
+[Ridgeline receipt-delay and hiring sensitivities](https://github.com/ryanduguid/OzFPA/blob/main/examples/ridgeline/README.md).
 
 ## Worked example
 
 The Lumbridge worked example is synthetic, and a human approves the assumptions and funding decision.
 
-**Input:** [Lumbridge Services' fabricated records](examples/lumbridge-services/data/), NSW payroll assumptions and dated customer receipts and payments for October to December 2026.
+**Input:** [Lumbridge Services' fabricated records](https://github.com/ryanduguid/OzFPA/tree/main/examples/lumbridge-services/data/), NSW payroll assumptions and dated customer receipts and payments for October to December 2026.
 
 Lumbridge Services is a fictional Newcastle maintenance business. Its Varrock and Falador service lines are Old School RuneScape references; no game knowledge is needed. All amounts are AUD.
 
@@ -95,13 +91,13 @@ The briefing, the monthly and cash schedules and the JSON summary from that run 
 
 In desktop Excel, change `Assumptions!B2` from 0 to 45. This delays one $44,000 receipt and creates a $25,160 cash shortfall on 6 November without changing profit. Restore 0 after use. The workbook supports only whole-day receipt delays from 0 to 120; CSVs and briefing text are fixed exports.
 
-Read the [assumptions and limits](examples/lumbridge-services/README.md) before using the example. This synthetic case does not establish client outcomes or forecast accuracy, and the commands above create files without establishing native Excel recalculation.
+Read the [assumptions and limits](https://github.com/ryanduguid/OzFPA/blob/main/examples/lumbridge-services/README.md) before using the example. This synthetic case does not establish client outcomes or forecast accuracy, and the commands above create files without establishing native Excel recalculation.
 
-[Harbour Light](examples/harbour-light/README.md) provides a separate Victorian wholesale example with FY2027 reporting and quarterly BAS cash timing; [other examples](docs/examples.md) use synthetic and public data.
+[Harbour Light](https://github.com/ryanduguid/OzFPA/blob/main/examples/harbour-light/README.md) provides a separate Victorian wholesale example with FY2027 reporting and quarterly BAS cash timing; [other examples](https://github.com/ryanduguid/OzFPA/blob/main/docs/examples.md) use synthetic and public data.
 
 ## Package
 
-The [Rust library and command](rust/README.md) project weekly cash, estimate
+The [Rust library and command](https://github.com/ryanduguid/OzFPA/blob/main/rust/README.md) project weekly cash, estimate
 invoice receipt dates and roll forecasts forward as actuals arrive. They also
 compare scenarios, simulate delays and rank actions for weeks with a cash
 shortfall. For monthly cash, build a forecast from an entity configuration,
@@ -110,7 +106,7 @@ Inspect the underlying schedules or produce profit and loss, balance sheet
 and cash flow statements with optional GST and payroll. The Rust library
 can reserve the final months before fitting a model. The command returns JSON
 without Python. Build from this checkout with
-`cargo install --locked --path .`. See [the supported inputs and checks](PORTING.md).
+`cargo install --locked --path .`. See [the supported inputs and checks](https://github.com/ryanduguid/OzFPA/blob/main/PORTING.md).
 
 **Package lifecycle:** published. The distribution is `au-fpa-pack`, the import is `pyfpa` and the command is `openfpa`. See [PyPI](https://pypi.org/project/au-fpa-pack/) for published versions. Clone the repository for development.
 
@@ -158,7 +154,7 @@ cannot map is refused by name. Through MCP, pass the same inputs as `export` to
 balance sheet prints its own. With the Lumbridge Services files in the server folder, this writes
 `cash13.yaml` and a workbook closing at 65,200: 30,000 opening cash, 66,000 of
 receipts, 13,200 of supplier bills and a 17,600 BAS on 28 October 2026. The
-[CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
+[CLI reference](https://github.com/ryanduguid/OzFPA/blob/main/docs/cli-reference.md#13-week-cash-config-from-accounting-exports)
 gives the accepted headings and refusals.
 
 To write the workbook from the CLI or compare scenarios side by side, run
@@ -207,7 +203,7 @@ It refuses a config with a sub-cent amount, naming the field, so every table foo
 
 ## Skills
 
-The OzFPA [`skills/`](skills/) folder holds 17 skills. Sixteen are the pack's own, grouped by what
+The OzFPA [`skills/`](https://github.com/ryanduguid/OzFPA/tree/main/skills/) folder holds 17 skills. Sixteen are the pack's own, grouped by what
 they are for:
 
 - **Australian rules:** `fpa-au-drivers`, `fpa-au-gst-bas`, `fpa-au-payroll`, `fpa-au-xero`
@@ -215,11 +211,11 @@ they are for:
 - **Running the month:** `fpa-monthly-close`, `fpa-cash-runway`, `fpa-board-briefing`, `fpa-cfo-judgment`
 - **Learning from outcomes:** `fpa-capture-correction`, `fpa-backtest-learn`, `fpa-research-loop`, `fpa-portfolio-learn`
 
-The seventeenth, [`skills/generated/sku-profitability`](skills/generated/sku-profitability/SKILL.md),
+The seventeenth, [`skills/generated/sku-profitability`](https://github.com/ryanduguid/OzFPA/blob/main/skills/generated/sku-profitability/SKILL.md),
 is the worked example of a company-specific skill the workflow writes, not a
 skill the pack ships for every company.
 
-[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) declares the
+[`.claude-plugin/plugin.json`](https://github.com/ryanduguid/OzFPA/blob/main/.claude-plugin/plugin.json) declares the
 repository as the `au-fpa-pack` plugin, at the package's version, licensed `Apache-2.0 AND MIT` (the MIT part is Guiderail's upstream work). The repository is
 also its own marketplace, so Claude Code installs the skills with:
 
@@ -230,11 +226,14 @@ also its own marketplace, so Claude Code installs the skills with:
 
 ## Alternatives and scope
 
-OzFPA is built for local Australian cash, GST, BAS and tax-timing modelling from records a firm supplies, rather than a hosted subscription or live bank-feed service:
+Choose OzFPA for local Australian cash, GST, BAS and tax-timing modelling from records a firm supplies. It does not fit if you want live bank feeds, a hosted service with user accounts or a forecast without reviewing assumptions. A general spreadsheet may suit a one-off forecast with few lines.
+
+`cash13-from-export` does not derive every recurring cost, and the YAML it writes makes the
+cash briefing and workbook say which ones are missing.
 
 - [openfpa](https://github.com/JeffBrines/openfpa): the upstream workbench, for work that needs no Australian rules.
 - **Offline receipts, actions and reforecasting:** `predicted_receipts` times open invoices from observed customer payment lag, `risk_week_actions` ranks debtor-chase and payment-timing levers (never facility draws), `weekly_actuals_score` checks closed weeks against actuals, and `reforecast_from_actuals` rolls the 13-week forecast forward without nightly polling or live bank feeds.
-- **Budgets and BAS timing:** `pyfpa.io.xero_budget` reads 2 saved JSON responses from Xero's Accounting API (`GET /Budgets/{BudgetID}` and `GET /Accounts`) without credentials or network calls. The budget feeds BAS, PAYG, FBT and payment dates adjusted for public holidays. The [Xero recipe](docs/recipes/xero-au.md#budget-from-the-xero-api) records the Australian Demo Company check and its limits.
+- **Budgets and BAS timing:** `pyfpa.io.xero_budget` reads 2 saved JSON responses from Xero's Accounting API (`GET /Budgets/{BudgetID}` and `GET /Accounts`) without credentials or network calls. The budget feeds BAS, PAYG, FBT and payment dates adjusted for public holidays. The [Xero recipe](https://github.com/ryanduguid/OzFPA/blob/main/docs/recipes/xero-au.md#budget-from-the-xero-api) records the Australian Demo Company check and its limits.
 
 <details>
 <summary>Kernel packages, upstream workbench and reference</summary>
@@ -245,16 +244,16 @@ The CLI and the skills reach 3 OzFPA kernel packages:
 
 | Package | What it is for | How it is reached |
 | --- | --- | --- |
-| `pyfpa/memory` | Company memory on disk: the `.fpa/` workspace, intake, sources, mappings, connectors, corrections, experiments, entrypoints and the retrieval index. | The `openfpa` CLI. Every workspace command in the [CLI reference](docs/cli-reference.md) goes through it. |
-| `pyfpa/research` | The champion and challenger loop: a company objective, scored epochs and a model registry that only a recorded human approval changes. | `openfpa status` reads the model registry. The loop itself runs from [`skills/fpa-research-loop`](skills/fpa-research-loop/SKILL.md) against the Python API. |
-| `pyfpa/portfolio` | Cross-client learning: a portfolio manifest, priors mined and validated across clients, and recurring generated skills promoted into a shared library. Promotion is default-deny: mining and validation propose, and nothing reaches the library without a `PromotionApproval` the practitioner records for that exact candidate. | The Python API only. No CLI command reaches it, and today the one documented route is [`skills/fpa-portfolio-learn`](skills/fpa-portfolio-learn/SKILL.md). |
+| `pyfpa/memory` | Company memory on disk: the `.fpa/` workspace, intake, sources, mappings, connectors, corrections, experiments, entrypoints and the retrieval index. | The `openfpa` CLI. Every workspace command in the [CLI reference](https://github.com/ryanduguid/OzFPA/blob/main/docs/cli-reference.md) goes through it. |
+| `pyfpa/research` | The champion and challenger loop: a company objective, scored epochs and a model registry that only a recorded human approval changes. | `openfpa status` reads the model registry. The loop itself runs from [`skills/fpa-research-loop`](https://github.com/ryanduguid/OzFPA/blob/main/skills/fpa-research-loop/SKILL.md) against the Python API. |
+| `pyfpa/portfolio` | Cross-client learning: a portfolio manifest, priors mined and validated across clients, and recurring generated skills promoted into a shared library. Promotion is default-deny: mining and validation propose, and nothing reaches the library without a `PromotionApproval` the practitioner records for that exact candidate. | The Python API only. No CLI command reaches it, and today the one documented route is [`skills/fpa-portfolio-learn`](https://github.com/ryanduguid/OzFPA/blob/main/skills/fpa-portfolio-learn/SKILL.md). |
 
 Promotion is the one place the pack would move one client's information into another
 client's work, so it refuses to until you record the decision. The approval is an
 acknowledgement of a judgement you made, not authentication and not legal proof that the
 client consented. Running locally means nothing goes out over the network; it does not by
-itself make that reuse permissible, so read [SECURITY.md](SECURITY.md) and the
-[`fpa-portfolio-learn`](skills/fpa-portfolio-learn/SKILL.md) guardrails first.
+itself make that reuse permissible, so read [SECURITY.md](https://github.com/ryanduguid/OzFPA/blob/main/SECURITY.md) and the
+[`fpa-portfolio-learn`](https://github.com/ryanduguid/OzFPA/blob/main/skills/fpa-portfolio-learn/SKILL.md) guardrails first.
 
 ## Guides
 
@@ -267,26 +266,23 @@ The OzFPA guides are grouped as how-to and reference pages.
 
 **Reference**
 
-- [Agent CLI reference](docs/cli-reference.md)
+- [Agent CLI reference](https://github.com/ryanduguid/OzFPA/blob/main/docs/cli-reference.md)
 
 **Background**
 
-- [Upstream workbench and company workspace](docs/upstream-workbench.md)
-- [Python kernel](docs/python-kernel.md)
+- [Upstream workbench and company workspace](https://github.com/ryanduguid/OzFPA/blob/main/docs/upstream-workbench.md)
+- [Python kernel](https://github.com/ryanduguid/OzFPA/blob/main/docs/python-kernel.md)
 
 **Contribute**
 
-- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
+- [Contributing](https://github.com/ryanduguid/OzFPA/blob/main/CONTRIBUTING.md) and [security reporting](https://github.com/ryanduguid/OzFPA/blob/main/SECURITY.md)
 
 </details>
 
 ## Frequently asked questions
 
-**Which PyPI package should I install?**
-Install `au-fpa-pack` on Python 3.14 or newer (`python -m pip install au-fpa-pack`). Its import name is `pyfpa` and its CLI command is `openfpa`. Never install the PyPI package named `pyfpa`, which is an unrelated project.
-
 **How do I build a 13-week cash forecast from my accounting export?**
-Export a balance sheet and, if you want invoices and bills in the forecast, aged receivables and aged payables as CSV files, then run 2 steps from a source checkout (`git clone https://github.com/ryanduguid/OzFPA`, then `cd OzFPA`). Step 1 writes the config; here it uses the Lumbridge Services example files and the bank account code `090`:
+Export a balance sheet from your accounting system and, if you want invoices and bills in the forecast, aged receivables and aged payables as CSV files, then run 2 steps from a source checkout (`git clone https://github.com/ryanduguid/OzFPA`, then `cd OzFPA`). Step 1 writes the config; here it uses the Lumbridge Services example files and the bank account code `090`:
 
 ```bash
 uv run openfpa cash13-from-export .   --balance-sheet examples/lumbridge-services/data/xero_bs.csv   --bank-account 090 --window-start 2026-10-01 --balance-sheet-date 2026-09-30   --receivables examples/lumbridge-services/data/aged-receivables.csv   --payables examples/lumbridge-services/data/aged-payables.csv   --bas-account GST --bas-account 826   --out cash13.yaml
@@ -294,46 +290,40 @@ uv run openfpa cash13-from-export .   --balance-sheet examples/lumbridge-service
 
 Step 2 builds the workbook: start `uv run openfpa mcp-serve .` from your client (see [Connect a local MCP client](#connect-a-local-mcp-client)) and call `cash13_workbook` with `{"config": "cash13.yaml", "out": "cash13.xlsx"}`. The example closes at 65,200. Review the assumptions at the top of `cash13.yaml` first.
 
-**Which accounting exports can it read?**
-CSV only. A balance sheet in either of the 2 layouts `read_xero_report` reads (a flat `Code,Account,Amount` file, or the report layout exported from your accounting system's Reports), and aged receivables and payables CSVs with a contact, an invoice or bill number, a due date (`YYYY-MM-DD` or `DD/MM/YYYY`) and an amount due. The balance sheet must be as at the day before `--window-start`: the report layout prints its date in the heading of the column read, which is checked (and refused if a title row says 'As at' a different day), and a flat file prints none, so give it with `--balance-sheet-date`. A balance sheet at any other date is refused rather than relabelled. Headings are matched without case; the [CLI reference](docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted ones. An export it cannot read is refused with the file, line and value.
+**Can it read Xero exports?**
+Yes, as CSV only. It reads a balance sheet in either of the 2 layouts `read_xero_report` reads (a flat `Code,Account,Amount` file, or the report layout exported from your accounting system's Reports), and aged receivables and payables CSVs with a contact, an invoice or bill number, a due date (`YYYY-MM-DD` or `DD/MM/YYYY`) and an amount due. The balance sheet must be as at the day before `--window-start`: the report layout prints its date in the heading of the column read, which is checked (and refused if a title row says 'As at' a different day), and a flat file prints none, so give it with `--balance-sheet-date`. A balance sheet at any other date is refused rather than relabelled. Headings are matched without case; the [CLI reference](https://github.com/ryanduguid/OzFPA/blob/main/docs/cli-reference.md#13-week-cash-config-from-accounting-exports) lists the accepted ones. An export it cannot read is refused with the file, line and value.
 
-**What does it do with GST and BAS?**
-It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
+**Does the forecast include GST and BAS payments?**
+Yes, for the balance already owing when you name your GST and PAYG accounts. It does not split GST on each invoice: an invoice is taken at its amount due. When you name your GST and PAYG accounts with `--bas-account`, it pays their balance on the quarterly BAS due date for the quarter ending on the balance sheet date, or banks it as a refund. The balance sheet must be at a quarter end, and the due dates come from the maintained schedule in `pyfpa.au`.
 
 **Does my data leave my computer?**
 Not through OzFPA itself, but if an AI assistant calls the tools, that assistant's provider receives the inputs and results. You may use de-identified client figures, but get the client's permission before connecting a cloud AI app, and never send it tax file numbers. Calculations run locally: the export step, the workbook builder and the MCP server read and write local files only, and the server opens no network port. The export step and the workbook builder make no network call: they ran with every network connection blocked and produced the same results. The server confines every path to the working folder you give it.
 
 **What does it not do?**
-It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The [limits of the export step](docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.
+It does not connect to your accounting system, predict when customers really pay, or give financial or tax advice. The export step leaves out payroll and super guarantee unless you pass `--payroll`, loan repayments unless you pass `--loans`, and any other recurring cost, so add those to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end. The [limits of the export step](https://github.com/ryanduguid/OzFPA/blob/main/docs/cli-reference.md#what-the-export-step-infers-and-cannot-know) list what it cannot know, such as payroll, loans and tax instalments.
 
 **Do I need desktop Excel to check the generated workbooks?**
 Yes, when you want calculated cells evaluated by Excel. `openfpa cash13` and `cash13_workbook` write recalculating Excel formulas for derived columns on the `Forecast` sheet (`net_cash`, `ending_cash`, `facility_interest`, `drawn_balance`, `available_facility`, `headroom` and `min_liquidity_breach`), and `openfpa model-export` and the Lumbridge and Harbour Light examples write formulas without running Excel's calculation engine, so open generated workbooks in desktop Excel with automatic calculation enabled before relying on calculated outputs. The Rust `cash13` exporter also stores cached formula values; the Python `openpyxl` writer leaves cached values blank until Excel recalculates.
 
 **How does cross-client learning prevent client data leakage?**
-`pyfpa/portfolio` is default-deny. Mining and validation only propose candidates; nothing enters the shared library until a practitioner records an explicit `PromotionApproval` for that candidate. Read [SECURITY.md](SECURITY.md) and [`skills/fpa-portfolio-learn`](skills/fpa-portfolio-learn/SKILL.md) before promoting anything.
-
-**What does the local MCP server expose?**
-`openfpa mcp-serve <folder>` speaks newline-delimited JSON-RPC 2.0 over stdio and confines every file path to `<folder>`. It exposes `cash13_workbook` (build a 13-week cash forecast workbook), `cash13_backtest` (score predicted receipt timing against due dates on paid history) and `variance_summary` (compare modelled and actual amounts).
+`pyfpa/portfolio` is default-deny. Mining and validation only propose candidates; nothing enters the shared library until a practitioner records an explicit `PromotionApproval` for that candidate. Read [SECURITY.md](https://github.com/ryanduguid/OzFPA/blob/main/SECURITY.md) and [`skills/fpa-portfolio-learn`](https://github.com/ryanduguid/OzFPA/blob/main/skills/fpa-portfolio-learn/SKILL.md) before promoting anything.
 
 **How are overdue invoices and bills treated?**
 An overdue line lands in week 1 and a line due after the forecast window is left out. The assumptions at the top of the YAML file and in the JSON summary give how many lines fell in each case and their totals.
 
-**What does the export step not derive?**
-Payroll and super guarantee unless you pass `--payroll`, loan repayments unless you pass `--loans`, and any other recurring cost. Add those to the config yourself. When you name BAS accounts, it settles the quarterly BAS only and refuses a balance sheet date that is not a quarter end.
-
 **Is OzFPA financial or tax advice?**
-No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](DISCLAIMER.md).
+No. It is a local planning aid; assumptions, rates, thresholds and funding decisions remain with a qualified practitioner. See [DISCLAIMER.md](https://github.com/ryanduguid/OzFPA/blob/main/DISCLAIMER.md).
 
 ## Licence
 
-Ryan Duguid's original work is licensed under the [Apache License, Version 2.0](LICENSE). Guiderail's upstream code remains under MIT, as recorded in [NOTICE](NOTICE). When redistributing this work or a derivative, preserve the applicable attribution notices in [NOTICE](NOTICE) as required by section 4(d). Versions released before this change keep the licence they were released with.
+Ryan Duguid's original work is licensed under the [Apache License, Version 2.0](https://github.com/ryanduguid/OzFPA/blob/main/LICENSE). Guiderail's upstream code remains under MIT, as recorded in [NOTICE](https://github.com/ryanduguid/OzFPA/blob/main/NOTICE). When redistributing this work or a derivative, preserve the applicable attribution notices in [NOTICE](https://github.com/ryanduguid/OzFPA/blob/main/NOTICE) as required by section 4(d). Versions released before this change keep the licence they were released with.
 
 The licence does not cover the scripture quotation in the footer. Scripture quoted by permission. Quotations designated (NET) are from the NET Bible® copyright ©1996, 2019 by Biblical Studies Press, L.L.C. [netbible.com](https://netbible.com) All rights reserved.
 
-<sub>Planning aid, not professional advice, an assessment, a private ruling or a statutory lodgement; confirm rates, caps, thresholds and treatments against current rules. See [DISCLAIMER.md](DISCLAIMER.md).</sub>
+<sub>Planning aid, not professional advice, an assessment, a private ruling or a statutory lodgement; confirm rates, caps, thresholds and treatments against current rules. See [DISCLAIMER.md](https://github.com/ryanduguid/OzFPA/blob/main/DISCLAIMER.md).</sub>
 
 ---
 
-<p align="center"><sub><i>'The plans of the diligent lead only to plenty.'</i> Proverbs 21:5 (<a href="https://netbible.org/">NET</a>)<br>Reusing this code? See <a href="NOTICE">NOTICE</a> for attribution. AI agents: see <a href="https://github.com/ryanduguid/OzFPA/blob/main/AGENTS.md#reusing-this-code">AGENTS.md</a>.<br>Made in Newcastle, Australia by <a href="https://duguid.com.au/">Ryan Duguid</a>.</sub></p>
+<p align="center"><sub><i>'The plans of the diligent lead only to plenty.'</i> Proverbs 21:5 (<a href="https://netbible.org/">NET</a>)<br>Reusing this code? See <a href="https://github.com/ryanduguid/OzFPA/blob/main/NOTICE">NOTICE</a> for attribution. AI agents: see <a href="https://github.com/ryanduguid/OzFPA/blob/main/AGENTS.md#reusing-this-code">AGENTS.md</a>.<br>Made in Newcastle, Australia by <a href="https://duguid.com.au/">Ryan Duguid</a>.</sub></p>
 
 <!-- mcp-name: io.github.ryanduguid/au-fpa-pack -->
