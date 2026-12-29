@@ -561,30 +561,64 @@ facility_repayments: [{name: Repay, amount: 200, start_week: 2}]";
 
 #[test]
 fn auto_draw_keeps_unrounded_interest_at_the_cash_floor() {
-    // At 1% a week, exactly half a cent rounds to zero for the draw decision.
-    for (opening, closing) in [
-        (0.49, 0.49),
-        (0.50, 0.50),
-        (0.51, 0.5151),
-        (946.50, 955.965),
-        (947.50, 956.975),
-    ] {
-        let yaml = format!(
-            "weeks: 1
-opening_cash: 0
-min_cash: 0
+    for floor in [0.0, 3000.0, 1_000_000.0, 1_000_000_000.0] {
+        for (opening, rate, closing) in [
+            (0.49, 0.52, 0.49),
+            (0.50, 0.5199999999, 0.50),
+            (0.50, 0.52, 0.50),
+            (0.50, 0.5200000001, 0.50 + 0.5200000001 / 104.0),
+            (0.51, 0.52, 0.5151),
+            (946.50, 0.52, 955.965),
+            (947.50, 0.52, 956.975),
+        ] {
+            let yaml = format!(
+                "weeks: 1
+opening_cash: {floor}
+min_cash: {floor}
 auto_draw: true
 opening_drawn: {opening}
 facility_limit: 5100
-facility_rate: 0.52"
+facility_rate: {rate}"
+            );
+            let result = cash13(&yaml, None).unwrap();
+            let week = &result.weekly[0];
+            let interest = week.facility_interest.unwrap();
+            let draw = opening != closing;
+            assert_eq!(week.drawn_balance, Some(closing), "{yaml}");
+            assert_eq!(week.auto_draws, Some(if draw { interest } else { 0.0 }));
+            assert_eq!(
+                week.ending_cash,
+                if draw { floor } else { floor - interest }
+            );
+        }
+    }
+}
+
+#[test]
+fn facility_interest_respects_the_cap_and_sweep_threshold() {
+    // The $0.015 charge leaves a $0.005 surplus on the two-cent receipt.
+    for (receipt, limit, draw, sweep) in [
+        (0.0, 1.51, 0.01, 0.0),
+        (0.02, 10.0, 0.0, 0.0),
+        (0.03, 10.0, 0.0, 0.015),
+    ] {
+        let yaml = format!(
+            "weeks: 1
+opening_cash: 3000
+min_cash: 3000
+auto_draw: true
+sweep_surplus: true
+opening_drawn: 1.50
+facility_limit: {limit}
+facility_rate: 0.52
+receipts: [{{name: Payment, amount: {receipt}, start_week: 1}}]"
         );
         let result = cash13(&yaml, None).unwrap();
         let week = &result.weekly[0];
-        let interest = week.facility_interest.unwrap();
-        let draw = if opening == closing { 0.0 } else { interest };
-        assert_eq!(week.drawn_balance, Some(closing));
-        assert_eq!(week.auto_draws, Some(draw));
-        assert_eq!(week.ending_cash, draw - interest);
+        assert!((week.auto_draws.unwrap() - draw).abs() < 1e-15);
+        assert!((week.auto_repayments.unwrap() - sweep).abs() < 1e-15);
+        assert_eq!(week.drawn_balance, Some(1.50 + draw - sweep));
+        assert_eq!(week.ending_cash, 3000.0 + (receipt - 0.015 + draw - sweep));
     }
 }
 

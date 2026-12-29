@@ -56,20 +56,48 @@ def test_forecast_empty_flows_holds_opening_cash():
     assert df["receipts"].sum() == 0.0
 
 
+@pytest.mark.parametrize("floor", [0, 3000, 1_000_000, 1_000_000_000])
 @pytest.mark.parametrize(
-    "opening, closing",
-    [(0.49, 0.49), (0.50, 0.50), (0.51, 0.5151), (946.50, 955.965), (947.50, 956.975)],
+    "opening, rate, closing",
+    [
+        (0.49, 0.52, 0.49),
+        (0.50, 0.5199999999, 0.50),
+        (0.50, 0.52, 0.50),
+        (0.50, 0.5200000001, 0.50 + 0.5200000001 / 104.0),
+        (0.51, 0.52, 0.5151),
+        (946.50, 0.52, 955.965),
+        (947.50, 0.52, 956.975),
+    ],
 )
-def test_auto_draw_keeps_unrounded_interest_at_the_cash_floor(opening, closing):
-    # At 1% a week, exactly half a cent rounds to zero for the draw decision.
+def test_auto_draw_keeps_unrounded_interest_at_the_cash_floor(floor, opening, rate, closing):
+    # Exactly half a cent rounds to zero for the decision, even at a large floor.
     cfg = Cash13Config(
-        weeks=1, opening_cash=0, min_cash=0, auto_draw=True,
-        opening_drawn=opening, facility_limit=5100, facility_rate=0.52,
+        weeks=1, opening_cash=floor, min_cash=floor, auto_draw=True,
+        opening_drawn=opening, facility_limit=5100, facility_rate=rate,
     )
     week = cash13_forecast(cfg).loc[1]
+    interest = week["facility_interest"]
     assert week["drawn_balance"] == closing
-    assert week["auto_draws"] == (0.0 if opening == closing else week["facility_interest"])
-    assert week["ending_cash"] == (-week["facility_interest"] if opening == closing else 0.0)
+    assert week["auto_draws"] == (0.0 if opening == closing else interest)
+    assert week["ending_cash"] == (floor - interest if opening == closing else floor)
+
+
+@pytest.mark.parametrize(
+    "receipt, limit, draw, sweep",
+    [(0, 1.51, 0.01, 0), (0.02, 10, 0, 0), (0.03, 10, 0, 0.015)],
+)
+def test_facility_interest_respects_the_cap_and_sweep_threshold(receipt, limit, draw, sweep):
+    # The $0.015 charge leaves a $0.005 surplus on the two-cent receipt.
+    cfg = Cash13Config(
+        weeks=1, opening_cash=3000, min_cash=3000, auto_draw=True, sweep_surplus=True,
+        opening_drawn=1.50, facility_limit=limit, facility_rate=0.52,
+        receipts=[WeeklyFlow(name="Payment", amount=receipt, start_week=1)],
+    )
+    week = cash13_forecast(cfg).loc[1]
+    assert week["auto_draws"] == pytest.approx(draw, abs=1e-15)
+    assert week["auto_repayments"] == pytest.approx(sweep, abs=1e-15)
+    assert week["drawn_balance"] == 1.50 + draw - sweep
+    assert week["ending_cash"] == 3000 + (receipt - 0.015 + draw - sweep)
 
 
 def test_forecast_biweekly_and_same_week_merge():

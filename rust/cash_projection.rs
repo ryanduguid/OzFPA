@@ -1,8 +1,10 @@
 //! Weekly cash, credit and liquidity projections with or without a facility.
 
+use bigdecimal::{BigDecimal, Zero};
+
 use crate::{
     Config, Facility, LiquidityCovenant, Summary, Week, cent_round, inputs::Scenario,
-    next_drawn_capped, weekly::totals,
+    next_drawn_capped, python_text::float_text, weekly::totals,
 };
 
 impl Week {
@@ -30,41 +32,77 @@ impl Week {
 }
 
 impl Config {
+    // Compare at 52 times the weekly amount before adding interest to a large
+    // balance. A positive request draws, a negative one sweeps. Ties stay put.
+    fn interest_request(&self, principal: f64, interest: f64, cash: [f64; 5]) -> f64 {
+        let decimal = |x| {
+            float_text(x)
+                .parse::<BigDecimal>()
+                .expect("finite decimal amount")
+        };
+        let margin = cash.into_iter().map(decimal).sum::<BigDecimal>()
+            - decimal(self.min_cash.unwrap_or(0.0));
+        let weeks = BigDecimal::from(52);
+        let half_cent = BigDecimal::new(26.into(), 2);
+        let mut needed =
+            decimal(principal) * decimal(self.facility_rate.unwrap_or(0.0)) - &weeks * &margin;
+        if needed <= half_cent {
+            needed += &weeks * decimal(self.headroom_buffer);
+            if needed >= -half_cent {
+                return 0.0;
+            }
+        } else if margin.is_zero() {
+            return interest;
+        }
+        (needed / weeks)
+            .to_string()
+            .parse()
+            .expect("decimal movement")
+    }
+
     pub(crate) fn apply_policy(
+        &self,
+        balance: f64,
+        drawn: f64,
+        limit: f64,
+    ) -> (f64, f64, f64, f64) {
+        let floor = self.min_cash.unwrap_or(0.0);
+        let request = if balance < floor {
+            floor - balance
+        } else {
+            (floor + self.headroom_buffer - balance).min(0.0)
+        };
+        let request = if (request * 100.0).round_ties_even() == 0.0 {
+            0.0
+        } else {
+            request
+        };
+        self.settle_policy(balance, drawn, limit, request)
+    }
+
+    fn settle_policy(
         &self,
         mut balance: f64,
         mut drawn: f64,
         limit: f64,
+        request: f64,
     ) -> (f64, f64, f64, f64) {
         let (mut auto_draw, mut auto_repay) = (0.0, 0.0);
         if !balance.is_finite() || !drawn.is_finite() {
             return (balance, drawn, auto_draw, auto_repay);
         }
-        if self.auto_draw
-            && let Some(floor) = self.min_cash
-        {
-            let deficit = floor - balance;
+        if self.auto_draw && request > 0.0 {
             let available = (limit - drawn).max(0.0);
-            if deficit > 0.0
-                && (deficit * 100.0).round_ties_even() > 0.0
-                && (available * 100.0).round_ties_even() > 0.0
-            {
-                auto_draw = deficit.min(available);
+            if (available * 100.0).round_ties_even() > 0.0 {
+                auto_draw = request.min(available);
                 balance += auto_draw;
                 drawn += auto_draw;
             }
         }
-        if self.sweep_surplus {
-            let keep = self.min_cash.unwrap_or(0.0) + self.headroom_buffer;
-            let surplus = balance - keep;
-            if surplus > 0.0
-                && (surplus * 100.0).round_ties_even() > 0.0
-                && (drawn * 100.0).round_ties_even() > 0.0
-            {
-                auto_repay = surplus.min(drawn);
-                balance -= auto_repay;
-                drawn = (drawn - auto_repay).max(0.0);
-            }
+        if self.sweep_surplus && request < 0.0 && (drawn * 100.0).round_ties_even() > 0.0 {
+            auto_repay = (-request).min(drawn);
+            balance -= auto_repay;
+            drawn = (drawn - auto_repay).max(0.0);
         }
         (balance, drawn, auto_draw, auto_repay)
     }
@@ -103,11 +141,13 @@ impl Config {
         let repayments = totals(self, &self.facility_repayments, &[], &[], &none)?;
         let show_auto = self.has_liquidity_policy();
         let rate = self.facility_rate.unwrap_or(0.0);
+        let interest_policy = show_auto && rate > 0.0;
         let covenant_floor = self.min_liquidity.map(cent_round);
         let mut drawn = self.opening_drawn;
         let mut path = Vec::with_capacity(self.weeks);
         for i in 0..self.weeks {
             let (r, d, draw, repay) = (receipts[i], payments[i], draws[i], repayments[i]);
+            let (opening, principal) = (balance, drawn);
             let interest = drawn * rate / 52.0 + 0.0;
             let delta = draw - repay;
             balance += (r - d - interest) + delta;
@@ -116,9 +156,18 @@ impl Config {
             }
             drawn = next_drawn_capped(drawn + delta, limit, i + 1)?;
             let (auto_d, auto_r);
-            (balance, drawn, auto_d, auto_r) = self.apply_policy(balance, drawn, limit);
+            (balance, drawn, auto_d, auto_r) = if interest_policy {
+                let request =
+                    self.interest_request(principal, interest, [opening, r, -d, draw, -repay]);
+                self.settle_policy(balance, drawn, limit, request)
+            } else {
+                self.apply_policy(balance, drawn, limit)
+            };
             let (week_draw, week_repay) = (draw + auto_d, repay + auto_r);
             let net_cash = (r - d - interest) + (week_draw - week_repay);
+            if interest_policy {
+                balance = opening + net_cash;
+            }
             let available = limit - drawn;
             let headroom = balance + available;
             let row = Week {
