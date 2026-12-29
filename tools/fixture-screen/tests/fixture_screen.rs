@@ -5,7 +5,7 @@
 //! `synthetic-identifiers.txt` lists it for that file. The screen runs evatt's
 //! own detectors and check digits over every file `git ls-files` lists.
 //! Findings name the file, line and kind, never the value, so a CI log never
-//! repeats one. Adapted from accounting-review-pipeline's
+//! repeats one. Adapted from MonthEndgame's
 //! `packages/evatt/tests/fixture_screen.rs` at 40aac54, which screens fixture
 //! directories only. This repository tracks no binary file, so a file that is
 //! not UTF-8 fails; australian-accounting's copy also reads binary files and

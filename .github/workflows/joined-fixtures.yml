@@ -90,12 +90,12 @@ jobs:
     steps:
       # The current repository uses the event revision, including the PR merge.
       # Companion commits stay fixed until deliberately updated.
-      - name: Check out accounting-review-pipeline
+      - name: Check out MonthEndgame
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ryanduguid/accounting-review-pipeline
+          repository: ryanduguid/MonthEndgame
           ref: f009f410d3392b25715a9afb4b4d1cbb6a37bfde
-          path: sources/accounting-review-pipeline
+          path: sources/MonthEndgame
           persist-credentials: false
       - name: Check out au-fpa-pack
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,14 +110,14 @@ jobs:
           path: sources/australian-accounting
           persist-credentials: false
       - name: Install pinned Rust toolchain for fixture runner
-        working-directory: sources/accounting-review-pipeline/packages/monthly-close-control-plane
+        working-directory: sources/MonthEndgame/packages/monthly-close-control-plane
         run: rustup toolchain install
       - name: Restore the fixture runner dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         env:
           RUSTUP_TOOLCHAIN: "1.99.0"
         with:
-          workspaces: sources/accounting-review-pipeline/packages/monthly-close-control-plane
+          workspaces: sources/MonthEndgame/packages/monthly-close-control-plane
           shared-key: joined-fixtures
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -132,7 +132,7 @@ jobs:
       - name: Verify the public fixture workflows
         shell: bash
         env:
-          JOINED_FIXTURES_TARGET_DIR: ${{ github.workspace }}/sources/accounting-review-pipeline/packages/monthly-close-control-plane/target
+          JOINED_FIXTURES_TARGET_DIR: ${{ github.workspace }}/sources/MonthEndgame/packages/monthly-close-control-plane/target
         run: bash sources/au-fpa-pack/.github/ci/joined-fixtures.sh run
       - name: Summarise fixture results
         if: ${{ !cancelled() }}

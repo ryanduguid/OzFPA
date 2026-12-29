@@ -12,7 +12,7 @@ results="$RUNNER_TEMP/public-fixtures"
 
 case "${1:-}" in
   run)
-    pipeline="$GITHUB_WORKSPACE/sources/accounting-review-pipeline"
+    pipeline="$GITHUB_WORKSPACE/sources/MonthEndgame"
     fixture_target="${JOINED_FIXTURES_TARGET_DIR:-$RUNNER_TEMP/joined-fixtures-runner}"
     (
       cd "$pipeline/packages/monthly-close-control-plane" &&
