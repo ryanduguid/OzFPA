@@ -313,6 +313,46 @@ fn large_balances_do_not_round_to_infinity_at_the_cash_floor() -> Result<(), Str
 }
 
 #[test]
+fn discount_preserves_exact_operating_flows() -> Result<(), String> {
+    let mut offer = bill("Bill", "Supplier", 100.0, d(2026, 7, 6), 0.02);
+    offer.discount_days = 0;
+    offer.net_days = 7;
+    // At a net receipt of 98, half a cent of interest triggers no draw and
+    // closing cash rounds down to 1000.00. Keep genuine fractions either side.
+    for (receipt, overhead, offset, safe) in [
+        (1040.00, 942.00, 0.0, false),
+        (1040.07, 942.07, 0.0, false),
+        (1040.13, 942.13, 0.0, false),
+        (1040.069, 942.07, 0.0, true),
+        (1040.071, 942.07, 0.0, true),
+        (1039.99, 942.00, 1e16, true),
+        (1040.01, 942.00, 1e16, true),
+    ] {
+        let cfg = load_cash13_config(&format!(
+            "opening_cash: 1000.01
+window_start: 2026-07-06
+weeks: 2
+min_cash: 1000.01
+opening_drawn: 2
+facility_limit: 500
+facility_rate: 0.13
+auto_draw: true
+receipts:
+  - {{name: Sales, amount: {receipt}, start_week: 1}}
+  - {{name: Offset in, amount: {offset}, start_week: 1}}
+disbursements:
+  - {{name: Overhead, amount: {overhead}, start_week: 1}}
+  - {{name: Offset out, amount: {offset}, start_week: 1}}
+  - {{name: Bill, amount: 100, start_week: 2}}"
+        ))?;
+        let rows = evaluate_early_pay_discounts(&cfg, std::slice::from_ref(&offer), 0.08)?;
+        assert_eq!(rows[0].liquidity_safe, safe, "receipt {receipt}");
+        assert_eq!(rows[0].recommend, safe, "receipt {receipt}");
+    }
+    Ok(())
+}
+
+#[test]
 fn auto_draw_still_requires_the_rounded_cash_floor() -> Result<(), String> {
     let cfg = load_cash13_config(
         "opening_cash: 99.125

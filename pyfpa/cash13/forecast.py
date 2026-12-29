@@ -81,12 +81,8 @@ def _reported(value: Fraction, column: str) -> float:
         raise ValueError(f"{column} contains non-finite values") from error
 
 
-def _policy_totals(
-    cfg: Cash13Config, flows: list[WeeklyFlow], replacements: list[float] | None = None,
-) -> list[Fraction]:
+def _policy_totals(cfg: Cash13Config, flows: list[WeeklyFlow]) -> list[Fraction]:
     """Sum decimal postings before converting the reported amounts to floats."""
-    if replacements is not None:
-        return [Fraction(str(value)) for value in replacements]
     totals = [Fraction(0)] * cfg.weeks
     for flow in flows:
         for i, amount in enumerate(expand_flow(flow, cfg.weeks, cfg.window_start)):
@@ -173,7 +169,7 @@ def _policy_week(
 
 
 def _policy_frame(
-    cfg: Cash13Config, limit: float, receipts: list[float] | None, payments: list[float] | None,
+    cfg: Cash13Config, limit: float, incoming: list[Fraction], outgoing: list[Fraction],
 ) -> dict[str, list[float]]:
     # Weekly interest can repeat indefinitely in decimal. Keep it and both
     # balances as fractions until reporting, including after a capped draw.
@@ -185,8 +181,6 @@ def _policy_frame(
         auto_draw=cfg.auto_draw,
         sweep_surplus=cfg.sweep_surplus,
     )
-    incoming = _policy_totals(cfg, cfg.receipts, receipts)
-    outgoing = _policy_totals(cfg, cfg.disbursements, payments)
     cols = _debt_columns(cfg, [_reported(x, "receipts") for x in incoming],
                          [_reported(x, "disbursements") for x in outgoing])
     balances = (Fraction(str(cfg.opening_cash)), Fraction(str(cfg.opening_drawn)))
@@ -256,15 +250,9 @@ def _require_finite(frame: pd.DataFrame | dict[str, list[float]]) -> None:
 
 
 def _cash_path(
-    cfg: Cash13Config, receipts: list[float] | None = None, disbursements: list[float] | None = None,
+    cfg: Cash13Config, receipts: list[float], disbursements: list[float],
 ) -> dict[str, list[float]]:
     limit = cfg.facility_limit
-    if limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
-        return _policy_frame(cfg, limit, receipts, disbursements)
-    if receipts is None:
-        receipts = _sum_flows(cfg.receipts, cfg.weeks, cfg.window_start)
-    if disbursements is None:
-        disbursements = _sum_flows(cfg.disbursements, cfg.weeks, cfg.window_start)
     has_debt = (
         cfg.opening_drawn > 0
         or bool(cfg.facility_draws)
@@ -298,7 +286,16 @@ def cash13_forecast(cfg: Cash13Config) -> pd.DataFrame:
     is supplied, adds weekly boolean `min_liquidity_breach` flags."""
     weeks = cfg.weeks
     idx = pd.RangeIndex(start=1, stop=weeks + 1, name="week")
-    frame = pd.DataFrame(_cash_path(cfg), index=idx)
+    limit = cfg.facility_limit
+    if limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
+        path = _policy_frame(cfg, limit, _policy_totals(cfg, cfg.receipts), _policy_totals(cfg, cfg.disbursements))
+    else:
+        path = _cash_path(
+            cfg,
+            _sum_flows(cfg.receipts, weeks, cfg.window_start),
+            _sum_flows(cfg.disbursements, weeks, cfg.window_start),
+        )
+    frame = pd.DataFrame(path, index=idx)
     if cfg.min_liquidity is not None:
         liquidity = frame["headroom"] if "headroom" in frame.columns else frame["ending_cash"]
         frame["min_liquidity_breach"] = liquidity.map(_cent_floor) < _cent_floor(cfg.min_liquidity)

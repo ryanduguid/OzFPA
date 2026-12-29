@@ -238,6 +238,42 @@ def test_large_balances_do_not_round_to_infinity_at_the_cash_floor() -> None:
     assert not row.liquidity_safe
 
 
+@pytest.mark.parametrize(("receipt", "overhead", "offset", "safe"), [
+    (1040.00, 942.00, 0, False),
+    (1040.07, 942.07, 0, False),
+    (1040.13, 942.13, 0, False),
+    (1040.069, 942.07, 0, True),
+    (1040.071, 942.07, 0, True),
+    (1039.99, 942.00, 1e16, True),
+    (1040.01, 942.00, 1e16, True),
+])
+def test_discount_preserves_exact_operating_flows(
+    receipt: float, overhead: float, offset: float, safe: bool,
+) -> None:
+    # A net receipt of 98 funds the discounted bill exactly. Half a cent of
+    # interest triggers no draw and leaves 1000.005 below the rounded floor.
+    cfg = _cfg(
+        weeks=2, opening_cash=1000.01, min_cash=1000.01, opening_drawn=2.0,
+        facility_limit=500.0, facility_rate=0.13, auto_draw=True,
+        receipts=[
+            WeeklyFlow(name="Sales", amount=receipt, start_week=1),
+            WeeklyFlow(name="Offset in", amount=offset, start_week=1),
+        ],
+        disbursements=[
+            WeeklyFlow(name="Overhead", amount=overhead, start_week=1),
+            WeeklyFlow(name="Offset out", amount=offset, start_week=1),
+            WeeklyFlow(name="Bill", amount=100.0, start_week=2),
+        ],
+    )
+    bills = pd.DataFrame([{
+        "bill": "Bill", "payee": "Supplier", "amount": 100.0, "issued_on": "2026-07-06",
+        "discount_rate": 0.02, "discount_days": 0, "net_days": 7,
+    }])
+    row = evaluate_early_pay_discounts(cfg, bills, annual_borrowing_rate=0.08).iloc[0]
+    assert bool(row.liquidity_safe) is safe
+    assert bool(row.recommend) is safe
+
+
 def test_auto_draw_still_requires_the_rounded_cash_floor() -> None:
     cfg = _cfg(opening_cash=99.125, min_cash=1.13, facility_limit=10.0, auto_draw=True)
     bills = _large_bill(60).assign(amount=100.0)

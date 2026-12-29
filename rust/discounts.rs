@@ -11,10 +11,7 @@ use std::collections::HashSet;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    Config, Week, cent_round,
-    inputs::{Scenario, spaced_date},
-};
+use crate::{Config, Week, cash_projection::DiscountSchedule, cent_round, inputs::spaced_date};
 
 /// One supplier bill offering an early-payment discount.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,7 +97,7 @@ fn liquidity_floor(cfg: &Config, has_facility: bool) -> f64 {
 }
 
 fn liquidity_safe(
-    weekly: &[Week],
+    schedule: &DiscountSchedule,
     cfg: &Config,
     discount_week: i64,
     net_week: i64,
@@ -124,14 +121,7 @@ fn liquidity_safe(
             *full_payment = -amount;
         }
     }
-    let mut net = Vec::with_capacity(cfg.weeks);
-    for (row, change) in weekly.iter().zip(&changes) {
-        if !(row.disbursements + change).is_finite() {
-            return Err(format!("non-finite projection in week {}", row.week));
-        }
-        net.push(row.receipts - row.disbursements);
-    }
-    let path = match cfg.path(cfg.opening_cash, net, changes) {
+    let path = match schedule.adjusted(cfg, changes) {
         Ok(path) => path,
         // Only a scheduled draw or repayment that no longer fits rules out this offer.
         Err(error)
@@ -190,7 +180,7 @@ fn financing_cost(payment: f64, rate: f64, days: u32) -> Result<f64, String> {
 fn evaluate_bill(
     bill: &PayableBill,
     start: Date,
-    weekly: &[Week],
+    schedule: &DiscountSchedule,
     cfg: &Config,
     annual_borrowing_rate: f64,
 ) -> Result<DiscountEvaluation, String> {
@@ -205,7 +195,7 @@ fn evaluate_bill(
     let fin_cost = financing_cost(net_pay, annual_borrowing_rate, days_acc)?;
     let saving = rounded(disc_amt - fin_cost, 2);
     let safe = liquidity_safe(
-        weekly,
+        schedule,
         cfg,
         disc_week,
         net_week,
@@ -250,13 +240,13 @@ pub fn evaluate_early_pay_discounts(
         return Err("annual_borrowing_rate must be a finite non-negative number".into());
     }
     validate_bills(bills)?;
-    let weekly = cfg.project(&Scenario::default())?;
+    let schedule = cfg.discount_schedule()?;
     let mut rows = Vec::with_capacity(bills.len());
     for bill in bills {
         rows.push(evaluate_bill(
             bill,
             start,
-            &weekly,
+            &schedule,
             cfg,
             annual_borrowing_rate,
         )?);
