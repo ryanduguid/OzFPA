@@ -1,3 +1,27 @@
+# v0.21.1
+
+Released 29 December 2026.
+
+Fixed:
+
+- Early-payment discount evaluation now recalculates weekly cash flows for each offer in Python and Rust,
+  including automatic draws, repayments and facility interest before checking cash, headroom and liquidity
+  floors. It checks rounded cash at cent precision after automatic draws, pre-nets weekly receipts and
+  disbursements before applying a discount change so small payments are not absorbed into offsetting large
+  flows, and guards cent-rounding checks in forecasts, covenants, headroom and runway against overflow on
+  large finite values. Financing-cost calculation also gains an overflow fallback, and Rust now matches
+  Python rounding order for discount amounts, net payments, financing costs, net savings and implied APR
+  (#526).
+- The NSW payroll tax source URL points to the current Revenue NSW page; rates, thresholds and dates are
+  unchanged (#524).
+
+Changed:
+
+- The README states when de-identified client figures may be sent to a cloud AI app (with client permission)
+  and that tax file numbers must never be sent (#523).
+- Links, checkouts and pins use `ryanduguid/MonthEndgame` (#525).
+- The restricted-cash handoff names the `grant-workpaper` Rust binary instead of the removed Python script.
+
 # v0.21.0
 
 Released 28 December 2026.

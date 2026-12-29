@@ -27,6 +27,16 @@ def _cfg(**overrides: object) -> Cash13Config:
     return Cash13Config(**params)  # type: ignore[arg-type]
 
 
+def test_schedule_preserves_invoice_order_at_half_cent_boundary() -> None:
+    ar = pd.DataFrame({
+        "invoice": ["A", "B", "C"],
+        "amount": [0.10, 0.20, 2.60],
+        "issued_on": "2026-07-06",
+    })
+    schedule = borrowing_base_schedule(_cfg(), ar, BorrowingBaseConfig())
+    assert schedule["borrowing_base"].tolist() == [2.47] * 4
+
+
 def test_schedule_applies_85_percent_under_90_day_ar_eligibility() -> None:
     # Week 1 ends 2026-07-12: INV-1 issued 2026-06-01 (41d < 90 -> eligible),
     # INV-2 issued 2026-04-13 (90d >= 90 -> ineligible!),

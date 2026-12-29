@@ -503,3 +503,55 @@ def test_customer_spelling_validation_ignores_excluded_future_history_only():
     inv_eligible_clash.loc[inv_eligible_clash["invoice"] == "D-1", "customer"] = "draynor"
     with pytest.raises(ValueError, match="customer names differ only in case or spacing"):
         predicted_receipts(inv_eligible_clash, rec, open_df, START)
+
+
+def test_presorted_lookup_matches_filter_and_sort_reference_in_both_modes():
+    def ref_median(history: list[tuple[str, int]], customer: str, threshold: int) -> tuple[str, int, int | None]:
+        own = sorted(v for c, v in history if c == customer and v >= threshold)
+        if len(own) >= MIN_SAMPLE:
+            return "customer", len(own), own[math.ceil(len(own) * 50 / 100) - 1]
+        pooled = sorted(v for _, v in history if v >= threshold)
+        if len(pooled) < MIN_SAMPLE:
+            return "none", len(pooled), None
+        return "all customers", len(pooled), pooled[math.ceil(len(pooled) * 50 / 100) - 1]
+
+    rng = random.Random(20261226)
+    paid_days = {
+        "Alpha": [rng.randint(0, 60) for _ in range(10)],
+        "Beta": [rng.randint(0, 60) for _ in range(5)],
+        "Gamma": [rng.randint(15, 75) for _ in range(8)],
+    }
+    inv, rec = _history(paid_days)
+    open_no_due = _open(
+        ("O-1", "Alpha", (START - timedelta(days=5)).isoformat(), 100.0),
+        ("O-2", "Beta", (START - timedelta(days=10)).isoformat(), 200.0),
+        ("O-3", "Unseen", (START - timedelta(days=12)).isoformat(), 300.0),
+        ("O-4", "Gamma", (START - timedelta(days=90)).isoformat(), 400.0),
+    )
+    dtp_hist = [(c, d) for c, ds in paid_days.items() for d in ds]
+    got_dtp = predicted_receipts(inv, rec, open_no_due, START)
+    for row in got_dtp.itertuples(index=False):
+        basis, size, val = ref_median(dtp_hist, row.customer, row.age_days)
+        assert row.basis == basis
+        assert row.sample_size == size
+        assert (pd.isna(row.days_to_pay) and val is None) or row.days_to_pay == val
+
+    paid_late = {
+        "Alpha": [rng.randint(-10, 30) for _ in range(10)],
+        "Beta": [rng.randint(-10, 30) for _ in range(5)],
+        "Gamma": [rng.randint(0, 40) for _ in range(8)],
+    }
+    inv_dl, rec_dl = _days_late_history(paid_late)
+    open_due = _open_with_due(
+        ("O-1", "Alpha", (START - timedelta(days=40)).isoformat(), (START - timedelta(days=10)).isoformat(), 100.0),
+        ("O-2", "Beta", (START - timedelta(days=30)).isoformat(), START.isoformat(), 200.0),
+        ("O-3", "Unseen", (START - timedelta(days=20)).isoformat(), (START + timedelta(days=10)).isoformat(), 300.0),
+        ("O-4", "Gamma", (START - timedelta(days=90)).isoformat(), (START - timedelta(days=60)).isoformat(), 400.0),
+    )
+    dl_hist = [(c, d) for c, ds in paid_late.items() for d in ds]
+    got_dl = predicted_receipts(inv_dl, rec_dl, open_due, START)
+    for row in got_dl.itertuples(index=False):
+        basis, size, val = ref_median(dl_hist, row.customer, row.days_overdue)
+        assert row.basis == basis
+        assert row.sample_size == size
+        assert (pd.isna(row.days_late) and val is None) or row.days_late == val
