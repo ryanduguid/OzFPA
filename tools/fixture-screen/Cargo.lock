@@ -85,7 +85,7 @@ dependencies = [
 [[package]]
 name = "evatt"
 version = "1.0.0"
-source = "git+https://github.com/ryanduguid/accounting-review-pipeline?rev=40aac54df997491c9ae4c0475118cb36b908b36b#40aac54df997491c9ae4c0475118cb36b908b36b"
+source = "git+https://github.com/ryanduguid/MonthEndgame?rev=40aac54df997491c9ae4c0475118cb36b908b36b#40aac54df997491c9ae4c0475118cb36b908b36b"
 dependencies = [
  "fancy-regex",
  "libc",

@@ -1,6 +1,6 @@
 //! Delimited text for Xero exports and workspace table profiles.
 //!
-//! Adapted from the reader in accounting-review-pipeline's
+//! Adapted from the reader in MonthEndgame's
 //! xero-trial-balance-export, with strict quote checks and line numbers.
 
 use std::{

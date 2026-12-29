@@ -118,3 +118,13 @@ def test_bad_lines_are_refused(rows):
 def test_integer_and_decimal_inputs_are_accepted():
     bridge = price_volume_mix([line("A", 2, Decimal("3"), Decimal("1.50"), 2)])
     assert bridge.total == Decimal("3.00")
+
+
+def test_duplicate_name_error_precedes_missing_field_error():
+    rows: list[dict[str, object]] = [
+        line("First", "1", "1", "1", "1"),
+        line("Middle", "2", "2", "2", "2"),
+        {"line": "First"},
+    ]
+    with pytest.raises(ValueError, match="^Each line needs a unique non-empty name$"):
+        price_volume_mix(rows)

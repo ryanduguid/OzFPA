@@ -18,8 +18,9 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from pyfpa.cash13.forecast import cash13_forecast
+from pyfpa.cash13.forecast import _cash_path, _FacilityConflict, cash13_forecast
 from pyfpa.cash13.receivables import _any_bool
+from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config
 from pyfpa.models.working_capital import _dates
 
@@ -108,22 +109,40 @@ def _liquidity_safe(
     net_week: int,
     net_payment: float,
     discount_amount: float,
+    amount: float,
 ) -> bool:
     if discount_week < 1 or discount_week > cfg.weeks:
         return False
-    has_facility = "headroom" in weekly.columns
+    # Net the existing flows first so a small payment cannot disappear into two large totals.
+    changes = [0.0] * cfg.weeks
+    if discount_week == net_week:
+        changes[discount_week - 1] = -discount_amount
+    else:
+        changes[discount_week - 1] = net_payment
+        if net_week <= cfg.weeks:
+            changes[net_week - 1] = -amount
+    receipts = weekly["receipts"].tolist()
+    for i, payment in enumerate(weekly["disbursements"]):
+        if not math.isfinite(payment + changes[i]):
+            raise ValueError("disbursements contains non-finite values")
+        receipts[i] -= payment
+    try:
+        path = _cash_path(cfg, receipts, changes)
+    except _FacilityConflict:
+        return False
+    has_facility = "headroom" in path
     liq_col = "headroom" if has_facility else "ending_cash"
     if has_facility:
-        auto_floor = float(cfg.min_cash) if cfg.auto_draw and cfg.min_cash is not None else 0.0
-        liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0, auto_floor)
+        liq_floor = max(cfg.headroom_buffer, cfg.min_liquidity or 0.0)
     else:
         liq_floor = max(cfg.min_cash or 0.0, cfg.min_liquidity or 0.0)
-    enforce_cash = has_facility and cfg.min_cash is not None and not cfg.auto_draw
-    for week in range(discount_week, cfg.weeks + 1):
-        delta = -net_payment if week < net_week else discount_amount
-        if round(float(weekly.at[week, liq_col]) + delta, 2) < round(liq_floor, 2):
+    enforce_cash = has_facility and cfg.min_cash is not None
+    liq_floor = _cent_floor(liq_floor)
+    cash_floor = _cent_floor(cfg.min_cash or 0.0)
+    for i in range(discount_week - 1, cfg.weeks):
+        if _cent_floor(path[liq_col][i]) < liq_floor:
             return False
-        if enforce_cash and round(float(weekly.at[week, "ending_cash"]) + delta, 2) < round(float(cfg.min_cash or 0.0), 2):
+        if enforce_cash and _cent_floor(path["ending_cash"][i]) < cash_floor:
             return False
     return True
 
@@ -158,9 +177,16 @@ def evaluate_early_pay_discounts(
         disc_amt = round(float(row.amount) * float(row.discount_rate), 2)
         net_pay = round(float(row.amount) - disc_amt, 2)
         apr = implied_annual_rate(float(row.discount_rate), int(row.discount_days), int(row.net_days))
-        fin_cost = round(net_pay * float(annual_borrowing_rate) * days_acc / 365.0, 2)
+        numerator = net_pay * float(annual_borrowing_rate) * days_acc
+        cost = numerator / 365.0
+        if not math.isfinite(cost):
+            # Divide earlier only on overflow, preserving ordinary cent rounding.
+            cost = net_pay * (float(annual_borrowing_rate) / 365.0) * days_acc
+            if not math.isfinite(cost):
+                raise ValueError("non-finite financing cost")
+        fin_cost = round(cost, 2)
         saving = round(disc_amt - fin_cost, 2)
-        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt)
+        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt, float(row.amount))
         rows.append({
             "bill": row.bill,
             "payee": row.payee,
