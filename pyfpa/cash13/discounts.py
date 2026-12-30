@@ -13,12 +13,20 @@ above the configured floors.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from datetime import date, timedelta
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
 
-from pyfpa.cash13.forecast import _cash_path, _FacilityConflict, cash13_forecast
+from pyfpa.cash13.forecast import (
+    _cash_path,
+    _FacilityConflict,
+    _policy_frame,
+    _policy_totals,
+    cash13_forecast,
+)
 from pyfpa.cash13.receivables import _any_bool
 from pyfpa.cash13.runway import _cent_floor
 from pyfpa.cash13.schemas import Cash13Config
@@ -102,8 +110,28 @@ def _week_of(target: date, start: date) -> int:
     return (target - start).days // 7 + 1
 
 
+def _discount_projection(
+    cfg: Cash13Config,
+) -> tuple[list[float], Callable[[list[float]], dict[str, list[float]]]]:
+    # Reuse the original operating net for every offer. Subtracting reported
+    # floats can move a half-cent tie or lose a posting inside a large total.
+    limit = cfg.facility_limit
+    if limit is not None and (cfg.auto_draw or cfg.sweep_surplus):
+        incoming = _policy_totals(cfg, cfg.receipts)
+        outgoing = _policy_totals(cfg, cfg.disbursements)
+        weekly = _policy_frame(cfg, limit, incoming, outgoing)
+        exact = [r - d for r, d in zip(incoming, outgoing, strict=True)]
+        return weekly["disbursements"], lambda changes: _policy_frame(
+            cfg, limit, exact, [Fraction(str(x)) for x in changes],
+        )
+    frame = cash13_forecast(cfg)
+    net = (frame["receipts"] - frame["disbursements"]).tolist()
+    return frame["disbursements"].tolist(), lambda changes: _cash_path(cfg, net, changes)
+
+
 def _liquidity_safe(
-    weekly: pd.DataFrame,
+    project: Callable[[list[float]], dict[str, list[float]]],
+    payments: list[float],
     cfg: Cash13Config,
     discount_week: int,
     net_week: int,
@@ -121,13 +149,11 @@ def _liquidity_safe(
         changes[discount_week - 1] = net_payment
         if net_week <= cfg.weeks:
             changes[net_week - 1] = -amount
-    receipts = weekly["receipts"].tolist()
-    for i, payment in enumerate(weekly["disbursements"]):
-        if not math.isfinite(payment + changes[i]):
+    for payment, change in zip(payments, changes, strict=True):
+        if not math.isfinite(payment + change):
             raise ValueError("disbursements contains non-finite values")
-        receipts[i] -= payment
     try:
-        path = _cash_path(cfg, receipts, changes)
+        path = project(changes)
     except _FacilityConflict:
         return False
     has_facility = "headroom" in path
@@ -166,7 +192,7 @@ def evaluate_early_pay_discounts(
     if not math.isfinite(annual_borrowing_rate) or annual_borrowing_rate < 0.0:
         raise ValueError("annual_borrowing_rate must be a finite non-negative number")
     checked = _checked_bills(bills)
-    weekly = cash13_forecast(cfg)
+    payments, project = _discount_projection(cfg)
     rows: list[dict[str, object]] = []
     for row in checked.itertuples(index=False):
         disc_due = row.issued_on + timedelta(days=int(row.discount_days))
@@ -186,7 +212,7 @@ def evaluate_early_pay_discounts(
                 raise ValueError("non-finite financing cost")
         fin_cost = round(cost, 2)
         saving = round(disc_amt - fin_cost, 2)
-        safe = _liquidity_safe(weekly, cfg, disc_week, net_week, net_pay, disc_amt, float(row.amount))
+        safe = _liquidity_safe(project, payments, cfg, disc_week, net_week, net_pay, disc_amt, float(row.amount))
         rows.append({
             "bill": row.bill,
             "payee": row.payee,

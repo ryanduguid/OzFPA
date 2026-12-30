@@ -211,6 +211,35 @@ impl PolicyParams {
     }
 }
 
+pub(crate) struct DiscountSchedule {
+    weekly: Vec<Week>,
+    exact_net: Option<(f64, Vec<BigDecimal>)>,
+}
+
+impl DiscountSchedule {
+    pub(crate) fn adjusted(&self, cfg: &Config, changes: Vec<f64>) -> Result<Vec<Week>, String> {
+        for (row, change) in self.weekly.iter().zip(&changes) {
+            if !(row.disbursements + change).is_finite() {
+                return Err(format!("non-finite projection in week {}", row.week));
+            }
+        }
+        if let Some((limit, net)) = &self.exact_net {
+            return cfg.policy_path(
+                *limit,
+                cfg.opening_cash,
+                net,
+                changes.into_iter().map(decimal).collect(),
+            );
+        }
+        let net = self
+            .weekly
+            .iter()
+            .map(|w| w.receipts - w.disbursements)
+            .collect();
+        cfg.path(cfg.opening_cash, net, changes)
+    }
+}
+
 impl Config {
     pub(crate) fn apply_policy(
         &self,
@@ -255,10 +284,29 @@ impl Config {
         let balance = case.opening_cash.unwrap_or(self.opening_cash);
         if let Some(limit) = self.facility_limit.filter(|_| self.has_liquidity_policy()) {
             let (receipts, payments) = self.forecast_flows(case, decimal)?;
-            return self.policy_path(limit, balance, receipts, payments);
+            return self.policy_path(limit, balance, &receipts, payments);
         }
         let (receipts, payments) = self.forecast_flows(case, std::convert::identity)?;
         self.path(balance, receipts, payments)
+    }
+
+    pub(crate) fn discount_schedule(&self) -> Result<DiscountSchedule, String> {
+        let case = Scenario::default();
+        if let Some(limit) = self.facility_limit.filter(|_| self.has_liquidity_policy()) {
+            // Validate the original schedule, then reuse its exact net for each offer.
+            // Reported floats can lose postings or move a half-cent tie.
+            let (receipts, payments) = self.forecast_flows(&case, decimal)?;
+            let net = receipts.iter().zip(&payments).map(|(r, d)| r - d).collect();
+            let weekly = self.policy_path(limit, self.opening_cash, &receipts, payments)?;
+            return Ok(DiscountSchedule {
+                weekly,
+                exact_net: Some((limit, net)),
+            });
+        }
+        Ok(DiscountSchedule {
+            weekly: self.project(&case)?,
+            exact_net: None,
+        })
     }
 
     fn forecast_flows<T: AddAssign + Clone + Default>(
@@ -289,7 +337,7 @@ impl Config {
         &self,
         limit: f64,
         balance: f64,
-        receipts: Vec<BigDecimal>,
+        receipts: &[BigDecimal],
         payments: Vec<BigDecimal>,
     ) -> Result<Vec<Week>, String> {
         let none = std::collections::BTreeMap::new();
@@ -379,9 +427,9 @@ impl Config {
     ) -> Result<Vec<Week>, String> {
         if let Some(limit) = self.facility_limit {
             if self.has_liquidity_policy() {
-                // Discount and action projections supply adjusted weekly totals.
+                // Action projections supply adjusted weekly totals.
                 let (receipts, payments) = finite_decimals(receipts, payments)?;
-                return self.policy_path(limit, balance, receipts, payments);
+                return self.policy_path(limit, balance, &receipts, payments);
             }
             if self.has_debt() || self.facility_rate.is_some() {
                 return self.debt_path(limit, balance, receipts, payments);
