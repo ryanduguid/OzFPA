@@ -116,7 +116,6 @@ def _policy_frame(
         zip(incoming, outgoing, draws, repayments, strict=True), start=1,
     ):
         charge = drawn * rate
-        interest = float(drawn) * (cfg.facility_rate or 0.0) / 52
         opening = cash
         cash += receipt - payment + draw - repay - charge
         drawn += draw - repay
@@ -137,17 +136,15 @@ def _policy_frame(
         cash += auto_draw - auto_repay
         drawn += auto_draw - auto_repay
 
-        # Preserve the reported floating-point interest when it is the entire
-        # draw or deficit. Reported amounts never feed the following week.
-        drawn_now = interest if auto_draw == charge else float(auto_draw)
+        drawn_now = float(auto_draw)
         cols["facility_draws"].append(_reported(draw + auto_draw, "facility_draws") if draw else drawn_now)
         cols["facility_repayments"].append(_reported(repay + auto_repay, "facility_repayments"))
         if "facility_interest" in cols:
-            cols["facility_interest"].append(interest)
+            cols["facility_interest"].append(float(charge))
         cols["auto_draws"].append(drawn_now)
         cols["auto_repayments"].append(float(auto_repay))
         cols["net_cash"].append(_reported(cash - opening, "net_cash"))
-        cols["ending_cash"].append(0.0 - interest if cash == -charge else _reported(cash, "ending_cash"))
+        cols["ending_cash"].append(_reported(cash, "ending_cash"))
         cols["drawn_balance"].append(float(drawn))
         cols["available_facility"].append(float(cap - drawn))
         cols["headroom"].append(_reported(cash + cap - drawn, "headroom"))

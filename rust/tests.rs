@@ -595,6 +595,43 @@ facility_rate: {rate}"
 }
 
 #[test]
+fn reported_draws_and_deficits_use_the_same_charge_as_cash() {
+    for (debt, limit, rate, charge, draw, cash) in [
+        (1300.0, 1301.75, 0.07, 1.75, 1.75, 0.0),
+        (
+            5_200_000_000_000_000.0,
+            5_281_000_000_000_000.0,
+            0.81,
+            81_000_000_000_000.0,
+            81_000_000_000_000.0,
+            0.0,
+        ),
+        (18.50, 18.50, 0.52, 0.185, 0.0, -0.185),
+        (1300.0, 1301.74, 0.07, 1.75, 1.74, -0.01),
+    ] {
+        let yaml = format!(
+            "weeks: 1
+opening_cash: 0
+min_cash: 0
+auto_draw: true
+opening_drawn: {debt}
+facility_limit: {limit}
+facility_rate: {rate}"
+        );
+        let result = cash13(&yaml, None).expect("valid credit limit");
+        let week = &result.weekly[0];
+        assert_eq!(week.auto_draws, Some(draw), "{yaml}");
+        assert_eq!(week.facility_draws, Some(draw));
+        assert_eq!(week.facility_interest, Some(charge));
+        assert_eq!(week.drawn_balance, Some(limit));
+        assert_eq!(week.available_facility, Some(0.0));
+        assert_eq!(week.ending_cash, cash);
+        assert_eq!(week.net_cash, cash);
+        assert_eq!(week.headroom, Some(cash));
+    }
+}
+
+#[test]
 fn facility_interest_respects_the_cap_and_sweep_threshold() {
     // The $0.015 charge leaves a $0.005 surplus on the two-cent receipt.
     for (receipt, limit, draw, sweep) in [
@@ -712,9 +749,9 @@ facility_repayments: [{name: Principal, amount: 4.55, start_week: 1}]";
     let payment = "opening_cash: 3000.20
 disbursements: [{name: Cost, amount: 2000.70, start_week: 1}]";
     let capped = "opening_cash: 1000\nopening_drawn: 1.50";
-    for (setup, rate, limit, first_draw, principal, next_draw) in [
-        (repayment, 0.40, 10.0, 0.0, 0.65, 0.0),
-        (payment, 0.52, 10.0, 0.50, 0.50, 0.0),
+    for (setup, rate, limit, first_draw, principal, next_draw, interest) in [
+        (repayment, 0.40, 10.0, 0.0, 0.65, 0.0, 0.005),
+        (payment, 0.52, 10.0, 0.50, 0.50, 0.0, 0.005),
         (
             payment,
             0.5200000001,
@@ -722,10 +759,19 @@ disbursements: [{name: Cost, amount: 2000.70, start_week: 1}]";
             0.50,
             0.50,
             0.5200000001 / 104.0,
+            5_200_000_001.0 / 1_040_000_000_000.0,
         ),
-        (capped, 0.52, 1.52, 0.015, 1.515, 0.0),
-        (capped, 0.52, 1.5199999999, 0.015, 1.515, 0.0),
-        (capped, 0.52, 1.5200000001, 0.015, 1.515, 0.0050000001),
+        (capped, 0.52, 1.52, 0.015, 1.515, 0.0, 0.01515),
+        (capped, 0.52, 1.5199999999, 0.015, 1.515, 0.0, 0.01515),
+        (
+            capped,
+            0.52,
+            1.5200000001,
+            0.015,
+            1.515,
+            0.0050000001,
+            0.01515,
+        ),
     ] {
         let yaml = format!(
             "{setup}
@@ -747,11 +793,7 @@ facility_rate: {rate}"
         );
         assert_eq!(first.ending_cash, 1000.0, "{yaml}");
         assert_eq!(first.drawn_balance, Some(principal), "{yaml}");
-        assert_eq!(
-            second.facility_interest,
-            Some(principal * rate / 52.0),
-            "{yaml}"
-        );
+        assert_eq!(second.facility_interest, Some(interest), "{yaml}");
     }
 }
 

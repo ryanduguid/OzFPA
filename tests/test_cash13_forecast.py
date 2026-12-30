@@ -1,4 +1,5 @@
 from datetime import date
+from fractions import Fraction
 
 import pandas as pd
 import pytest
@@ -87,6 +88,28 @@ def test_auto_draw_keeps_unrounded_interest_at_the_cash_floor(floor, opening, ra
 
 
 @pytest.mark.parametrize(
+    "debt, limit, rate, charge, draw, cash",
+    [
+        (1300, 1301.75, 0.07, 1.75, 1.75, 0),
+        (5_200_000_000_000_000, 5_281_000_000_000_000, 0.81, 81_000_000_000_000, 81_000_000_000_000, 0),
+        (18.50, 18.50, 0.52, 0.185, 0, -0.185),
+        (1300, 1301.74, 0.07, 1.75, 1.74, -0.01),
+    ],
+)
+def test_reported_draws_and_deficits_use_the_same_charge_as_cash(debt, limit, rate, charge, draw, cash):
+    cfg = Cash13Config(
+        weeks=1, opening_cash=0, min_cash=0, auto_draw=True,
+        opening_drawn=debt, facility_limit=limit, facility_rate=rate,
+    )
+    week = cash13_forecast(cfg).loc[1]
+    assert week["auto_draws"] == week["facility_draws"] == draw
+    assert week["facility_interest"] == charge
+    assert week["drawn_balance"] == limit
+    assert week["available_facility"] == 0
+    assert week["ending_cash"] == week["net_cash"] == week["headroom"] == cash
+
+
+@pytest.mark.parametrize(
     "receipt, limit, draw, sweep",
     [(0, 1.51, 0.01, 0), (0.02, 10, 0, 0), (0.03, 10, 0, 0.015)],
 )
@@ -150,7 +173,8 @@ def test_week_two_uses_carried_cash_principal_and_capacity(
     assert forecast.at[1, "auto_draws"] == pytest.approx(first_draw, abs=1e-15)
     assert forecast.at[1, "ending_cash"] == 1000
     assert forecast.at[1, "drawn_balance"] == principal
-    assert forecast.at[2, "facility_interest"] == principal * rate / 52
+    interest = Fraction(str(principal)) * Fraction(str(rate)) / 52
+    assert forecast.at[2, "facility_interest"] == float(interest)
 
 
 def test_cumulative_interest_waits_until_the_week_after_a_half_cent():

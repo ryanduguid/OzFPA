@@ -143,8 +143,6 @@ impl Config {
             // Carry both balances over a common denominator of 52^week.
             // Dividing earlier would round recurring interest before the next decision.
             let charge = &drawn * &rate;
-            let interest =
-                reported(&drawn, &scale) * self.facility_rate.unwrap_or(0.0) / 52.0 + 0.0;
             scale *= 52;
             let opening = &cash * 52;
             let delta = (&draws[i] - &repayments[i]) * &scale;
@@ -181,13 +179,7 @@ impl Config {
             cash += &movement;
             drawn += &movement;
 
-            // Preserve the floating-point interest when it covers the entire
-            // draw or deficit. Reported values never enter the next calculation.
-            let auto_draw = if draw == charge {
-                interest
-            } else {
-                reported(&draw, &scale)
-            };
+            let auto_draw = reported(&draw, &scale);
             let available = cap - &drawn;
             let headroom = reported(&(&cash + &available), &scale);
             let row = Week {
@@ -200,15 +192,11 @@ impl Config {
                     reported(&(&draws[i] * &scale + draw), &scale)
                 }),
                 facility_repayments: Some(reported(&(&repayments[i] * &scale + &repay), &scale)),
-                facility_interest: self.facility_rate.map(|_| interest),
+                facility_interest: self.facility_rate.map(|_| reported(&charge, &scale)),
                 auto_draws: Some(auto_draw),
                 auto_repayments: Some(reported(&repay, &scale)),
                 net_cash: reported(&(&cash - opening), &scale),
-                ending_cash: if cash == -charge {
-                    0.0 - interest
-                } else {
-                    reported(&cash, &scale)
-                },
+                ending_cash: reported(&cash, &scale),
                 drawn_balance: Some(reported(&drawn, &scale)),
                 available_facility: Some(reported(&available, &scale)),
                 headroom: Some(headroom),
