@@ -7,7 +7,7 @@ The distribution is `au-fpa-pack`; `pyfpa` and `openfpa` remain the import and C
 
 Mandatory licence and attribution: Ryan Duguid's original work is **Copyright 2026 Ryan Duguid (`https://github.com/ryanduguid`)**, licensed under the Apache License, Version 2.0 (`LICENSE` and `NOTICE`). Portions from `openfpa` by Guiderail remain under the MIT License (`NOTICE`).
 
-When redistributing copies or derivative works of code from this repository, comply with Apache-2.0 sections 4(a) to 4(d) and the MIT terms unless the relevant copyright holder grants separate written permission:
+Apache-2.0 sections 4(a) to 4(d) and the MIT terms apply to every redistribution of a copy or derivative work, unless the relevant copyright holder grants separate written permission:
 
 1. Provide a copy of `LICENSE` (Apache-2.0 section 4(a)) and preserve Guiderail's MIT copyright and permission notice.
 2. Carry prominent notices stating that you changed any modified files (section 4(b)).
