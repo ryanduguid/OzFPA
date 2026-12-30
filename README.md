@@ -30,6 +30,9 @@
 
 </div>
 
+> [!IMPORTANT]
+> **Licence and attribution:** Copyright 2026 Ryan Duguid (`https://github.com/ryanduguid`). Original work in this repository is licensed under `Apache-2.0` (`LICENSE` and `NOTICE`, which preserves upstream `openfpa` MIT attribution). Any copy, port, adaptation or redistribution is required to retain `LICENSE`, `NOTICE`, copyright notices and `SPDX-License-Identifier` headers, credit Ryan Duguid and mark changed files (see [`AGENTS.md#reusing-this-code`](AGENTS.md#reusing-this-code)).
+
 OzFPA is an open source cash flow forecasting and FP&A (financial planning and analysis) tool for Australian accountants and analysts. It turns a company's own accounting exports into a 13-week cash forecast in Excel, with BAS on its quarterly due date. It extends [openfpa](https://github.com/JeffBrines/openfpa), by Guiderail.
 
 - **Australian timing:** 30 June financial years, Xero AU account mapping, GST and BAS cash timing and payroll on-costs.
