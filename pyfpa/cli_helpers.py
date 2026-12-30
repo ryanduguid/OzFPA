@@ -4,13 +4,12 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
-import yaml
-from pydantic import BaseModel
+if TYPE_CHECKING:  # pragma: no cover
+    from pydantic import BaseModel
 
-from pyfpa.memory.workspace import Workspace
-from pyfpa.memory.workspace_writes import Directory
+    from pyfpa.memory.workspace_writes import Directory
 
 
 def _read_registry[Registry: BaseModel](memory: Directory, path: Path, schema: type[Registry]) -> Registry:
@@ -23,6 +22,8 @@ def _read_registry[Registry: BaseModel](memory: Directory, path: Path, schema: t
 
 
 def _parse_registry[Registry: BaseModel](text: str | None, schema: type[Registry]) -> Registry:
+    import yaml
+
     data = yaml.safe_load(text or "")
     return schema.model_validate({} if data is None else data)
 
@@ -95,6 +96,8 @@ def _root(path: str) -> Path:
 
 def _require_initialized(command: str, args: Any, action: str) -> int | None:
     """Return a failure result unless the company workspace already exists."""
+    from pyfpa.memory.workspace import Workspace
+
     workspace = Workspace.open(args.path)
     if workspace.initialized:
         return None

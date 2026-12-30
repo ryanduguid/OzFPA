@@ -44,17 +44,30 @@ def _get_by_path(data: dict[str, Any], path: str) -> float | None:
         return None
 
 
-def client_driver_value(client: ClientRef, driver: str) -> float | None:
-    """The best-snapshot value for `driver`, overridden by an applied parametric
-    correction on that exact path if one exists."""
+def _load_client_drivers(client: ClientRef) -> tuple[dict[str, Any], dict[str, float]] | None:
+    """Return `(assumptions, applied_overrides)` for `client`, or None without a scored snapshot."""
     snap = best_snapshot(client.path)
     if snap is None:
         return None
     workspace = Workspace.open(client.path)
+    overrides: dict[str, float] = {}
     for c in load_corrections(workspace.memory / "corrections"):
-        if c.status == "applied" and c.type == "parametric" and c.override and c.override.path == driver:
-            return c.override.value
-    return _get_by_path(snap.assumptions, driver)
+        if c.status == "applied" and c.type == "parametric" and c.override:
+            overrides.setdefault(c.override.path, c.override.value)
+    return snap.assumptions, overrides
+
+
+def _driver_value(assumptions: dict[str, Any], overrides: dict[str, float], driver: str) -> float | None:
+    return overrides[driver] if driver in overrides else _get_by_path(assumptions, driver)
+
+
+def client_driver_value(client: ClientRef, driver: str) -> float | None:
+    """The best-snapshot value for `driver`, overridden by an applied parametric
+    correction on that exact path if one exists."""
+    loaded = _load_client_drivers(client)
+    if loaded is None:
+        return None
+    return _driver_value(loaded[0], loaded[1], driver)
 
 
 def mine_priors(portfolio: Portfolio, business_type: str, *,
@@ -65,9 +78,14 @@ def mine_priors(portfolio: Portfolio, business_type: str, *,
     Discovery only. A candidate is not promotable until a practitioner records a
     `PromotionApproval` for its digest; see `pyfpa.portfolio.approval`."""
     clients = clients_of_type(portfolio, business_type)
+    loaded = [(c, ctx) for c in clients if (ctx := _load_client_drivers(c)) is not None]
     out: list[PriorCandidate] = []
     for driver in MINEABLE_DRIVERS:
-        present = [(c, v) for c in clients if (v := client_driver_value(c, driver)) is not None]
+        present = [
+            (c, v)
+            for c, (assumptions, overrides) in loaded
+            if (v := _driver_value(assumptions, overrides, driver)) is not None
+        ]
         if len(present) < min_support:
             continue
         values = [v for _, v in present]
