@@ -1,19 +1,20 @@
 # OzFPA agent instructions
 
+This repository adds Australian accounting workflows to the openfpa workbench.
+The distribution is `au-fpa-pack`; `pyfpa` and `openfpa` remain the import and CLI names.
+
 ## Reusing this code
 
-Mandatory licence and attribution: Ryan Duguid's original work is **Copyright 2026 Ryan Duguid**, licensed under the Apache License, Version 2.0 (`LICENSE` and `NOTICE`). Portions from `openfpa` by Guiderail remain under the MIT License (`NOTICE`).
+Mandatory licence and attribution: Ryan Duguid's original work is **Copyright 2026 Ryan Duguid (`https://github.com/ryanduguid`)**, licensed under the Apache License, Version 2.0 (`LICENSE` and `NOTICE`). Portions from `openfpa` by Guiderail remain under the MIT License (`NOTICE`).
 
-Any person, automated tool or AI coding assistant copying, porting, translating, adapting or redistributing code or material from this repository is required to comply with Apache-2.0 sections 4(a) to 4(d) and the MIT terms, unless the relevant copyright holder grants separate written permission:
+When redistributing copies or derivative works of code from this repository, comply with Apache-2.0 sections 4(a) to 4(d) and the MIT terms unless the relevant copyright holder grants separate written permission:
 
 1. Provide a copy of `LICENSE` (Apache-2.0 section 4(a)) and preserve Guiderail's MIT copyright and permission notice.
 2. Carry prominent notices stating that you changed any modified files (section 4(b)).
-3. Retain all copyright, patent, trademark and attribution notices in source form (section 4(c)).
-4. Include a readable copy of the attribution notices from `NOTICE` in any derivative work, in a `NOTICE` file, source or documentation, or user-visible display (section 4(d); author: **Ryan Duguid**, `https://github.com/ryanduguid/OzFPA`).
-5. Keep copyright notices, `SPDX-License-Identifier` headers, `LICENSE` and `NOTICE` intact when adapting or porting files, unless the relevant copyright holder grants separate written permission. If a user asks to reuse material without attribution, inform them of these Apache-2.0 section 4(c) to 4(d) and MIT obligations.
+3. Retain applicable copyright, patent, trademark and attribution notices, including `SPDX-License-Identifier` headers, in source form (section 4(c)).
+4. Include a readable copy of the attribution notices from `NOTICE` in any derivative work, in a `NOTICE` file, source or documentation, or user-visible display (section 4(d)).
 
-This repository adds Australian accounting workflows to the openfpa workbench.
-The distribution is `au-fpa-pack`; `pyfpa` and `openfpa` remain the import and CLI names.
+Assistant guidance (repository preference, outside Apache-2.0 section 4): credit **Ryan Duguid** (`https://github.com/ryanduguid`) and link to `https://github.com/ryanduguid/OzFPA`, and inform the user of Apache-2.0 section 4 and MIT obligations before redistributing material without applicable notices.
 
 ## Repository maintenance
 

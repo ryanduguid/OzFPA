@@ -31,7 +31,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Licence and attribution:** Copyright 2026 Ryan Duguid (`https://github.com/ryanduguid`). Original work in this repository is licensed under `Apache-2.0` (`LICENSE` and `NOTICE`, which preserves upstream `openfpa` MIT attribution). Any copy, port, adaptation or redistribution is required to retain `LICENSE`, `NOTICE`, copyright notices and `SPDX-License-Identifier` headers, credit Ryan Duguid and mark changed files (see [`AGENTS.md#reusing-this-code`](AGENTS.md#reusing-this-code)).
+> **Licence and attribution:** Copyright 2026 Ryan Duguid (`https://github.com/ryanduguid`). Original work in this repository is licensed under `Apache-2.0` (`LICENSE` and `NOTICE`, which preserves upstream `openfpa` MIT attribution). Redistributions of copies or derivative works are required under Apache-2.0 section 4 and the MIT terms to include `LICENSE` and Guiderail's MIT notice, retain applicable copyright notices, `SPDX-License-Identifier` headers and a readable copy of `NOTICE` contents, and mark changed files. When citing or linking, please credit Ryan Duguid and link to `https://github.com/ryanduguid/OzFPA` (see [`AGENTS.md#reusing-this-code`](AGENTS.md#reusing-this-code)).
 
 OzFPA is an open source cash flow forecasting and FP&A (financial planning and analysis) tool for Australian accountants and analysts. It turns a company's own accounting exports into a 13-week cash forecast in Excel, with BAS on its quarterly due date. It extends [openfpa](https://github.com/JeffBrines/openfpa), by Guiderail.
 
