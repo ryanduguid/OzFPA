@@ -560,6 +560,299 @@ facility_repayments: [{name: Repay, amount: 200, start_week: 2}]";
 }
 
 #[test]
+fn auto_draw_keeps_unrounded_interest_at_the_cash_floor() {
+    for floor in [0.0, 3000.0, 1_000_000.0, 1_000_000_000.0] {
+        for (opening, rate, closing) in [
+            (0.49, 0.52, 0.49),
+            (0.50, 0.5199999999, 0.50),
+            (0.50, 0.52, 0.50),
+            (0.50, 0.5200000001, 0.50 + 0.5200000001 / 104.0),
+            (0.51, 0.52, 0.5151),
+            (946.50, 0.52, 955.965),
+            (947.50, 0.52, 956.975),
+        ] {
+            let yaml = format!(
+                "weeks: 1
+opening_cash: {floor}
+min_cash: {floor}
+auto_draw: true
+opening_drawn: {opening}
+facility_limit: 5100
+facility_rate: {rate}"
+            );
+            let result = cash13(&yaml, None).unwrap();
+            let week = &result.weekly[0];
+            let interest = week.facility_interest.unwrap();
+            let draw = opening != closing;
+            assert_eq!(week.drawn_balance, Some(closing), "{yaml}");
+            assert_eq!(week.auto_draws, Some(if draw { interest } else { 0.0 }));
+            assert_eq!(
+                week.ending_cash,
+                if draw { floor } else { floor - interest }
+            );
+        }
+    }
+}
+
+#[test]
+fn reported_draws_and_deficits_use_the_same_charge_as_cash() {
+    for (debt, limit, rate, charge, draw, cash) in [
+        (1300.0, 1301.75, 0.07, 1.75, 1.75, 0.0),
+        (
+            5_200_000_000_000_000.0,
+            5_281_000_000_000_000.0,
+            0.81,
+            81_000_000_000_000.0,
+            81_000_000_000_000.0,
+            0.0,
+        ),
+        (18.50, 18.50, 0.52, 0.185, 0.0, -0.185),
+        (1300.0, 1301.74, 0.07, 1.75, 1.74, -0.01),
+    ] {
+        let yaml = format!(
+            "weeks: 1
+opening_cash: 0
+min_cash: 0
+auto_draw: true
+opening_drawn: {debt}
+facility_limit: {limit}
+facility_rate: {rate}"
+        );
+        let result = cash13(&yaml, None).expect("valid credit limit");
+        let week = &result.weekly[0];
+        assert_eq!(week.auto_draws, Some(draw), "{yaml}");
+        assert_eq!(week.facility_draws, Some(draw));
+        assert_eq!(week.facility_interest, Some(charge));
+        assert_eq!(week.drawn_balance, Some(limit));
+        assert_eq!(week.available_facility, Some(0.0));
+        assert_eq!(week.ending_cash, cash);
+        assert_eq!(week.net_cash, cash);
+        assert_eq!(week.headroom, Some(cash));
+    }
+}
+
+#[test]
+fn facility_interest_respects_the_cap_and_sweep_threshold() {
+    // The $0.015 charge leaves a $0.005 surplus on the two-cent receipt.
+    for (receipt, limit, draw, sweep) in [
+        (0.0, 1.51, 0.01, 0.0),
+        (0.02, 10.0, 0.0, 0.0),
+        (0.03, 10.0, 0.0, 0.015),
+    ] {
+        let yaml = format!(
+            "weeks: 1
+opening_cash: 3000
+min_cash: 3000
+auto_draw: true
+sweep_surplus: true
+opening_drawn: 1.50
+facility_limit: {limit}
+facility_rate: 0.52
+receipts: [{{name: Payment, amount: {receipt}, start_week: 1}}]"
+        );
+        let result = cash13(&yaml, None).unwrap();
+        let week = &result.weekly[0];
+        assert!((week.auto_draws.unwrap() - draw).abs() < 1e-15);
+        assert!((week.auto_repayments.unwrap() - sweep).abs() < 1e-15);
+        assert_eq!(week.drawn_balance, Some(1.50 + draw - sweep));
+        assert_eq!(week.ending_cash, 3000.0 + (receipt - 0.015 + draw - sweep));
+    }
+}
+
+#[test]
+fn split_receipts_preserve_half_cent_ties() {
+    for (opening, second, next_draw) in [(29.50, 0.20, 0.29), (80.50, 0.70, 0.81)] {
+        let yaml = format!(
+            "weeks: 2
+opening_cash: 3000
+min_cash: 3000
+opening_drawn: {opening}
+facility_limit: 100
+facility_rate: 0.52
+auto_draw: true
+sweep_surplus: true
+receipts:
+  - {{name: First, amount: 0.10, start_week: 1}}
+  - {{name: Second, amount: {second}, start_week: 1}}"
+        );
+        let result = cash13(&yaml, None).unwrap();
+        let week = &result.weekly[0];
+        assert_eq!(week.auto_draws, Some(0.0));
+        assert_eq!(week.auto_repayments, Some(0.0));
+        assert_eq!(week.drawn_balance, Some(opening));
+        assert_eq!(result.weekly[1].receipts, 0.0);
+        assert!((result.weekly[1].auto_draws.unwrap() - next_draw).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn action_forecasts_reject_overflow_before_converting_policy_totals() {
+    for side in ["receipts", "disbursements"] {
+        let yaml = format!(
+            "forecast:
+  window_start: 2026-07-06
+  weeks: 2
+  opening_cash: 0
+  facility_limit: 100
+  min_cash: 0
+  auto_draw: true
+  {side}:
+    - {{name: A, amount: 1e308, start_week: 2}}
+    - {{name: B, amount: 1e308, start_week: 2}}
+receivables: []
+payables: []"
+        );
+        assert_eq!(
+            risk_week_actions(&yaml).unwrap_err(),
+            "non-finite projection in week 2"
+        );
+        let finite = yaml.replace("1e308", "8e307");
+        assert!(risk_week_actions(&finite).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn borrowing_base_keeps_draw_and_sweep_independent() {
+    use au_fpa_pack::{BorrowingBaseConfig, borrowing_base_forecast, load_cash13_config};
+
+    let base = BorrowingBaseConfig {
+        inventory_advance_rate: 0.5,
+        ..Default::default()
+    };
+    for (policy, draw, repay) in [("auto_draw", 10.0, 0.0), ("sweep_surplus", 0.0, 15.0)] {
+        let yaml = format!(
+            "window_start: 2026-07-06
+weeks: 2
+opening_cash: 90
+min_cash: 100
+opening_drawn: 20
+facility_limit: 100
+headroom_buffer: 5
+{policy}: true
+receipts: [{{name: Sale, amount: 30, start_week: 2}}]"
+        );
+        let cfg = load_cash13_config(&yaml).unwrap();
+        let rows = borrowing_base_forecast(&cfg, &[], &base, Some(&[200.0; 2])).unwrap();
+        assert_eq!(rows[0].facility_draws, draw);
+        assert_eq!(rows[1].facility_repayments, repay);
+        assert_eq!(rows[1].drawn_balance, 20.0 + draw - repay);
+        assert_eq!(rows[1].ending_cash, 120.0 + draw - repay);
+    }
+}
+
+#[test]
+fn week_two_uses_carried_cash_principal_and_capacity() {
+    let repayment = "opening_cash: 1000
+opening_drawn: 5.20
+receipts: [{name: Sale, amount: 4.59, start_week: 1}]
+facility_repayments: [{name: Principal, amount: 4.55, start_week: 1}]";
+    let payment = "opening_cash: 3000.20
+disbursements: [{name: Cost, amount: 2000.70, start_week: 1}]";
+    let capped = "opening_cash: 1000\nopening_drawn: 1.50";
+    for (setup, rate, limit, first_draw, principal, next_draw, interest) in [
+        (repayment, 0.40, 10.0, 0.0, 0.65, 0.0, 0.005),
+        (payment, 0.52, 10.0, 0.50, 0.50, 0.0, 0.005),
+        (
+            payment,
+            0.5200000001,
+            10.0,
+            0.50,
+            0.50,
+            0.5200000001 / 104.0,
+            5_200_000_001.0 / 1_040_000_000_000.0,
+        ),
+        (capped, 0.52, 1.52, 0.015, 1.515, 0.0, 0.01515),
+        (capped, 0.52, 1.5199999999, 0.015, 1.515, 0.0, 0.01515),
+        (
+            capped,
+            0.52,
+            1.5200000001,
+            0.015,
+            1.515,
+            0.0050000001,
+            0.01515,
+        ),
+    ] {
+        let yaml = format!(
+            "{setup}
+weeks: 2
+min_cash: 1000
+auto_draw: true
+facility_limit: {limit}
+facility_rate: {rate}"
+        );
+        let result = cash13(&yaml, None).expect("valid two-week forecast");
+        let (first, second) = (&result.weekly[0], &result.weekly[1]);
+        assert!(
+            (second.auto_draws.expect("auto draw") - next_draw).abs() < 1e-15,
+            "{yaml}"
+        );
+        assert!(
+            (first.auto_draws.expect("auto draw") - first_draw).abs() < 1e-15,
+            "{yaml}"
+        );
+        assert_eq!(first.ending_cash, 1000.0, "{yaml}");
+        assert_eq!(first.drawn_balance, Some(principal), "{yaml}");
+        assert_eq!(second.facility_interest, Some(interest), "{yaml}");
+    }
+}
+
+#[test]
+fn cumulative_interest_waits_until_the_week_after_a_half_cent() {
+    // Thirteen charges of 1/2600 reach exactly half a cent.
+    let yaml = "weeks: 14
+opening_cash: 1
+min_cash: 1
+auto_draw: true
+opening_drawn: 1
+facility_limit: 2
+facility_rate: 0.02";
+    let result = cash13(yaml, None).expect("valid fourteen-week forecast");
+    for row in &result.weekly[..13] {
+        assert_eq!(row.auto_draws, Some(0.0), "week {}", row.week);
+    }
+    assert_eq!(result.weekly[12].ending_cash, 0.995);
+    let draw = result.weekly[13].auto_draws.expect("auto draw");
+    assert!((draw - 14.0 / 2600.0).abs() < 1e-15, "week 14 draw {draw}");
+    assert_eq!(result.weekly[13].ending_cash, 1.0);
+}
+
+#[test]
+fn sweep_clips_to_exact_debt_after_scheduled_repayment() {
+    for (debt, sweep, closing) in [(1.03, 0.0, 0.005), (1.0300000001, 0.0050000001, 0.0)] {
+        let yaml = format!(
+            "weeks: 2
+opening_cash: 1
+min_cash: 1
+opening_drawn: {debt}
+sweep_surplus: true
+facility_limit: 2
+facility_rate: 0.52
+headroom_buffer: 0.10
+facility_repayments: [{{name: Principal, amount: 1.025, start_week: 1}}]
+receipts: [{{name: Sale, amount: 2, start_week: 2}}]"
+        );
+        let result = cash13(&yaml, None).expect("valid sweep forecast");
+        assert_eq!(result.weekly[0].auto_repayments, Some(0.0));
+        let paid = result.weekly[1].auto_repayments.expect("auto repayment");
+        assert!((paid - sweep).abs() < 1e-15, "{yaml}");
+        assert_eq!(result.weekly[1].drawn_balance, Some(closing), "{yaml}");
+    }
+}
+
+#[test]
+fn half_cent_cash_shortfall_remains_visible_without_a_draw() {
+    let yaml = "weeks: 1
+opening_cash: 0.995
+min_cash: 1
+auto_draw: true
+facility_limit: 2";
+    let result = cash13(yaml, None).expect("valid half-cent forecast");
+    assert_eq!(result.weekly[0].auto_draws, Some(0.0));
+    assert_eq!(result.weekly[0].ending_cash, 0.995);
+}
+
+#[test]
 fn facility_rate_deducts_weekly_interest_and_validates_bounds() {
     let yaml = "opening_cash: 100
 weeks: 2

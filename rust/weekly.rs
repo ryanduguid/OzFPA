@@ -1,5 +1,6 @@
 //! Single weekly flows and scenarios for callers that need the adjusted inputs.
 use std::collections::BTreeMap;
+use std::ops::AddAssign;
 
 use jiff::civil::Date;
 
@@ -47,15 +48,33 @@ pub(crate) fn totals(
     additions: &[Flow],
     extras: &BTreeMap<usize, f64>,
 ) -> Result<Vec<f64>, String> {
-    let mut amounts = vec![0.0; cfg.weeks];
+    sum_flows(
+        cfg,
+        base,
+        changes,
+        additions,
+        extras,
+        std::convert::identity,
+    )
+}
+
+pub(crate) fn sum_flows<T: AddAssign + Clone + Default>(
+    cfg: &Config,
+    base: &[Flow],
+    changes: &[Change],
+    additions: &[Flow],
+    extras: &BTreeMap<usize, f64>,
+    convert: fn(f64) -> T,
+) -> Result<Vec<T>, String> {
+    let mut amounts = vec![T::default(); cfg.weeks];
     visit_flows(base, changes, additions, |flow, change| {
         flow.post(cfg.window_start, change, cfg.weeks, |i, amount| {
-            amounts[i] += amount
+            amounts[i] += convert(amount)
         })
     })?;
     for (&week, &amount) in extras {
         extra(cfg.weeks, week, amount)?;
-        amounts[week - 1] += amount;
+        amounts[week - 1] += convert(amount);
     }
     Ok(amounts)
 }
