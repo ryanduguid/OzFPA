@@ -11,16 +11,16 @@
 
 [![tests](https://github.com/ryanduguid/OzFPA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/ci.yml)
 [![Codecov](https://codecov.io/gh/ryanduguid/OzFPA/graph/badge.svg)](https://codecov.io/gh/ryanduguid/OzFPA)
-[![Mutation score (AU calendar cases)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fryanduguid%2FOzFPA%2Fmain%2F.github%2Fmutation-score%2Fbadge.json)](.github/mutation-score/report.md)
+[![Mutation score (AU calendar cases)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fryanduguid%2FOzFPA%2Fmain%2F.github%2Fmutation-score%2Fbadge.json)](.github/mutation-score/report.md)<br>
 [![SonarCloud](https://sonarcloud.io/api/project_badges/measure?project=ryanduguid_au-fpa-pack&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ryanduguid_au-fpa-pack)
-[![Codacy code quality](https://app.codacy.com/project/badge/Grade/04c98b58f66e4339b598720a05aa6bc7)](https://app.codacy.com/gh/ryanduguid/OzFPA/dashboard)<br>
+[![Codacy code quality](https://app.codacy.com/project/badge/Grade/04c98b58f66e4339b598720a05aa6bc7)](https://app.codacy.com/gh/ryanduguid/OzFPA/dashboard)
+[![CodeQL](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml)
+[![dependency status](https://deps.rs/repo/github/ryanduguid/OzFPA/status.svg)](https://deps.rs/repo/github/ryanduguid/OzFPA)<br>
 [![SLSA build provenance](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/slsa.svg)](https://github.com/ryanduguid/OzFPA/attestations)
 [![OpenSSF Scorecard](https://raw.githubusercontent.com/ryanduguid/.github/badges/ryanduguid/OzFPA.svg)](https://scorecard.dev/viewer/?uri=github.com/ryanduguid/OzFPA)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15426/badge)](https://www.bestpractices.dev/projects/15426)
-[![CodeQL](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ryanduguid/OzFPA/actions/workflows/codeql.yml)
 [![VirusTotal](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/virustotal.svg)](https://github.com/ryanduguid/OzFPA/releases/latest)
-[![Socket Badge](https://socket.dev/api/badge/pypi/package/au-fpa-pack)](https://socket.dev/pypi/package/au-fpa-pack)
-[![dependency status](https://deps.rs/repo/github/ryanduguid/OzFPA/status.svg)](https://deps.rs/repo/github/ryanduguid/OzFPA)<br>
+[![Socket Badge](https://socket.dev/api/badge/pypi/package/au-fpa-pack)](https://socket.dev/pypi/package/au-fpa-pack)<br>
 [![PyPI](https://badgen.net/pypi/v/au-fpa-pack?label=pypi&color=66023C&labelColor=000000)](https://pypi.org/project/au-fpa-pack/)
 [![python: 3.14+](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/python.svg)](https://www.python.org/)
 [![licence: Apache-2.0](https://raw.githubusercontent.com/ryanduguid/OzFPA/main/.github/assets/badges/licence.svg)](LICENSE)
