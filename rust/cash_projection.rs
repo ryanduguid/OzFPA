@@ -45,6 +45,172 @@ impl Week {
     }
 }
 
+struct PolicyParams {
+    rate: BigDecimal,
+    floor: BigDecimal,
+    keep: BigDecimal,
+    limit: BigDecimal,
+    covenant_floor: Option<f64>,
+    auto_draw: bool,
+    sweep_surplus: bool,
+    has_rate: bool,
+}
+
+struct PolicyState {
+    cash: BigDecimal,
+    drawn: BigDecimal,
+    scale: BigDecimal,
+}
+
+struct PolicyFlows<'a> {
+    receipt: &'a BigDecimal,
+    payment: &'a BigDecimal,
+    draw: &'a BigDecimal,
+    repay: &'a BigDecimal,
+}
+
+fn clamp_drawn(
+    drawn: BigDecimal,
+    cap: &BigDecimal,
+    half_cent: &BigDecimal,
+    week: usize,
+) -> Result<BigDecimal, String> {
+    if drawn < -half_cent {
+        return Err(format!(
+            "facility repayments exceed drawn balance in week {week}"
+        ));
+    }
+    if drawn > cap + half_cent {
+        return Err(format!(
+            "facility draws exceed facility_limit in week {week}"
+        ));
+    }
+    Ok(drawn.clamp(BigDecimal::zero(), cap.clone()))
+}
+
+fn finite_decimals(
+    receipts: Vec<f64>,
+    payments: Vec<f64>,
+) -> Result<(Vec<BigDecimal>, Vec<BigDecimal>), String> {
+    for (i, (r, d)) in receipts.iter().zip(&payments).enumerate() {
+        if !r.is_finite() || !d.is_finite() {
+            return Err(format!("non-finite projection in week {}", i + 1));
+        }
+    }
+    Ok((
+        receipts.into_iter().map(decimal).collect(),
+        payments.into_iter().map(decimal).collect(),
+    ))
+}
+
+struct PolicyWeekTotals {
+    opening: BigDecimal,
+    charge: BigDecimal,
+    cap: BigDecimal,
+    draw: BigDecimal,
+    repay: BigDecimal,
+}
+
+impl PolicyParams {
+    fn adjust_liquidity(
+        &self,
+        state: &mut PolicyState,
+        cap: &BigDecimal,
+        half_cent: &BigDecimal,
+    ) -> (BigDecimal, BigDecimal) {
+        // Clip first. Exactly half a cent rounds to even (zero).
+        let raw_draw = (&self.floor * &state.scale - &state.cash).min(cap - &state.drawn);
+        let raw_repay = (&state.cash - &self.keep * &state.scale).min(state.drawn.clone());
+        let draw = if self.auto_draw && raw_draw > *half_cent {
+            raw_draw
+        } else {
+            BigDecimal::zero()
+        };
+        let repay = if self.sweep_surplus && raw_repay > *half_cent {
+            raw_repay
+        } else {
+            BigDecimal::zero()
+        };
+        let movement = &draw - &repay;
+        state.cash += &movement;
+        state.drawn += &movement;
+        (draw, repay)
+    }
+
+    fn week_row(
+        &self,
+        week: usize,
+        flows: PolicyFlows<'_>,
+        state: &PolicyState,
+        totals: PolicyWeekTotals,
+    ) -> Result<Week, String> {
+        let auto_draw = reported(&totals.draw, &state.scale);
+        let available = totals.cap - &state.drawn;
+        let headroom = reported(&(&state.cash + &available), &state.scale);
+        let facility_repayments =
+            reported(&(flows.repay * &state.scale + &totals.repay), &state.scale);
+        Week {
+            week,
+            receipts: amount(flows.receipt),
+            disbursements: amount(flows.payment),
+            facility_draws: Some(if flows.draw.is_zero() {
+                auto_draw
+            } else {
+                reported(&(flows.draw * &state.scale + totals.draw), &state.scale)
+            }),
+            facility_repayments: Some(facility_repayments),
+            facility_interest: self
+                .has_rate
+                .then(|| reported(&totals.charge, &state.scale)),
+            auto_draws: Some(auto_draw),
+            auto_repayments: Some(reported(&totals.repay, &state.scale)),
+            net_cash: reported(&(&state.cash - totals.opening), &state.scale),
+            ending_cash: reported(&state.cash, &state.scale),
+            drawn_balance: Some(reported(&state.drawn, &state.scale)),
+            available_facility: Some(reported(&available, &state.scale)),
+            headroom: Some(headroom),
+            min_liquidity_breach: self.covenant_floor.map(|f| cent_round(headroom) < f),
+        }
+        .checked()
+    }
+
+    fn step(
+        &self,
+        week: usize,
+        flows: PolicyFlows<'_>,
+        state: &mut PolicyState,
+    ) -> Result<Week, String> {
+        // Carry both balances over a common denominator of 52^week.
+        // Dividing earlier would round recurring interest before the next decision.
+        let charge = &state.drawn * &self.rate;
+        state.scale *= 52;
+        let opening = &state.cash * 52;
+        let delta = (flows.draw - flows.repay) * &state.scale;
+        state.cash = &opening + (flows.receipt - flows.payment) * &state.scale + &delta - &charge;
+        state.drawn = &state.drawn * 52 + delta;
+        if !reported(&state.cash, &state.scale).is_finite() {
+            return Err(format!("non-finite projection in week {week}"));
+        }
+        let cap = &self.limit * &state.scale;
+        let half_cent = BigDecimal::new(5.into(), 3) * &state.scale;
+        let raw_drawn = std::mem::replace(&mut state.drawn, BigDecimal::zero());
+        state.drawn = clamp_drawn(raw_drawn, &cap, &half_cent, week)?;
+        let (draw, repay) = self.adjust_liquidity(state, &cap, &half_cent);
+        self.week_row(
+            week,
+            flows,
+            state,
+            PolicyWeekTotals {
+                opening,
+                charge,
+                cap,
+                draw,
+                repay,
+            },
+        )
+    }
+}
+
 impl Config {
     pub(crate) fn apply_policy(
         &self,
@@ -129,80 +295,31 @@ impl Config {
         let none = std::collections::BTreeMap::new();
         let draws = sum_flows(self, &self.facility_draws, &[], &[], &none, decimal)?;
         let repayments = sum_flows(self, &self.facility_repayments, &[], &[], &none, decimal)?;
-        let rate = decimal(self.facility_rate.unwrap_or(0.0));
         let floor = decimal(self.min_cash.unwrap_or(0.0));
-        let keep = &floor + decimal(self.headroom_buffer);
-        let limit = decimal(limit);
-        let covenant_floor = self.min_liquidity.map(cent_round);
-        let mut cash = decimal(balance);
-        let mut drawn = decimal(self.opening_drawn);
-        let mut scale = BigDecimal::from(1);
+        let params = PolicyParams {
+            rate: decimal(self.facility_rate.unwrap_or(0.0)),
+            keep: &floor + decimal(self.headroom_buffer),
+            floor,
+            limit: decimal(limit),
+            covenant_floor: self.min_liquidity.map(cent_round),
+            auto_draw: self.auto_draw,
+            sweep_surplus: self.sweep_surplus,
+            has_rate: self.facility_rate.is_some(),
+        };
+        let mut state = PolicyState {
+            cash: decimal(balance),
+            drawn: decimal(self.opening_drawn),
+            scale: BigDecimal::from(1),
+        };
         let mut path = Vec::with_capacity(self.weeks);
         for i in 0..self.weeks {
-            let week = i + 1;
-            // Carry both balances over a common denominator of 52^week.
-            // Dividing earlier would round recurring interest before the next decision.
-            let charge = &drawn * &rate;
-            scale *= 52;
-            let opening = &cash * 52;
-            let delta = (&draws[i] - &repayments[i]) * &scale;
-            cash = &opening + (&receipts[i] - &payments[i]) * &scale + &delta - &charge;
-            drawn = drawn * 52 + delta;
-            if !reported(&cash, &scale).is_finite() {
-                return Err(format!("non-finite projection in week {week}"));
-            }
-
-            let cap = &limit * &scale;
-            let half_cent = BigDecimal::new(5.into(), 3) * &scale;
-            if drawn < -&half_cent {
-                return Err(format!(
-                    "facility repayments exceed drawn balance in week {week}"
-                ));
-            }
-            if drawn > &cap + &half_cent {
-                return Err(format!(
-                    "facility draws exceed facility_limit in week {week}"
-                ));
-            }
-            drawn = drawn.clamp(BigDecimal::zero(), cap.clone());
-
-            // Clip first. Exactly half a cent rounds to even (zero).
-            let mut draw = (&floor * &scale - &cash).min(&cap - &drawn);
-            let mut repay = (&cash - &keep * &scale).min(drawn.clone());
-            if !self.auto_draw || draw <= half_cent {
-                draw = BigDecimal::zero();
-            }
-            if !self.sweep_surplus || repay <= half_cent {
-                repay = BigDecimal::zero();
-            }
-            let movement = &draw - &repay;
-            cash += &movement;
-            drawn += &movement;
-
-            let auto_draw = reported(&draw, &scale);
-            let available = cap - &drawn;
-            let headroom = reported(&(&cash + &available), &scale);
-            let row = Week {
-                week,
-                receipts: amount(&receipts[i]),
-                disbursements: amount(&payments[i]),
-                facility_draws: Some(if draws[i].is_zero() {
-                    auto_draw
-                } else {
-                    reported(&(&draws[i] * &scale + draw), &scale)
-                }),
-                facility_repayments: Some(reported(&(&repayments[i] * &scale + &repay), &scale)),
-                facility_interest: self.facility_rate.map(|_| reported(&charge, &scale)),
-                auto_draws: Some(auto_draw),
-                auto_repayments: Some(reported(&repay, &scale)),
-                net_cash: reported(&(&cash - opening), &scale),
-                ending_cash: reported(&cash, &scale),
-                drawn_balance: Some(reported(&drawn, &scale)),
-                available_facility: Some(reported(&available, &scale)),
-                headroom: Some(headroom),
-                min_liquidity_breach: covenant_floor.map(|floor| cent_round(headroom) < floor),
+            let flows = PolicyFlows {
+                receipt: &receipts[i],
+                payment: &payments[i],
+                draw: &draws[i],
+                repay: &repayments[i],
             };
-            path.push(row.checked()?);
+            path.push(params.step(i + 1, flows, &mut state)?);
         }
         Ok(path)
     }
@@ -263,17 +380,8 @@ impl Config {
         if let Some(limit) = self.facility_limit {
             if self.has_liquidity_policy() {
                 // Discount and action projections supply adjusted weekly totals.
-                for (i, (r, d)) in receipts.iter().zip(&payments).enumerate() {
-                    if !r.is_finite() || !d.is_finite() {
-                        return Err(format!("non-finite projection in week {}", i + 1));
-                    }
-                }
-                return self.policy_path(
-                    limit,
-                    balance,
-                    receipts.into_iter().map(decimal).collect(),
-                    payments.into_iter().map(decimal).collect(),
-                );
+                let (receipts, payments) = finite_decimals(receipts, payments)?;
+                return self.policy_path(limit, balance, receipts, payments);
             }
             if self.has_debt() || self.facility_rate.is_some() {
                 return self.debt_path(limit, balance, receipts, payments);

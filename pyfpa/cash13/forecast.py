@@ -4,6 +4,7 @@ import math
 from datetime import date
 from fractions import Fraction
 from itertools import accumulate
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -94,60 +95,112 @@ def _policy_totals(
     return totals
 
 
+_HALF_CENT = Fraction(1, 200)
+
+
+class _PolicyParams(NamedTuple):
+    cap: Fraction
+    floor: Fraction
+    keep: Fraction
+    rate: Fraction
+    auto_draw: bool
+    sweep_surplus: bool
+
+
+class _WeekFlows(NamedTuple):
+    receipt: Fraction
+    payment: Fraction
+    draw: Fraction
+    repay: Fraction
+
+
+def _clamp_drawn(drawn: Fraction, cap: Fraction, week: int) -> Fraction:
+    if drawn < -_HALF_CENT:
+        raise _FacilityConflict(f"facility repayments exceed drawn balance in week {week}")
+    if drawn > cap + _HALF_CENT:
+        raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
+    return min(cap, max(Fraction(0), drawn))
+
+
+def _policy_move(
+    cash: Fraction, drawn: Fraction, params: _PolicyParams,
+) -> tuple[Fraction, Fraction]:
+    # Clip first. A movement of exactly half a cent rounds to even (zero).
+    auto_draw = min(params.floor - cash, params.cap - drawn)
+    auto_repay = min(cash - params.keep, drawn)
+    if not params.auto_draw or auto_draw <= _HALF_CENT:
+        auto_draw = Fraction(0)
+    if not params.sweep_surplus or auto_repay <= _HALF_CENT:
+        auto_repay = Fraction(0)
+    return auto_draw, auto_repay
+
+
+def _policy_week(
+    week: int,
+    balances: tuple[Fraction, Fraction],
+    flows: _WeekFlows,
+    params: _PolicyParams,
+    cols: dict[str, list[float]],
+) -> tuple[Fraction, Fraction]:
+    cash, drawn = balances
+    charge = drawn * params.rate
+    opening = cash
+    cash += flows.receipt - flows.payment + flows.draw - flows.repay - charge
+    drawn += flows.draw - flows.repay
+    _reported(cash, "ending_cash")  # Check overflow before a conflict can mask it.
+    drawn = _clamp_drawn(drawn, params.cap, week)
+    auto_draw, auto_repay = _policy_move(cash, drawn, params)
+    cash += auto_draw - auto_repay
+    drawn += auto_draw - auto_repay
+
+    drawn_now = float(auto_draw)
+    cols["facility_draws"].append(
+        _reported(flows.draw + auto_draw, "facility_draws") if flows.draw else drawn_now,
+    )
+    cols["facility_repayments"].append(
+        _reported(flows.repay + auto_repay, "facility_repayments"),
+    )
+    if "facility_interest" in cols:
+        cols["facility_interest"].append(float(charge))
+    cols["auto_draws"].append(drawn_now)
+    cols["auto_repayments"].append(float(auto_repay))
+    cols["net_cash"].append(_reported(cash - opening, "net_cash"))
+    cols["ending_cash"].append(_reported(cash, "ending_cash"))
+    cols["drawn_balance"].append(float(drawn))
+    cols["available_facility"].append(float(params.cap - drawn))
+    cols["headroom"].append(_reported(cash + params.cap - drawn, "headroom"))
+    return cash, drawn
+
+
 def _policy_frame(
     cfg: Cash13Config, limit: float, receipts: list[float] | None, payments: list[float] | None,
 ) -> dict[str, list[float]]:
     # Weekly interest can repeat indefinitely in decimal. Keep it and both
     # balances as fractions until reporting, including after a capped draw.
-    cash = Fraction(str(cfg.opening_cash))
-    drawn = Fraction(str(cfg.opening_drawn))
-    cap = Fraction(str(limit))
-    floor = Fraction(str(cfg.min_cash or 0))
-    keep = floor + Fraction(str(cfg.headroom_buffer))
-    rate = Fraction(str(cfg.facility_rate or 0)) / 52
-    half_cent = Fraction(1, 200)
+    params = _PolicyParams(
+        cap=Fraction(str(limit)),
+        floor=Fraction(str(cfg.min_cash or 0)),
+        keep=Fraction(str(cfg.min_cash or 0)) + Fraction(str(cfg.headroom_buffer)),
+        rate=Fraction(str(cfg.facility_rate or 0)) / 52,
+        auto_draw=cfg.auto_draw,
+        sweep_surplus=cfg.sweep_surplus,
+    )
     incoming = _policy_totals(cfg, cfg.receipts, receipts)
     outgoing = _policy_totals(cfg, cfg.disbursements, payments)
-    draws = _policy_totals(cfg, cfg.facility_draws)
-    repayments = _policy_totals(cfg, cfg.facility_repayments)
     cols = _debt_columns(cfg, [_reported(x, "receipts") for x in incoming],
                          [_reported(x, "disbursements") for x in outgoing])
-    for week, (receipt, payment, draw, repay) in enumerate(
-        zip(incoming, outgoing, draws, repayments, strict=True), start=1,
+    balances = (Fraction(str(cfg.opening_cash)), Fraction(str(cfg.opening_drawn)))
+    for week, items in enumerate(
+        zip(
+            incoming,
+            outgoing,
+            _policy_totals(cfg, cfg.facility_draws),
+            _policy_totals(cfg, cfg.facility_repayments),
+            strict=True,
+        ),
+        start=1,
     ):
-        charge = drawn * rate
-        opening = cash
-        cash += receipt - payment + draw - repay - charge
-        drawn += draw - repay
-        _reported(cash, "ending_cash")  # Check overflow before a conflict can mask it.
-        if drawn < -half_cent:
-            raise _FacilityConflict(f"facility repayments exceed drawn balance in week {week}")
-        if drawn > cap + half_cent:
-            raise _FacilityConflict(f"facility draws exceed facility_limit in week {week}")
-        drawn = min(cap, max(Fraction(0), drawn))
-
-        # Clip first. A movement of exactly half a cent rounds to even (zero).
-        auto_draw = min(floor - cash, cap - drawn)
-        auto_repay = min(cash - keep, drawn)
-        if not cfg.auto_draw or auto_draw <= half_cent:
-            auto_draw = Fraction(0)
-        if not cfg.sweep_surplus or auto_repay <= half_cent:
-            auto_repay = Fraction(0)
-        cash += auto_draw - auto_repay
-        drawn += auto_draw - auto_repay
-
-        drawn_now = float(auto_draw)
-        cols["facility_draws"].append(_reported(draw + auto_draw, "facility_draws") if draw else drawn_now)
-        cols["facility_repayments"].append(_reported(repay + auto_repay, "facility_repayments"))
-        if "facility_interest" in cols:
-            cols["facility_interest"].append(float(charge))
-        cols["auto_draws"].append(drawn_now)
-        cols["auto_repayments"].append(float(auto_repay))
-        cols["net_cash"].append(_reported(cash - opening, "net_cash"))
-        cols["ending_cash"].append(_reported(cash, "ending_cash"))
-        cols["drawn_balance"].append(float(drawn))
-        cols["available_facility"].append(float(cap - drawn))
-        cols["headroom"].append(_reported(cash + cap - drawn, "headroom"))
+        balances = _policy_week(week, balances, _WeekFlows(*items), params, cols)
     return cols
 
 
