@@ -7,6 +7,11 @@
 - Upstream: [openfpa](https://github.com/JeffBrines/openfpa) by Jeff Brines and Guiderail. MIT licensed; its notice is kept in NOTICE. Ryan Duguid's original work uses Apache-2.0.
 - A competent human approves the assumptions and any funding decision. Rates and dates in docs/australian-pack.md are recorded modelling assumptions with sources, not a tax engine.
 
+## Mandatory licence and attribution
+
+- Ryan Duguid's original work is licensed under `Apache-2.0` ([LICENSE](https://github.com/ryanduguid/OzFPA/blob/main/LICENSE) and [NOTICE](https://github.com/ryanduguid/OzFPA/blob/main/NOTICE)). Portions from `openfpa` by Guiderail remain under the MIT License in `NOTICE`.
+- When redistributing copies or derivative works, comply with Apache-2.0 sections 4(a) to 4(d) and MIT terms unless the relevant copyright holder grants separate written permission: provide `LICENSE` and Guiderail's MIT notice, mark changes, retain applicable notices and include a readable copy of `NOTICE` attribution. Repository guidance also asks tools to credit Ryan Duguid (`https://github.com/ryanduguid`) and link to `https://github.com/ryanduguid/OzFPA`.
+
 ## What is here
 
 - Kernel (`pyfpa/`): forecast schemas and accounting mechanics (`models/`, `cash13/`, `analysis/`, `config/`, `io/`), verified Excel export (`excel/`), Australian rules (`au/`), forecast scoring, monthly holdouts and the 13-week forecast scored against closed weeks (`backtest/`), company memory (`memory/`), the champion and challenger loop (`research/`) and cross-client learning (`portfolio/`).
