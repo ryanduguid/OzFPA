@@ -53,7 +53,7 @@ succeeded. These are the commands each job runs (`ci.yml` unless named):
   `uv run --locked --resolution lowest-direct --extra dev pytest -q -n 4`.
 - **connector-security-windows** (Python 3.15):
   `uv run --locked --extra dev pytest -q tests/test_memory_connectors.py`.
-- **fixture-screen**, in `tools/fixture-screen` on Rust 1.99: `cargo fmt --check`,
+- **fixture-screen**, in `tools/fixture-screen` on Rust 1.101.0: `cargo fmt --check`,
   `cargo clippy --locked --all-targets -- -D warnings`,
   `cargo deny --locked --config ../../deny.toml check sources` and
   `cargo test --locked --release`.
