@@ -3,6 +3,7 @@ import math
 import pandas as pd
 import pytest
 
+from pyfpa.analysis.reconcile import LineVariance
 from pyfpa.backtest.score import (
     DEFAULT_SCORE_LINES,
     aggregate_periods,
@@ -242,8 +243,8 @@ def test_score_forecast_refuses_unsupported_derived_errors(predicted, actual):
 @pytest.mark.parametrize("error", [float("nan"), float("inf"), -float("inf")])
 def test_score_forecast_enforces_its_own_error_postcondition(monkeypatch, error):
     # A faulty reconciliation result must not become a usable score.
-    frame = pd.DataFrame({"variance_pct": [error]}, index=["cash"])
-    monkeypatch.setattr("pyfpa.backtest.score.reconcile", lambda model, actual: frame)
+    result = LineVariance(110.0, 100.0, 10.0, error)
+    monkeypatch.setattr("pyfpa.backtest.score.line_variance", lambda line, model, actual: result)
     with pytest.raises(ValueError, match="cash.*finite"):
         score_forecast({"cash": 110.0}, {"cash": 100.0}, weights={"cash": 1.0})
 

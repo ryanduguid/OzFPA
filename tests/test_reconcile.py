@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 import pytest
 
 from pyfpa.analysis.reconcile import reconcile
@@ -13,6 +15,20 @@ def test_reconcile_flags_within_tolerance():
     assert bool(rev["within_tolerance"]) is True
     ni = df.loc["net_income"]
     assert bool(ni["within_tolerance"]) is False
+
+
+def test_reconcile_keeps_labels_paired_when_iteration_order_changes() -> None:
+    class ChangingOrder(dict[str, float]):
+        backwards = False
+
+        def __iter__(self) -> Iterator[str]:
+            self.backwards = not self.backwards
+            return reversed(self) if self.backwards else super().__iter__()
+
+    actual = ChangingOrder(cash=75.0, revenue=120.0)
+    report = reconcile({"cash": 100.0, "revenue": 150.0}, actual)
+    assert report["actual"].to_dict() == actual
+    assert report["variance"].to_dict() == {"cash": 25.0, "revenue": 30.0}
 
 
 def test_reconcile_zero_actual():
