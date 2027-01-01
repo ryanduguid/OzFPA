@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from pyfpa.memory.lineage import (
@@ -165,7 +167,7 @@ def test_variance_pct_keeps_the_variance_sign_on_a_negative_line(tmp_path):
     assert variance["variance_pct"] == -0.25
 
 
-def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
+def test_ignored_mapping_does_not_count_as_unmapped(tmp_path: Path) -> None:
     path = tmp_path / "actuals.csv"
     path.write_text("Account,Amount\nSubtotal,100\n")
     mappings = MappingRegistry(mappings=[
@@ -175,7 +177,9 @@ def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
             target="",
             status="ignored",
             rationale="Presentation subtotal",
-        )
+        ),
+        MappingRule(source_id="other", source_value="Subtotal", target="sales"),
+        MappingRule(source_id="gl-actuals", source_value="Absent", target="", status="ignored", rationale="Unused"),
     ])
 
     result = reconcile_account_table(
@@ -189,6 +193,7 @@ def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
     assert result["passed"] is True
     assert result["ignored"] == ["Subtotal"]
     assert result["unmapped"] == []
+    assert result["mapped_totals"] == {}
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])

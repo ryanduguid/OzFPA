@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterable, Iterator
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple, TypedDict
 
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -67,18 +67,17 @@ class SourceRecord(BaseModel):
         return list(dict.fromkeys(periods))
 
 
+def _duplicates[T: Hashable](values: Iterable[T]) -> Iterator[T]:
+    return (value for value, count in Counter(values).items() if count > 1)
+
+
 class SourceRegistry(BaseModel):
     schema_version: int = 1
     sources: list[SourceRecord] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_unique_source_ids(self) -> SourceRegistry:
-        source_ids = [source.source_id for source in self.sources]
-        duplicates = sorted(
-            source_id
-            for source_id, count in Counter(source_ids).items()
-            if count > 1
-        )
+        duplicates = sorted(_duplicates(source.source_id for source in self.sources))
         if duplicates:
             raise ValueError(f"duplicate source IDs: {duplicates}")
         return self
@@ -113,15 +112,8 @@ class MappingRegistry(BaseModel):
 
     @model_validator(mode="after")
     def validate_unique_mapping_keys(self) -> MappingRegistry:
-        keys = [
-            (mapping.source_id, mapping.source_value)
-            for mapping in self.mappings
-        ]
-        duplicates = sorted(
-            f"{source_id}:{source_value}"
-            for (source_id, source_value), count in Counter(keys).items()
-            if count > 1
-        )
+        keys = ((rule.source_id, rule.source_value) for rule in self.mappings)
+        duplicates = sorted(f"{source}:{value}" for source, value in _duplicates(keys))
         if duplicates:
             raise ValueError(f"duplicate mapping keys: {duplicates}")
         return self
@@ -203,10 +195,7 @@ def profile_table(path: str | Path) -> dict[str, Any]:
         "path": str(path),
         "rows": len(frame),
         "columns": [str(column) for column in frame.columns],
-        "empty_by_column": {
-            str(column): int(frame[column].isna().sum())
-            for column in frame.columns
-        },
+        "empty_by_column": {str(column): int(series.isna().sum()) for column, series in frame.items()},
         "duplicate_rows": int(frame.duplicated().sum()),
     }
 
@@ -285,6 +274,24 @@ def _flat_rows(
     return rows
 
 
+class _Accounts(NamedTuple):
+    targets: dict[str, str]
+    ignored: list[str]
+    unmapped: list[str]
+
+
+def _resolve_accounts(registry: MappingRegistry, source_id: str, accounts: set[str]) -> _Accounts:
+    rules = {
+        rule.source_value: rule for rule in registry.mappings
+        if rule.source_id == source_id and rule.source_value in accounts
+    }
+    return _Accounts(
+        targets={name: rule.target for name, rule in rules.items() if rule.status == "mapped"},
+        ignored=sorted(name for name, rule in rules.items() if rule.status == "ignored"),
+        unmapped=sorted(accounts - rules.keys()),
+    )
+
+
 def flat_actuals_table(
     path: str | Path,
     *,
@@ -309,26 +316,19 @@ def flat_actuals_table(
     path = Path(path)
     rows = _flat_rows(path, account_column, period_column, amount_column)
 
-    keys = Counter((account, period) for account, period, _ in rows)
-    duplicates = sorted(f"{account} {period}" for (account, period), count in keys.items() if count > 1)
-    rules = {item.source_value: item for item in mappings.mappings if item.source_id == source_id}
-    accounts = sorted({account for account, _, _ in rows})
-    unmapped = [account for account in accounts if account not in rules]
-    ignored = [account for account in accounts if account in rules and rules[account].status == "ignored"]
+    keys = ((account, period) for account, period, _ in rows)
+    duplicates = sorted(f"{account} {period}" for account, period in _duplicates(keys))
+    accounts = _resolve_accounts(mappings, source_id, {account for account, _, _ in rows})
     seen = {period for _, period, _ in rows}
     months = [str(month) for month in pd.period_range(min(seen), max(seen), freq="M")]
     missing_periods = [month for month in months if month not in seen]
 
-    targets = sorted({
-        rules[account].target for account in accounts
-        if account in rules and rules[account].status == "mapped"
-    })
     amounts: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
     for account, period, amount in rows:
-        rule = rules.get(account)
-        if rule is not None and rule.status == "mapped":
-            key = (rule.target, period)
-            amounts[key] = _add(amounts[key], amount, f"{period} total for {rule.target!r}")
+        if (target := accounts.targets.get(account)) is not None:
+            key = (target, period)
+            amounts[key] = _add(amounts[key], amount, f"{period} total for {target!r}")
+    targets = sorted(set(accounts.targets.values()))
     actuals = {target: dict.fromkeys(months, 0.0) for target in targets}
     for (target, period), total in amounts.items():
         actuals[target][period] = float(total)
@@ -338,12 +338,20 @@ def flat_actuals_table(
         "row_count": len(rows),
         "periods": months,
         "duplicates": duplicates,
-        "unmapped": unmapped,
-        "ignored": ignored,
+        "unmapped": accounts.unmapped,
+        "ignored": accounts.ignored,
         "missing_periods": missing_periods,
         "actuals": actuals,
-        "passed": not duplicates and not unmapped and not missing_periods,
+        "passed": not duplicates and not accounts.unmapped and not missing_periods,
     }
+
+
+class _Variance(TypedDict):
+    mapped: float | None
+    expected: float | None
+    variance: float | None
+    variance_pct: float | None
+    within_tolerance: bool
 
 
 def reconcile_account_table(
@@ -382,43 +390,26 @@ def reconcile_account_table(
         for target, amount in (expected or {}).items()
     }
     path = Path(path)
-    rules = {
-        item.source_value: item
-        for item in mappings.mappings
-        if item.source_id == source_id
-    }
-    postings: dict[str, Fraction] = defaultdict(Fraction)
-    source = Fraction()
     rows = [
         (account, _ledger_amount(row.get(amount_column)))
         for _, account, row in _account_rows(path, account_column, (amount_column,))
     ]
-    accounts = [account for account, _ in rows]
+    names = [account for account, _ in rows]
+    duplicates = sorted(_duplicates(names))
+    accounts = _resolve_accounts(mappings, source_id, set(names))
+    postings: dict[str, Fraction] = defaultdict(Fraction)
+    source = Fraction()
     for account, amount in rows:
         source = _add(source, amount, "source total")
-        rule = rules.get(account)
-        if rule is not None and rule.status == "mapped":
-            target = rule.target
+        if (target := accounts.targets.get(account)) is not None:
             postings[target] = _add(postings[target], amount, f"mapped total for {target!r}")
 
-    source_total = float(source)
-    duplicates = sorted(
-        account for account, count in Counter(accounts).items() if count > 1
-    )
-    unmapped = sorted({
-        account for account in accounts if account not in rules
-    })
-    ignored = sorted({
-        account for account in accounts
-        if account in rules and rules[account].status == "ignored"
-    })
     combined = Fraction()
     for total in postings.values():
         combined = _add(combined, total, "mapped total")
-    mapped_total = float(combined)
     mapped_totals = {target: float(total) for target, total in postings.items()}
 
-    variances: dict[str, dict[str, float | bool | None]] = {}
+    variances: dict[str, _Variance] = {}
     absolute = Fraction(str(float(abs_tolerance)))
     relative = Fraction(str(float(tolerance)))
     for target in sorted(set(mapped_totals) | set(expected)):
@@ -441,21 +432,18 @@ def reconcile_account_table(
             "within_tolerance": within,
         }
 
-    expected_passed = all(
-        item["within_tolerance"] for item in variances.values()
-    ) if expected else True
-    passed = not duplicates and not unmapped and expected_passed
+    expected_passed = not expected or all(item["within_tolerance"] for item in variances.values())
     return {
         "source_id": source_id,
         "path": str(path),
-        "row_count": len(accounts),
-        "source_total": source_total,
-        "mapped_total": mapped_total,
+        "row_count": len(rows),
+        "source_total": float(source),
+        "mapped_total": float(combined),
         "mapped_totals": mapped_totals,
         "duplicates": duplicates,
-        "unmapped": unmapped,
-        "ignored": ignored,
+        "unmapped": accounts.unmapped,
+        "ignored": accounts.ignored,
         "expected_provided": bool(expected),
         "variances": variances,
-        "passed": passed,
+        "passed": not duplicates and not accounts.unmapped and expected_passed,
     }
