@@ -33,7 +33,7 @@ path = "rust/tests.rs"
 
 [dependencies]
 bigdecimal = "0.4"
-calamine = "0.40"
+calamine = "0.41"
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 caseless = "0.2.2"
