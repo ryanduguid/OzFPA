@@ -51,13 +51,14 @@ def reconcile(
     Returns a frame indexed by line, in ``actual``'s order, with columns
     ``model, actual, variance, variance_pct, within_tolerance``.
     """
-    if set(model) != set(actual):
-        raise ValueError(f"reconciliation line sets differ: {sorted(set(model) ^ set(actual))}")
+    lines = list(actual)
+    if difference := set(model).symmetric_difference(lines):
+        raise ValueError(f"reconciliation line sets differ: {sorted(difference)}")
     rows = []
-    for line in actual:
+    for line in lines:
         row = line_variance(line, model[line], actual[line])
         within = abs(row.variance_pct) <= tolerance if row.actual else row.model == 0
         rows.append((*row, within))
     return pd.DataFrame(
-        rows, index=pd.Index(list(actual), name="line"), columns=[*LineVariance._fields, "within_tolerance"]
+        rows, index=pd.Index(lines, name="line"), columns=[*LineVariance._fields, "within_tolerance"]
     )
