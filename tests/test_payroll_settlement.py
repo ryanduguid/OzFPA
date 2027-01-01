@@ -96,10 +96,23 @@ def test_numpy_integers_in_object_columns_cannot_wrap() -> None:
     assert sum(e.amount for e in _of(events, "net_wages", "2026-06")) == 2**64
 
 
-def test_repeated_pay_columns_cannot_replace_a_wage() -> None:
-    payroll = _payroll()
+@pytest.mark.parametrize("rows", [0, 3])
+def test_repeated_pay_columns_cannot_replace_a_wage(rows: int) -> None:
+    payroll = _payroll().head(rows)
     with pytest.raises(ValueError, match="duplicate payroll columns"):
-        _events(payroll=pd.concat([payroll, payroll[["gross_wages"]]], axis=1))
+        _events(payroll=pd.concat([payroll, payroll[["gross_wages"]]], axis=1), paydays=[])
+
+
+def test_bonus_refusal_precedes_missing_monthly_costs() -> None:
+    payroll = _payroll(bonuses=[1.0, 0.0, 0.0]).drop(columns="workers_comp")
+    with pytest.raises(ValueError, match="regular earnings only"):
+        settlement_events(payroll, PAYDAYS, role_withholding=[], due_rules=RULES)
+
+
+def test_missing_wage_is_the_first_missing_amount() -> None:
+    with pytest.raises(KeyError) as error:
+        _events(payroll=pd.DataFrame(index=MONTHS))
+    assert error.value.args == ("gross_wages",)
 
 
 def test_empty_payroll_needs_no_amount_columns() -> None:

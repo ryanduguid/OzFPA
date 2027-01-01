@@ -222,11 +222,10 @@ def settlement_events(
             raise ValueError("choose either the average-rate assumption or role_withholding")
         by_month = _paydays(payroll.index, paydays, due_rules, early)
         plan = _role_pays(role_withholding, paydays)
-    if len(payroll) == 0:
-        return []
 
     # Convert column scalars to Python numbers before adding wages and bonuses.
-    rows = payroll.loc[:, ["gross_wages", "bonuses", "super_guarantee", *MONTHLY_COMPONENTS]]
+    fields = ("gross_wages", "bonuses", "super_guarantee", *MONTHLY_COMPONENTS)
+    rows = payroll.loc[:, payroll.columns.isin(fields)]
     if not rows.columns.is_unique:
         raise ValueError("duplicate payroll columns")
     events: list[SettlementEvent] = []
