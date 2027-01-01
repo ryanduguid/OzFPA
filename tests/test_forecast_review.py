@@ -19,6 +19,7 @@ import pytest
 
 from pyfpa.analysis.forecast_review import Status, review_forecast
 from pyfpa.config.loader import load_config
+from pyfpa.config.schemas import IncomeTaxConfig
 from pyfpa.models.cashflow import cashflow_from_config
 
 
@@ -63,6 +64,46 @@ def test_one_changed_input_breaks_exactly_its_identity(sample_config, forecast, 
     assert finding.observed is not None and finding.expected is not None
     assert abs(finding.observed - finding.expected) == pytest.approx(1.0)
     assert review.failed
+
+
+def test_an_unrelated_column_cannot_change_integer_or_complex_findings(sample_config, forecast):
+    cfg = sample_config.model_copy(update={"horizon_months": 1})
+    frame = pd.DataFrame(0.0, index=forecast.index[:1], columns=forecast.columns)
+    frame["ending_cash"] = cfg.opening_balances.cash
+    frame["revenue"] = 2**53 + 1
+    frame["cogs"] = 2**53
+    review = review_forecast(frame, cfg)
+    assert review == review_forecast(frame.assign(note="extra"), cfg)
+    assert codes(review) == [("FR-IDENTITY-GROSS-PROFIT", Status.FAIL, "2026-01")]
+    assert review.findings[0].expected == 1.0
+
+    frame["revenue"] = 1j
+    review = review_forecast(frame, cfg)
+    assert review == review_forecast(frame.assign(note="extra"), cfg)
+    assert codes(review) == [
+        ("FR-NON-FINITE", Status.FAIL, "2026-01"),
+        ("FR-IDENTITY-GROSS-PROFIT", Status.NOT_RUN, "2026-01"),
+    ]
+
+
+def test_both_optional_drivers_keep_the_same_findings_in_float_and_object_frames(sample_config):
+    working = sample_config.working_capital.model_copy(update={
+        "dso_days": None, "collection_profile": [0.5, 0.45], "bad_debt_share": 0.05, "write_off_after_months": 3,
+    })
+    cfg = sample_config.model_copy(update={
+        "start_month": "2026-07", "working_capital": working, "income_tax": IncomeTaxConfig(),
+    })
+    frame = cashflow_from_config(cfg)
+    assert review_forecast(frame, cfg).findings == ()
+    assert review_forecast(frame.astype(object), cfg).findings == ()
+    frame.loc[frame.index[1], "bad_debts"] += 1.0
+    frame.loc[frame.index[0], "tax_paid"] += 1.0
+    review = review_forecast(frame, cfg)
+    assert review == review_forecast(frame.astype(object), cfg)
+    assert codes(review) == [
+        ("FR-IDENTITY-EBITDA", Status.FAIL, "2026-08"),
+        ("FR-IDENTITY-OPERATING-CASH-FLOW", Status.FAIL, "2026-07"),
+    ]
 
 
 def test_a_break_in_the_last_closing_cash_is_a_roll_forward_failure(sample_config, forecast):
