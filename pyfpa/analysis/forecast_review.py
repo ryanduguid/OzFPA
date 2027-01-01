@@ -12,43 +12,59 @@ from __future__ import annotations
 
 import math
 import numbers
-from collections.abc import Callable
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, cast
+from typing import NamedTuple, SupportsFloat, cast
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from pyfpa.config.schemas import EntityConfig
 
 # Dollars. A difference up to half a cent is rounding in the frame, not a break.
 _TOLERANCE = 0.005
 
-_IDENTITIES: tuple[tuple[str, tuple[str, ...], Callable[[pd.Series], float]], ...] = (
-    ("gross_profit", ("revenue", "cogs"), lambda r: r["revenue"] - r["cogs"]),
-    ("ebitda", ("gross_profit", "opex"), lambda r: r["gross_profit"] - r["opex"]),
-    ("pretax_income", ("ebitda", "da", "interest"), lambda r: r["ebitda"] - r["da"] - r["interest"]),
-    ("net_income", ("pretax_income", "tax"), lambda r: r["pretax_income"] - r["tax"]),
-    ("operating_cash_flow", ("net_income", "da", "wc_cash_impact"),
-     lambda r: r["net_income"] + r["da"] + r["wc_cash_impact"]),
-    ("free_cash_flow", ("operating_cash_flow", "capex"), lambda r: r["operating_cash_flow"] - r["capex"]),
-    ("change_in_cash", ("free_cash_flow", "principal"), lambda r: r["free_cash_flow"] - r["principal"]),
-)
-_ROLL_FORWARD = ("ending_cash", "change_in_cash")
-# With an income-year provision (cfg.income_tax) the frame must carry tax_paid: the
-# provision is added back and the tax actually paid is deducted. The config, not the
-# frame's columns, decides, so a dropped tax_paid is a missing column, not a pass.
-# With bad debts (cfg.working_capital.bad_debt_share) the frame must carry them,
-# and EBITDA is gross profit less opex and bad debts.
-_EBITDA_WITH_BAD_DEBTS = (
-    "ebitda", ("gross_profit", "opex", "bad_debts"),
-    lambda r: r["gross_profit"] - r["opex"] - r["bad_debts"],
-)
-_OPERATING_CASH_FLOW_WITH_TAX_PAID = (
-    "operating_cash_flow", ("net_income", "da", "wc_cash_impact", "tax", "tax_paid"),
-    lambda r: r["net_income"] + r["da"] + r["wc_cash_impact"] + r["tax"] - r["tax_paid"],
-)
+_ROLL_FORWARD = frozenset({"ending_cash", "change_in_cash"})
+type _Row = tuple[str, dict[str, float]]
+
+
+class _Identity(NamedTuple):
+    column: str
+    add: tuple[str, *tuple[str, ...]]
+    subtract: tuple[str, ...]
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        return (self.column, *self.add, *self.subtract)
+
+    def expected[T: (float, NDArray[np.float64])](self, values: Mapping[str, T]) -> T:
+        # Keep the model's operation order, including exact integer subtotals.
+        first, *rest = self.add
+        total = values[first]
+        for name in rest:
+            total = total + values[name]
+        for name in self.subtract:
+            total = total - values[name]
+        return total
+
+
+def _identities(cfg: EntityConfig) -> tuple[_Identity, ...]:
+    # Configuration determines required columns. A missing driver must fail review.
+    costs = ("opex", "bad_debts") if cfg.working_capital.bad_debt_share else ("opex",)
+    income = ("net_income", "da", "wc_cash_impact")
+    provision = cfg.income_tax is not None
+    return (
+        _Identity("gross_profit", ("revenue",), ("cogs",)),
+        _Identity("ebitda", ("gross_profit",), costs),
+        _Identity("pretax_income", ("ebitda",), ("da", "interest")),
+        _Identity("net_income", ("pretax_income",), ("tax",)),
+        _Identity("operating_cash_flow", (*income, "tax") if provision else income,
+                  ("tax_paid",) if provision else ()),
+        _Identity("free_cash_flow", ("operating_cash_flow",), ("capex",)),
+        _Identity("change_in_cash", ("free_cash_flow",), ("principal",)),
+    )
 
 
 class Status(str, Enum):
@@ -75,10 +91,6 @@ class ForecastReview:
         return any(finding.status is Status.FAIL for finding in self.findings)
 
 
-def _code(column: str) -> str:
-    return "FR-IDENTITY-" + column.upper().replace("_", "-")
-
-
 def _index_problems(index: pd.Index, cfg: EntityConfig) -> list[str]:
     if not isinstance(index, pd.PeriodIndex) or index.freqstr != "M":
         return ["the index is not a monthly PeriodIndex"]
@@ -94,20 +106,14 @@ def _index_problems(index: pd.Index, cfg: EntityConfig) -> list[str]:
     return problems
 
 
-def _finite(value: object) -> bool:
-    if not isinstance(value, numbers.Real) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:  # an integer too large for a float
-        return False
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real) or _finite_float(value) is None:
+        return None
+    # Preserve integers. Arithmetic on a NumPy integer could wrap at 64 bits.
+    return cast(float, value.item() if isinstance(value, np.generic) else value)
 
 
-def _python_number(value: object) -> object:
-    return value.item() if isinstance(value, np.generic) else value
-
-
-def _finite_float(value: float) -> float | None:
+def _finite_float(value: SupportsFloat) -> float | None:
     """The result of a check's arithmetic as a float, or None when it overflows."""
     try:
         result = float(value)
@@ -118,35 +124,72 @@ def _finite_float(value: float) -> float | None:
 
 def _all_checks_pass_float(
     forecast: pd.DataFrame,
-    needed: list[str],
-    identities: tuple[tuple[str, tuple[str, ...], Callable[[pd.Series], float]], ...],
+    needed: frozenset[str],
+    identities: tuple[_Identity, ...],
     opening_cash: float,
 ) -> bool:
     """Vectorised fast path when all needed columns are finite floats with zero findings."""
-    arrays: dict[str, np.ndarray[Any, Any]] = {}
+    arrays: dict[str, NDArray[np.float64]] = {}
     for column in needed:
         series = forecast[column]
         if not (isinstance(series.dtype, np.dtype) and series.dtype.kind == "f"):
             return False
-        arr = series.to_numpy(dtype=np.float64, copy=False)
-        if not bool(np.all(np.isfinite(arr))):
-            return False
-        arrays[column] = arr
+        arrays[column] = series.to_numpy(dtype=np.float64, copy=False)
+    # Every value enters a difference. NaN and infinity cannot satisfy the tolerance.
     with np.errstate(over="ignore", invalid="ignore"):
-        for column, _, expected_of in identities:
-            expected = expected_of(cast(Any, arrays))
-            if not bool(np.all(np.isfinite(expected))):
-                return False
-            if not bool(np.all(np.abs(arrays[column] - expected) <= _TOLERANCE)):
+        for identity in identities:
+            difference = arrays[identity.column] - identity.expected(arrays)
+            if not np.all(np.abs(difference) <= _TOLERANCE):
                 return False
         ending = arrays["ending_cash"]
         previous = np.concatenate(([opening_cash], ending[:-1]))
         expected_end = previous + arrays["change_in_cash"]
-        if not bool(np.all(np.isfinite(expected_end))):
-            return False
-        if not bool(np.all(np.abs(ending - expected_end) <= _TOLERANCE)):
-            return False
-    return True
+        return bool(np.all(np.abs(ending - expected_end) <= _TOLERANCE))
+
+
+def _identity_findings(
+    rows: list[_Row], identity: _Identity, unusable_columns: frozenset[str],
+) -> Iterator[Finding]:
+    column, fields = identity.column, identity.fields
+    code = "FR-IDENTITY-" + column.upper().replace("_", "-")
+    if not unusable_columns.isdisjoint(fields):
+        yield Finding(code, Status.NOT_RUN, None, None, None,
+                      f"{column} cannot be checked without one column each for " + ", ".join(fields))
+        return
+    for period, values in rows:
+        if unusable := [name for name in fields if name not in values]:
+            yield Finding(code, Status.NOT_RUN, period, None, None,
+                          f"{column} cannot be checked in {period}; not a finite number: " + ", ".join(unusable))
+            continue
+        observed = float(values[column])
+        try:
+            expected = _finite_float(identity.expected(values))
+        except OverflowError:  # A float operand can overflow an exact integer subtotal.
+            expected = None
+        if expected is None:
+            yield Finding(code, Status.NOT_RUN, period, None, None,
+                          f"{column} cannot be checked in {period}; its inputs' arithmetic overflows")
+        elif abs(observed - expected) > _TOLERANCE:
+            yield Finding(code, Status.FAIL, period, observed, expected,
+                          f"{column} is {observed:,.2f} in {period}; its inputs give {expected:,.2f}")
+
+
+def _cash_findings(rows: list[_Row], previous: float | None) -> Iterator[Finding]:
+    for period, values in rows:
+        closing, change = values.get("ending_cash"), values.get("change_in_cash")
+        if previous is None or closing is None or change is None:
+            yield Finding("FR-CASH-ROLLFORWARD", Status.NOT_RUN, period, None, None,
+                          f"the cash roll-forward cannot be checked in {period}: opening cash, "
+                          "closing cash or the month's change is not a finite number")
+        elif (expected := _finite_float(previous + float(change))) is None:
+            yield Finding("FR-CASH-ROLLFORWARD", Status.NOT_RUN, period, None, None,
+                          f"the cash roll-forward cannot be checked in {period}: opening cash "
+                          "plus the month's change overflows")
+        elif abs((observed := float(closing)) - expected) > _TOLERANCE:
+            yield Finding("FR-CASH-ROLLFORWARD", Status.FAIL, period, observed, expected,
+                          f"closing cash is {observed:,.2f} in {period}; opening cash plus the "
+                          f"month's change gives {expected:,.2f}")
+        previous = float(closing) if closing is not None else None
 
 
 def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview:
@@ -156,95 +199,48 @@ def review_forecast(forecast: pd.DataFrame, cfg: EntityConfig) -> ForecastReview
     if index_problems:
         findings.append(Finding("FR-INDEX", Status.FAIL, None, None, None, "; ".join(index_problems)))
 
-    replaced: dict[str, tuple[str, tuple[str, ...], Callable[[pd.Series], float]]] = {}
-    if cfg.income_tax is not None:
-        replaced["operating_cash_flow"] = _OPERATING_CASH_FLOW_WITH_TAX_PAID
-    if cfg.working_capital.bad_debt_share:
-        replaced["ebitda"] = _EBITDA_WITH_BAD_DEBTS
-    identities = tuple(replaced.get(item[0], item) for item in _IDENTITIES)
-    needed = sorted({c for column, inputs, _ in identities for c in (column, *inputs)} | set(_ROLL_FORWARD))
-    missing = [column for column in needed if column not in forecast.columns]
+    identities = _identities(cfg)
+    needed = _ROLL_FORWARD.union(*(identity.fields for identity in identities))
+    missing = needed.difference(forecast.columns)
     if missing:
         findings.append(Finding("FR-MISSING-COLUMN", Status.FAIL, None, None, None,
-                                "missing columns: " + ", ".join(missing)))
+                                "missing columns: " + ", ".join(sorted(missing))))
 
     # A repeated label makes row[column] a Series, so no check could read it.
-    duplicated = sorted(set(forecast.columns[forecast.columns.duplicated()]) & set(needed))
+    duplicated = needed.intersection(forecast.columns[forecast.columns.duplicated()])
     if duplicated:
         findings.append(Finding("FR-DUPLICATE-COLUMN", Status.FAIL, None, None, None,
-                                "duplicate columns: " + ", ".join(duplicated)))
-    unusable_columns = set(missing) | set(duplicated)
+                                "duplicate columns: " + ", ".join(sorted(duplicated))))
+    unusable_columns = missing | duplicated
 
     if (
-        not index_problems
-        and not unusable_columns
+        not findings
         and len(forecast)
-        and (opening := cfg.opening_balances.cash) is not None
-        and isinstance(opening, float)
-        and _finite(opening)
+        and isinstance(opening := cfg.opening_balances.cash, float)
         and _all_checks_pass_float(forecast, needed, identities, float(opening))
     ):
         return ForecastReview(())
 
-    present = [column for column in needed if column not in unusable_columns]
-    for period, row in forecast[present].iterrows():
-        for column, value in row.items():
-            if not _finite(value):
+    present = sorted(needed - unusable_columns)
+    rows: list[_Row] = []
+    # iterrows can coerce integers to floats or real values to complex numbers.
+    for period, *cells in forecast[present].itertuples(name=None):
+        values: dict[str, float] = {}
+        for column, cell in zip(present, cells, strict=True):
+            if (value := _number(cell)) is None:
                 findings.append(Finding("FR-NON-FINITE", Status.FAIL, str(period), None, None,
                                         f"{column} is not a finite number in {period}"))
+            else:
+                values[column] = value
+        rows.append((str(period), values))
 
-    for column, inputs, expected_of in identities:
-        if unusable_columns & {column, *inputs}:
-            findings.append(Finding(_code(column), Status.NOT_RUN, None, None, None,
-                                    f"{column} cannot be checked without one column each for "
-                                    + ", ".join((column, *inputs))))
-            continue
-        for period, row in forecast.iterrows():
-            unusable = [name for name in (column, *inputs) if not _finite(row[name])]
-            if unusable:
-                # Never do the identity's arithmetic on a value that failed the check above.
-                findings.append(Finding(_code(column), Status.NOT_RUN, str(period), None, None,
-                                        f"{column} cannot be checked in {period}; not a finite number: "
-                                        + ", ".join(unusable)))
-                continue
-            # On Python numbers, integer arithmetic is exact instead of wrapping at
-            # 64 bits, and float overflow gives inf, which is reported below.
-            operands = pd.Series({name: _python_number(row[name]) for name in (column, *inputs)}, dtype=object)
-            observed = float(row[column])
-            try:
-                expected = _finite_float(expected_of(operands))
-            except OverflowError:  # a later float operand can overflow an exact integer subtotal
-                expected = None
-            if expected is None:
-                findings.append(Finding(_code(column), Status.NOT_RUN, str(period), None, None,
-                                        f"{column} cannot be checked in {period}; its inputs' arithmetic overflows"))
-                continue
-            if abs(observed - expected) > _TOLERANCE:
-                findings.append(Finding(_code(column), Status.FAIL, str(period), observed, expected,
-                                        f"{column} is {observed:,.2f} in {period}; its inputs give {expected:,.2f}"))
-
-    if index_problems or unusable_columns & set(_ROLL_FORWARD):
+    for identity in identities:
+        findings.extend(_identity_findings(rows, identity, unusable_columns))
+    if index_problems or unusable_columns & _ROLL_FORWARD:
         findings.append(Finding("FR-CASH-ROLLFORWARD", Status.NOT_RUN, None, None, None,
                                 "the cash roll-forward needs an ordered monthly index and one column each for "
                                 "ending_cash and change_in_cash"))
     else:
-        previous: float | None = cfg.opening_balances.cash
-        for period, row in forecast.iterrows():
-            closing, change = row["ending_cash"], row["change_in_cash"]
-            if previous is None or not _finite(closing) or not _finite(change):
-                findings.append(Finding("FR-CASH-ROLLFORWARD", Status.NOT_RUN, str(period), None, None,
-                                        f"the cash roll-forward cannot be checked in {period}: opening cash, "
-                                        "closing cash or the month's change is not a finite number"))
-            elif (expected := _finite_float(previous + float(change))) is None:
-                findings.append(Finding("FR-CASH-ROLLFORWARD", Status.NOT_RUN, str(period), None, None,
-                                        f"the cash roll-forward cannot be checked in {period}: opening cash "
-                                        "plus the month's change overflows"))
-            else:
-                observed = float(closing)
-                if abs(observed - expected) > _TOLERANCE:
-                    findings.append(Finding("FR-CASH-ROLLFORWARD", Status.FAIL, str(period), observed, expected,
-                                            f"closing cash is {observed:,.2f} in {period}; opening cash plus the "
-                                            f"month's change gives {expected:,.2f}"))
-            previous = float(closing) if _finite(closing) else None
+        findings.extend(_cash_findings(rows, cfg.opening_balances.cash))
 
     return ForecastReview(tuple(findings))
