@@ -228,6 +228,8 @@ def settlement_events(
     rows = payroll.loc[:, payroll.columns.isin(fields)]
     if not rows.columns.is_unique:
         raise ValueError("duplicate payroll columns")
+    if len(rows) and "gross_wages" not in rows:
+        raise KeyError("gross_wages")
     events: list[SettlementEvent] = []
     for period, row in zip(rows.index, rows.to_dict("records"), strict=True):
         days = by_month[period]
