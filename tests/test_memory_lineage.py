@@ -1,10 +1,14 @@
+from pathlib import Path
+
 import pytest
+from pydantic import ValidationError
 
 from pyfpa.memory.lineage import (
     MappingRegistry,
     MappingRule,
     SourceRecord,
     SourceRegistry,
+    flat_actuals_table,
     load_mapping_registry,
     load_source_registry,
     profile_table,
@@ -165,7 +169,7 @@ def test_variance_pct_keeps_the_variance_sign_on_a_negative_line(tmp_path):
     assert variance["variance_pct"] == -0.25
 
 
-def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
+def test_ignored_mapping_does_not_count_as_unmapped(tmp_path: Path) -> None:
     path = tmp_path / "actuals.csv"
     path.write_text("Account,Amount\nSubtotal,100\n")
     mappings = MappingRegistry(mappings=[
@@ -175,7 +179,9 @@ def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
             target="",
             status="ignored",
             rationale="Presentation subtotal",
-        )
+        ),
+        MappingRule(source_id="other", source_value="Subtotal", target="sales"),
+        MappingRule(source_id="gl-actuals", source_value="Absent", target="", status="ignored", rationale="Unused"),
     ])
 
     result = reconcile_account_table(
@@ -189,6 +195,7 @@ def test_ignored_mapping_does_not_count_as_unmapped(tmp_path):
     assert result["passed"] is True
     assert result["ignored"] == ["Subtotal"]
     assert result["unmapped"] == []
+    assert result["mapped_totals"] == {}
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
@@ -223,6 +230,20 @@ def _revenue_rules() -> MappingRegistry:
         MappingRule(source_id="gl", source_value="Service Revenue", target="revenue.service"),
         MappingRule(source_id="gl", source_value="Clearing", target="clearing"),
     ])
+
+
+@pytest.mark.parametrize("update", [{"target": None}, {"target": " "}, {"status": "missing"}])
+def test_reports_refuse_a_damaged_mapping(tmp_path: Path, update: dict[str, str | None]) -> None:
+    path = tmp_path / "ledger.csv"
+    path.write_text("account_id,period,amount\nProduct Revenue,2026-01,105\nClearing,2026-01,24\n")
+    registry = _revenue_rules()
+    registry.mappings[0] = registry.mappings[0].model_copy(update=update)
+    with pytest.raises(ValidationError):
+        reconcile_account_table(
+            path, source_id="gl", mappings=registry, account_column="account_id", amount_column="amount"
+        )
+    with pytest.raises(ValidationError):
+        flat_actuals_table(path, source_id="gl", mappings=registry)
 
 
 def _reconcile(path, expected, **tolerances):
