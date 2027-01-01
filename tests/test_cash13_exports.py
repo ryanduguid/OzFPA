@@ -214,6 +214,13 @@ def test_a_stray_quote_is_refused_rather_than_swallowing_later_rows(tmp_path):
         read_aged_export(_csv(tmp_path, text))
 
 
+def test_bad_quoting_is_reported_before_an_earlier_cell_error(tmp_path: Path) -> None:
+    path = tmp_path / "aged.csv"
+    path.write_text('Contact,Invoice,Due Date,Due\nA,1,bad,5\nB,2,2026-10-09,"6\n')
+    with pytest.raises(ValueError, match="aged.csv line 3: unexpected end of data"):
+        read_aged_export(path)
+
+
 def test_every_accepted_heading_and_date_form_maps(tmp_path):
     for contact, number, amount in (("Supplier", "Bill", "Balance Due"), ("customer", "bill_number", "Outstanding"),
                                     ("CONTACT", "Invoice  Number", "amount due")):

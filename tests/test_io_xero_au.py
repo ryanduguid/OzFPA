@@ -140,6 +140,14 @@ def test_xero_report_layout_rejects_nonfinite_amounts_by_line(tmp_path, value):
         read_xero_report(path)
 
 
+@pytest.mark.parametrize(("heading", "amount"), [("Amount", "  bad  "), ("Jul 2026", "bad")])
+def test_multiline_account_keeps_the_amount_line(tmp_path: Path, heading: str, amount: str) -> None:
+    path = tmp_path / "broken.csv"
+    path.write_text(f'Account,{heading}\n\n"Sales\nLocal",  bad  \n')
+    with pytest.raises(ValueError, match=re.escape(f"broken.csv line 4: amount {amount!r} is not a finite number")):
+        read_xero_report(path)
+
+
 def test_empty_file_rejected(tmp_path):
     bad = tmp_path / "empty.csv"
     bad.write_text("Code,Account,Amount\n")

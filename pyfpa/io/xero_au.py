@@ -163,10 +163,13 @@ def _stated_day(text: str) -> date | None:
         return None
 
 
-def _check_title_date(title_rows: list[list[str]], heading: str, path: Path) -> None:
+type _Rows = list[tuple[int, list[str]]]
+
+
+def _check_title_date(title_rows: _Rows, heading: str, path: Path) -> None:
     """Refuse a report whose title row's "As at" day differs from the day heading the column read."""
     column = _stated_day(heading)
-    for cell in (c.strip() for row in title_rows for c in row):
+    for cell in (c.strip() for _, row in title_rows for c in row):
         match = _AS_AT.fullmatch(cell)
         title = _stated_day(match[1]) if match else None
         if column is not None and title is not None and title != column:
@@ -190,36 +193,34 @@ def _amount(raw: str | None, path: Path, line: int) -> float:
         raise ValueError(f"{path.name} line {line}: amount {raw!r} is not a finite number") from None
 
 
-def _read_flat_layout(
-    rows: list[list[str]], fields: list[str], lines: list[int], path: Path
-) -> list[XeroRow]:
+def _read_flat_layout(rows: _Rows, fields: list[str], path: Path) -> list[XeroRow]:
     """Columns Code, Account, Amount and optional Tracking Option, header first.
 
     The refusals read_pl_csv makes: an unnamed or repeated column, a row with
     more filled fields than the header (an unquoted thousands separator splits
     one amount in two, and the first half was read), and a filled row with no
-    account (its amount was dropped). ``lines`` holds each row's line number.
+    account (its amount was dropped). Each row carries its source line number.
     """
     if any(not name for name in fields):
         raise ValueError("unnamed Xero CSV columns")
     if len(fields) != len(set(fields)):
         raise ValueError(f"duplicate Xero CSV columns: {fields}")
     parsed: list[XeroRow] = []
-    for line, raw in zip(lines[1:], rows[1:]):
+    for line, raw in rows[1:]:
         if any(cell.strip() for cell in raw[len(fields):]):
             raise ValueError(
                 f"extra fields in Xero CSV row {line}; quote any amount that contains a comma"
             )
-        record = dict(zip(fields, raw))
-        account = (record.get("Account") or "").strip()
+        record = dict(zip(fields, raw, strict=False))
+        account = record.get("Account", "").strip()
         if not account:
             raise ValueError(f"missing account in Xero CSV row {line}")
         parsed.append(
             XeroRow(
-                code=(record.get("Code") or "").strip(),
+                code=record.get("Code", "").strip(),
                 account=account,
                 amount=_amount(record.get("Amount"), path, line),
-                tracking_option=(record.get("Tracking Option") or "").strip(),
+                tracking_option=record.get("Tracking Option", "").strip(),
             )
         )
     return parsed
@@ -236,8 +237,48 @@ def _check_tracking_total(cells: list[str], width: int, line: int) -> None:
         raise ValueError(f"tracking total mismatch in Xero report row {line}")
 
 
+def _report_header(
+    rows: _Rows, path: Path, *, tracking_comparison: bool
+) -> tuple[int, list[str], list[str] | None]:
+    """Return the first data row, the column names and any tracking options."""
+    for i in range(len(rows)):
+        header = [cell.strip() for cell in rows[i][1]]
+        if "Account" in header:
+            break
+    else:
+        first = [cell.strip() for cell in rows[0][1]]
+        raise ValueError(
+            f"expected columns 'Account' and 'Amount', or a Xero report header "
+            f"row containing 'Account', got {first} in {path}"
+        )
+    amount_idx = header.index("Account") + 1
+    columns = header[amount_idx:]
+    if not columns or not columns[0]:
+        raise ValueError(f"no period column after 'Account' in {path}")
+    if tracking_comparison:
+        if rows[0][1][0].strip().casefold() != "profit and loss" or amount_idx != 1:
+            raise ValueError("tracking_comparison requires the standard P&L report layout")
+        options = columns[:-1] if columns[-2:] == ["Unassigned", "Total"] else columns
+        folded = [column.casefold() for column in options]
+        if (
+            any(not column or column in {"total", "(untracked)"} for column in folded)
+            or len(set(folded)) != len(folded)
+        ):
+            raise ValueError(f"ambiguous tracking columns {columns} in {path}")
+        return i + 1, header, ["" if c.casefold() == "unassigned" else c for c in options]
+    if any(_PERIOD_COLUMN.fullmatch(column) is None for column in columns):
+        raise ValueError(
+            f"unsupported report columns {columns} in {path}; "
+            "export a standard report with year, month or date headings. "
+            "For P&L tracking comparisons, set tracking_comparison=True after checking "
+            "the source settings, or reshape to Code,Account,Amount,Tracking Option."
+        )
+    _check_title_date(rows[:i], columns[0], path)
+    return i + 1, header, None
+
+
 def _read_report_layout(
-    rows: list[list[str]], lines: list[int], path: Path, *, tracking_comparison: bool = False
+    rows: _Rows, path: Path, *, tracking_comparison: bool = False
 ) -> tuple[list[XeroRow], str]:
     """The layout Xero exports from Reports, saved as CSV, and the heading of the period it read.
 
@@ -256,66 +297,34 @@ def _read_report_layout(
     module's convention. Recalculate workbook formulas before saving as
     CSV. Tracking reports can include a final total that checks each row.
     """
-    header_idx = next(
-        (i for i, r in enumerate(rows) if "Account" in [c.strip() for c in r]), None
-    )
-    if header_idx is None:
-        first = [c.strip() for c in rows[0]] if rows else []
-        raise ValueError(
-            f"expected columns 'Account' and 'Amount', or a Xero report header "
-            f"row containing 'Account', got {first} in {path}"
-        )
-    header = [c.strip() for c in rows[header_idx]]
+    first, header, tracking = _report_header(rows, path, tracking_comparison=tracking_comparison)
     name_idx = header.index("Account")
     amount_idx = name_idx + 1
-    if amount_idx >= len(header) or not header[amount_idx]:
-        raise ValueError(f"no period column after 'Account' in {path}")
-    columns = header[amount_idx:]
-    has_total = tracking_comparison and columns[-2:] == ["Unassigned", "Total"]
-    if tracking_comparison:
-        if rows[0][0].strip().casefold() != "profit and loss" or name_idx != 0:
-            raise ValueError("tracking_comparison requires the standard P&L report layout")
-        options = columns[:-1] if has_total else columns
-        folded = [column.casefold() for column in options]
-        if (
-            any(not column or column in {"total", "(untracked)"} for column in folded)
-            or len(set(folded)) != len(folded)
-        ):
-            raise ValueError(f"ambiguous tracking columns {columns} in {path}")
-        amount_indices = range(amount_idx, amount_idx + len(options))
-    elif any(_PERIOD_COLUMN.fullmatch(column) is None for column in columns):
-        raise ValueError(
-            f"unsupported report columns {columns} in {path}; "
-            "export a standard report with year, month or date headings. "
-            "For P&L tracking comparisons, set tracking_comparison=True after checking "
-            "the source settings, or reshape to Code,Account,Amount,Tracking Option."
-        )
-    else:
-        _check_title_date(rows[:header_idx], header[amount_idx], path)
-        amount_indices = range(amount_idx, amount_idx + 1)
+    has_total = tracking is not None and len(tracking) < len(header) - amount_idx
+    options = tracking if tracking is not None else [""]
     sign = 1.0
     parsed: list[XeroRow] = []
     # Headings seen so far, so "Total X" is skipped only as the subtotal of an X
     # heading. A posting account that happens to start with "Total " (such as
     # "Total Tools Hire") was dropped with its amount; it is now refused.
     headings: set[str] = set()
-    for line, raw in zip(lines[header_idx + 1 :], rows[header_idx + 1 :]):
+    for line, raw in rows[first:]:
         cells = [c.strip() for c in raw] + [""] * (len(header) - len(raw))
         if not tracking_comparison and any(cells[len(header):]):
             raise ValueError(f"extra fields in Xero report row {line}; quote any amount that contains a comma")
-        label = cells[name_idx] or (cells[0] if name_idx else "")
+        label = cells[name_idx] or cells[0]
         blank_amounts = not any(cells[amount_idx:])
         derived = label.lower() in _DERIVED_ROWS
-        if has_total and (not blank_amounts or derived or label.startswith("Total ")):
+        section_name = label.removeprefix("Total ")
+        is_total = label != section_name
+        if has_total and (not blank_amounts or derived or is_total):
             _check_tracking_total(cells, len(header), line)
-        if derived:
-            continue
-        if label.startswith("Total "):
-            if label[len("Total ") :].casefold() not in headings:
-                raise ValueError(
-                    f"row {label!r} reads as a subtotal, but no {label[len('Total ') :]!r} "
-                    f"heading precedes it in {path}; if it is a posting account, rename it"
-                )
+        if is_total and section_name.casefold() not in headings:
+            raise ValueError(
+                f"row {label!r} reads as a subtotal, but no {section_name!r} "
+                f"heading precedes it in {path}; if it is a posting account, rename it"
+            )
+        if derived or is_total:
             continue
         # A comparison-only row can be unlabelled. Its first period contributes nothing.
         if not tracking_comparison and not label and not cells[amount_idx]:
@@ -324,28 +333,21 @@ def _read_report_layout(
             raise ValueError(f"missing account in Xero report row {line} in {path}")
         # Some layouts head a deduction section "Less Operating Expenses".
         section = label.casefold().removeprefix("less ")
-        if blank_amounts:
-            headings.update({label.casefold(), section})
-        section_row = blank_amounts and section in _SECTION_LABELS
-        if tracking_comparison and not section_row and len(raw) != len(header):
+        is_section = blank_amounts and section in _SECTION_LABELS
+        if tracking_comparison and not is_section and len(raw) != len(header):
             raise ValueError(f"tracking row {label!r} has the wrong number of columns in {path}")
-        if tracking_comparison and not section_row and blank_amounts:
+        if tracking_comparison and blank_amounts and not is_section:
             raise ValueError(f"tracking row {label!r} has no amounts in {path}")
         if blank_amounts:
-            if section in _SECTION_LABELS and sum(bool(cell) for cell in cells[:amount_idx]) == 1:
+            headings.update({label.casefold(), section})
+            if is_section and sum(bool(cell) for cell in cells[:amount_idx]) == 1:
                 sign = -1.0 if _NEGATE_SECTION.search(label) else 1.0
             continue
         code, account = _split_code(label)
-        for index in amount_indices:
-            option = header[index] if tracking_comparison else ""
-            parsed.append(
-                XeroRow(
-                    code=code,
-                    account=account,
-                    amount=sign * _amount(cells[index], path, line),
-                    tracking_option="" if option.casefold() == "unassigned" else option,
-                )
-            )
+        for index, option in enumerate(options, amount_idx):
+            parsed.append(XeroRow(
+                code=code, account=account, amount=sign * _amount(cells[index], path, line), tracking_option=option,
+            ))
     return parsed, "" if tracking_comparison else header[amount_idx]
 
 
@@ -373,15 +375,14 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
     with p.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f)
         numbered = [(reader.line_num, row) for row in reader if any(c.strip() for c in row)]
-    rows = [row for _, row in numbered]
-    lines = [line for line, _ in numbered]
-    if not rows:
+    if not numbered:
         raise ValueError(f"no rows parsed from {p}")
-    fields = [c.strip() for c in rows[0]]
+    fields = [c.strip() for c in numbered[0][1]]
     period = ""
     if is_xero_tb_v1_candidate(fields):
         raw_rows, period = read_xero_tb_v1_layout(
-            rows, fields, lines, p, tracking_comparison=tracking_comparison
+            [row for _, row in numbered], fields, [line for line, _ in numbered], p,
+            tracking_comparison=tracking_comparison,
         )
         parsed = [
             XeroRow(code=code, account=account, amount=amount, tracking_option="")
@@ -390,9 +391,9 @@ def read_xero_report(path: str | Path, *, tracking_comparison: bool = False) -> 
     elif "Account" in fields and "Amount" in fields:
         if tracking_comparison:
             raise ValueError("tracking_comparison requires the standard P&L report layout")
-        parsed = _read_flat_layout(rows, fields, lines, p)
+        parsed = _read_flat_layout(numbered, fields, p)
     else:
-        parsed, period = _read_report_layout(rows, lines, p, tracking_comparison=tracking_comparison)
+        parsed, period = _read_report_layout(numbered, p, tracking_comparison=tracking_comparison)
     if not parsed:
         raise ValueError(f"no rows parsed from {p}")
     return XeroReport(rows=parsed, period=period)
