@@ -281,8 +281,10 @@ class _Accounts(NamedTuple):
 
 
 def _resolve_accounts(registry: MappingRegistry, source_id: str, accounts: set[str]) -> _Accounts:
+    # A caller can edit a rule or use model_copy without validating the new fields.
     rules = {
-        rule.source_value: rule for rule in registry.mappings
+        rule.source_value: MappingRule.model_validate(dict(rule))
+        for rule in registry.mappings
         if rule.source_id == source_id and rule.source_value in accounts
     }
     return _Accounts(

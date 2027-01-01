@@ -1,12 +1,14 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from pyfpa.memory.lineage import (
     MappingRegistry,
     MappingRule,
     SourceRecord,
     SourceRegistry,
+    flat_actuals_table,
     load_mapping_registry,
     load_source_registry,
     profile_table,
@@ -228,6 +230,20 @@ def _revenue_rules() -> MappingRegistry:
         MappingRule(source_id="gl", source_value="Service Revenue", target="revenue.service"),
         MappingRule(source_id="gl", source_value="Clearing", target="clearing"),
     ])
+
+
+@pytest.mark.parametrize("update", [{"target": None}, {"target": " "}, {"status": "missing"}])
+def test_reports_refuse_a_damaged_mapping(tmp_path: Path, update: dict[str, str | None]) -> None:
+    path = tmp_path / "ledger.csv"
+    path.write_text("account_id,period,amount\nProduct Revenue,2026-01,105\nClearing,2026-01,24\n")
+    registry = _revenue_rules()
+    registry.mappings[0] = registry.mappings[0].model_copy(update=update)
+    with pytest.raises(ValidationError):
+        reconcile_account_table(
+            path, source_id="gl", mappings=registry, account_column="account_id", amount_column="amount"
+        )
+    with pytest.raises(ValidationError):
+        flat_actuals_table(path, source_id="gl", mappings=registry)
 
 
 def _reconcile(path, expected, **tolerances):
