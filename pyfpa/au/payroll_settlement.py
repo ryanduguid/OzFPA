@@ -1,5 +1,6 @@
 # Copyright 2026 Ryan Duguid
 # SPDX-License-Identifier: Apache-2.0
+# Modified to reconcile monthly liabilities directly and keep whole payroll amounts intact.
 
 """Payroll liabilities and their settlement: when each payroll cost is owed and paid.
 
@@ -22,7 +23,7 @@ module: due-date rules are passed in.
 from __future__ import annotations
 
 import math
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -86,13 +87,17 @@ def _exact() -> Iterator[None]:
         raise ValueError("role_withholding amounts cannot be added exactly") from exc
 
 
+@dataclass(frozen=True, slots=True)
+class _Pay:
+    gross: Decimal = Decimal(0)
+    withheld: Decimal = Decimal(0)
+    count: int = 0
+
+
 def _role_pays(
     role_withholding: Sequence[RoleWithholding], paydays: Sequence[date],
-) -> tuple[dict[date, tuple[Decimal, Decimal]], Counter[date]]:
-    """Each payday's gross and withholding across its role payments, and how many there are."""
-    declared = set(paydays)
-    scheduled: dict[date, tuple[Decimal, Decimal]] = {}
-    counts: Counter[date] = Counter()
+) -> dict[date, _Pay]:
+    scheduled = dict.fromkeys(paydays, _Pay())
     seen: set[tuple[str, date]] = set()
     for result in role_withholding:
         payment = result.payment
@@ -100,32 +105,29 @@ def _role_pays(
         if key in seen:
             raise ValueError("role_withholding repeats a role and payday")
         seen.add(key)
-        if payment.payday not in declared:
+        if payment.payday not in scheduled:
             raise ValueError("role_withholding contains an undeclared payday")
-        counts[payment.payday] += 1
-        gross_before, tax_before = scheduled.get(payment.payday, (Decimal(0), Decimal(0)))
+        previous = scheduled[payment.payday]
         with _exact():
-            scheduled[payment.payday] = (gross_before + payment.earnings, tax_before + result.withholding)
-    return scheduled, counts
+            scheduled[payment.payday] = _Pay(
+                previous.gross + payment.earnings, previous.withheld + result.withholding, previous.count + 1,
+            )
+    return scheduled
 
 
-def _reconciled_withholding(
-    period: pd.Period, row: pd.Series, days: Sequence[date],
-    scheduled: Mapping[date, tuple[Decimal, Decimal]], counts: Counter[date],
-) -> float:
+def _reconciled_withholding(period: pd.Period, gross: float, bonus: float, pays: Sequence[_Pay]) -> float:
     """The month's scheduled withholding, once its role pays reconcile to the frame's gross."""
-    if row["bonuses"] != 0:
+    if bonus != 0:
         raise ValueError("role_withholding supports regular earnings only, not bonuses")
-    gross = float(row["gross_wages"])
     if not math.isfinite(gross) or gross < 0:
         raise ValueError(f"role_withholding earnings do not reconcile to {period}")
     with _exact():
-        actual = sum((scheduled.get(day, (Decimal(0), Decimal(0)))[0] for day in days), Decimal(0))
-        tolerance = Decimal("0.005") * max(sum(counts[day] for day in days), 1)
+        actual = sum((pay.gross for pay in pays), Decimal(0))
+        tolerance = Decimal("0.005") * max(sum(pay.count for pay in pays), 1)
         if abs(actual - Decimal(str(gross))) > tolerance:
             raise ValueError(f"role_withholding earnings do not reconcile to {period}")
-        withholding = sum((scheduled[day][1] for day in days if day in scheduled), Decimal(0))
-    if gross and any(day not in scheduled for day in days):
+        withholding = sum((pay.withheld for pay in pays), Decimal(0))
+    if gross and any(not pay.count for pay in pays):
         raise ValueError(f"role_withholding is missing a payday in {period}")
     return float(withholding)
 
@@ -138,19 +140,53 @@ def _rate_split(gross: float, rate: float, period: pd.Period) -> tuple[float, fl
     return net, tax
 
 
-def _payday_shares(
-    amounts: Mapping[str, float], count: int, has_roles: bool, period: pd.Period,
-) -> dict[str, float]:
-    shares = {}
-    components = PAYDAY_COMPONENTS[2:] if has_roles else PAYDAY_COMPONENTS
-    for component in components:
+def _payments(
+    amounts: Mapping[str, float], days: Sequence[date], plan: float | dict[date, _Pay], period: pd.Period,
+) -> Iterator[tuple[str, date, float]]:
+    if not days and any(amounts[c] for c in PAYDAY_COMPONENTS):
+        raise ValueError(f"{period} has payroll costs but no payday")
+    shares: dict[str, float] = {}
+    shared = ("super_guarantee",) if isinstance(plan, dict) else PAYDAY_COMPONENTS
+    for component in shared:
         amount = amounts[component]
         _require_amount(amount, component, period)
-        share = amount / max(count, 1)
+        share = amount / max(len(days), 1)
         if amount and not share:
             raise ValueError(f"{component} for {period} is too small to split across paydays")
         shares[component] = share
-    return shares
+    for day in days:
+        if isinstance(plan, dict):
+            pay = plan[day]
+            with _exact():
+                shares["net_wages"] = float(pay.gross - pay.withheld)
+            shares["payg_withholding"] = float(pay.withheld)
+        for component in PAYDAY_COMPONENTS:
+            yield component, day, shares[component]
+    month_end = period.end_time.date()
+    for component in MONTHLY_COMPONENTS:
+        yield component, month_end, amounts[component]
+
+
+def _paydays(
+    months: pd.Index, paydays: Sequence[date], due_rules: Mapping[str, DueRule], early: Mapping[str, int],
+) -> dict[pd.Period, list[date]]:
+    if "net_wages" in due_rules:
+        raise ValueError("net_wages fall due on each payday, so due_rules cannot move them")
+    for name, mapping in (("due_rules", due_rules), ("pay_days_before_due", early)):
+        unknown = sorted(set(mapping) - set(COMPONENTS))
+        if unknown:
+            raise ValueError(f"{name} names an unknown component: " + ", ".join(unknown))
+    if any(isinstance(days, bool) or not isinstance(days, int) or days < 0 for days in early.values()):
+        raise ValueError("pay_days_before_due must be whole days, 0 or more")
+    if len(set(paydays)) != len(paydays):
+        raise ValueError("paydays are repeated")
+    by_month: dict[pd.Period, list[date]] = {period: [] for period in months}
+    for day in sorted(paydays):
+        period = pd.Period(day, freq="M")
+        if period not in by_month:
+            raise ValueError(f"payday {day.isoformat()} falls outside the payroll months")
+        by_month[period].append(day)
+    return by_month
 
 
 def settlement_events(
@@ -174,46 +210,35 @@ def settlement_events(
     as each payment is in whole cents. Retain the
     results' evidence separately; settlement events are cash projections.
     """
-    rate = 0.0
-    if role_withholding is None:
-        if payg_withholding_rate_assumption is None or not 0 <= payg_withholding_rate_assumption < 1:
-            raise ValueError("payg_withholding_rate_assumption must be at least 0 and below 1")
-        rate = payg_withholding_rate_assumption
-    elif payg_withholding_rate_assumption is not None:
-        raise ValueError("choose either the average-rate assumption or role_withholding")
-    if "net_wages" in due_rules:
-        raise ValueError("net_wages fall due on each payday, so due_rules cannot move them")
     early = pay_days_before_due or {}
-    for name, mapping in (("due_rules", due_rules), ("pay_days_before_due", early)):
-        unknown = sorted(set(mapping) - set(COMPONENTS))
-        if unknown:
-            raise ValueError(f"{name} names an unknown component: " + ", ".join(unknown))
-    if any(isinstance(days, bool) or not isinstance(days, int) or days < 0 for days in early.values()):
-        raise ValueError("pay_days_before_due must be whole days, 0 or more")
-    if len(set(paydays)) != len(paydays):
-        raise ValueError("paydays are repeated")
-    months = payroll.index
-    by_month: dict[pd.Period, list[date]] = {period: [] for period in months}
-    for day in sorted(paydays):
-        period = pd.Period(day, freq="M")
-        if period not in by_month:
-            raise ValueError(f"payday {day.isoformat()} falls outside the payroll months")
-        by_month[period].append(day)
+    rate = payg_withholding_rate_assumption
+    if role_withholding is None:
+        if rate is None or not 0 <= rate < 1:
+            raise ValueError("payg_withholding_rate_assumption must be at least 0 and below 1")
+        by_month = _paydays(payroll.index, paydays, due_rules, early)
+        plan: float | dict[date, _Pay] = rate
+    else:
+        if rate is not None:
+            raise ValueError("choose either the average-rate assumption or role_withholding")
+        by_month = _paydays(payroll.index, paydays, due_rules, early)
+        plan = _role_pays(role_withholding, paydays)
 
-    scheduled: Mapping[date, tuple[Decimal, Decimal]] = {}
-    counts: Counter[date] = Counter()
-    if role_withholding is not None:
-        scheduled, counts = _role_pays(role_withholding, paydays)
-
+    # Convert column scalars to Python numbers before adding wages and bonuses.
+    fields = ("gross_wages", "bonuses", "super_guarantee", *MONTHLY_COMPONENTS)
+    rows = payroll.loc[:, payroll.columns.isin(fields)]
+    if not rows.columns.is_unique:
+        raise ValueError("duplicate payroll columns")
+    if len(rows) and "gross_wages" not in rows:
+        raise KeyError("gross_wages")
     events: list[SettlementEvent] = []
-    for period, row in payroll.iterrows():
-        gross = float(row["gross_wages"] + row["bonuses"])
+    for period, row in zip(rows.index, rows.to_dict("records"), strict=True):
         days = by_month[period]
-        if role_withholding is not None:
-            withholding = _reconciled_withholding(period, row, days, scheduled, counts)
-            net_wages = gross - withholding
+        wages, bonus = row["gross_wages"], row["bonuses"]
+        if isinstance(plan, dict):
+            withholding = _reconciled_withholding(period, float(wages), bonus, [plan[day] for day in days])
+            net_wages = float(wages) - withholding
         else:
-            net_wages, withholding = _rate_split(gross, rate, period)
+            net_wages, withholding = _rate_split(float(wages + bonus), plan, period)
         amounts = {
             "net_wages": net_wages,
             "payg_withholding": withholding,
@@ -224,24 +249,10 @@ def settlement_events(
         for component, amount in amounts.items():
             if amount and component != "net_wages" and component not in due_rules:
                 raise ValueError(f"{component} has costs but no due rule")
-        if not days and any(amounts[c] for c in PAYDAY_COMPONENTS):
-            raise ValueError(f"{period} has payroll costs but no payday")
-        shares = _payday_shares(amounts, len(days), role_withholding is not None, period)
-        for day in days:
-            for component in PAYDAY_COMPONENTS:
-                if role_withholding is not None and component != "super_guarantee":
-                    gross_pay, withheld_pay = scheduled.get(day, (Decimal(0), Decimal(0)))
-                    with _exact():
-                        amount = float(withheld_pay if component == "payg_withholding" else gross_pay - withheld_pay)
-                else:
-                    amount = shares[component]
-                if amount:
-                    events.append(_event(component, period, day, amount,
-                                         due_rules, early))
-        month_end = period.end_time.date()
-        for component in MONTHLY_COMPONENTS:
-            if amounts[component]:
-                events.append(_event(component, period, month_end, amounts[component], due_rules, early))
+        events.extend(
+            _event(component, period, day, amount, due_rules, early)
+            for component, day, amount in _payments(amounts, days, plan, period) if amount
+        )
     return events
 
 
@@ -288,55 +299,38 @@ def _settlement(
             paid[comp][end_idx].append(amt)
 
     month_labels = months.astype(str).tolist()
-    columns: dict[str, np.ndarray] = {}
+    columns: dict[str, list[float]] = {}
     opening: dict[str, float] = {}
-    cash_cols: list[np.ndarray] = []
     for component in COMPONENTS:
         open_items = outstanding[component]
         opening[component] = closing = sum(open_items, 0.0)
         residual = check_gap([*open_items, -closing], f"opening {component}")
-        costs = np.zeros(n_months, dtype=np.float64)
-        payments = np.zeros(n_months, dtype=np.float64)
-        acc_buckets = accrued[component]
-        pay_buckets = paid[component]
-        for idx, due in enumerate(acc_buckets):
-            if due:
-                costs[idx] = sum(due, 0.0)
-        for idx, cash in enumerate(pay_buckets):
-            if cash:
-                payments[idx] = sum(cash, 0.0)
-        deltas = np.empty(n_months + 1, dtype=np.float64)
-        deltas[0] = closing
-        deltas[1:] = costs - payments
-        with np.errstate(over="ignore", invalid="ignore"):
-            balances = np.cumsum(deltas)[1:]
-        costs_list = costs.tolist()
-        payments_list = payments.tolist()
-        balances_list = balances.tolist()
-        for idx in range(n_months):
-            due = acc_buckets[idx]
-            cash = pay_buckets[idx]
-            cost = costs_list[idx]
-            payment = payments_list[idx]
-            label = f"{component} in {month_labels[idx]}"
+        costs: list[float] = []
+        payments: list[float] = []
+        balances: list[float] = []
+        for month, due, cash in zip(month_labels, accrued[component], paid[component], strict=True):
+            label = f"{component} in {month}"
+            cost = float(sum(due, 0.0))
+            payment = float(sum(cash, 0.0))
             cost_gap = check_gap([*due, -cost], f"obligations for {label}") if due else 0.0
             cash_gap = check_gap([*cash, -payment], f"payments for {label}") if cash else 0.0
-            end_balance = balances_list[idx]
+            end_balance = closing + (cost - payment)
             residual = check_gap(
                 [closing, cost, -payment, -end_balance, residual, cost_gap, -cash_gap],
                 f"closing {label}",
             )
             closing = end_balance
+            costs.append(cost)
+            payments.append(payment)
+            balances.append(closing)
         columns[f"{component}_obligations"] = costs
         columns[f"{component}_cash"] = payments
         columns[f"{component}_closing"] = balances
-        cash_cols.append(payments)
+
+    cash_lists = [columns[f"{component}_cash"] for component in COMPONENTS]
     with np.errstate(over="ignore", invalid="ignore"):
-        total_cash = np.sum(cash_cols, axis=0)
-    columns["total_cash"] = total_cash
-    cash_lists = [c.tolist() for c in cash_cols]
-    total_list = total_cash.tolist()
-    for idx, row_vals in enumerate(zip(*cash_lists, total_list, strict=True)):
+        columns["total_cash"] = np.sum(cash_lists, axis=0).tolist()
+    for idx, row_vals in enumerate(zip(*cash_lists, columns["total_cash"], strict=True)):
         check_gap([*row_vals[:-1], -row_vals[-1]], f"payroll cash in {month_labels[idx]}")
     return pd.DataFrame(columns, index=months), opening
 

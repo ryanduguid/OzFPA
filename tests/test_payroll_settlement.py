@@ -1,5 +1,6 @@
 # Copyright 2026 Ryan Duguid
 # SPDX-License-Identifier: Apache-2.0
+# Modified to cover fixed-width payroll inputs and their settlement.
 
 """Payroll costs turned into dated settlement events, monthly cash and liabilities.
 
@@ -8,8 +9,9 @@ figure can be followed. Due-date rules are supplied by each test; this module
 carries no statutory calendar of its own.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -46,12 +48,11 @@ from tests.conftest import seventh_of_next_month  # noqa: E402
 
 
 def twenty_first_of_next_month(day: date) -> date:
-    following = pd.Period(day, freq="M") + 1
-    return date(following.year, following.month, 21)
+    return seventh_of_next_month(day).replace(day=21)
 
 
 def seven_days_later(day: date) -> date:
-    return day + pd.Timedelta(days=7)
+    return day + timedelta(days=7)
 
 
 RULES = {
@@ -71,6 +72,51 @@ def _events(payroll=None, paydays=PAYDAYS, rules=RULES, rate=0.2, **kwargs):
 
 def _of(events, component, month=None):
     return [e for e in events if e.component == component and (month is None or str(e.source_period) == month)]
+
+
+@pytest.mark.parametrize(("dtype", "amount"), [
+    ("int64", 2**62), ("uint64", 2**63), ("Int64", 2**62), ("UInt64", 2**63),
+])
+def test_whole_wages_and_bonus_cannot_wrap_before_payment(dtype: str, amount: int) -> None:
+    payroll = pd.DataFrame(
+        {"gross_wages": [amount], "bonuses": [amount], "super_guarantee": [0],
+         "payroll_tax": [0], "workers_comp": [0]},
+        index=MONTHS[:1], dtype=dtype,
+    )
+    events = settlement_events(payroll, PAYDAYS[:1], payg_withholding_rate_assumption=0, due_rules={})
+    assert [(event.component, event.amount) for event in events] == [("net_wages", 2 * amount)]
+    assert monthly_settlement(events, MONTHS).iloc[0]["total_cash"] == 2 * amount
+
+
+def test_numpy_integers_in_object_columns_cannot_wrap() -> None:
+    payroll = _payroll().astype(object)
+    for column in ("gross_wages", "bonuses"):
+        payroll.at[MONTHS[0], column] = np.uint64(2**63)
+    events = _events(payroll=payroll, rate=0)
+    assert sum(e.amount for e in _of(events, "net_wages", "2026-06")) == 2**64
+
+
+@pytest.mark.parametrize("rows", [0, 3])
+def test_repeated_pay_columns_cannot_replace_a_wage(rows: int) -> None:
+    payroll = _payroll().head(rows)
+    with pytest.raises(ValueError, match="duplicate payroll columns"):
+        _events(payroll=pd.concat([payroll, payroll[["gross_wages"]]], axis=1), paydays=[])
+
+
+def test_bonus_refusal_precedes_missing_monthly_costs() -> None:
+    payroll = _payroll(bonuses=[1.0, 0.0, 0.0]).drop(columns="workers_comp")
+    with pytest.raises(ValueError, match="regular earnings only"):
+        settlement_events(payroll, PAYDAYS, role_withholding=[], due_rules=RULES)
+
+
+def test_missing_wage_is_the_first_missing_amount() -> None:
+    with pytest.raises(KeyError) as error:
+        _events(payroll=pd.DataFrame(index=MONTHS))
+    assert error.value.args == ("gross_wages",)
+
+
+def test_empty_payroll_needs_no_amount_columns() -> None:
+    assert settlement_events(pd.DataFrame(), [], payg_withholding_rate_assumption=0, due_rules={}) == []
 
 
 def test_gross_pay_is_split_equally_across_the_months_paydays():
@@ -121,7 +167,7 @@ def test_closing_liabilities_roll_forward_exactly_and_cash_adds_up_to_the_events
 
 def test_weekly_flows_hold_only_payments_inside_the_window():
     def paid(on: date, amount: float) -> SettlementEvent:
-        return SettlementEvent("payroll_tax", pd.Period("2026-05", freq="M"), date(2026, 5, 31), on, on, amount)
+        return SettlementEvent("payroll_tax", MONTHS[0] - 1, date(2026, 5, 31), on, on, amount)
 
     # The window runs from Monday 29 June for 4 weeks, to Sunday 26 July. Each
     # amount is unique, so the result shows which payment landed in which week.
@@ -142,7 +188,7 @@ def test_paying_early_moves_only_the_cash_date():
 
 def test_settled_history_cannot_erase_a_small_opening_liability():
     day, paid = date(2026, 5, 29), date(2026, 6, 21)
-    month = pd.Period("2026-05", freq="M")
+    month = MONTHS[0] - 1
     history = SettlementEvent("payg_withholding", month, day, day, day, 1e16)
     unpaid = SettlementEvent("payg_withholding", month, day, paid, paid, 1.0)
     row = monthly_settlement([history, unpaid], MONTHS).iloc[0]
@@ -167,15 +213,18 @@ def test_payroll_refuses_to_lose_a_liability(amount, earlier, reason):
 
 def test_small_payroll_residuals_accumulate_across_months():
     later = date(2026, 9, 1)
-    events = [SettlementEvent("payg_withholding", pd.Period(day, freq="M"), day, later, later, amount)
-              for day, amount in [(date(2026, 5, 1), 1e16), (date(2026, 6, 1), 7.5e-7), (date(2026, 7, 1), 7.5e-7)]]
-    assert monthly_settlement(events, MONTHS[:1]).iloc[0]["payg_withholding_closing"] == 1e16
+    events = [
+        SettlementEvent("payg_withholding", period, period.start_time.date(), later, later, amount)
+        for period, amount in zip(pd.period_range("2026-05", periods=3, freq="M"), [1e16, 7.5e-7, 7.5e-7], strict=True)
+    ]
+    june = monthly_settlement(events, pd.PeriodIndex(MONTHS[:1]))
+    assert june.iloc[0]["payg_withholding_closing"] == 1e16
     with pytest.raises(ValueError, match="closing .*2026-07"):
-        monthly_settlement(events, MONTHS[:2])
+        monthly_settlement(events, pd.PeriodIndex(MONTHS[:2]))
 
 
 def test_obligations_before_the_first_month_open_the_liability():
-    opening = SettlementEvent("payg_withholding", pd.Period("2026-05", freq="M"), date(2026, 5, 29),
+    opening = SettlementEvent("payg_withholding", MONTHS[0] - 1, date(2026, 5, 29),
                               date(2026, 6, 21), date(2026, 6, 21), 900.0)
     table = monthly_settlement([opening, *_events()], MONTHS)
     # 900 owed at the start, paid 21 June; June's own withholding (800) is due 21 July.
@@ -192,7 +241,7 @@ def test_obligations_before_the_first_month_open_the_liability():
         ({"paydays": [*PAYDAYS, PAYDAYS[0]]}, "repeated"),
         ({"rate": 1.0}, "payg_withholding_rate_assumption"),
         ({"rate": -0.1}, "payg_withholding_rate_assumption"),
-        ({"rules": {**RULES, "payroll_tax": lambda d: d - pd.Timedelta(days=1)}}, "due before it arises"),
+        ({"rules": {**RULES, "payroll_tax": lambda d: d - timedelta(days=1)}}, "due before it arises"),
         ({"pay_days_before_due": {"payroll_tax": 40}}, "paid before it arises"),
         ({"rules": {**RULES, "overtime": seven_days_later}}, "unknown component"),
         ({"pay_days_before_due": {"super_guarentee": 3}}, "pay_days_before_due names an unknown component"),
@@ -256,13 +305,13 @@ def test_monthly_settlement_refuses_months_that_do_not_run_consecutively(months)
 )
 def test_an_event_built_by_hand_keeps_the_same_rules(component, due, cash, message):
     with pytest.raises(ValueError, match=message):
-        SettlementEvent(component, pd.Period("2026-06", freq="M"), date(2026, 6, 30), due, cash, 100.0)
+        SettlementEvent(component, MONTHS[0], date(2026, 6, 30), due, cash, 100.0)
 
 
 @pytest.mark.parametrize("amount", [-1.0, float("nan"), float("inf")])
 def test_an_event_built_by_hand_needs_a_finite_amount_of_0_or_more(amount):
     with pytest.raises(ValueError, match="finite amount of 0 or more"):
-        SettlementEvent("payroll_tax", pd.Period("2026-06", freq="M"), date(2026, 6, 30),
+        SettlementEvent("payroll_tax", MONTHS[0], date(2026, 6, 30),
                         date(2026, 7, 7), date(2026, 7, 7), amount)
 
 
