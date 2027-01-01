@@ -28,7 +28,8 @@ written at the head of the YAML file.
 from __future__ import annotations
 
 import csv
-from collections.abc import Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from math import isfinite
@@ -112,7 +113,7 @@ def _parse_date(text: str, where: str, label: str) -> date:
     raise ValueError(f"{where}: {label} {text!r} is not YYYY-MM-DD or DD/MM/YYYY")
 
 
-class AgedLine(TypedDict):
+class _AgedLine(TypedDict):
     contact: str
     number: str
     due: date
@@ -143,7 +144,7 @@ def _parse_aged_row(
     numbers: set[tuple[str, str]],
     *,
     require_invoice_date: bool = False,
-) -> AgedLine:
+) -> _AgedLine:
     if len(row) != heading_count:
         raise ValueError(f"{where}: {len(row)} fields under {heading_count} headings")
     cells = {field: row[i] for field, i in columns.items()}
@@ -167,7 +168,7 @@ def _parse_aged_row(
         raise ValueError(f"{where}: {cells['number']!r} from {cells['contact']!r} appears twice")
     numbers.add(key)
     due = _parse_date(cells["due date"], where, "due date")
-    entry: AgedLine = {"contact": cells["contact"], "number": cells["number"], "due": due, "amount": amount}
+    entry: _AgedLine = {"contact": cells["contact"], "number": cells["number"], "due": due, "amount": amount}
     if cells.get("invoice date"):
         issued = _parse_date(cells["invoice date"], where, "invoice date")
         if due < issued:
@@ -186,22 +187,23 @@ def _export_rows(path: Path) -> list[tuple[int, list[str]]]:
             raise ValueError(f"{path.name} line {reader.line_num}: {exc}") from None
 
 
-def read_aged_export(path: str | Path, *, require_invoice_date: bool = False) -> list[AgedLine]:
+def read_aged_export(path: str | Path, *, require_invoice_date: bool = False) -> list[dict[str, Any]]:
     """One {contact, number, due, amount[, issued]} per line of an aged receivables or payables CSV."""
+    return [dict(row) for row in _aged_lines(path, require_invoice_date=require_invoice_date)]
+
+
+def _aged_lines(path: str | Path, *, require_invoice_date: bool = False) -> Iterator[_AgedLine]:
     path = Path(path)
-    records = _export_rows(path)
-    headings = [_heading(cell) for cell in (records[0][1] if records else [])]
+    records = iter(_export_rows(path))
+    headings = [_heading(cell) for cell in next(records, (0, []))[1]]
     columns = _aged_columns(headings, path.name, require_invoice_date=require_invoice_date)
-    # A bill number is unique only within its contact: 2 suppliers may both send INV-0012.
     numbers: set[tuple[str, str]] = set()
-    return [
-        _parse_aged_row(
-            row, columns, len(headings), f"{path.name} line {line_num}", numbers,
-            require_invoice_date=require_invoice_date,
-        )
-        for line_num, row in records[1:]
-        if any(row)
-    ]
+    for line_num, row in records:
+        if any(row):
+            yield _parse_aged_row(
+                row, columns, len(headings), f"{path.name} line {line_num}", numbers,
+                require_invoice_date=require_invoice_date,
+            )
 
 
 _PAID_INVOICE_COLUMNS = ("invoice", "customer", "issued_on", "due_on", "amount")
@@ -283,7 +285,7 @@ def _flows(path: str | Path | None, start: date, weeks: int, kind: str,
     """Flows in the week of each due date, overdue lines in week 1, and the sentence saying so."""
     if path is None:
         return [], f"No aged {kind} export was given, so the config holds none.", None
-    lines = read_aged_export(path)
+    lines = list(_aged_lines(path))
     flows: list[WeeklyFlow] = []
     overdue: list[float] = []
     later: list[float] = []
@@ -332,12 +334,13 @@ def _compare_with_ledger(report: XeroReport, accounts: list[str] | None, listed:
             "forecast.", True)
 
 
-def _open_invoices_frame(lines: list[AgedLine]) -> pd.DataFrame:
-    return pd.DataFrame(
-        [(row["number"], row["contact"], row["issued"].isoformat(), row["due"].isoformat(), row["amount"])
-         for row in lines],
-        columns=_PAID_INVOICE_COLUMNS,
-    )
+def _open_invoices_frame(lines: list[_AgedLine]) -> pd.DataFrame:
+    invoices = []
+    for row in lines:
+        if "issued" not in row:
+            raise ValueError(f"invoice {row['number']} needs an issue date for days-late prediction")
+        invoices.append((row["number"], row["contact"], row["issued"].isoformat(), row["due"].isoformat(), row["amount"]))
+    return pd.DataFrame(invoices, columns=_PAID_INVOICE_COLUMNS)
 
 
 class _Prediction(TypedDict):
@@ -390,7 +393,7 @@ def _receivable_flows(
     if paid_invoices is None or paid_receipts is None or receivables is None:
         flows, sentence, total = _flows(receivables, window_start, weeks, "receivables", "received")
         return flows, None, [sentence], total
-    lines = read_aged_export(receivables, require_invoice_date=True)
+    lines = list(_aged_lines(receivables, require_invoice_date=True))
     invoices_df = _read_paid_history_csv(paid_invoices, _PAID_INVOICE_COLUMNS)
     if "due_on" not in invoices_df.columns:
         raise ValueError("paid_invoices needs a due_on column for days-late receipt prediction")
@@ -399,14 +402,15 @@ def _receivable_flows(
     flows = predicted_receipt_flows(predicted)
     fallbacks = predicted[predicted["fallback_reason"].notna()]
     fallback_count = int(len(fallbacks))
+    basis = Counter(predicted["basis"])
     summary: _Prediction = {
         "mode": "days_late",
         "paid_history_cutoff": predicted.attrs["paid_history_cutoff"],
         "eligible_paid_count": int(predicted.attrs["eligible_paid_count"]),
         "excluded_future_clearances": int(predicted.attrs["excluded_future_clearances"]),
-        "customer_predicted_count": int((predicted["basis"] == "customer").sum()),
-        "pooled_predicted_count": int((predicted["basis"] == "all customers").sum()),
-        "after_window_count": int(predicted["week"].isna().sum()),
+        "customer_predicted_count": basis["customer"],
+        "pooled_predicted_count": basis["all customers"],
+        "after_window_count": sum(predicted["week"].isna()),
         "fallback_receipt_count": fallback_count,
         "fallback_receipt_amount": _finite_float(_exact_sum(fallbacks["amount"]), "fallback receipts total"),
         "fallback_reason": FALLBACK_REASON_INSUFFICIENT_HISTORY if fallback_count > 0 else None,
@@ -416,35 +420,15 @@ def _receivable_flows(
     )
 
 
-def _bas_cycle(
-    balance_date: date,
-    gst_assumptions: GstAssumptions,
-) -> tuple[date, str, str, str, str, str]:
-    if gst_assumptions.bas_cycle is BasCycle.MONTHLY:
-        month = pd.Period(balance_date, freq="M")
-        if balance_date != month.end_time.date():
-            raise ValueError(
-                f"monthly BAS accounts need a balance sheet at a month end; {balance_date.isoformat()} is not one, "
-                "so its BAS balance would mix 2 months")
-        due = monthly_activity_statement_due_date(month, december_agent_date=gst_assumptions.december_agent_date)
-        due_phrase = (
-            f"its December agent due date {due.isoformat()}"
-            if gst_assumptions.december_agent_date and month.month == 12
-            else f"its monthly due date {due.isoformat()}"
-        )
-        return due, "period_end", "month", "monthly ", "monthly BAS", due_phrase
-    quarter_end = pd.Period(balance_date, freq="Q-JUN").asfreq("M", how="end")
-    if balance_date != quarter_end.end_time.date():
-        raise ValueError(
-            f"BAS accounts need a balance sheet at a quarter end; {balance_date.isoformat()} is not one, "
-            "so its BAS balance would mix 2 quarters")
-    due = quarterly_bas_due_date(quarter_end, gst_assumptions.lodgment_channel)
-    due_phrase = (
-        f"its original due date {due.isoformat()}, the earliest the rule allows"
-        if gst_assumptions.lodgment_channel is LodgmentChannel.ORIGINAL
-        else f"its {gst_assumptions.lodgment_channel.value} lodgment due date {due.isoformat()}"
-    )
-    return due, "quarter_end", "quarter", "quarterly ", "BAS", due_phrase
+def _bas_due(period: pd.Period, gst: GstAssumptions) -> tuple[date, str]:
+    if gst.bas_cycle is BasCycle.MONTHLY:
+        due = monthly_activity_statement_due_date(period, december_agent_date=gst.december_agent_date)
+        kind = "December agent" if gst.december_agent_date and period.month == 12 else "monthly"
+        return due, f"its {kind} due date {due.isoformat()}"
+    due = quarterly_bas_due_date(period.asfreq("M", how="end"), gst.lodgment_channel)
+    if gst.lodgment_channel is LodgmentChannel.ORIGINAL:
+        return due, f"its original due date {due.isoformat()}, the earliest the rule allows"
+    return due, f"its {gst.lodgment_channel.value} lodgment due date {due.isoformat()}"
 
 
 def _bas(
@@ -460,7 +444,15 @@ def _bas(
     raw_total, identities = _balance_with_identities(report, accounts, "BAS account")
     _require_disjoint(bank_identities, identities, "bank_accounts and bas_accounts")
     payable = raw_total.copy_negate() if raw_total else Decimal(0)
-    due, key, label, cycle_prefix, nil_label, due_phrase = _bas_cycle(balance_date, gst_assumptions)
+    cycle = gst_assumptions.bas_cycle
+    monthly = cycle is BasCycle.MONTHLY
+    key, label, nil_label = ("period_end", "month", "monthly BAS") if monthly else ("quarter_end", "quarter", "BAS")
+    period = pd.Period(balance_date, freq="M" if monthly else "Q-JUN")
+    if not isinstance(period, pd.Period) or balance_date != period.end_time.date():
+        raise ValueError(
+            f"{nil_label} accounts need a balance sheet at a {label} end; {balance_date.isoformat()} is not one, "
+            f"so its BAS balance would mix 2 {label}s")
+    due, due_phrase = _bas_due(period, gst_assumptions)
     week = (due - window_start).days // 7 + 1
     inside = week <= weeks
     amount = _finite_float(payable, "BAS balance")
@@ -483,7 +475,7 @@ def _bas(
     else:
         settled = "paid" if payable > 0 else "refunded and banked"
         sentence = (
-            f"The balance of {', '.join(accounts)} is the {cycle_prefix}BAS for the {label} ending "
+            f"The balance of {', '.join(accounts)} is the {cycle.value} BAS for the {label} ending "
             f"{balance_date.isoformat()}, {settled} on {due_phrase}"
             + ("." if inside else f", after week {weeks}, so it is left out.")
         )

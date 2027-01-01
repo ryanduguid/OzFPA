@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 
 from pyfpa.cash13.exports import (
     _PAID_RECEIPT_COLUMNS,
+    _open_invoices_frame,
     _read_paid_history_csv,
     cash13_config_from_exports,
     read_aged_export,
@@ -774,9 +775,15 @@ def test_opening_paygw_separation_and_disjoint_validation(tmp_path):
         )
 
 
+def test_open_invoices_need_an_issue_date():
+    with pytest.raises(ValueError, match="invoice INV-1 needs an issue date"):
+        _open_invoices_frame([{"contact": "A", "number": "INV-1", "due": START, "amount": 100.0}])
+
+
 def test_read_aged_export_optional_and_required_invoice_date(tmp_path):
     good = _csv(tmp_path, "Contact,Invoice,Invoice Date,Due Date,Amount Due\nA,INV-1,01/09/2026,15/10/2026,100\n")
-    assert read_aged_export(good, require_invoice_date=True) == [
+    rows: list[dict[str, Any]] = read_aged_export(good, require_invoice_date=True)
+    assert rows == [
         {"contact": "A", "number": "INV-1", "due": date(2026, 10, 15), "amount": 100.0, "issued": date(2026, 9, 1)}
     ]
     no_inv_date = _csv(tmp_path, "Contact,Invoice,Due Date,Amount Due\nA,INV-1,15/10/2026,100\n")
@@ -994,13 +1001,13 @@ def test_aged_tie_out_report_layout_rounding_and_single_read(tmp_path, monkeypat
     )
     ap = _csv(tmp_path, "Supplier,Bill,Due Date,Due\nS,1,2026-10-05,700.00\n", "ap.csv")
     calls: list[Path] = []
-    real_reader = exports_mod.read_aged_export
+    real_reader = exports_mod._export_rows
 
-    def counting_reader(path, **kwargs):
-        calls.append(Path(path))
-        return real_reader(path, **kwargs)
+    def counting_reader(path: Path) -> list[tuple[int, list[str]]]:
+        calls.append(path)
+        return real_reader(path)
 
-    monkeypatch.setattr(exports_mod, "read_aged_export", counting_reader)
+    monkeypatch.setattr(exports_mod, "_export_rows", counting_reader)
     config, summary = cash13_config_from_exports(
         balance_sheet=report, bank_accounts=["090"], window_start=START,
         payables=ap, payables_accounts=["800"],
@@ -1034,7 +1041,7 @@ def test_aged_tie_out_report_layout_rounding_and_single_read(tmp_path, monkeypat
         balance_sheet_date=date(2026, 9, 30), receivables=DATA / "aged-receivables.csv",
         paid_invoices=paid_inv, paid_receipts=paid_rec, receivables_accounts=["620"],
     )
-    assert calls == [DATA / "aged-receivables.csv"]
+    assert calls == [DATA / "aged-receivables.csv", paid_inv, paid_rec]
     assert len(cfg_h.notes) == 1
 
 
