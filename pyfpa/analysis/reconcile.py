@@ -2,10 +2,33 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import pandas as pd
 
-_COLUMNS = ["model", "actual", "variance", "variance_pct", "within_tolerance"]
+
+class LineVariance(NamedTuple):
+    model: float
+    actual: float
+    variance: float
+    variance_pct: float
+
+
+def line_variance(line: str, model: float, actual: float) -> LineVariance:
+    """Compare one line without constructing a reconciliation report."""
+    try:
+        m, a = float(model), float(actual)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"reconciliation {line!r} operands must be finite") from error
+    if not math.isfinite(m) or not math.isfinite(a):
+        raise ValueError(f"reconciliation {line!r} operands must be finite")
+    variance = m - a
+    if not math.isfinite(variance):
+        raise ValueError(f"reconciliation {line!r} variance must be finite")
+    percent = variance / abs(a) if a else (0.0 if m == 0 else math.nan)
+    if a and not math.isfinite(percent):
+        raise ValueError(f"reconciliation {line!r} percentage must be finite")
+    return LineVariance(m, a, variance, percent)
 
 
 def reconcile(
@@ -32,30 +55,9 @@ def reconcile(
         raise ValueError(f"reconciliation line sets differ: {sorted(set(model) ^ set(actual))}")
     rows = []
     for line in actual:
-        try:
-            m = float(model[line])
-            a = float(actual[line])
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError(f"reconciliation {line!r} operands must be finite") from error
-        if not math.isfinite(m) or not math.isfinite(a):
-            raise ValueError(f"reconciliation {line!r} operands must be finite")
-        variance = m - a
-        if not math.isfinite(variance):
-            raise ValueError(f"reconciliation {line!r} variance must be finite")
-        variance_pct = (variance / abs(a)) if a else (0.0 if m == 0 else float("nan"))
-        if a and not math.isfinite(variance_pct):
-            raise ValueError(f"reconciliation {line!r} percentage must be finite")
-        within = (m == a) if a == 0 else (abs(variance_pct) <= tolerance)
-        rows.append({
-            "line": line,
-            "model": m,
-            "actual": a,
-            "variance": variance,
-            "variance_pct": variance_pct,
-            "within_tolerance": within,
-        })
-    if not rows:
-        # An empty frame has no "line" column to index on, so build the shape
-        # explicitly: nothing to reconcile is a valid result, not a KeyError.
-        return pd.DataFrame(columns=_COLUMNS, index=pd.Index([], name="line"))
-    return pd.DataFrame(rows).set_index("line")[_COLUMNS]
+        row = line_variance(line, model[line], actual[line])
+        within = abs(row.variance_pct) <= tolerance if row.actual else row.model == 0
+        rows.append((*row, within))
+    return pd.DataFrame(
+        rows, index=pd.Index(list(actual), name="line"), columns=[*LineVariance._fields, "within_tolerance"]
+    )
