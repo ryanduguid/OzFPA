@@ -38,9 +38,9 @@ dev = [
     "formulas>=1.3.0",
     # The Payday Super business-day calendar the super guarantee due-date tests
     # run against; the package itself takes any calendar with the same methods.
-    "payday-super-checker>=0.1.8",
+    "payday-super-checker>=0.1.8,<1",
     # The ATO lodgment program dates the due-date cross-check compares against.
-    "lodgment-calendar>=0.1.0",
+    "lodgment-calendar>=0.1.0,<1",
     "coverage==7.18.0",
     "diff-cover==12.0.0",
     "ruff==0.17.8",
