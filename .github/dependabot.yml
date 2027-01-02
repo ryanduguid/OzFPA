@@ -67,6 +67,12 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+    # The 1.x wheels hold only a command, with no module for the tests to import.
+    ignore:
+      - dependency-name: payday-super-checker
+        versions: [">=1"]
+      - dependency-name: lodgment-calendar
+        versions: [">=1"]
   - package-ecosystem: rust-toolchain
     directory: /tools/fixture-screen
     schedule:
