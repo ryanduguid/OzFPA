@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import NamedTuple
 
@@ -36,10 +36,11 @@ import pandas as pd
 
 from pyfpa.au.gst import (
     LodgmentChannel,
+    _ended_quarters,
     _next_business_day,
     _validate_monthly_series,
-    monthly_activity_statement_due_date,
-    quarterly_bas_due_date,
+    monthly_activity_statement_nominal_due_date,
+    quarterly_bas_nominal_due_date,
 )
 
 
@@ -86,8 +87,15 @@ def payg_instalment_schedule(
     s 45-112(3), and the flag does not move it, because the ATO pages read on
     13 November 2026 do not say whether the 21 February date replaces it.
     """
-    if (rate is None) == (notified_amounts is None):
-        raise ValueError("give either rate or notified_amounts")
+    schedule, _ = _instalments(
+        instalment_income, deferred_bas_payer, rate, notified_amounts, channel, december_agent_date,
+    )
+    return schedule
+
+
+def _instalment_rule(
+    deferred_bas_payer: bool, channel: LodgmentChannel | str, december_agent_date: bool,
+) -> Callable[[pd.Period], date]:
     channel = LodgmentChannel(channel)
     if december_agent_date and deferred_bas_payer:
         raise ValueError("december_agent_date cannot apply to a deferred BAS payer, which lodges no monthly GST")
@@ -95,6 +103,18 @@ def payg_instalment_schedule(
         raise ValueError("december_agent_date applies only with the AGENT channel")
     if channel is not LodgmentChannel.ORIGINAL and not deferred_bas_payer and not december_agent_date:
         raise ValueError("a lodgment channel applies only to a deferred BAS payer, or with december_agent_date")
+    if deferred_bas_payer:
+        return lambda month: quarterly_bas_nominal_due_date(month, channel)
+    return lambda month: monthly_activity_statement_nominal_due_date(month, december_agent_date=december_agent_date)
+
+
+def _instalments(
+    instalment_income: pd.Series, deferred_bas_payer: bool, rate: float | None,
+    notified_amounts: Mapping[str, NotifiedAmount] | None, channel: LodgmentChannel | str, december_agent_date: bool,
+) -> tuple[pd.DataFrame, list[date]]:
+    if (rate is None) == (notified_amounts is None):
+        raise ValueError("give either rate or notified_amounts")
+    nominal_date = _instalment_rule(deferred_bas_payer, channel, december_agent_date)
     if rate is not None and not 0 <= rate <= 1:
         raise ValueError("rate must be between 0 and 1")
     _validate_monthly_series(instalment_income)
@@ -108,14 +128,12 @@ def payg_instalment_schedule(
     # quarter that starts mid-way.
     if not len(index) or index.min().month % 3 != 1:
         raise ValueError("instalment_income must start at the beginning of a quarter (July, October, January or April)")
-    rows = []
+    rows: list[tuple[str, date, float]] = []
+    nominal_dates: list[date] = []
     scheduled: set[str] = set()
-    for quarter, income in instalment_income.groupby(index.asfreq("Q-JUN")):
-        quarter_end = quarter.asfreq("M", how="end")
-        if quarter_end > index.max():
-            continue
-        due = quarterly_bas_due_date(quarter_end, channel) if deferred_bas_payer else (
-            monthly_activity_statement_due_date(quarter_end, december_agent_date=december_agent_date))
+    for quarter, quarter_end, income in _ended_quarters(instalment_income):
+        nominal = nominal_date(quarter_end)
+        due = _next_business_day(nominal)
         if rate is not None:
             amount = rate * math.fsum(income)
         else:
@@ -127,8 +145,10 @@ def payg_instalment_schedule(
                 raise ValueError(
                     f"the notified amount for the quarter ending {quarter_end} must be a finite amount of 0 or more")
             if notice.notified_on > quarter_end.end_time.date():
-                due = _next_business_day(notice.notified_on + timedelta(days=21))
-        rows.append({"quarter": str(quarter), "due_date": due, "amount": amount})
+                nominal = notice.notified_on + timedelta(days=21)
+                due = _next_business_day(nominal)
+        rows.append((str(quarter), due, amount))
+        nominal_dates.append(nominal)
         scheduled.add(str(quarter_end))
     # An amount for a quarter the schedule leaves out, past the series or not
     # finished by it, would otherwise vanish without a word.
@@ -136,7 +156,7 @@ def payg_instalment_schedule(
     if unused:
         raise ValueError("notified_amounts names quarters that instalment_income does not finish: "
                          + ", ".join(unused))
-    return pd.DataFrame(rows, columns=["quarter", "due_date", "amount"])
+    return pd.DataFrame(rows, columns=["quarter", "due_date", "amount"]), nominal_dates
 
 
 def _payment_total(amounts: list[float]) -> float:

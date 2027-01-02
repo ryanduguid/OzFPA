@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation, localcontext
@@ -30,7 +30,7 @@ import pandas as pd
 from pyfpa.au import company_tax, fbt, gst, rates
 from pyfpa.au.calendar import fy_label, fy_quarter_label
 from pyfpa.au.company_tax import CompanyTaxCategory
-from pyfpa.au.gst import GstAssumptions, LodgmentChannel
+from pyfpa.au.gst import GstAssumptions, LodgmentChannel, _next_business_day
 from pyfpa.au.payday_super import (
     PAYDAY_SUPER_INITIAL_BUSINESS_DAYS,
     PAYDAY_SUPER_RECEIPT_REQUIREMENT,
@@ -39,8 +39,8 @@ from pyfpa.au.payday_super import (
     PaydaySuperKind,
     payday_super_deadline,
 )
-from pyfpa.au.payg_instalments import NotifiedAmount, payg_instalment_schedule
-from pyfpa.au.paygw import paygw_due_rule, paygw_nominal_due_rule
+from pyfpa.au.payg_instalments import NotifiedAmount, _instalment_rule, _instalments
+from pyfpa.au.paygw import paygw_nominal_due_rule
 from pyfpa.au.payroll_tax import payroll_tax_due_rule
 from pyfpa.au.super_guarantee import BusinessCalendar
 
@@ -275,86 +275,62 @@ def _roll_payroll_tax_public_holiday(
         return current
 
 
-def _bas_obligations(bas_net_gst: pd.Series | None, assumptions: GstAssumptions | None) -> list[TaxObligation]:
+def _bas_obligations(bas_net_gst: pd.Series | None, assumptions: GstAssumptions | None) -> Iterator[TaxObligation]:
     if bas_net_gst is None:
-        return []
+        return
     schedule = gst.bas_schedule(bas_net_gst, assumptions)
     as_at: date = rates.load_gst_bas_data()["reviewed_until"]
     citation = (
         "A New Tax System (Goods and Services Tax) Act 1999 Div 31 & Div 33; "
         "TAA 1953 s 8AAZMB & Sch 1 s 388-52"
     )
-    return [
-        TaxObligation(
+    for row in schedule.itertuples(index=False):
+        yield TaxObligation(
             TaxObligationType.BAS_GST, str(row.period_label), row.nominal_due_date,
             row.due_date, row.due_date,
             _require_finite_amount(row.amount, "bas amount", allow_negative=True),
             "AU", as_at, citation, _ATO_BAS_URL,
         )
-        for row in schedule.itertuples(index=False)
-    ]
 
 
-def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> list[TaxObligation]:
+def _payg_withholding_obligations(entries: Sequence[PaygWithholdingEntry]) -> Iterator[TaxObligation]:
     if not entries:
-        return []
+        return
     as_at: date = rates.load_gst_bas_data()["reviewed_until"]
     citation = "Taxation Administration Act 1953 Sch 1 s 16-75; s 8AAZMB & Sch 1 s 388-52"
-    obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "payg_withholding amount")
         nominal = paygw_nominal_due_rule(
             entry.withholder, deferred_bas_payer=entry.deferred_bas_payer,
             channel=entry.channel, december_agent_date=entry.december_agent_date,
         )(entry.payday)
-        due = paygw_due_rule(
-            entry.withholder, deferred_bas_payer=entry.deferred_bas_payer,
-            channel=entry.channel, december_agent_date=entry.december_agent_date,
-        )(entry.payday)
-        obligations.append(TaxObligation(
+        due = _next_business_day(nominal)
+        yield TaxObligation(
             TaxObligationType.PAYG_WITHHOLDING, entry.payday.isoformat(),
             nominal, due, due, amount, "AU", as_at, citation, _ATO_PAYGW_URL,
-        ))
-    return obligations
+        )
 
 
-def _payg_instalment_obligations(spec: PaygInstalmentInput | None) -> list[TaxObligation]:
+def _payg_instalment_obligations(spec: PaygInstalmentInput | None) -> Iterator[TaxObligation]:
     if spec is None:
-        return []
-    schedule = payg_instalment_schedule(
-        spec.instalment_income, deferred_bas_payer=spec.deferred_bas_payer,
-        rate=spec.rate, notified_amounts=spec.notified_amounts,
-        channel=spec.channel, december_agent_date=spec.december_agent_date,
+        return
+    schedule, nominal_dates = _instalments(
+        spec.instalment_income, spec.deferred_bas_payer, spec.rate, spec.notified_amounts,
+        spec.channel, spec.december_agent_date,
     )
-    resolved_channel = LodgmentChannel(spec.channel)
-    notices = spec.notified_amounts or {}
     as_at: date = rates.load_gst_bas_data()["reviewed_until"]
     citation = "Taxation Administration Act 1953 Sch 1 s 45-61, s 45-110 & s 45-112; s 8AAZMB"
-    obligations: list[TaxObligation] = []
-    for row in schedule.itertuples(index=False):
-        quarter_end = pd.Period(row.quarter, freq="Q-JUN").asfreq("M", how="end")
-        notice = notices.get(str(quarter_end))
-        if notice is not None and notice.notified_on > quarter_end.end_time.date():
-            nominal = notice.notified_on + timedelta(days=21)
-        elif spec.deferred_bas_payer:
-            nominal = gst.quarterly_bas_nominal_due_date(quarter_end, resolved_channel)
-        else:
-            nominal = gst.monthly_activity_statement_nominal_due_date(
-                quarter_end, december_agent_date=spec.december_agent_date
-            )
-        obligations.append(TaxObligation(
-            TaxObligationType.PAYG_INSTALMENT, str(row.quarter), nominal,
-            row.due_date, row.due_date,
+    for row, nominal in zip(schedule.itertuples(index=False), nominal_dates, strict=True):
+        yield TaxObligation(
+            TaxObligationType.PAYG_INSTALMENT, row.quarter, nominal, row.due_date, row.due_date,
             _require_finite_amount(row.amount, "payg_instalment amount"),
             "AU", as_at, citation, _ATO_PAYGI_URL,
-        ))
-    return obligations
+        )
 
 
 def _payday_super_obligations(
     entries: Sequence[PaydaySuperEntry], calendar: BusinessCalendar | None
-) -> list[TaxObligation]:
-    obligations: list[TaxObligation] = []
+) -> Iterator[TaxObligation]:
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "payday_super amount")
         deadline = payday_super_deadline(
@@ -378,21 +354,19 @@ def _payday_super_obligations(
                 f"This is the earliest possible due date. It could instead be {later}, because the law "
                 "does not settle whether every day counted is a business day."
             )
-        obligations.append(TaxObligation(
+        yield TaxObligation(
             TaxObligationType.PAYDAY_SUPER, entry.payday.isoformat(), deadline.due_date,
             deadline.due_date, cash_date, amount, "AU", deadline.as_at,
             deadline.source_citation, deadline.source_url, deadline.statutory_breach_risk, " ".join(notes),
-        ))
-    return obligations
+        )
 
 
-def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> list[TaxObligation]:
+def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> Iterator[TaxObligation]:
     if not entries:
-        return []
+        return
     data = rates.load_payroll_tax_data()
     as_at: date = data["reviewed_until"]
     due_rules_data = data["due_dates"]
-    obligations: list[TaxObligation] = []
     for entry in entries:
         if not isinstance(entry.month, pd.Period) or entry.month.freqstr != "M":
             raise ValueError("payroll_tax month must be a monthly pandas.Period")
@@ -409,48 +383,43 @@ def _payroll_tax_obligations(entries: Sequence[PayrollTaxEntry]) -> list[TaxObli
         moved_weekdays = {_WEEKDAY_NUM[day] for day in weekend_names}
         nominal = payroll_tax_due_rule(key)(entry.month.end_time.date())
         due = _roll_payroll_tax_public_holiday(nominal, key, moved_weekdays)
-        obligations.append(TaxObligation(
+        yield TaxObligation(
             TaxObligationType.PAYROLL_TAX, str(entry.month), nominal, due, due, amount,
             key, as_at, _PAYROLL_TAX_CITATIONS[key], str(rule_meta["source_url"]),
-        ))
-    return obligations
+        )
 
 
-def _company_tax_obligations(entries: Sequence[CompanyTaxEntry]) -> list[TaxObligation]:
+def _company_tax_obligations(entries: Sequence[CompanyTaxEntry]) -> Iterator[TaxObligation]:
     if not entries:
-        return []
+        return
     as_at: date = rates.load_company_tax_data()["reviewed_until"]
     citation = "Income Tax Assessment Act 1997 s 5-5; TAA 1953 s 8AAZMB; ATO lodgment program"
-    obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "company_tax amount")
         nominal = company_tax.company_tax_nominal_due_date(entry.income_year, entry.category)
-        due = company_tax.company_tax_due_date(entry.income_year, entry.category)
-        obligations.append(TaxObligation(
+        due = _next_business_day(nominal)
+        yield TaxObligation(
             TaxObligationType.COMPANY_TAX, f"{entry.income_year - 1}-{entry.income_year % 100:02d}",
             nominal, due, due, amount, "AU", as_at, citation, _ATO_COMPANY_TAX_URL,
-        ))
-    return obligations
+        )
 
 
-def _fbt_return_obligations(entries: Sequence[FbtReturnEntry]) -> list[TaxObligation]:
+def _fbt_return_obligations(entries: Sequence[FbtReturnEntry]) -> Iterator[TaxObligation]:
     if not entries:
-        return []
+        return
     as_at: date = rates.load_fbt_data()["reviewed_until"]
     citation = "Fringe Benefits Tax Assessment Act 1986 s 68 & s 90; TAA 1953 s 8AAZMB"
-    obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "fbt_return amount", allow_negative=True)
         nominal = fbt.fbt_nominal_due_date(entry.fbt_year, entry.channel)
-        due = fbt.fbt_due_date(entry.fbt_year, entry.channel)
-        obligations.append(TaxObligation(
+        due = _next_business_day(nominal)
+        yield TaxObligation(
             TaxObligationType.FBT_RETURN, str(entry.fbt_year), nominal, due, due,
             amount, "AU", as_at, citation, _ATO_FBT_URL,
-        ))
-    return obligations
+        )
 
 
-def _fbt_instalment_dates(entry: FbtInstalmentEntry) -> tuple[date, date]:
+def _fbt_instalment_nominal(entry: FbtInstalmentEntry) -> date:
     if not isinstance(entry.quarter_end, pd.Period) or entry.quarter_end.freqstr != "M":
         raise ValueError("fbt_instalment quarter_end must be a monthly pandas.Period")
     if entry.quarter_end.month not in (3, 6, 9, 12):
@@ -458,51 +427,36 @@ def _fbt_instalment_dates(entry: FbtInstalmentEntry) -> tuple[date, date]:
             f"fbt_instalment quarter_end must end a quarter (March, June, September or December), "
             f"got {entry.quarter_end}"
         )
-    channel = LodgmentChannel(entry.channel)
-    if entry.december_agent_date and entry.deferred_bas_payer:
-        raise ValueError("december_agent_date cannot apply to a deferred BAS payer, which lodges no monthly GST")
-    if entry.december_agent_date and channel is not LodgmentChannel.AGENT:
-        raise ValueError("december_agent_date applies only with the AGENT channel")
-    if channel is not LodgmentChannel.ORIGINAL and not entry.deferred_bas_payer and not entry.december_agent_date:
-        raise ValueError("a lodgment channel applies only to a deferred BAS payer, or with december_agent_date")
-    if entry.deferred_bas_payer:
-        return (
-            gst.quarterly_bas_nominal_due_date(entry.quarter_end, channel),
-            gst.quarterly_bas_due_date(entry.quarter_end, channel),
-        )
-    return (
-        gst.monthly_activity_statement_nominal_due_date(entry.quarter_end, december_agent_date=entry.december_agent_date),
-        gst.monthly_activity_statement_due_date(entry.quarter_end, december_agent_date=entry.december_agent_date),
-    )
+    nominal = _instalment_rule(entry.deferred_bas_payer, entry.channel, entry.december_agent_date)
+    return nominal(entry.quarter_end)
 
 
-def _fbt_instalment_obligations(entries: Sequence[FbtInstalmentEntry]) -> list[TaxObligation]:
+def _fbt_instalment_obligations(entries: Sequence[FbtInstalmentEntry]) -> Iterator[TaxObligation]:
     if not entries:
-        return []
+        return
     as_at: date = rates.load_gst_bas_data()["reviewed_until"]
     citation = "Fringe Benefits Tax Assessment Act 1986 s 103; TAA 1953 s 8AAZMB & Sch 1 s 388-52"
-    obligations: list[TaxObligation] = []
     for entry in entries:
         amount = _require_finite_amount(entry.amount, "fbt_instalment amount")
-        nominal, due = _fbt_instalment_dates(entry)
-        obligations.append(TaxObligation(
+        nominal = _fbt_instalment_nominal(entry)
+        due = _next_business_day(nominal)
+        yield TaxObligation(
             TaxObligationType.FBT_INSTALMENT, str(entry.quarter_end.asfreq("Q-JUN")),
             nominal, due, due, amount, "AU", as_at, citation, _ATO_BAS_URL,
-        ))
-    return obligations
+        )
 
 
 def _collect_obligations(inputs: TaxOverlayInputs, calendar: BusinessCalendar | None) -> list[TaxObligation]:
-    obligations = (
-        _bas_obligations(inputs.bas_net_gst, inputs.gst_assumptions)
-        + _payg_withholding_obligations(inputs.payg_withholding)
-        + _payg_instalment_obligations(inputs.payg_instalments)
-        + _payday_super_obligations(inputs.payday_super, calendar)
-        + _payroll_tax_obligations(inputs.payroll_tax)
-        + _company_tax_obligations(inputs.company_tax)
-        + _fbt_return_obligations(inputs.fbt_returns)
-        + _fbt_instalment_obligations(inputs.fbt_instalments)
-    )
+    obligations = [
+        *_bas_obligations(inputs.bas_net_gst, inputs.gst_assumptions),
+        *_payg_withholding_obligations(inputs.payg_withholding),
+        *_payg_instalment_obligations(inputs.payg_instalments),
+        *_payday_super_obligations(inputs.payday_super, calendar),
+        *_payroll_tax_obligations(inputs.payroll_tax),
+        *_company_tax_obligations(inputs.company_tax),
+        *_fbt_return_obligations(inputs.fbt_returns),
+        *_fbt_instalment_obligations(inputs.fbt_instalments),
+    ]
     obligations.sort(
         key=lambda item: (item.due_date, item.cash_date, item.obligation_type.value, item.period_label, item.jurisdiction)
     )

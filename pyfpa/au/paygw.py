@@ -60,29 +60,6 @@ from pyfpa.au.gst import (
 from pyfpa.au.payroll_settlement import DueRule
 
 
-def _quarter_end(payday: date) -> pd.Period:
-    return pd.Period(payday, freq="Q-JUN").asfreq("M", how="end")
-
-
-def _medium_nominal(payday: date, december_agent_date: bool = False) -> date:
-    return monthly_activity_statement_nominal_due_date(
-        pd.Period(payday, freq="M"), december_agent_date=december_agent_date
-    )
-
-
-def _medium_deferred_nominal(payday: date, channel: LodgmentChannel = LodgmentChannel.ORIGINAL) -> date:
-    month = pd.Period(payday, freq="M")
-    if month == _quarter_end(payday):
-        return quarterly_bas_nominal_due_date(month, channel)
-    return monthly_activity_statement_nominal_due_date(month)
-
-
-def _small_nominal(payday: date, december_agent_date: bool = False) -> date:
-    return monthly_activity_statement_nominal_due_date(
-        _quarter_end(payday), december_agent_date=december_agent_date
-    )
-
-
 def paygw_nominal_due_rule(
     withholder: str,
     *,
@@ -106,13 +83,17 @@ def paygw_nominal_due_rule(
         raise ValueError(
             "a lodgment channel applies only to a small withholder that is a deferred BAS payer, "
             "the agent channel to a medium withholder that is one, or with december_agent_date")
-    if small_deferred:
-        return lambda payday: quarterly_bas_nominal_due_date(_quarter_end(payday), channel)
-    if withholder == "small":
-        return lambda payday: _small_nominal(payday, december_agent_date)
-    if deferred_bas_payer:
-        return lambda payday: _medium_deferred_nominal(payday, channel)
-    return lambda payday: _medium_nominal(payday, december_agent_date)
+
+    def nominal(payday: date) -> date:
+        month = (
+            pd.Period(payday, freq="Q-JUN").asfreq("M", how="end")
+            if withholder == "small" else pd.Period(payday, freq="M")
+        )
+        if deferred_bas_payer and month.month % 3 == 0:
+            return quarterly_bas_nominal_due_date(month, channel)
+        return monthly_activity_statement_nominal_due_date(month, december_agent_date=december_agent_date)
+
+    return nominal
 
 
 def paygw_due_rule(
