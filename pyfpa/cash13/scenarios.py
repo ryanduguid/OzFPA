@@ -14,9 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from pyfpa.cash13.forecast import cash13_forecast
 from pyfpa.cash13.runway import runway_summary
 from pyfpa.cash13.schemas import (
+    NUMBER_CHECK,
     Cash13Config,
+    FlowName,
+    NonNegativeInt,
+    NonNegativeNumber,
     WeeklyFlow,
-    non_empty_name,
+    name_check,
     require_int,
     require_number,
 )
@@ -37,24 +41,9 @@ class FlowChange(BaseModel):
 
     model_config = _STRICT
 
-    name: str
-    amount_factor: float = Field(default=1.0, ge=0)
-    delay_weeks: int = Field(default=0, ge=0)
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_empty(cls, value: str) -> str:
-        return non_empty_name(value, "flow")
-
-    @field_validator("amount_factor", mode="before")
-    @classmethod
-    def _factor_number(cls, value: object) -> object:
-        return require_number(value, "amount_factor")
-
-    @field_validator("delay_weeks", mode="before")
-    @classmethod
-    def _delay_int(cls, value: object) -> object:
-        return require_int(value, "delay_weeks")
+    name: FlowName
+    amount_factor: NonNegativeNumber = 1.0
+    delay_weeks: NonNegativeInt = 0
 
 
 _Week = Annotated[int, Field(ge=1)]
@@ -66,24 +55,14 @@ class Scenario(BaseModel):
 
     model_config = _STRICT
 
-    name: str
-    opening_cash: float | None = None
+    name: Annotated[str, name_check("scenario")]
+    opening_cash: Annotated[float, NUMBER_CHECK] | None = None
     receipts: list[FlowChange] = Field(default_factory=list)
     disbursements: list[FlowChange] = Field(default_factory=list)
     add_receipts: list[WeeklyFlow] = Field(default_factory=list)
     add_disbursements: list[WeeklyFlow] = Field(default_factory=list)
     extra_receipts: dict[_Week, _Amount] = Field(default_factory=dict)
     extra_payments: dict[_Week, _Amount] = Field(default_factory=dict)
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_empty(cls, value: str) -> str:
-        return non_empty_name(value, "scenario")
-
-    @field_validator("opening_cash", mode="before")
-    @classmethod
-    def _opening_cash_number(cls, value: object) -> object:
-        return require_number(value, "opening_cash", allow_none=True)
 
     @field_validator("extra_receipts", "extra_payments", mode="before")
     @classmethod

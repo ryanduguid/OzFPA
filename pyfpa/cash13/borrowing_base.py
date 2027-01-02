@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pyfpa.cash13.forecast import _apply_policy, _require_finite, _sum_flows
 from pyfpa.cash13.receivables import _any_bool
-from pyfpa.cash13.schemas import Cash13Config, require_int, require_number
+from pyfpa.cash13.schemas import Cash13Config, PositiveInt, require_number
 from pyfpa.models.working_capital import _dates
 
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -33,7 +33,7 @@ class BorrowingBaseConfig(BaseModel):
     model_config = _STRICT
 
     ar_advance_rate: float = Field(default=0.85, gt=0, le=1)
-    max_ar_age_days: int = Field(default=90, ge=1)
+    max_ar_age_days: PositiveInt = 90
     inventory_advance_rate: float = Field(default=0.0, ge=0, le=1)
     reserves: float = Field(default=0.0, ge=0)
 
@@ -41,11 +41,6 @@ class BorrowingBaseConfig(BaseModel):
     @classmethod
     def _num(cls, value: object) -> object:
         return require_number(value, "borrowing base parameter")
-
-    @field_validator("max_ar_age_days", mode="before")
-    @classmethod
-    def _age_int(cls, value: object) -> object:
-        return require_int(value, "max_ar_age_days")
 
 
 def _checked_receivables(receivables: pd.DataFrame, weeks: int) -> pd.DataFrame:
@@ -187,7 +182,8 @@ def borrowing_base_forecast(
     records: list[dict[str, float | bool]] = []
     for week in range(1, cfg.weeks + 1):
         i = week - 1
-        eff_limit = float(schedule.at[week, "effective_limit"])
+        row = schedule.iloc[i]
+        eff_limit = float(row["effective_limit"])
         balance += (receipts[i] - disbursements[i]) + (sched_draws[i] - sched_repay[i])
         drawn += sched_draws[i] - sched_repay[i]
         if drawn < 0.0:
@@ -196,7 +192,7 @@ def borrowing_base_forecast(
             drawn = 0.0
         balance, drawn, auto_d, auto_r = _apply_policy(balance, drawn, eff_limit, cfg)
         flows = (receipts[i], disbursements[i], sched_draws[i] + auto_d, sched_repay[i] + auto_r)
-        records.append(_week_record(flows, balance, drawn, schedule.loc[week], cfg))
+        records.append(_week_record(flows, balance, drawn, row, cfg))
     frame = pd.DataFrame(records, index=pd.RangeIndex(start=1, stop=cfg.weeks + 1, name="week"))
     _require_finite(frame)
     return frame

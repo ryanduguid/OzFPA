@@ -7,7 +7,16 @@ from pydantic import ValidationError
 
 from pyfpa.cash13.borrowing_base import BorrowingBaseConfig, borrowing_base_forecast
 from pyfpa.cash13.forecast import cash13_forecast
-from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow
+from pyfpa.cash13.schemas import Cash13Config, WeeklyFlow, require_int, require_number
+
+
+def test_numeric_helpers_accept_none_only_when_optional() -> None:
+    assert require_int(None, "week", allow_none=True) is None
+    assert require_number(None, "amount", allow_none=True) is None
+    with pytest.raises(ValueError, match="week must be a whole number"):
+        require_int(None, "week")
+    with pytest.raises(ValueError, match="amount must be a number"):
+        require_number(None, "amount")
 
 
 def test_weeklyflow_defaults():

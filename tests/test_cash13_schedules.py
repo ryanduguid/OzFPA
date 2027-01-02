@@ -4,7 +4,6 @@
 """Tests for recurring payroll and loan schedules in 13-week cash forecasts."""
 
 from datetime import date, datetime
-from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -23,8 +22,8 @@ from pyfpa.cash13.schedules import (
 )
 
 
-def _payroll(**overrides: Any) -> PayrollSchedule:
-    base: dict[str, Any] = {
+def _payroll(**overrides: object) -> PayrollSchedule:
+    base: dict[str, object] = {
         "name": "Weekly staff",
         "net_wages": 10000.0,
         "super_guarantee": 1500.0,
@@ -35,8 +34,8 @@ def _payroll(**overrides: Any) -> PayrollSchedule:
     return PayrollSchedule.model_validate(base)
 
 
-def _loan(**overrides: Any) -> LoanSchedule:
-    base: dict[str, Any] = {
+def _loan(**overrides: object) -> LoanSchedule:
+    base: dict[str, object] = {
         "name": "Equipment finance",
         "amount": 2500.0,
         "recurrence": "monthly",
@@ -95,6 +94,8 @@ def test_parse_and_load_schedules_enforce_lists_and_unique_names(tmp_path):
     assert parse_payroll_schedules([p]) == [p]
     with pytest.raises(ValueError, match="duplicate payroll schedule name 'Weekly staff'"):
         parse_payroll_schedules([p, p])
+    with pytest.raises(ValidationError, match="net_wages"):
+        parse_payroll_schedules([p, p, {}])
 
     loan = _loan(end_date=None)
     assert parse_loan_schedules([loan]) == [loan]
@@ -196,6 +197,7 @@ def test_payroll_flows_wages_super_and_grouped_post_opening_paygw():
     paygw_flows = [f for f in flows if f.name.startswith("PAYG withholding")]
     # October paydays in window: Ops on 2, 9, 16 Oct (3 * 200.10 = 600.30) + Mgmt on 15 Oct (300.20) = 900.50.
     # November payday (Mgmt on 15 Nov) is due 21 Dec -> outside 8-week window.
+    assert summary["events"] == 11  # 3 wages, 4 super and 4 withholding payments.
     assert len(paygw_flows) == 1
     assert paygw_flows[0].name == "PAYG withholding (due 2026-11-23)"
     assert paygw_flows[0].amount == 900.5
@@ -213,6 +215,7 @@ def test_payroll_flows_wages_super_and_grouped_post_opening_paygw():
     )
     out_flows, out_summary, _ = payroll_schedule_flows([late_super], date(2026, 10, 1), 1)
     assert out_flows == [] and out_summary["super_guarantee_total"] == 0.0
+    assert out_summary["events"] == 0
     super_names = [f.name for f in flows if "super guarantee" in f.name]
     assert any("payday 2026-09-25" in name for name in super_names)
     assert summary["statutory_breach_risk"] is False
