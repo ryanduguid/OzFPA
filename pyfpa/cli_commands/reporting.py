@@ -1,3 +1,5 @@
+# Modified to pass the checked workspace to report commands.
+
 from __future__ import annotations
 
 import argparse
@@ -6,22 +8,23 @@ import io
 import sys
 from datetime import date
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-import yaml
-
-from pyfpa.cli_helpers import _failure, _require_initialized, _root, _success
+from pyfpa.cli_helpers import _failure, _in_workspace, _root, _success
 from pyfpa.io.atomic import refuse_existing, staged_output
-from pyfpa.memory.workspace import Workspace
+
+if TYPE_CHECKING:
+    from pyfpa.memory.workspace import Workspace
 
 
-def command_model_assumptions(args: argparse.Namespace) -> int:
+@_in_workspace("model-assumptions", "reviewing model assumptions")
+def command_model_assumptions(args: argparse.Namespace, workspace: Workspace) -> int:
+    import yaml
+
     from pyfpa.analysis.assumptions import assumption_report
     from pyfpa.config.loader import config_from_bytes
 
-    root = Workspace.open(args.path).root
-    if (failure := _require_initialized('model-assumptions', args, 'reviewing model assumptions')) is not None:
-        return failure
+    root = workspace.root
     try:
         paths = [Path(args.config)] + ([Path(args.previous_config)] if args.previous_config else [])
         # Each file is read once, so its digest describes exactly the bytes that were parsed.
@@ -35,14 +38,12 @@ def command_model_assumptions(args: argparse.Namespace) -> int:
     return _success('model-assumptions', root, report)
 
 
-def command_model_export(args: argparse.Namespace) -> int:
+@_in_workspace("model-export", "exporting a model workbook")
+def command_model_export(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.config.loader import load_config
     from pyfpa.excel.model_workbook import model_to_excel
 
-    opened = Workspace.open(args.path)
     root = opened.root
-    if (failure := _require_initialized("model-export", args, "exporting a model workbook")) is not None:
-        return failure
     try:
         cfg = load_config(args.config)
     except Exception as exc:
@@ -73,6 +74,8 @@ def command_model_export(args: argparse.Namespace) -> int:
 
 
 def command_cash13_from_export(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 
     root = _root(args.path)
@@ -106,6 +109,8 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
 
 
 def command_cash13(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary
     from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
@@ -139,6 +144,8 @@ def command_cash13(args: argparse.Namespace) -> int:
 
 
 def command_cash13_briefing(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.briefing import cash13_briefing_html
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary

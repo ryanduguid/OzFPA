@@ -1,48 +1,30 @@
+# Modified to pass the checked workspace to source and connector commands.
+
 from __future__ import annotations
 
 import argparse
 import json
 import math
 from pathlib import Path
-from typing import Any
-
-import yaml
+from typing import TYPE_CHECKING
 
 from pyfpa.cli_helpers import (
     _failure,
+    _in_workspace,
     _parse_registry,
     _read_registry,
-    _require_initialized,
     _success,
 )
-from pyfpa.memory.connectors import (
-    connector_bundle_path,
-    load_connector_manifests,
-    scaffold_connector_bundle,
-    validate_connector_bundle,
-)
-from pyfpa.memory.lineage import (
-    MappingRegistry,
-    MappingRule,
-    SourceRecord,
-    SourceRegistry,
-    _validate_reconciliation_tolerances,
-    flat_actuals_table,
-    load_mapping_registry,
-    load_source_registry,
-    profile_table,
-    reconcile_account_table,
-    register_mapping,
-    register_source,
-)
-from pyfpa.memory.workspace import Workspace
+
+if TYPE_CHECKING:
+    from pyfpa.memory.workspace import Workspace
 
 
 def _expected_from_json(value: str | None) -> dict[str, float] | None:
     if value is None:
         return None
-    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
+    def unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
         for key, amount in pairs:
             if key in result:
                 raise ValueError(f"duplicate expected account: {key}")
@@ -50,7 +32,7 @@ def _expected_from_json(value: str | None) -> dict[str, float] | None:
         return result
     expected = json.loads(value, object_pairs_hook=unique_pairs)
 
-    def _is_amount(amount: Any) -> bool:
+    def _is_amount(amount: object) -> bool:
         # bool is a subclass of int, so `true` would pass as the number 1. Python's
         # json also accepts the NaN and Infinity literals, which are not totals.
         return (
@@ -67,12 +49,14 @@ def _expected_from_json(value: str | None) -> dict[str, float] | None:
     return {key: float(amount) for key, amount in expected.items()}
 
 
-def command_source_register(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("source-register", "registering sources")
+def command_source_register(args: argparse.Namespace, workspace: Workspace) -> int:
+    import yaml
+
+    from pyfpa.memory.lineage import SourceRecord, SourceRegistry, register_source
+
     root = workspace.root
     registry_path = workspace.source_registry_path
-    if (failure := _require_initialized("source-register", args, "registering sources")) is not None:
-        return failure
     try:
         source = SourceRecord(
             source_id=args.source_id,
@@ -105,12 +89,12 @@ def command_source_register(args: argparse.Namespace) -> int:
     )
 
 
-def command_source_list(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("source-list", "listing sources")
+def command_source_list(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.lineage import SourceRegistry
+
     root = workspace.root
     registry_path = workspace.source_registry_path
-    if (failure := _require_initialized("source-list", args, "listing sources")) is not None:
-        return failure
     try:
         with workspace.open_memory() as memory:
             registry = _read_registry(memory, registry_path, SourceRegistry)
@@ -133,6 +117,9 @@ def command_source_list(args: argparse.Namespace) -> int:
 
 
 def command_source_profile(args: argparse.Namespace) -> int:
+    from pyfpa.memory.lineage import profile_table
+    from pyfpa.memory.workspace import Workspace
+
     root = Workspace.open(args.path).root
     file_path = root / Path(args.file).expanduser()
     try:
@@ -146,12 +133,19 @@ def command_source_profile(args: argparse.Namespace) -> int:
     )
 
 
-def command_mapping_register(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("mapping-register", "registering mappings")
+def command_mapping_register(args: argparse.Namespace, workspace: Workspace) -> int:
+    import yaml
+
+    from pyfpa.memory.lineage import (
+        MappingRegistry,
+        MappingRule,
+        SourceRegistry,
+        register_mapping,
+    )
+
     root = workspace.root
     registry_path = workspace.mapping_registry_path
-    if (failure := _require_initialized("mapping-register", args, "registering mappings")) is not None:
-        return failure
     try:
         with workspace.registry_transaction() as memory:
             sources = _read_registry(memory, workspace.source_registry_path, SourceRegistry)
@@ -184,12 +178,12 @@ def command_mapping_register(args: argparse.Namespace) -> int:
     )
 
 
-def command_mapping_list(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("mapping-list", "listing mappings")
+def command_mapping_list(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.lineage import MappingRegistry
+
     root = workspace.root
     registry_path = workspace.mapping_registry_path
-    if (failure := _require_initialized("mapping-list", args, "listing mappings")) is not None:
-        return failure
     try:
         with workspace.open_memory() as memory:
             registry = _read_registry(memory, registry_path, MappingRegistry)
@@ -213,6 +207,12 @@ def command_mapping_list(args: argparse.Namespace) -> int:
 
 
 def _reconcile_flat(args: argparse.Namespace, root: Path, file_path: Path, workspace: Workspace) -> int:
+    from pyfpa.memory.lineage import (
+        _validate_reconciliation_tolerances,
+        flat_actuals_table,
+        load_mapping_registry,
+    )
+
     if args.expected_json is not None:
         raise ValueError("--period-column takes no --expected-json; reconcile one month's table against its totals")
     _validate_reconciliation_tolerances(args.tolerance, args.abs_tolerance)
@@ -237,11 +237,15 @@ def _reconcile_flat(args: argparse.Namespace, root: Path, file_path: Path, works
     return _success("reconcile-source", root, result)
 
 
-def command_reconcile_source(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("reconcile-source", "reconciling sources")
+def command_reconcile_source(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.lineage import (
+        load_mapping_registry,
+        load_source_registry,
+        reconcile_account_table,
+    )
+
     root = workspace.root
-    if (failure := _require_initialized("reconcile-source", args, "reconciling sources")) is not None:
-        return failure
     try:
         source_registry = load_source_registry(workspace.source_registry_path)
         source = next(
@@ -287,11 +291,12 @@ def command_reconcile_source(args: argparse.Namespace) -> int:
     return _success("reconcile-source", root, result)
 
 
-def command_connector_scaffold(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("connector-scaffold", "scaffolding connectors")
+def command_connector_scaffold(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.connectors import connector_bundle_path, scaffold_connector_bundle
+    from pyfpa.memory.lineage import load_mapping_registry, load_source_registry
+
     root = workspace.root
-    if (failure := _require_initialized("connector-scaffold", args, "scaffolding connectors")) is not None:
-        return failure
     fixture = root / Path(args.fixture).expanduser()
     try:
         sources = load_source_registry(workspace.source_registry_path)
@@ -331,11 +336,11 @@ def command_connector_scaffold(args: argparse.Namespace) -> int:
     )
 
 
-def command_connector_list(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("connector-list", "listing connectors")
+def command_connector_list(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.connectors import load_connector_manifests
+
     root = workspace.root
-    if (failure := _require_initialized("connector-list", args, "listing connectors")) is not None:
-        return failure
     try:
         manifests = [
             manifest
@@ -360,11 +365,12 @@ def command_connector_list(args: argparse.Namespace) -> int:
     )
 
 
-def command_connector_validate(args: argparse.Namespace) -> int:
-    workspace = Workspace.open(args.path)
+@_in_workspace("connector-validate", "validating connectors")
+def command_connector_validate(args: argparse.Namespace, workspace: Workspace) -> int:
+    from pyfpa.memory.connectors import validate_connector_bundle
+    from pyfpa.memory.lineage import load_mapping_registry
+
     root = workspace.root
-    if (failure := _require_initialized("connector-validate", args, "validating connectors")) is not None:
-        return failure
     try:
         result = validate_connector_bundle(
             root,

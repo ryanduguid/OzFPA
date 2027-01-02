@@ -1,25 +1,28 @@
+# Modified to pass the checked workspace to learning commands.
+
 from __future__ import annotations
 
 import argparse
+from typing import TYPE_CHECKING
 
-from pyfpa.cli_helpers import _failure, _require_initialized, _success
-from pyfpa.memory.workspace import Workspace
+from pyfpa.cli_helpers import _failure, _in_workspace, _success
+
+if TYPE_CHECKING:
+    from pyfpa.memory.workspace import Workspace
 
 
-def command_correction_record(args: argparse.Namespace) -> int:
+@_in_workspace("correction-record", "recording corrections")
+def command_correction_record(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.memory.corrections import Correction, Override, save_correction
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("correction-record", args, "recording corrections")) is not None:
-        return failure
     try:
         override = None
         if args.override_value is not None and args.override_path is None:
             raise ValueError("override_value requires override_path")
         if args.override_path is not None:
-            override = Override(path=args.override_path, value=args.override_value)
+            override = Override.model_validate({"path": args.override_path, "value": args.override_value})
         correction = Correction(
             slug=args.slug,
             type=args.type,
@@ -47,14 +50,12 @@ def command_correction_record(args: argparse.Namespace) -> int:
     )
 
 
-def command_correction_list(args: argparse.Namespace) -> int:
+@_in_workspace("correction-list", "listing corrections")
+def command_correction_list(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.memory.corrections import load_corrections
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("correction-list", args, "listing corrections")) is not None:
-        return failure
     try:
         corrections = load_corrections(workspace / "corrections")
     except Exception as exc:
@@ -77,15 +78,13 @@ def command_correction_list(args: argparse.Namespace) -> int:
     )
 
 
-def command_scorecard_render(args: argparse.Namespace) -> int:
+@_in_workspace("scorecard-render", "rendering scorecard")
+def command_scorecard_render(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.backtest.learn import render_scorecard
     from pyfpa.backtest.snapshot import load_forecast_snapshots
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("scorecard-render", args, "rendering scorecard")) is not None:
-        return failure
     snapshots, parse_errors = load_forecast_snapshots(workspace)
     if parse_errors:
         return _failure(
@@ -113,14 +112,12 @@ def command_scorecard_render(args: argparse.Namespace) -> int:
     )
 
 
-def command_experiment_list(args: argparse.Namespace) -> int:
+@_in_workspace("experiment-list", "listing experiments")
+def command_experiment_list(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.memory.experiments import load_experiments
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("experiment-list", args, "listing experiments")) is not None:
-        return failure
     try:
         experiments = load_experiments(workspace / "experiments")
     except Exception as exc:
@@ -149,18 +146,16 @@ def command_experiment_list(args: argparse.Namespace) -> int:
     )
 
 
-def command_context_pack(args: argparse.Namespace) -> int:
+@_in_workspace("context-pack", "building a context pack")
+def command_context_pack(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.memory.retrieval import (
         build_memory_index,
         render_context_pack,
         search_memory,
     )
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("context-pack", args, "building a context pack")) is not None:
-        return failure
     try:
         index = build_memory_index(workspace)
         hits = search_memory(index, args.task, categories=args.category or None, limit=args.limit)
@@ -179,15 +174,13 @@ def command_context_pack(args: argparse.Namespace) -> int:
     )
 
 
-def command_onboarding_render(args: argparse.Namespace) -> int:
+@_in_workspace("onboarding-render", "rendering onboarding outputs")
+def command_onboarding_render(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.memory.intake import load_intake
     from pyfpa.memory.onboarding import ArchitectureProposal, write_onboarding_outputs
 
-    opened = Workspace.open(args.path)
     root = opened.root
     workspace = opened.memory
-    if (failure := _require_initialized("onboarding-render", args, "rendering onboarding outputs")) is not None:
-        return failure
     try:
         intake = load_intake(workspace / "intake.md")
         proposal = ArchitectureProposal(
