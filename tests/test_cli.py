@@ -1,13 +1,19 @@
+# Modified to check workspace resolution before dispatch.
+
+import inspect
 import json
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from tests.conftest import output_json
+from pyfpa.memory.workspace import Workspace
+from tests.conftest import CliResult, output_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,6 +66,21 @@ def test_installed_console_script_runs(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert output_json(result)["data"]["initialized"] is False
+
+
+def test_checked_handler_accepts_the_parsed_arguments() -> None:
+    from pyfpa.cli import build_parser
+
+    args = build_parser().parse_args(["source-list"])
+    inspect.signature(args.handler).bind(args)
+
+
+def test_workspace_is_resolved_once_per_command(tmp_path: Path, run_cli: Callable[..., CliResult]) -> None:
+    assert run_cli("init", str(tmp_path)).returncode == 0
+    with patch.object(Workspace, "open", wraps=Workspace.open) as opened:
+        result = run_cli("intake-next", str(tmp_path))
+    assert result.returncode == 0
+    opened.assert_called_once_with(str(tmp_path))
 
 
 def test_init_is_idempotent_and_returns_machine_readable_state(tmp_path, run_cli):

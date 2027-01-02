@@ -1,3 +1,5 @@
+# Modified to check which dependencies the CLI loads.
+
 import pyfpa
 
 
@@ -37,6 +39,9 @@ def test_package_and_cli_import_without_heavy_dependencies():
 
     code = (
         "import sys, pyfpa, pyfpa.cli; "
+        "assert 'pyfpa.cli_commands' not in sys.modules; "
+        "pyfpa.cli.build_parser().format_help(); "
+        "assert 'pyfpa.io.atomic' not in sys.modules; "
         "heavy = sorted(m for m in ('pandas', 'numpy', 'pydantic', 'openpyxl', 'yaml') if m in sys.modules); "
         "assert heavy == [], heavy; "
         "assert pyfpa.models.__name__ == 'pyfpa.models'; "

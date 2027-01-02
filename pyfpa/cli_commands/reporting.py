@@ -1,27 +1,30 @@
+# Modified to pass the checked workspace to report commands.
+
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import sys
 from datetime import date
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-import yaml
+from pyfpa.cli_helpers import Register, _failure, _in_workspace, _root, _success
 
-from pyfpa.cli_helpers import _failure, _require_initialized, _root, _success
-from pyfpa.io.atomic import refuse_existing, staged_output
-from pyfpa.memory.workspace import Workspace
+if TYPE_CHECKING:
+    from pyfpa.memory.workspace import Workspace
 
 
-def command_model_assumptions(args: argparse.Namespace) -> int:
+@_in_workspace("model-assumptions", "reviewing model assumptions")
+def command_model_assumptions(args: argparse.Namespace, workspace: Workspace) -> int:
+    import hashlib
+
+    import yaml
+
     from pyfpa.analysis.assumptions import assumption_report
     from pyfpa.config.loader import config_from_bytes
 
-    root = Workspace.open(args.path).root
-    if (failure := _require_initialized('model-assumptions', args, 'reviewing model assumptions')) is not None:
-        return failure
+    root = workspace.root
     try:
         paths = [Path(args.config)] + ([Path(args.previous_config)] if args.previous_config else [])
         # Each file is read once, so its digest describes exactly the bytes that were parsed.
@@ -35,14 +38,13 @@ def command_model_assumptions(args: argparse.Namespace) -> int:
     return _success('model-assumptions', root, report)
 
 
-def command_model_export(args: argparse.Namespace) -> int:
+@_in_workspace("model-export", "exporting a model workbook")
+def command_model_export(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.config.loader import load_config
     from pyfpa.excel.model_workbook import model_to_excel
+    from pyfpa.io.atomic import refuse_existing
 
-    opened = Workspace.open(args.path)
     root = opened.root
-    if (failure := _require_initialized("model-export", args, "exporting a model workbook")) is not None:
-        return failure
     try:
         cfg = load_config(args.config)
     except Exception as exc:
@@ -73,6 +75,8 @@ def command_model_export(args: argparse.Namespace) -> int:
 
 
 def command_cash13_from_export(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.exports import cash13_config_from_exports, write_cash13_config
 
     root = _root(args.path)
@@ -106,9 +110,12 @@ def command_cash13_from_export(args: argparse.Namespace) -> int:
 
 
 def command_cash13(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary
     from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
+    from pyfpa.io.atomic import refuse_existing
     from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
     from pyfpa.io.reporting import forecast_to_excel
 
@@ -139,9 +146,12 @@ def command_cash13(args: argparse.Namespace) -> int:
 
 
 def command_cash13_briefing(args: argparse.Namespace) -> int:
+    import yaml
+
     from pyfpa.cash13.briefing import cash13_briefing_html
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary
+    from pyfpa.io.atomic import refuse_existing, staged_output
     from pyfpa.io.loaders import load_cash13_config
     from pyfpa.mcp_server import _error_text
 
@@ -192,3 +202,94 @@ def command_mcp_serve(args: argparse.Namespace) -> int:
     cast(io.TextIOWrapper, sys.stdout).reconfigure(encoding="utf-8", newline="\n")
     serve(root, sys.stdin, sys.stdout)
     return 0
+
+
+def register(add: Register) -> None:
+    cmd = add(
+        "model-export", command_model_export,
+        "Generate a live-formula Excel workbook from an EntityConfig YAML",
+    )
+    cmd.add_argument("--config", required=True)
+    cmd.add_argument("--out", required=True)
+    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
+
+    _register_cash_import(add)
+
+    cmd = add(
+        "cash13", command_cash13,
+        "Write the 13-week cash flow workbook from a Cash13Config YAML, with an optional scenario compare",
+    )
+    cmd.add_argument("--config", required=True)
+    cmd.add_argument("--out", required=True)
+    cmd.add_argument("--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
+    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
+
+    cmd = add(
+        "cash13-briefing", command_cash13_briefing,
+        "Write a single-file HTML briefing of the 13-week cash flow from a Cash13Config YAML",
+    )
+    cmd.add_argument("--config", required=True)
+    cmd.add_argument("--out", required=True, help="The .html file to write")
+    cmd.add_argument("--title", default="13-week cash briefing")
+    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing briefing")
+
+    cmd = add(
+        "cash13-backtest", command_cash13_backtest,
+        "Score predicted receipt timing against due dates at historical cutoffs from paid-history CSVs",
+    )
+    cmd.add_argument("--paid-invoices", required=True, help="CSV of historical paid invoices with due_on")
+    cmd.add_argument("--paid-receipts", required=True, help="CSV of historical receipts for paid invoices")
+    cmd.add_argument(
+        "--as-of", type=date.fromisoformat, action="append", required=True,
+        help="A historical cutoff date (YYYY-MM-DD); repeat for each snapshot",
+    )
+    cmd.add_argument("--weeks", type=int, default=13)
+
+    add(
+        "mcp-serve", command_mcp_serve,
+        "Serve the 13-week cash flow and variance tools over stdio MCP, confined to the folder",
+    )
+
+    cmd = add(
+        "model-assumptions", command_model_assumptions,
+        "Review effective model assumptions and defaults as JSON",
+    )
+    cmd.add_argument("--config", required=True)
+    cmd.add_argument("--previous-config")
+
+
+def _register_cash_import(add: Register) -> None:
+    cmd = add(
+        "cash13-from-export", command_cash13_from_export,
+        "Derive a 13-week cash flow config YAML from balance sheet and aged receivables and payables exports",
+    )
+    cmd.add_argument("--balance-sheet", required=True)
+    cmd.add_argument("--bank-account", action="append", required=True)
+    cmd.add_argument("--window-start", type=date.fromisoformat, required=True)
+    cmd.add_argument(
+        "--balance-sheet-date", type=date.fromisoformat,
+        help="The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own",
+    )
+    cmd.add_argument("--receivables")
+    cmd.add_argument("--payables")
+    cmd.add_argument(
+        "--receivables-account", action="append",
+        help="Control account code or name to compare with the aged receivables; repeat for more than one",
+    )
+    cmd.add_argument(
+        "--payables-account", action="append",
+        help="Control account code or name to compare with the aged payables; repeat for more than one",
+    )
+    cmd.add_argument("--bas-account", action="append")
+    cmd.add_argument("--bas-cycle", choices=("quarterly", "monthly"), default="quarterly")
+    cmd.add_argument("--lodgment-channel", choices=("original", "online", "agent"), default="original")
+    cmd.add_argument("--december-agent-date", action="store_true", default=False)
+    cmd.add_argument("--paygw-account", action="append")
+    cmd.add_argument("--paygw-withholder", choices=("small", "medium"), default=None)
+    cmd.add_argument("--deferred-bas-payer", action="store_true", default=False)
+    cmd.add_argument("--payroll", help="YAML file containing a list of payroll schedules")
+    cmd.add_argument("--loans", help="YAML file containing a list of loan repayment schedules")
+    cmd.add_argument("--paid-invoices", help="CSV of historical paid invoices with due_on")
+    cmd.add_argument("--paid-receipts", help="CSV of historical receipts for paid invoices")
+    cmd.add_argument("--weeks", type=int, default=13)
+    cmd.add_argument("--out", required=True)
