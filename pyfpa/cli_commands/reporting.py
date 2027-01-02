@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import sys
 from datetime import date
@@ -11,7 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from pyfpa.cli_helpers import Register, _failure, _in_workspace, _root, _success
-from pyfpa.io.atomic import refuse_existing, staged_output
 
 if TYPE_CHECKING:
     from pyfpa.memory.workspace import Workspace
@@ -19,6 +17,8 @@ if TYPE_CHECKING:
 
 @_in_workspace("model-assumptions", "reviewing model assumptions")
 def command_model_assumptions(args: argparse.Namespace, workspace: Workspace) -> int:
+    import hashlib
+
     import yaml
 
     from pyfpa.analysis.assumptions import assumption_report
@@ -42,6 +42,7 @@ def command_model_assumptions(args: argparse.Namespace, workspace: Workspace) ->
 def command_model_export(args: argparse.Namespace, opened: Workspace) -> int:
     from pyfpa.config.loader import load_config
     from pyfpa.excel.model_workbook import model_to_excel
+    from pyfpa.io.atomic import refuse_existing
 
     root = opened.root
     try:
@@ -114,6 +115,7 @@ def command_cash13(args: argparse.Namespace) -> int:
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary
     from pyfpa.cash13.scenarios import compare_scenarios, comparison_records
+    from pyfpa.io.atomic import refuse_existing
     from pyfpa.io.loaders import load_cash13_config, load_cash13_scenarios
     from pyfpa.io.reporting import forecast_to_excel
 
@@ -149,6 +151,7 @@ def command_cash13_briefing(args: argparse.Namespace) -> int:
     from pyfpa.cash13.briefing import cash13_briefing_html
     from pyfpa.cash13.forecast import cash13_forecast
     from pyfpa.cash13.runway import runway_summary
+    from pyfpa.io.atomic import refuse_existing, staged_output
     from pyfpa.io.loaders import load_cash13_config
     from pyfpa.mcp_server import _error_text
 

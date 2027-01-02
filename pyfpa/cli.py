@@ -9,7 +9,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pyfpa.cli_commands import learning, lineage, reporting
 from pyfpa.cli_helpers import (
     Handler,
     JsonArgumentParser,
@@ -390,6 +389,8 @@ def _workspace_commands(add: Register) -> None:
 
 
 def build_parser() -> JsonArgumentParser:
+    from pyfpa.cli_commands import learning, lineage, reporting
+
     parser = JsonArgumentParser(
         prog="openfpa",
         description="Machine-oriented FP&A toolbelt for AI coding agents.",

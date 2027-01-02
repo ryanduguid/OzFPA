@@ -1,5 +1,6 @@
 # Modified to check workspace resolution before dispatch.
 
+import inspect
 import json
 import shutil
 import subprocess
@@ -65,6 +66,13 @@ def test_installed_console_script_runs(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert output_json(result)["data"]["initialized"] is False
+
+
+def test_checked_handler_accepts_the_parsed_arguments() -> None:
+    from pyfpa.cli import build_parser
+
+    args = build_parser().parse_args(["source-list"])
+    inspect.signature(args.handler).bind(args)
 
 
 def test_workspace_is_resolved_once_per_command(tmp_path: Path, run_cli: Callable[..., CliResult]) -> None:

@@ -6,7 +6,6 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Mapping
-from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn, NotRequired, TextIO, TypedDict
 
@@ -124,7 +123,6 @@ type _WorkspaceHandler = Callable[[argparse.Namespace, Workspace], int]
 def _in_workspace(command: str, action: str) -> Callable[[_WorkspaceHandler], Handler]:
     """Resolve once so the handler uses the workspace whose state was checked."""
     def decorate(handler: _WorkspaceHandler) -> Handler:
-        @wraps(handler)
         def run(args: argparse.Namespace) -> int:
             from pyfpa.memory.workspace import Workspace
 
@@ -138,6 +136,9 @@ def _in_workspace(command: str, action: str) -> Callable[[_WorkspaceHandler], Ha
                 f"initialize the company workspace before {action}",
             )
 
+        run.__module__ = handler.__module__
+        run.__name__ = handler.__name__
+        run.__qualname__ = handler.__qualname__
         return run
 
     return decorate
