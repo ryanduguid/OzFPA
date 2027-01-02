@@ -76,8 +76,10 @@ def test_mcp_tool_keeps_an_existing_workbook_unless_told_to_replace_it(folder):
 
 def test_mcp_tool_declares_that_it_can_replace_a_file(folder):
     listed = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    assert listed is not None
-    spec = listed["result"]["tools"][0]
+    assert listed is not None and "error" not in listed
+    tools = listed["result"]["tools"]
+    assert isinstance(tools, list)
+    spec = tools[0]
     assert spec["annotations"] == {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}
     assert spec["inputSchema"]["properties"]["overwrite"]["default"] is False
 
