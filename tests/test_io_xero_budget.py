@@ -94,15 +94,22 @@ def test_single_budget_as_the_openapi_schema_types_the_response(tmp_path: Path) 
     assert read_xero_budget(path, ACCOUNTS) == read_xero_budget(BUDGET, ACCOUNTS)
 
 
-def test_repeated_json_key_is_refused(tmp_path: Path) -> None:
-    # json keeps only the last of repeated keys, so the second Amount would replace the first.
+@pytest.mark.parametrize(
+    ("extra", "repeated"),
+    [
+        ('"Amount": "9000"', ["Amount"]),
+        ('"Period": "2019-09", "Amount": "9000", "Amount": "100"', ["Amount", "Period"]),
+    ],
+)
+def test_repeated_json_key_is_refused(tmp_path: Path, extra: str, repeated: list[str]) -> None:
     text = BUDGET.read_text(encoding="utf-8")
-    once = '{"Period": "2019-08", "Amount": "1000"}'
+    once = '"Period": "2019-08", "Amount": "1000"'
     assert text.count(once) == 1
     path = tmp_path / "repeated.json"
-    path.write_text(text.replace(once, '{"Period": "2019-08", "Amount": "1000", "Amount": "9000"}'), encoding="utf-8")
-    with pytest.raises(ValueError, match=r"repeats \['Amount'\]"):
+    path.write_text(text.replace(once, f"{once}, {extra}"), encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
         read_xero_budget(path, ACCOUNTS)
+    assert str(exc.value) == f"JSON object repeats {repeated}"
 
 
 def test_overall_budget_is_untracked(tmp_path: Path) -> None:
@@ -156,6 +163,33 @@ def test_control_for_a_month_outside_the_budget_is_refused() -> None:
         budget.gst_inclusive({"2019-11": 1000.0})
 
 
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"Period": "Aug-2019"}, "period 'Aug-2019'"),
+        ({"Period": "2019-13"}, "period '2019-13'"),
+        ({"Period": "٢٠١٩-08"}, "is not YYYY-MM"),
+        ({"UnitAmount": "1000"}, "UnitAmount"),
+        ({"Amount": "1,000"}, "amount '1,000'"),
+        ({"Amount": "1e3"}, "amount '1e3'"),
+        ({"Amount": "١٠٠٠"}, "not a plain finite number"),
+        ({"Amount": "9" * 400}, "not a plain finite number"),
+        ({"Amount": 10**400}, "not a plain finite number"),
+        ({"Amount": "NaN"}, "amount 'NaN'"),
+        ({"Amount": float("inf")}, "amount inf"),
+        ({"Amount": True}, "amount True"),
+        ({"Amount": None}, "amount None"),
+    ],
+)
+def test_invalid_balance_is_refused(tmp_path: Path, fields: dict[str, object], message: str) -> None:
+    budget = json.loads(BUDGET.read_text(encoding="utf-8"))
+    _lines(budget)[0]["BudgetBalances"][0].update(fields)
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(budget), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        read_xero_budget(path, ACCOUNTS)
+
+
 def _drop_one_month(budget: dict[str, Any], _a: dict[str, Any]) -> None:
     _lines(budget)[1]["BudgetBalances"].pop()
 
@@ -171,29 +205,6 @@ def _repeat_month(budget: dict[str, Any], _a: dict[str, Any]) -> None:
 
 def _no_balances(budget: dict[str, Any], _a: dict[str, Any]) -> None:
     _lines(budget)[0]["BudgetBalances"] = []
-
-
-def _month_name(budget: dict[str, Any], _a: dict[str, Any]) -> None:
-    _lines(budget)[0]["BudgetBalances"][0]["Period"] = "Aug-2019"
-
-
-def _month_13(budget: dict[str, Any], _a: dict[str, Any]) -> None:
-    _lines(budget)[0]["BudgetBalances"][0]["Period"] = "2019-13"
-
-
-def _period_in_other_digits(budget: dict[str, Any], _a: dict[str, Any]) -> None:
-    _lines(budget)[0]["BudgetBalances"][0]["Period"] = "٢٠١٩-08"
-
-
-def _unit_amount(budget: dict[str, Any], _a: dict[str, Any]) -> None:
-    _lines(budget)[0]["BudgetBalances"][0]["UnitAmount"] = "1000"
-
-
-def _amount(value: object) -> Callable[[dict[str, Any], dict[str, Any]], None]:
-    def change(budget: dict[str, Any], _a: dict[str, Any]) -> None:
-        _lines(budget)[0]["BudgetBalances"][0]["Amount"] = value
-
-    return change
 
 
 def _not_in_chart(_b: dict[str, Any], accounts: dict[str, Any]) -> None:
@@ -284,21 +295,8 @@ def _no_accounts_key(_b: dict[str, Any], accounts: dict[str, Any]) -> None:
         (_gap, "missing periods"),
         (_repeat_month, "repeats period 2019-08"),
         (_no_balances, "missing periods"),
-        (_month_name, "period 'Aug-2019'"),
-        (_month_13, "period '2019-13'"),
-        (_period_in_other_digits, "is not YYYY-MM"),
-        (_unit_amount, "UnitAmount"),
-        (_amount("1,000"), "amount '1,000'"),
-        (_amount("1e3"), "amount '1e3'"),
-        (_amount("١٠٠٠"), "not a plain finite number"),
-        (_amount("9" * 400), "not a plain finite number"),
-        (_amount(10**400), "not a plain finite number"),
         (_no_budget_id, "without a BudgetID"),
         (_numeric_budget_id, "without a BudgetID: 123"),
-        (_amount("NaN"), "amount 'NaN'"),
-        (_amount(float("inf")), "amount inf"),
-        (_amount(True), "amount True"),
-        (_amount(None), "amount None"),
         (_not_in_chart, "not in the chart"),
         (_code_differs, "code '201'"),
         (_balance_sheet, "balance-sheet account"),
