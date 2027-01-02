@@ -555,3 +555,23 @@ def test_presorted_lookup_matches_filter_and_sort_reference_in_both_modes():
         assert row.basis == basis
         assert row.sample_size == size
         assert (pd.isna(row.days_late) and val is None) or row.days_late == val
+
+
+def test_same_day_terms_agree_at_the_sample_limit_and_diverge_below_it() -> None:
+    invoices, receipts = _days_late_history({"Cedar": [2, 2, 4, 6, 7, 8]}, terms=0)
+    opened = _open_with_due(
+        ("six", "Cedar", "2026-10-31", "2026-10-31", 100),
+        ("four", "Cedar", "2026-10-30", "2026-10-30", 200),
+    )
+    opened.index = pd.Index([9, 3], name="line")
+    issued = predicted_receipts(invoices.drop(columns="due_on"), receipts, opened, START)
+    due = predicted_receipts(invoices, receipts, opened, START)
+    for result in (issued, due):
+        assert result.index.equals(opened.index)
+        assert result["sample_size"].tolist() == [6, 4]
+        assert result["basis"].tolist() == ["customer", "none"]
+        assert result.at[9, "expected_on"] == date(2026, 11, 4)
+    assert issued.at[3, "expected_on"] is None
+    assert due.at[3, "expected_on"] == START
+    assert [flow.amount for flow in predicted_receipt_flows(issued)] == [100]
+    assert [flow.amount for flow in predicted_receipt_flows(due)] == [100, 200]

@@ -204,7 +204,7 @@ def _cash13_workbook(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]
     return result
 
 
-def _cash13_backtest(root: Path, arguments: Mapping[str, Any]) -> dict[str, Any]:
+def _cash13_backtest(root: Path, arguments: Mapping[str, Any]) -> Mapping[str, object]:
     paid_invoices = confined_path(root, arguments.get("paid_invoices"), label="paid_invoices")
     paid_receipts = confined_path(root, arguments.get("paid_receipts"), label="paid_receipts")
     raw_dates = arguments.get("as_of_dates")
@@ -320,7 +320,7 @@ _EXPORT = {
     "required": ["balance_sheet", "bank_accounts", "window_start"],
     "additionalProperties": False,
 }
-TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], dict[str, Any]]]] = {
+TOOLS: dict[str, tuple[dict[str, Any], Callable[[Path, Mapping[str, Any]], Mapping[str, object]]]] = {
     "cash13_workbook": (
         {
             "name": "cash13_workbook",

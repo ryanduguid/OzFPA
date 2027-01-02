@@ -216,6 +216,20 @@ def test_backtest_handles_empty_snapshots_and_outside_window_clearances():
     assert pd.isna(outside.details.loc[1, "due_baseline_week"])
 
 
+def test_each_snapshot_uses_only_invoices_cleared_before_it() -> None:
+    issued, due = date(2026, 8, 1), date(2026, 9, 10)
+    first, second = date(2026, 9, 1), date(2026, 9, 2)
+    prior = [(str(i), "Pine", issued, first, 100.0, [(first, 100.0)]) for i in range(6)]
+    prior.append(("open", "Pine", issued, due, 100.0, [(first, 40.0), (due, 60.0)]))
+    invoices, receipts = _ledger(prior)
+    result = backtest_receivables(invoices, receipts, [second, first])
+    rows = result.details.loc[result.details["invoice"] == "open"]
+    assert rows["window_start"].tolist() == [second, first]
+    assert rows["amount"].tolist() == [60.0, 100.0]
+    assert rows["sample_size"].tolist() == [6, 0]
+    assert rows["basis"].tolist() == ["customer", "none"]
+
+
 def test_backtest_validates_inputs():
     invoices, receipts = _ledger(
         [

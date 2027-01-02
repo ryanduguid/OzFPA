@@ -15,11 +15,12 @@ cash receipts binned by receipt date across weeks `1..weeks`.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Literal, Protocol, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -30,8 +31,14 @@ from pyfpa.cash13.exports import (
     _PAID_RECEIPT_COLUMNS,
     _read_paid_history_csv,
 )
-from pyfpa.cash13.receivables import _require_customers, predicted_receipts
-from pyfpa.models.working_capital import _dates, _paid_history
+from pyfpa.cash13.receivables import (
+    _clearances,
+    _forecast_at,
+    _require_customers,
+    _require_weeks,
+    _week_in_window,
+)
+from pyfpa.models.working_capital import _paid_history
 
 DETAIL_COLUMNS = [
     "window_start",
@@ -112,62 +119,50 @@ def _validated_as_of_dates(as_of_dates: Sequence[date]) -> list[date]:
     return normalised
 
 
-def _week_in_window(event_on: date, window_start: date, weeks: int) -> int | None:
-    week = (event_on - window_start).days // 7 + 1
-    return week if 1 <= week <= weeks else None
+class _DuePrediction(Protocol):
+    invoice: object
+    customer: str
+    issued_on: date
+    due_on: date
+    amount: float
+    basis: Literal["customer", "all customers", "none"]
+    sample_size: int
+    expected_on: date
+    week: int | pd.api.typing.NAType
 
 
 def _open_invoices_at(
     ledger: pd.DataFrame,
     paid_rows: pd.DataFrame,
-    window_start: date,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    ts = pd.Timestamp(window_start)
-    is_open = (ledger["issued_on"] <= window_start) & (ledger["actual_cleared_on"] >= window_start)
-    subset = ledger.loc[is_open]
+    window: _SnapshotWindow,
+) -> tuple[pd.DataFrame, dict[int, list[float]]]:
+    actual: defaultdict[int, list[float]] = defaultdict(list)
+    is_open = (ledger["issued_on"] <= window.start) & (ledger["actual_cleared_on"] >= window.start)
+    subset = ledger.loc[is_open, ["invoice", "customer", "issued_on", "due_on"]].reset_index(drop=True)
     if subset.empty:
-        empty_open = pd.DataFrame(columns=["invoice", "customer", "issued_on", "due_on", "amount"])
-        return empty_open, paid_rows.iloc[0:0]
-    open_ids = set(subset["invoice"])
-    future_receipts = paid_rows[(paid_rows["received"] >= ts) & (paid_rows["invoice"].isin(open_ids))]
-    remaining_by_inv = {
-        inv: cash_sum(group["amount"].tolist())
-        for inv, group in future_receipts.groupby("invoice", sort=False)
-    }
-    open_frame = pd.DataFrame(
-        {
-            "invoice": subset["invoice"].tolist(),
-            "customer": subset["customer"].tolist(),
-            "issued_on": subset["issued_on"].tolist(),
-            "due_on": subset["due_on"].tolist(),
-            "amount": [remaining_by_inv[inv] for inv in subset["invoice"]],
-        }
-    )
-    return open_frame, future_receipts
-
-
-def _actual_weekly_inflows(
-    future_receipts: pd.DataFrame,
-    window_start: date,
-    weeks: int,
-) -> dict[int, list[float]]:
-    actual_w: dict[int, list[float]] = {w: [] for w in range(1, weeks + 1)}
-    for received_ts, amount in zip(future_receipts["received"], future_receipts["amount"], strict=True):
-        week = _week_in_window(received_ts.date(), window_start, weeks)
+        return subset, actual
+    future = paid_rows[
+        (paid_rows["received"] >= pd.Timestamp(window.start)) & paid_rows["invoice"].isin(subset["invoice"])
+    ]
+    remaining: dict[object, list[float]] = {}
+    for invoice, received, amount in zip(future["invoice"], future["received"], future["amount"], strict=True):
+        remaining.setdefault(invoice, []).append(amount)
+        week = _week_in_window(received.date(), window.start, window.weeks)
         if week is not None:
-            actual_w[week].append(float(amount))
-    return actual_w
+            actual[week].append(amount)
+    subset["amount"] = [cash_sum(remaining[invoice]) for invoice in subset["invoice"]]
+    return subset, actual
 
 
 def _detail_record(
-    row: Any,
+    row: _DuePrediction,
     actual_on: date,
     window: _SnapshotWindow,
 ) -> tuple[dict[str, object], int | None, int | None]:
     actual_week = _week_in_window(actual_on, window.start, window.weeks)
-    pred_on: date = row.expected_on
-    due_on: date = row.due_on
-    due_base_on = due_on if due_on >= window.start else window.start
+    pred_on = row.expected_on
+    due_on = row.due_on
+    due_base_on = max(due_on, window.start)
     due_base_week = _week_in_window(due_base_on, window.start, window.weeks)
     pred_err = (pred_on - actual_on).days
     due_err = (due_base_on - actual_on).days
@@ -193,7 +188,7 @@ def _detail_record(
         "predicted_within_1_week": abs(pred_err) <= 7,
         "due_baseline_within_1_week": abs(due_err) <= 7,
     }
-    pred_week = int(row.week) if pd.notna(row.week) else None
+    pred_week = None if isinstance(row.week, pd.api.typing.NAType) else int(row.week)
     return record, pred_week, due_base_week
 
 
@@ -224,18 +219,18 @@ def _weekly_rows(
 
 def _snapshot_rows(
     predicted: pd.DataFrame,
-    future_receipts: pd.DataFrame,
+    actual_w: dict[int, list[float]],
     cleared_of: dict[object, date],
     window: _SnapshotWindow,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     detail_rows: list[dict[str, object]] = []
-    actual_w = _actual_weekly_inflows(future_receipts, window.start, window.weeks)
-    pred_w: dict[int, list[float]] = {w: [] for w in range(1, window.weeks + 1)}
-    due_w: dict[int, list[float]] = {w: [] for w in range(1, window.weeks + 1)}
+    pred_w: defaultdict[int, list[float]] = defaultdict(list)
+    due_w: defaultdict[int, list[float]] = defaultdict(list)
 
-    for row in predicted.itertuples(index=False):
+    for item in predicted.itertuples(index=False):
+        row = cast(_DuePrediction, item)
         record, pred_week, due_base_week = _detail_record(row, cleared_of[row.invoice], window)
-        amount = float(row.amount)
+        amount = row.amount
         if pred_week is not None:
             pred_w[pred_week].append(amount)
         if due_base_week is not None:
@@ -248,19 +243,10 @@ def _snapshot_rows(
 def _method_metrics(
     details: pd.DataFrame,
     weekly: pd.DataFrame,
-    prefix: str,
-) -> dict[str, object]:
+    prefix: Literal["predicted", "due_baseline"],
+) -> dict[str, float]:
     if details.empty:
-        return {
-            "observations": 0,
-            "total_amount": 0.0,
-            "mae_days": float("nan"),
-            "weighted_mae_days": float("nan"),
-            "median_abs_error_days": float("nan"),
-            "bias_days": float("nan"),
-            "within_1_week_rate": float("nan"),
-            "weekly_cash_mae": float("nan"),
-        }
+        return dict.fromkeys(SUMMARY_COLUMNS, math.nan) | {"observations": 0, "total_amount": 0.0}
     errors = details[f"{prefix}_error_days"].to_numpy(dtype=float)
     abs_errors = details[f"{prefix}_abs_error_days"].to_numpy(dtype=float)
     weights = details["amount"].to_numpy(dtype=float)
@@ -268,7 +254,7 @@ def _method_metrics(
     within = details[f"{prefix}_within_1_week"].to_numpy(dtype=float)
     weekly_err = weekly[f"{prefix}_abs_error"].to_numpy(dtype=float)
     return {
-        "observations": int(len(details)),
+        "observations": len(details),
         "total_amount": total_amount,
         "mae_days": float(np.mean(abs_errors)),
         "weighted_mae_days": float(np.sum(abs_errors * weights) / total_amount),
@@ -282,7 +268,7 @@ def _method_metrics(
 def _build_paid_ledger(
     invoices: pd.DataFrame,
     receipts: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[object, date]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if "due_on" not in invoices.columns:
         raise ValueError("invoices needs a due_on column to compare against due-date timing")
     if invoices["due_on"].isna().any():
@@ -290,36 +276,22 @@ def _build_paid_ledger(
     _require_customers(invoices, "invoices")
 
     paid_rows = _paid_history(invoices, receipts)
-    cleared = paid_rows.groupby("invoice")["received"].max()
-    cleared_of = {inv: ts.date() for inv, ts in cleared.items()}
-    issued_dates = _dates(invoices["issued_on"], "issued_on").dt.date
-    due_dates = _dates(invoices["due_on"], "due_on").dt.date
-    if (due_dates.to_numpy() < issued_dates.to_numpy()).any():
+    history = _clearances(invoices, paid_rows)
+    ledger = history.reindex(invoices["invoice"]).reset_index()
+    ledger["issued_on"] = ledger["issued"].dt.date
+    ledger["due_on"] = ledger["due_on"].dt.date
+    ledger["actual_cleared_on"] = ledger["cleared"].dt.date
+    if (ledger["due_on"] < ledger["issued_on"]).any():
         raise ValueError("an invoice has due_on before issued_on")
-
-    ledger = pd.DataFrame(
-        {
-            "invoice": invoices["invoice"].to_numpy(),
-            "customer": invoices["customer"].to_numpy(),
-            "issued_on": issued_dates.to_numpy(),
-            "due_on": due_dates.to_numpy(),
-            "actual_cleared_on": [cleared_of[inv] for inv in invoices["invoice"]],
-        }
-    )
-    return ledger, paid_rows, cleared_of
+    return ledger, paid_rows, history
 
 
 def _assemble_backtest(
     all_details: list[dict[str, object]],
     all_weekly: list[dict[str, object]],
 ) -> ReceivablesBacktest:
-    details = pd.DataFrame(all_details, columns=DETAIL_COLUMNS).astype(
-        {
-            "actual_week": "Int64",
-            "predicted_week": "Int64",
-            "due_baseline_week": "Int64",
-        }
-    )
+    week_types = dict.fromkeys(("actual_week", "predicted_week", "due_baseline_week"), "Int64")
+    details = pd.DataFrame(all_details, columns=DETAIL_COLUMNS).astype(week_types)
     weekly = pd.DataFrame(all_weekly, columns=WEEKLY_COLUMNS)
     summary = pd.DataFrame.from_dict(
         {
@@ -341,27 +313,32 @@ def backtest_receivables(
     weeks: int = 13,
 ) -> ReceivablesBacktest:
     """Score `predicted_receipts` against due-date collection timing at historical cutoffs."""
-    if isinstance(weeks, bool) or not isinstance(weeks, int) or weeks < 1:
-        raise ValueError("weeks must be a whole number of at least 1")
+    _require_weeks(weeks)
     snapshots = _validated_as_of_dates(as_of_dates)
-    ledger, paid_rows, cleared_of = _build_paid_ledger(invoices, receipts)
+    ledger, paid_rows, history = _build_paid_ledger(invoices, receipts)
+    cleared_of: dict[object, date] = dict(zip(ledger["invoice"], ledger["actual_cleared_on"], strict=True))
 
     all_details: list[dict[str, object]] = []
     all_weekly: list[dict[str, object]] = []
     for window_start in snapshots:
-        open_at_cutoff, future_receipts = _open_invoices_at(ledger, paid_rows, window_start)
+        window = _SnapshotWindow(start=window_start, weeks=weeks)
+        open_at_cutoff, actual = _open_invoices_at(ledger, paid_rows, window)
         if open_at_cutoff.empty:
             continue
-        predicted = predicted_receipts(invoices, receipts, open_at_cutoff, window_start, weeks=weeks)
-        window = _SnapshotWindow(start=window_start, weeks=weeks)
-        snap_details, snap_weekly = _snapshot_rows(predicted, future_receipts, cleared_of, window)
+        predicted, _ = _forecast_at(history, open_at_cutoff, window_start, weeks)
+        snap_details, snap_weekly = _snapshot_rows(predicted, actual, cleared_of, window)
         all_details.extend(snap_details)
         all_weekly.extend(snap_weekly)
 
     return _assemble_backtest(all_details, all_weekly)
 
 
-def _json_value(value: object) -> object:
+class _BacktestReport(TypedDict):
+    summary: dict[str, dict[str, float | str | None]]
+    weekly_comparison: list[dict[str, float | str | None]]
+
+
+def _json_value(value: date | float) -> str | float | None:
     # JSON has no date or NaN: dates become ISO text and a metric with no observations is null.
     if isinstance(value, date):
         return value.isoformat()
@@ -376,7 +353,7 @@ def backtest_receivables_report(
     as_of_dates: Sequence[date],
     *,
     weeks: int = 13,
-) -> dict[str, Any]:
+) -> _BacktestReport:
     """Run `backtest_receivables` on paid-history CSVs and return its summary and weekly comparison as JSON data.
 
     The CSVs are read as `cash13-from-export` reads `--paid-invoices` and `--paid-receipts`.
@@ -392,11 +369,11 @@ def backtest_receivables_report(
     )
     return {
         "summary": {
-            method: {key: _json_value(value) for key, value in row.items()}
+            str(method): {str(key): _json_value(value) for key, value in row.items()}
             for method, row in result.summary.to_dict("index").items()
         },
         "weekly_comparison": [
-            {key: _json_value(value) for key, value in row.items()}
+            {str(key): _json_value(value) for key, value in row.items()}
             for row in result.weekly_comparison.to_dict("records")
         ],
     }
