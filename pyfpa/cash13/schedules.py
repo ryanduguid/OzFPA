@@ -28,11 +28,18 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Literal, TypedDict
 
 import pandas as pd
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
 
 from pyfpa.au.gst import LodgmentChannel
 from pyfpa.au.payday_super import (
@@ -45,22 +52,29 @@ from pyfpa.au.paygw import paygw_due_rule
 from pyfpa.au.payroll_settlement import DueRule, SettlementEvent
 from pyfpa.au.rates import load_public_holidays, load_super_guarantee_data
 from pyfpa.au.super_guarantee import super_due_rule
-from pyfpa.cash13.schemas import WeeklyFlow, non_empty_name, require_int, require_number
+from pyfpa.cash13.schemas import (
+    NUMBER_CHECK,
+    NonNegativeInt,
+    NonNegativeNumber,
+    WeeklyFlow,
+    name_check,
+)
 
 _STRICT = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def _require_iso_date(value: object, label: str, *, allow_none: bool = False) -> date | None:
-    if allow_none and value is None:
-        return None
+def _require_iso_date(value: object, info: ValidationInfo) -> date:
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
     if isinstance(value, str):
         text = value.strip()
         if _ISO_DATE_RE.fullmatch(text):
             return date.fromisoformat(text)
-    raise ValueError(f"{label} must be a YYYY-MM-DD date")
+    raise ValueError(f"{info.field_name} must be a YYYY-MM-DD date")
+
+
+_ScheduleDate = Annotated[date, BeforeValidator(_require_iso_date)]
 
 
 def _add_months(anchor: date, months: int) -> date:
@@ -75,50 +89,15 @@ class PayrollSchedule(BaseModel):
 
     model_config = _STRICT
 
-    name: str
-    net_wages: float = Field(ge=0)
-    super_guarantee: float = Field(ge=0)
-    payg_withholding: float = Field(default=0.0, ge=0)
+    name: Annotated[str, name_check("payroll")]
+    net_wages: NonNegativeNumber
+    super_guarantee: NonNegativeNumber
+    payg_withholding: NonNegativeNumber = 0.0
     cadence: Literal["weekly", "biweekly", "monthly"]
-    first_payday: date
-    end_date: date | None = None
-    clearing_house_business_days: int = Field(default=0, ge=0)
+    first_payday: _ScheduleDate
+    end_date: _ScheduleDate | None = None
+    clearing_house_business_days: NonNegativeInt = 0
     payday_super_kind: PaydaySuperKind = PaydaySuperKind.USUAL
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_empty(cls, value: str) -> str:
-        return non_empty_name(value, "payroll")
-
-    @field_validator("net_wages", mode="before")
-    @classmethod
-    def _net_wages_number(cls, value: object) -> object:
-        return require_number(value, "net_wages")
-
-    @field_validator("super_guarantee", mode="before")
-    @classmethod
-    def _super_number(cls, value: object) -> object:
-        return require_number(value, "super_guarantee")
-
-    @field_validator("payg_withholding", mode="before")
-    @classmethod
-    def _paygw_number(cls, value: object) -> object:
-        return require_number(value, "payg_withholding")
-
-    @field_validator("clearing_house_business_days", mode="before")
-    @classmethod
-    def _clearing_days_int(cls, value: object) -> object:
-        return require_int(value, "clearing_house_business_days")
-
-    @field_validator("first_payday", mode="before")
-    @classmethod
-    def _first_payday_date(cls, value: object) -> object:
-        return _require_iso_date(value, "first_payday")
-
-    @field_validator("end_date", mode="before")
-    @classmethod
-    def _end_date_value(cls, value: object) -> object:
-        return _require_iso_date(value, "end_date", allow_none=True)
 
     @model_validator(mode="after")
     def _end_after_first(self) -> PayrollSchedule:
@@ -142,31 +121,11 @@ class LoanSchedule(BaseModel):
 
     model_config = _STRICT
 
-    name: str
-    amount: float = Field(gt=0)
+    name: Annotated[str, name_check("loan")]
+    amount: Annotated[float, Field(gt=0), NUMBER_CHECK]
     recurrence: Literal["weekly", "biweekly", "monthly", "quarterly"]
-    first_payment_date: date
-    end_date: date | None = None
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_empty(cls, value: str) -> str:
-        return non_empty_name(value, "loan")
-
-    @field_validator("amount", mode="before")
-    @classmethod
-    def _amount_number(cls, value: object) -> object:
-        return require_number(value, "amount")
-
-    @field_validator("first_payment_date", mode="before")
-    @classmethod
-    def _first_payment_date_value(cls, value: object) -> object:
-        return _require_iso_date(value, "first_payment_date")
-
-    @field_validator("end_date", mode="before")
-    @classmethod
-    def _end_date_value(cls, value: object) -> object:
-        return _require_iso_date(value, "end_date", allow_none=True)
+    first_payment_date: _ScheduleDate
+    end_date: _ScheduleDate | None = None
 
     @model_validator(mode="after")
     def _end_after_first(self) -> LoanSchedule:
@@ -175,39 +134,33 @@ class LoanSchedule(BaseModel):
         return self
 
 
-def _require_unique_names(names: Sequence[str], label: str) -> None:
+def _parse_schedules[T: (PayrollSchedule, LoanSchedule)](
+    items: Sequence[object], model: type[T], label: str
+) -> list[T]:
+    schedules = [item if isinstance(item, model) else model.model_validate(item) for item in items]
     seen: set[str] = set()
-    for name in names:
-        if name in seen:
-            raise ValueError(f"duplicate {label} schedule name {name!r}")
-        seen.add(name)
+    for schedule in schedules:
+        if schedule.name in seen:
+            raise ValueError(f"duplicate {label} schedule name {schedule.name!r}")
+        seen.add(schedule.name)
+    return schedules
 
 
 def parse_payroll_schedules(
-    items: Sequence[PayrollSchedule | Mapping[str, Any]],
+    items: Sequence[PayrollSchedule | Mapping[str, object]],
 ) -> list[PayrollSchedule]:
     """Validate a sequence of payroll schedule objects and enforce unique names."""
-    schedules = [
-        item if isinstance(item, PayrollSchedule) else PayrollSchedule.model_validate(item)
-        for item in items
-    ]
-    _require_unique_names([schedule.name for schedule in schedules], "payroll")
-    return schedules
+    return _parse_schedules(items, PayrollSchedule, "payroll")
 
 
 def parse_loan_schedules(
-    items: Sequence[LoanSchedule | Mapping[str, Any]],
+    items: Sequence[LoanSchedule | Mapping[str, object]],
 ) -> list[LoanSchedule]:
     """Validate a sequence of loan schedule objects and enforce unique names."""
-    schedules = [
-        item if isinstance(item, LoanSchedule) else LoanSchedule.model_validate(item)
-        for item in items
-    ]
-    _require_unique_names([schedule.name for schedule in schedules], "loan")
-    return schedules
+    return _parse_schedules(items, LoanSchedule, "loan")
 
 
-def _load_yaml_list(path: str | Path, label: str) -> list[Any]:
+def _load_yaml_list(path: str | Path, label: str) -> list[object]:
     loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(loaded, list):
         raise ValueError(f"{label} file must contain a YAML list of schedules")
@@ -216,12 +169,12 @@ def _load_yaml_list(path: str | Path, label: str) -> list[Any]:
 
 def load_payroll_schedules(path: str | Path) -> list[PayrollSchedule]:
     """Load and validate a YAML list of payroll schedules."""
-    return parse_payroll_schedules(_load_yaml_list(path, "payroll"))
+    return _parse_schedules(_load_yaml_list(path, "payroll"), PayrollSchedule, "payroll")
 
 
 def load_loan_schedules(path: str | Path) -> list[LoanSchedule]:
     """Load and validate a YAML list of loan schedules."""
-    return parse_loan_schedules(_load_yaml_list(path, "loans"))
+    return _parse_schedules(_load_yaml_list(path, "loans"), LoanSchedule, "loan")
 
 
 def scheduled_dates(
@@ -312,14 +265,11 @@ def _net_wages_flows(
     schedule: PayrollSchedule,
     in_window_paydays: Sequence[date],
     window_start: date,
-) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal]:
-    events: list[SettlementEvent] = []
+) -> tuple[list[WeeklyFlow], Decimal]:
     flows: list[WeeklyFlow] = []
     total = Decimal(0)
     for payday in in_window_paydays:
-        events.append(
-            SettlementEvent("net_wages", pd.Period(payday, freq="M"), payday, payday, payday, schedule.net_wages)
-        )
+        SettlementEvent("net_wages", pd.Period(payday, freq="M"), payday, payday, payday, schedule.net_wages)
         total += Decimal(str(schedule.net_wages))
         flows.append(
             WeeklyFlow(
@@ -328,7 +278,16 @@ def _net_wages_flows(
                 start_week=(payday - window_start).days // 7 + 1,
             )
         )
-    return events, flows, total
+    return flows, total
+
+
+class _UnresolvedDueDate(TypedDict):
+    schedule: str
+    payday: str
+    amount: float
+    due_date: str
+    later_possible_due_dates: list[str]
+    treated_as_paid_before_opening: bool
 
 
 def _super_flows(
@@ -336,18 +295,17 @@ def _super_flows(
     window_start: date,
     window_end: date,
     cal: AuBusinessCalendar,
-) -> tuple[list[SettlementEvent], list[WeeklyFlow], Decimal, list[dict[str, str]], list[dict[str, Any]], bool]:
+) -> tuple[list[WeeklyFlow], Decimal, list[dict[str, str]], list[_UnresolvedDueDate], bool]:
     lower = _super_payday_lower_bound(window_start, schedule.payday_super_kind, cal)
     reviewed_from: date = load_public_holidays()["reviewed_from"]
     clamped_pre_review = lower == reviewed_from and schedule.first_payday < reviewed_from
     super_paydays = scheduled_dates(
         schedule.first_payday, schedule.cadence, lower, window_end, end_date=schedule.end_date
     )
-    events: list[SettlementEvent] = []
     flows: list[WeeklyFlow] = []
     total = Decimal(0)
     breach_risks: list[dict[str, str]] = []
-    unresolved: list[dict[str, Any]] = []
+    unresolved: list[_UnresolvedDueDate] = []
     for payday in super_paydays:
         deadline = payday_super_deadline(
             payday,
@@ -366,10 +324,10 @@ def _super_flows(
             })
         if paid_before_opening or deadline.cash_initiation_date >= window_end:
             continue
-        events.append(SettlementEvent(
+        SettlementEvent(
             "super_guarantee", pd.Period(payday, freq="M"), payday,
             deadline.due_date, deadline.cash_initiation_date, schedule.super_guarantee,
-        ))
+        )
         total += Decimal(str(schedule.super_guarantee))
         if deadline.statutory_breach_risk:
             breach_risks.append({
@@ -381,7 +339,7 @@ def _super_flows(
             amount=schedule.super_guarantee,
             start_week=(deadline.cash_initiation_date - window_start).days // 7 + 1,
         ))
-    return events, flows, total, breach_risks, unresolved, clamped_pre_review
+    return flows, total, breach_risks, unresolved, clamped_pre_review
 
 
 def _paygw_events(
@@ -391,16 +349,15 @@ def _paygw_events(
     window_end: date,
     paygw_rule: DueRule,
     paygw_by_due: dict[date, Decimal],
-) -> list[SettlementEvent]:
-    events: list[SettlementEvent] = []
+) -> int:
+    count = 0
     for payday in in_window_paydays:
         due = paygw_rule(payday)
         if window_start <= due < window_end:
-            events.append(
-                SettlementEvent("payg_withholding", pd.Period(payday, freq="M"), payday, due, due, schedule.payg_withholding)
-            )
+            SettlementEvent("payg_withholding", pd.Period(payday, freq="M"), payday, due, due, schedule.payg_withholding)
+            count += 1
             paygw_by_due[due] = paygw_by_due.get(due, Decimal(0)) + Decimal(str(schedule.payg_withholding))
-    return events
+    return count
 
 
 def _payroll_assumptions(
@@ -409,7 +366,7 @@ def _payroll_assumptions(
     super_total: Decimal,
     paygw_total: Decimal,
     breach_risks: Sequence[Mapping[str, str]],
-    unresolved: Sequence[Mapping[str, Any]],
+    unresolved: Sequence[_UnresolvedDueDate],
     pre_review_omitted: Sequence[str],
 ) -> list[str]:
     assumptions = [
@@ -449,7 +406,7 @@ def _payroll_assumptions(
     return assumptions
 
 
-def paid_before_opening_notes(unresolved: Sequence[Mapping[str, Any]], window_start: date) -> list[str]:
+def paid_before_opening_notes(unresolved: Sequence[_UnresolvedDueDate], window_start: date) -> list[str]:
     """A sentence for each super payment left out as already paid, though the law may give it a later due date."""
     return [
         f"Super treated as paid before opening: {item['schedule']} payday {item['payday']}, "
@@ -471,6 +428,17 @@ def _paygw_disbursements(paygw_by_due: Mapping[date, Decimal], window_start: dat
     return flows, total
 
 
+class PayrollSummary(TypedDict):
+    schedules: int
+    events: int
+    net_wages_total: float
+    super_guarantee_total: float
+    payg_withholding_total: float
+    statutory_breach_risk: bool
+    breach_risk_events: list[dict[str, str]]
+    unresolved_due_dates: list[_UnresolvedDueDate]
+
+
 def payroll_schedule_flows(
     schedules: Sequence[PayrollSchedule],
     window_start: date,
@@ -480,28 +448,26 @@ def payroll_schedule_flows(
     deferred_bas_payer: bool = False,
     lodgment_channel: LodgmentChannel | str = LodgmentChannel.ORIGINAL,
     december_agent_date: bool = False,
-) -> tuple[list[WeeklyFlow], dict[str, Any], list[str]]:
+) -> tuple[list[WeeklyFlow], PayrollSummary, list[str]]:
     """Turn payroll schedules into dated settlement events and 13-week disbursement flows."""
     window_end = window_start + timedelta(days=weeks * 7)
     paygw_rule = _resolve_paygw_rule(schedules, paygw_withholder, deferred_bas_payer, lodgment_channel, december_agent_date)
     cal = AuBusinessCalendar()
     flows: list[WeeklyFlow] = []
-    events: list[SettlementEvent] = []
+    paygw_count = 0
     paygw_by_due: dict[date, Decimal] = {}
     net_wages_total, super_total = Decimal(0), Decimal(0)
     breach_risks: list[dict[str, str]] = []
-    unresolved: list[dict[str, Any]] = []
+    unresolved: list[_UnresolvedDueDate] = []
     pre_review_omitted: list[str] = []
     for schedule in schedules:
         in_window = scheduled_dates(schedule.first_payday, schedule.cadence, window_start, window_end, end_date=schedule.end_date)
         if schedule.net_wages > 0:
-            w_events, w_flows, w_total = _net_wages_flows(schedule, in_window, window_start)
-            events.extend(w_events)
+            w_flows, w_total = _net_wages_flows(schedule, in_window, window_start)
             flows.extend(w_flows)
             net_wages_total += w_total
         if schedule.super_guarantee > 0:
-            s_events, s_flows, s_total, s_risks, s_unresolved, clamped = _super_flows(schedule, window_start, window_end, cal)
-            events.extend(s_events)
+            s_flows, s_total, s_risks, s_unresolved, clamped = _super_flows(schedule, window_start, window_end, cal)
             flows.extend(s_flows)
             super_total += s_total
             breach_risks.extend(s_risks)
@@ -509,25 +475,33 @@ def payroll_schedule_flows(
             if clamped:
                 pre_review_omitted.append(schedule.name)
         if schedule.payg_withholding > 0 and paygw_rule is not None:
-            events.extend(_paygw_events(schedule, in_window, window_start, window_end, paygw_rule, paygw_by_due))
+            paygw_count += _paygw_events(schedule, in_window, window_start, window_end, paygw_rule, paygw_by_due)
+    # Wages and super have one flow per event. PAYGW flows combine events due on the same day.
+    event_count = len(flows) + paygw_count
     paygw_flows, paygw_total = _paygw_disbursements(paygw_by_due, window_start)
     flows.extend(paygw_flows)
     assumptions = _payroll_assumptions(
         len(schedules), net_wages_total, super_total, paygw_total, breach_risks, unresolved, pre_review_omitted)
     assumptions += paid_before_opening_notes(unresolved, window_start)
     return flows, {
-        "schedules": len(schedules), "events": len(events), "net_wages_total": float(net_wages_total),
+        "schedules": len(schedules), "events": event_count, "net_wages_total": float(net_wages_total),
         "super_guarantee_total": float(super_total), "payg_withholding_total": float(paygw_total),
         "statutory_breach_risk": bool(breach_risks), "breach_risk_events": breach_risks,
         "unresolved_due_dates": unresolved,
     }, assumptions
 
 
+class LoanSummary(TypedDict):
+    schedules: int
+    count: int
+    total: float
+
+
 def loan_schedule_flows(
     schedules: Sequence[LoanSchedule],
     window_start: date,
     weeks: int,
-) -> tuple[list[WeeklyFlow], dict[str, Any], str]:
+) -> tuple[list[WeeklyFlow], LoanSummary, str]:
     """Turn loan repayment schedules into dated one-off 13-week disbursement flows."""
     window_end = window_start + timedelta(days=weeks * 7)
     flows: list[WeeklyFlow] = []
@@ -550,5 +524,4 @@ def loan_schedule_flows(
         "are placed on their stated dates without public-holiday shifting; exclude only future scheduled loan "
         "instalments from aged payables and retain any overdue pre-window instalments in aged payables."
     )
-    summary = {"schedules": len(schedules), "count": len(flows), "total": float(total)}
-    return flows, summary, sentence
+    return flows, {"schedules": len(schedules), "count": len(flows), "total": float(total)}, sentence

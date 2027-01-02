@@ -676,7 +676,7 @@ def cash13_config_from_exports(
             (disbursements if paygw["amount"] > 0 else receipts).append(paygw_flow)
         assumptions.append(paygw_sentence)
 
-    payroll_summary: dict[str, Any] | None = None
+    payroll_summary = None
     if payroll is not None:
         payroll_flows, payroll_summary, payroll_assumptions = payroll_schedule_flows(
             load_payroll_schedules(payroll) if isinstance(payroll, (str, Path)) else parse_payroll_schedules(payroll),
@@ -699,7 +699,7 @@ def cash13_config_from_exports(
             else "No BAS accounts were named, so the config holds no GST or PAYG payment."
         )
 
-    loans_summary: dict[str, Any] | None = None
+    loans_summary = None
     if loans is not None:
         loan_flows, loans_summary, loan_sentence = loan_schedule_flows(
             load_loan_schedules(loans) if isinstance(loans, (str, Path)) else parse_loan_schedules(loans),

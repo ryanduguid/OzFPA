@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from functools import partial
+from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     ValidationInfo,
@@ -45,6 +48,26 @@ def require_int(value: object, label: str, *, allow_none: bool = False) -> objec
     return value
 
 
+def name_check(label: str) -> AfterValidator:
+    return AfterValidator(partial(non_empty_name, label=label))
+
+
+def _number(value: object, info: ValidationInfo) -> object:
+    return require_number(value, str(info.field_name))
+
+
+def _integer(value: object, info: ValidationInfo) -> object:
+    return require_int(value, str(info.field_name))
+
+
+NUMBER_CHECK = BeforeValidator(_number)
+FlowName = Annotated[str, name_check("flow")]
+NonNegativeNumber = Annotated[float, Field(ge=0), NUMBER_CHECK]
+FacilityRate = Annotated[float, Field(ge=0, le=1), NUMBER_CHECK]
+NonNegativeInt = Annotated[int, Field(ge=0), BeforeValidator(_integer)]
+PositiveInt = Annotated[int, Field(ge=1), BeforeValidator(_integer)]
+
+
 class WeeklyFlow(BaseModel):
     """A scheduled cash flow. `amount` is a magnitude (>=0); whether it is a
     receipt or disbursement is determined by which list it lives in.
@@ -58,32 +81,12 @@ class WeeklyFlow(BaseModel):
 
     model_config = _STRICT
 
-    name: str
-    amount: float = Field(ge=0)
-    start_week: int = Field(ge=1)
+    name: FlowName
+    amount: NonNegativeNumber
+    start_week: PositiveInt
     recurrence: Literal["once", "weekly", "biweekly", "monthly", "quarterly"] = "once"
-    end_week: int | None = Field(default=None, ge=1)
+    end_week: PositiveInt | None = None
     anchor_date: date | None = None
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_empty(cls, value: str) -> str:
-        return non_empty_name(value, "flow")
-
-    @field_validator("amount", mode="before")
-    @classmethod
-    def _amount_number(cls, value: object) -> object:
-        return require_number(value, "amount")
-
-    @field_validator("start_week", mode="before")
-    @classmethod
-    def _start_week_int(cls, value: object) -> object:
-        return require_int(value, "start_week")
-
-    @field_validator("end_week", mode="before")
-    @classmethod
-    def _end_week_int(cls, value: object) -> object:
-        return require_int(value, "end_week", allow_none=True)
 
     @model_validator(mode="after")
     def _end_after_start(self) -> WeeklyFlow:
@@ -110,10 +113,10 @@ class Cash13Config(BaseModel):
     # facility_draws or facility_repayments it tracks drawn debt and unused
     # credit separately.
     facility_limit: float | None = Field(default=None, ge=0)
-    opening_drawn: float = Field(default=0.0, ge=0)
+    opening_drawn: NonNegativeNumber = 0.0
     # Optional annual nominal rate on the revolving facility (e.g. 0.08 for 8% p.a.).
     # When supplied, deducts weekly interest `drawn * facility_rate / 52` from cash.
-    facility_rate: float | None = Field(default=None, ge=0, le=1)
+    facility_rate: FacilityRate | None = None
     headroom_buffer: float = Field(default=0.0, ge=0)
     facility_draws: list[WeeklyFlow] = Field(default_factory=list)
     facility_repayments: list[WeeklyFlow] = Field(default_factory=list)
@@ -121,10 +124,10 @@ class Cash13Config(BaseModel):
     # using unused facility capacity; sweep_surplus repays drawn debt from cash
     # above (min_cash or 0) + headroom_buffer; min_liquidity flags weekly
     # covenant breaches against headroom (with a facility) or ending_cash.
-    min_cash: float | None = Field(default=None, ge=0)
+    min_cash: NonNegativeNumber | None = None
     auto_draw: bool = False
     sweep_surplus: bool = False
-    min_liquidity: float | None = Field(default=None, ge=0)
+    min_liquidity: NonNegativeNumber | None = None
     # The first day of week 1: week n runs for 7 days from window_start plus
     # 7(n - 1) days, as gst_weekly_flows and settlement_weekly_flows count.
     # Monthly and quarterly flows need it to place their dates.
@@ -133,16 +136,6 @@ class Cash13Config(BaseModel):
     # briefing and command output repeat these. Left out when empty: 0.19.0 and
     # earlier refuse a configuration that has it.
     notes: list[str] = Field(default_factory=list, exclude_if=lambda notes: not notes)
-
-    @field_validator("opening_drawn", mode="before")
-    @classmethod
-    def _opening_drawn_number(cls, value: object) -> object:
-        return require_number(value, "opening_drawn")
-
-    @field_validator("facility_rate", "min_cash", "min_liquidity", mode="before")
-    @classmethod
-    def _optional_policy_number(cls, value: object, info: ValidationInfo) -> object:
-        return require_number(value, str(info.field_name), allow_none=True)
 
     @field_validator("auto_draw", "sweep_surplus", mode="before")
     @classmethod
