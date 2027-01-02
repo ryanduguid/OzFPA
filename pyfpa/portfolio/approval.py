@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import re
 import secrets
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Annotated
@@ -349,16 +350,13 @@ def normalised_business_name(name: str) -> str:
 def _screened_text(
     candidate: PriorCandidate | SkillCandidate,
     tree: list[tuple[str, bytes]] | None,
-) -> list[tuple[str, str]]:
+) -> Iterator[tuple[str, str]]:
     if isinstance(candidate, SkillCandidate):
-        return [
-            (relative, data.decode("utf-8", "replace"))
-            for relative, data in (skill_tree(candidate) if tree is None else tree)
-        ]
-    return [
-        (f"support entry for workspace {workspace_id(path)}", path)
-        for path in candidate.support
-    ]
+        for relative, data in skill_tree(candidate) if tree is None else tree:
+            yield relative, data.decode("utf-8", "replace")
+    else:
+        for path in candidate.support:
+            yield f"support entry for workspace {workspace_id(path)}", path
 
 
 def screen_candidate(
@@ -476,15 +474,11 @@ def _check_scope(approval: PromotionApproval, candidate: PriorCandidate | SkillC
             f"candidate is {candidate.business_type!r}"
         )
     if isinstance(candidate, PriorCandidate):
-        if scope.driver != candidate.driver:
-            raise PromotionDenied(
-                f"approval covers driver {scope.driver!r}, candidate is {candidate.driver!r}"
-            )
-        return
-    if scope.skill != candidate.name:
-        raise PromotionDenied(
-            f"approval covers skill {scope.skill!r}, candidate is {candidate.name!r}"
-        )
+        label, approved, actual = "driver", scope.driver, candidate.driver
+    else:
+        label, approved, actual = "skill", scope.skill, candidate.name
+    if approved != actual:
+        raise PromotionDenied(f"approval covers {label} {approved!r}, candidate is {actual!r}")
 
 
 def _check_contributors(approval: PromotionApproval, support: list[str]) -> None:
@@ -519,24 +513,18 @@ def _check_aliases(approval: PromotionApproval, support: list[str]) -> None:
     grouped: dict[str, list[str]] = {}
     unestablished: list[str] = []
     for path in support:
-        name = business_name(path)
-        if name is None or not normalised_business_name(name):
-            unestablished.append(workspace_id(path))
-            continue
-        grouped.setdefault(normalised_business_name(name), []).append(path)
+        name = normalised_business_name(business_name(path) or "")
+        identifier = workspace_id(path)
+        if name:
+            grouped.setdefault(name, []).append(identifier)
+        else:
+            unestablished.append(identifier)
     acknowledged = set(approval.aliases_acknowledged)
     reviewed = bool(approval.confidentiality_review.notes.strip())
-    contributors = 0
-    unresolved: list[list[str]] = []
-    for paths in grouped.values():
-        identifiers = sorted(workspace_id(path) for path in paths)
-        if len(paths) == 1:
-            contributors += 1
-        elif reviewed and set(identifiers) <= acknowledged:
-            contributors += len(paths)
-        else:
-            unresolved.append(identifiers)
-            contributors += 1
+    unresolved = [
+        sorted(ids) for ids in grouped.values()
+        if len(ids) > 1 and not (reviewed and acknowledged.issuperset(ids))
+    ]
     if unresolved:
         raise PromotionDenied(
             "these workspaces hold the same business name, so they count as one "
@@ -544,6 +532,7 @@ def _check_aliases(approval: PromotionApproval, support: list[str]) -> None:
             "one of those ids in aliases_acknowledged and review notes saying why "
             "they are separate clients."
         )
+    contributors = len(support) - len(unestablished)
     if contributors < 2:
         raise PromotionDenied(
             f"support establishes {contributors} distinct client(s), not two. "
@@ -579,6 +568,10 @@ def check_promotion_approval(
     Pass `tree` for a skill so the digest, the allowed-file check, the screen and
     the copy all cover one set of captured bytes.
     """
+    if isinstance(candidate, PriorCandidate):
+        tree = None
+    elif tree is None:
+        tree = skill_tree(candidate)
     digest = candidate_digest(candidate, tree=tree)
     approval = load_promotion_approval(library, digest)
     if approval is None:
@@ -591,8 +584,8 @@ def check_promotion_approval(
     _check_scope(approval, candidate)
     _check_contributors(approval, support)
     _check_aliases(approval, support)
-    if isinstance(candidate, SkillCandidate):
-        _check_allowed_files(approval, skill_tree(candidate) if tree is None else tree)
+    if tree is not None:
+        _check_allowed_files(approval, tree)
     findings = screen_candidate(candidate, tree=tree)
     unreviewed = sorted(set(findings) - set(approval.confidentiality_review.automated_checks))
     if unreviewed:

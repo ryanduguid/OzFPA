@@ -5,6 +5,7 @@
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -473,6 +474,15 @@ def test_an_unlisted_file_cannot_ride_along(tmp_path):
     _approval(reviewed, candidate, allowed_files=["SKILL.md", "workpaper.md"])
     promote_skill(reviewed, candidate)
     assert (reviewed / "skills" / "segment-rollup" / "workpaper.md").exists()
+
+
+def test_direct_approval_reads_the_skill_once(tmp_path: Path) -> None:
+    candidate = _skill_candidate(tmp_path)
+    library = tmp_path / "library"
+    approval = _approval(library, candidate)
+    with patch("pyfpa.portfolio.approval.skill_tree", wraps=skill_tree) as capture:
+        assert check_promotion_approval(library, candidate) == (approval, [])
+    capture.assert_called_once_with(candidate)
 
 
 def test_the_library_gets_the_bytes_that_were_screened(tmp_path, monkeypatch):
