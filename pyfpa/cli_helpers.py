@@ -117,6 +117,7 @@ def _root(path: str) -> Path:
 
 
 type Handler = Callable[[argparse.Namespace], int]
+type Register = Callable[[str, Handler, str], JsonArgumentParser]
 type _WorkspaceHandler = Callable[[argparse.Namespace, Workspace], int]
 
 

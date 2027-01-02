@@ -5,8 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
-from collections.abc import Callable, Sequence
-from datetime import date
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +13,7 @@ from pyfpa.cli_commands import learning, lineage, reporting
 from pyfpa.cli_helpers import (
     Handler,
     JsonArgumentParser,
+    Register,
     _failure,
     _in_workspace,
     _parse_registry,
@@ -115,18 +115,22 @@ def command_status(args: argparse.Namespace) -> int:
     from pyfpa.memory.workspace import Workspace
 
     opened = Workspace.open(args.path)
+    if opened.initialized:
+        return _initialized_status(opened)
+    return _success(
+        "status",
+        opened.root,
+        {
+            "initialized": False,
+            "workspace": str(opened.memory),
+            "next_command": f"python3 -m pyfpa.cli init {json.dumps(str(opened.root))}",
+        },
+    )
+
+
+def _initialized_status(opened: Workspace) -> int:
     root = opened.root
     workspace = opened.memory
-    if not opened.initialized:
-        return _success(
-            "status",
-            root,
-            {
-                "initialized": False,
-                "workspace": str(workspace),
-                "next_command": f"python3 -m pyfpa.cli init {json.dumps(str(root))}",
-            },
-        )
     try:
         from pyfpa.memory.connectors import load_connector_manifests
         from pyfpa.memory.entrypoints import EntrypointRegistry
@@ -347,10 +351,7 @@ def command_doctor(args: argparse.Namespace) -> int:
     return _success("doctor", root, payload)
 
 
-type _Register = Callable[[str, Handler, str], JsonArgumentParser]
-
-
-def _workspace_commands(add: _Register) -> None:
+def _workspace_commands(add: Register) -> None:
     cmd = add("init", command_init, "Initialize a company workspace")
     cmd.add_argument("--business-name")
 
@@ -388,221 +389,6 @@ def _workspace_commands(add: _Register) -> None:
     cmd.add_argument("--kind", choices=_ENTRYPOINT_KINDS)
 
 
-def _source_commands(add: _Register) -> None:
-    cmd = add("source-register", lineage.command_source_register, "Register source provenance and coverage")
-    cmd.add_argument("--source-id", required=True)
-    cmd.add_argument("--kind", required=True, choices=_SOURCE_KINDS)
-    cmd.add_argument("--location", required=True)
-    cmd.add_argument("--entity", required=True)
-    cmd.add_argument("--currency", required=True)
-    cmd.add_argument("--period", action="append", default=[])
-    cmd.add_argument("--extraction-method", required=True)
-    cmd.add_argument("--refreshed-at", default="")
-    cmd.add_argument("--notes", default="")
-    cmd.add_argument("--overwrite", action="store_true")
-
-    cmd = add("source-list", lineage.command_source_list, "List registered company data sources")
-    cmd.add_argument("--kind", choices=_SOURCE_KINDS)
-
-    cmd = add(
-        "source-profile", lineage.command_source_profile,
-        "Profile a CSV, TSV, or Excel source without writing",
-    )
-    cmd.add_argument("--file", required=True)
-
-    cmd = add("mapping-register", lineage.command_mapping_register, "Register one exact source-to-model mapping")
-    cmd.add_argument("--source-id", required=True)
-    cmd.add_argument("--source-value", required=True)
-    cmd.add_argument("--target", default="")
-    cmd.add_argument("--status", choices=("mapped", "ignored"), default="mapped")
-    cmd.add_argument("--rationale", default="")
-    cmd.add_argument("--overwrite", action="store_true")
-
-    cmd = add("mapping-list", lineage.command_mapping_list, "List exact source-to-model mappings")
-    cmd.add_argument("--source-id")
-    cmd.add_argument("--status", choices=("mapped", "ignored"))
-
-    cmd = add(
-        "reconcile-source", lineage.command_reconcile_source,
-        "Reconcile a registered CSV source through exact mappings",
-    )
-    cmd.add_argument("--source-id", required=True)
-    cmd.add_argument("--file")
-    cmd.add_argument("--account-column", default="Account")
-    cmd.add_argument("--amount-column", default="Amount")
-    cmd.add_argument("--expected-json")
-    cmd.add_argument(
-        "--tolerance", type=float, default=0.0,
-        help="Relative variance tolerance as a fraction, off by default; 0.01 means 1 percent",
-    )
-    cmd.add_argument(
-        "--abs-tolerance", type=float, default=0.005,
-        help="Absolute variance tolerance in currency units; the default 0.005 accepts only sub-cent differences; use 0.5 for whole-dollar controls",
-    )
-    cmd.add_argument("--allow-unmapped", action="store_true")
-    cmd.add_argument(
-        "--period-column",
-        help="Read an unpivoted table, one row per account and month (YYYY-MM) in this column, and report each target's total by month; takes no --expected-json",
-    )
-
-    cmd = add(
-        "connector-scaffold", lineage.command_connector_scaffold,
-        "Generate a fixture-backed company connector bundle",
-    )
-    cmd.add_argument("--name", required=True)
-    cmd.add_argument("--source-id", required=True)
-    cmd.add_argument("--description", required=True)
-    cmd.add_argument("--auth-method", choices=("none", "host_environment", "mcp"), required=True)
-    cmd.add_argument("--fixture", required=True)
-    cmd.add_argument("--account-column", default="Account")
-    cmd.add_argument("--amount-column", default="Amount")
-    cmd.add_argument("--overwrite", action="store_true")
-
-    cmd = add("connector-list", lineage.command_connector_list, "List generated company connector contracts")
-    cmd.add_argument("--source-id")
-
-    cmd = add(
-        "connector-validate", lineage.command_connector_validate,
-        "Execute fixture mode and reconcile normalized connector output",
-    )
-    cmd.add_argument("--name", required=True)
-
-
-def _report_commands(add: _Register) -> None:
-    cmd = add(
-        "model-export", reporting.command_model_export,
-        "Generate a live-formula Excel workbook from an EntityConfig YAML",
-    )
-    cmd.add_argument("--config", required=True)
-    cmd.add_argument("--out", required=True)
-    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
-
-    cmd = add(
-        "cash13-from-export", reporting.command_cash13_from_export,
-        "Derive a 13-week cash flow config YAML from balance sheet and aged receivables and payables exports",
-    )
-    cmd.add_argument("--balance-sheet", required=True)
-    cmd.add_argument("--bank-account", action="append", required=True)
-    cmd.add_argument("--window-start", type=date.fromisoformat, required=True)
-    cmd.add_argument(
-        "--balance-sheet-date", type=date.fromisoformat,
-        help="The date a flat Code,Account,Amount balance sheet is as at; the report layout prints its own",
-    )
-    cmd.add_argument("--receivables")
-    cmd.add_argument("--payables")
-    cmd.add_argument(
-        "--receivables-account", action="append",
-        help="Control account code or name to compare with the aged receivables; repeat for more than one",
-    )
-    cmd.add_argument(
-        "--payables-account", action="append",
-        help="Control account code or name to compare with the aged payables; repeat for more than one",
-    )
-    cmd.add_argument("--bas-account", action="append")
-    cmd.add_argument("--bas-cycle", choices=("quarterly", "monthly"), default="quarterly")
-    cmd.add_argument("--lodgment-channel", choices=("original", "online", "agent"), default="original")
-    cmd.add_argument("--december-agent-date", action="store_true", default=False)
-    cmd.add_argument("--paygw-account", action="append")
-    cmd.add_argument("--paygw-withholder", choices=("small", "medium"), default=None)
-    cmd.add_argument("--deferred-bas-payer", action="store_true", default=False)
-    cmd.add_argument("--payroll", help="YAML file containing a list of payroll schedules")
-    cmd.add_argument("--loans", help="YAML file containing a list of loan repayment schedules")
-    cmd.add_argument("--paid-invoices", help="CSV of historical paid invoices with due_on")
-    cmd.add_argument("--paid-receipts", help="CSV of historical receipts for paid invoices")
-    cmd.add_argument("--weeks", type=int, default=13)
-    cmd.add_argument("--out", required=True)
-
-    cmd = add(
-        "cash13", reporting.command_cash13,
-        "Write the 13-week cash flow workbook from a Cash13Config YAML, with an optional scenario compare",
-    )
-    cmd.add_argument("--config", required=True)
-    cmd.add_argument("--out", required=True)
-    cmd.add_argument("--scenarios", help="YAML with up to 8 named scenarios; adds a side-by-side Scenarios sheet")
-    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing workbook")
-
-    cmd = add(
-        "cash13-briefing", reporting.command_cash13_briefing,
-        "Write a single-file HTML briefing of the 13-week cash flow from a Cash13Config YAML",
-    )
-    cmd.add_argument("--config", required=True)
-    cmd.add_argument("--out", required=True, help="The .html file to write")
-    cmd.add_argument("--title", default="13-week cash briefing")
-    cmd.add_argument("--overwrite", action="store_true", help="Replace an existing briefing")
-
-    cmd = add(
-        "cash13-backtest", reporting.command_cash13_backtest,
-        "Score predicted receipt timing against due dates at historical cutoffs from paid-history CSVs",
-    )
-    cmd.add_argument("--paid-invoices", required=True, help="CSV of historical paid invoices with due_on")
-    cmd.add_argument("--paid-receipts", required=True, help="CSV of historical receipts for paid invoices")
-    cmd.add_argument(
-        "--as-of", type=date.fromisoformat, action="append", required=True,
-        help="A historical cutoff date (YYYY-MM-DD); repeat for each snapshot",
-    )
-    cmd.add_argument("--weeks", type=int, default=13)
-
-    add(
-        "mcp-serve", reporting.command_mcp_serve,
-        "Serve the 13-week cash flow and variance tools over stdio MCP, confined to the folder",
-    )
-
-    cmd = add(
-        "model-assumptions", reporting.command_model_assumptions,
-        "Review effective model assumptions and defaults as JSON",
-    )
-    cmd.add_argument("--config", required=True)
-    cmd.add_argument("--previous-config")
-
-
-def _learning_commands(add: _Register) -> None:
-    add("doctor", command_doctor, "Validate workspace contracts")
-
-    cmd = add(
-        "correction-record", learning.command_correction_record,
-        "Record one typed human correction into .fpa/corrections/",
-    )
-    cmd.add_argument("--slug", required=True)
-    cmd.add_argument("--type", required=True, choices=("parametric", "structural", "context"))
-    cmd.add_argument("--target", required=True)
-    cmd.add_argument("--status", choices=("open", "applied", "superseded"), default="open")
-    cmd.add_argument("--date", required=True)
-    cmd.add_argument("--notes", default="")
-    cmd.add_argument("--override-path")
-    cmd.add_argument("--override-value", type=float)
-
-    cmd = add("correction-list", learning.command_correction_list, "List recorded corrections")
-    cmd.add_argument("--status", choices=("open", "applied", "superseded"))
-
-    add(
-        "scorecard-render", learning.command_scorecard_render,
-        "Load all snapshots, render the scorecard, write .fpa/scorecard.md",
-    )
-
-    cmd = add("experiment-list", learning.command_experiment_list, "List experiment records from .fpa/experiments/")
-    cmd.add_argument("--status", choices=("draft", "proposed", "accepted", "rejected", "reverted"))
-
-    cmd = add(
-        "context-pack", learning.command_context_pack,
-        "Build a bounded task-relevant memory pack from .fpa/ for an agent",
-    )
-    cmd.add_argument("--task", required=True)
-    cmd.add_argument("--category", action="append", default=[])
-    cmd.add_argument("--limit", type=int, default=8)
-
-    cmd = add(
-        "onboarding-render", learning.command_onboarding_render,
-        "Write business-profile.md and initial-model-architecture.md from intake",
-    )
-    cmd.add_argument("--proposal-summary", required=True)
-    cmd.add_argument("--overwrite", action="store_true", help="Replace existing profile and architecture proposal")
-    cmd.add_argument("--connector", action="append", default=[])
-    cmd.add_argument("--model-component", action="append", default=[])
-    cmd.add_argument("--generated-skill", action="append", default=[])
-    cmd.add_argument("--risk", action="append", default=[])
-    cmd.add_argument("--validation-check", action="append", default=[])
-
-
 def build_parser() -> JsonArgumentParser:
     parser = JsonArgumentParser(
         prog="openfpa",
@@ -618,9 +404,10 @@ def build_parser() -> JsonArgumentParser:
         return child
 
     _workspace_commands(add)
-    _source_commands(add)
-    _report_commands(add)
-    _learning_commands(add)
+    lineage.register(add, _SOURCE_KINDS)
+    reporting.register(add)
+    add("doctor", command_doctor, "Validate workspace contracts")
+    learning.register(add)
     return parser
 
 

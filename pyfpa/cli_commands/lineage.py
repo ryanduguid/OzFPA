@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pyfpa.cli_helpers import (
+    Register,
     _failure,
     _in_workspace,
     _parse_registry,
@@ -393,3 +394,87 @@ def command_connector_validate(args: argparse.Namespace, workspace: Workspace) -
             data=result,
         )
     return _success("connector-validate", root, result)
+
+
+def register(add: Register, source_kinds: tuple[str, ...]) -> None:
+    cmd = add("source-register", command_source_register, "Register source provenance and coverage")
+    cmd.add_argument("--source-id", required=True)
+    cmd.add_argument("--kind", required=True, choices=source_kinds)
+    cmd.add_argument("--location", required=True)
+    cmd.add_argument("--entity", required=True)
+    cmd.add_argument("--currency", required=True)
+    cmd.add_argument("--period", action="append", default=[])
+    cmd.add_argument("--extraction-method", required=True)
+    cmd.add_argument("--refreshed-at", default="")
+    cmd.add_argument("--notes", default="")
+    cmd.add_argument("--overwrite", action="store_true")
+
+    cmd = add("source-list", command_source_list, "List registered company data sources")
+    cmd.add_argument("--kind", choices=source_kinds)
+
+    cmd = add(
+        "source-profile", command_source_profile,
+        "Profile a CSV, TSV, or Excel source without writing",
+    )
+    cmd.add_argument("--file", required=True)
+
+    cmd = add("mapping-register", command_mapping_register, "Register one exact source-to-model mapping")
+    cmd.add_argument("--source-id", required=True)
+    cmd.add_argument("--source-value", required=True)
+    cmd.add_argument("--target", default="")
+    cmd.add_argument("--status", choices=("mapped", "ignored"), default="mapped")
+    cmd.add_argument("--rationale", default="")
+    cmd.add_argument("--overwrite", action="store_true")
+
+    cmd = add("mapping-list", command_mapping_list, "List exact source-to-model mappings")
+    cmd.add_argument("--source-id")
+    cmd.add_argument("--status", choices=("mapped", "ignored"))
+
+    _register_reconciliation(add)
+
+
+def _register_reconciliation(add: Register) -> None:
+    cmd = add(
+        "reconcile-source", command_reconcile_source,
+        "Reconcile a registered CSV source through exact mappings",
+    )
+    cmd.add_argument("--source-id", required=True)
+    cmd.add_argument("--file")
+    cmd.add_argument("--account-column", default="Account")
+    cmd.add_argument("--amount-column", default="Amount")
+    cmd.add_argument("--expected-json")
+    cmd.add_argument(
+        "--tolerance", type=float, default=0.0,
+        help="Relative variance tolerance as a fraction, off by default; 0.01 means 1 percent",
+    )
+    cmd.add_argument(
+        "--abs-tolerance", type=float, default=0.005,
+        help="Absolute variance tolerance in currency units; the default 0.005 accepts only sub-cent differences; use 0.5 for whole-dollar controls",
+    )
+    cmd.add_argument("--allow-unmapped", action="store_true")
+    cmd.add_argument(
+        "--period-column",
+        help="Read an unpivoted table, one row per account and month (YYYY-MM) in this column, and report each target's total by month; takes no --expected-json",
+    )
+
+    cmd = add(
+        "connector-scaffold", command_connector_scaffold,
+        "Generate a fixture-backed company connector bundle",
+    )
+    cmd.add_argument("--name", required=True)
+    cmd.add_argument("--source-id", required=True)
+    cmd.add_argument("--description", required=True)
+    cmd.add_argument("--auth-method", choices=("none", "host_environment", "mcp"), required=True)
+    cmd.add_argument("--fixture", required=True)
+    cmd.add_argument("--account-column", default="Account")
+    cmd.add_argument("--amount-column", default="Amount")
+    cmd.add_argument("--overwrite", action="store_true")
+
+    cmd = add("connector-list", command_connector_list, "List generated company connector contracts")
+    cmd.add_argument("--source-id")
+
+    cmd = add(
+        "connector-validate", command_connector_validate,
+        "Execute fixture mode and reconcile normalized connector output",
+    )
+    cmd.add_argument("--name", required=True)
