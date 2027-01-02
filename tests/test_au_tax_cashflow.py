@@ -426,6 +426,15 @@ def test_build_tax_cashflow_overlay_combines_all_statutory_obligations() -> None
         assert periods.loc[month, "closing_cash"] == running
 
 
+@pytest.mark.parametrize(("dtype", "expected"), [("float32", "111.00"), ("float64", "111.01")])
+def test_instalment_cents_follow_the_schedule_amount(dtype: str, expected: str) -> None:
+    income = pd.Series([111.005, 0.0, 0.0], index=pd.period_range("2026-07", periods=3, freq="M"))
+    rate = pd.Series([1.0], dtype=dtype).iloc[0]
+    inputs = TaxOverlayInputs(payg_instalments=PaygInstalmentInput(income, rate=rate))
+    overlay = build_tax_cashflow_overlay(income, inputs)
+    assert overlay.obligations[0].amount == Decimal(expected)
+
+
 def test_payg_instalment_non_deferred_and_late_notified_nominal_dates() -> None:
     months = pd.period_range("2026-07", "2026-12", freq="M")
     operating_cf = pd.Series([10_000.0] * 6, index=months)

@@ -26,10 +26,9 @@ Labour Day throughout Western Australia, so the effective date is Tuesday
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import date, timedelta
 from enum import Enum
-from typing import Any
 
 import pandas as pd
 from pydantic import BaseModel, Field, model_validator
@@ -206,6 +205,15 @@ def monthly_activity_statement_due_date(month: pd.Period, *, december_agent_date
     )
 
 
+def _ended_quarters(series: pd.Series) -> Iterator[tuple[pd.Period, pd.Period, pd.Series]]:
+    """Include a short first quarter when the series reaches its final month."""
+    last = series.index.max()
+    for quarter, amounts in series.groupby(series.index.asfreq("Q-JUN")):
+        end = quarter.asfreq("M", how="end")
+        if end <= last:
+            yield quarter, end, amounts
+
+
 def bas_schedule(
     net_gst: pd.Series,
     assumptions: GstAssumptions | None = None,
@@ -224,36 +232,17 @@ def bas_schedule(
     """
     assumptions = assumptions or GstAssumptions()
     _validate_monthly_series(net_gst)
-    rows: list[dict[str, Any]] = []
+    rows: list[tuple[str, date, date, float]] = []
     if assumptions.bas_cycle is BasCycle.MONTHLY:
         for period, amount in net_gst.items():
-            rows.append(
-                {
-                    "period_label": str(period),
-                    "nominal_due_date": monthly_activity_statement_nominal_due_date(
-                        period, december_agent_date=assumptions.december_agent_date
-                    ),
-                    "due_date": monthly_activity_statement_due_date(
-                        period, december_agent_date=assumptions.december_agent_date
-                    ),
-                    "amount": float(amount),
-                }
+            nominal = monthly_activity_statement_nominal_due_date(
+                period, december_agent_date=assumptions.december_agent_date
             )
+            rows.append((str(period), nominal, _next_business_day(nominal), float(amount)))
     else:
-        last_month = net_gst.index.max()
-        for quarter, amounts in net_gst.groupby(net_gst.index.asfreq("Q-JUN")):
-            quarter_end = quarter.asfreq("M", how="end")
-            if quarter_end > last_month:
-                continue  # quarter still open; BAS not yet determinable
-
-            rows.append(
-                {
-                    "period_label": str(quarter),
-                    "nominal_due_date": quarterly_bas_nominal_due_date(quarter_end, assumptions.lodgment_channel),
-                    "due_date": quarterly_bas_due_date(quarter_end, assumptions.lodgment_channel),
-                    "amount": float(amounts.sum()),
-                }
-            )
+        for quarter, end, amounts in _ended_quarters(net_gst):
+            nominal = quarterly_bas_nominal_due_date(end, assumptions.lodgment_channel)
+            rows.append((str(quarter), nominal, _next_business_day(nominal), float(amounts.sum())))
     return pd.DataFrame(rows, columns=["period_label", "nominal_due_date", "due_date", "amount"])
 
 
