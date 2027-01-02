@@ -117,6 +117,8 @@ On Python 3.14 or newer, run `python -m pip install au-fpa-pack`. Never install 
 
 ### Connect a local MCP client
 
+See the [OzFPA listing on Glama](https://glama.ai/mcp/servers/ryanduguid/OzFPA).
+
 Install the release that includes the stdio server with
 `python -m pip install au-fpa-pack==0.21.1`. Configure the client's command
 as `openfpa` and its arguments as `mcp-serve` and the absolute path to an
