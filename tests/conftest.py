@@ -172,7 +172,7 @@ def call_mcp_tool(folder, name: str, arguments: dict) -> dict:
         "jsonrpc": "2.0", "id": 7, "method": "tools/call",
         "params": {"name": name, "arguments": arguments},
     })
-    assert reply is not None
+    assert reply is not None and "error" not in reply
     return reply["result"]
 
 

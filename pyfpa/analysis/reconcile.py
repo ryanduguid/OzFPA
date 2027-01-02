@@ -31,6 +31,24 @@ def line_variance(line: str, model: float, actual: float) -> LineVariance:
     return LineVariance(m, a, variance, percent)
 
 
+type _Row = tuple[float, float, float, float, bool]
+
+
+def comparison_rows(
+    model: Mapping[str, float], actual: Mapping[str, float], tolerance: float,
+) -> tuple[list[str], list[_Row]]:
+    """Return labels and row values in actual order, before building a report."""
+    lines = list(actual)
+    if difference := set(model).symmetric_difference(lines):
+        raise ValueError(f"reconciliation line sets differ: {sorted(difference)}")
+    rows = []
+    for line in lines:
+        row = line_variance(line, model[line], actual[line])
+        within = abs(row.variance_pct) <= tolerance if row.actual else row.model == 0
+        rows.append((*row, within))
+    return lines, rows
+
+
 def reconcile(
     model: Mapping[str, float],
     actual: Mapping[str, float],
@@ -51,14 +69,7 @@ def reconcile(
     Returns a frame indexed by line, in ``actual``'s order, with columns
     ``model, actual, variance, variance_pct, within_tolerance``.
     """
-    lines = list(actual)
-    if difference := set(model).symmetric_difference(lines):
-        raise ValueError(f"reconciliation line sets differ: {sorted(difference)}")
-    rows = []
-    for line in lines:
-        row = line_variance(line, model[line], actual[line])
-        within = abs(row.variance_pct) <= tolerance if row.actual else row.model == 0
-        rows.append((*row, within))
+    lines, rows = comparison_rows(model, actual, tolerance)
     return pd.DataFrame(
         rows, index=pd.Index(lines, name="line"), columns=[*LineVariance._fields, "within_tolerance"]
     )

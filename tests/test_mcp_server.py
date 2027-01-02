@@ -63,8 +63,10 @@ WRITING_TOOLS = {"cash13_workbook"}
 
 def test_every_listed_tool_that_only_reads_declares_read_only(folder):
     reply = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    assert reply is not None
-    for tool in reply["result"]["tools"]:
+    assert reply is not None and "error" not in reply
+    tools = reply["result"]["tools"]
+    assert isinstance(tools, list)
+    for tool in tools:
         read_only = tool.get("annotations", {}).get("readOnlyHint", False)
         assert read_only is (tool["name"] not in WRITING_TOOLS), tool["name"]
 
@@ -72,7 +74,7 @@ def test_every_listed_tool_that_only_reads_declares_read_only(folder):
 def test_an_unknown_protocol_version_gets_the_latest(folder):
     reply = handle(folder, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                             "params": {"protocolVersion": "1999-01-01"}})
-    assert reply is not None
+    assert reply is not None and "error" not in reply
     assert reply["result"]["protocolVersion"] == PROTOCOL_VERSIONS[0]
 
 
@@ -249,6 +251,8 @@ def test_cash13_backtest_tool_matches_the_cli_and_the_library(backtest_folder, r
         ({"as_of_dates": []}, "at least one snapshot date"),
         ({"as_of_dates": ["2026-09-01"], "weeks": 0}, "weeks must be a whole number from 1 to 52"),
         ({"as_of_dates": ["2026-09-01"], "weeks": 53}, "weeks must be a whole number from 1 to 52"),
+        ({"as_of_dates": ["2026-09-01"], "weeks": True}, "weeks must be a whole number from 1 to 52"),
+        ({"as_of_dates": ["2026-09-01"], "weeks": "13"}, "weeks must be a whole number from 1 to 52"),
         ({"as_of_dates": ["2026-09-01"], "paid_invoices": "../paid-invoices.csv"}, "leaves the server folder"),
         ({"as_of_dates": ["2026-09-01"], "paid_receipts": "missing.csv"}, "missing.csv"),
     ],
@@ -298,6 +302,18 @@ def test_variance_summary_ranks_and_flags_lines(folder):
     assert data["largest_variance_line"] == "revenue"
     assert data["net_variance"] == pytest.approx(14.8)
     assert data["tolerance"] == 0.05
+
+
+def test_variance_summary_breaks_ties_in_actual_order(folder):
+    data = _call(folder, "variance_summary", {
+        "model": {"first": 6, "second": -2},
+        "actual": {"second": -4, "first": 8},
+        "tolerance": 0.25,
+    })["structuredContent"]
+    assert [row["line"] for row in data["lines"]] == ["second", "first"]
+    assert data["largest_variance_line"] == "second"
+    assert data["outside_tolerance"] == ["second"]
+    assert data["net_variance"] == 0
 
 
 def test_variance_summary_of_no_lines_is_empty(folder):
