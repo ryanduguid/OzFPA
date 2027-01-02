@@ -37,16 +37,18 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from pyfpa.io.xero_au import XeroReport, XeroRow, detect_gst_inclusive
 
+type _Object = dict[str, object]
+
 # Account types from developer.xero.com/documentation/api/accounting/types.
 _INCOME_TYPES = {"REVENUE", "SALES", "OTHERINCOME"}
-_EXPENSE_TYPES = {"EXPENSE", "DIRECTCOSTS", "OVERHEADS", "DEPRECIATN"}
+_PROFIT_AND_LOSS_TYPES = _INCOME_TYPES | {"EXPENSE", "DIRECTCOSTS", "OVERHEADS", "DEPRECIATN"}
 _BALANCE_SHEET_TYPES = {
     "BANK", "CURRENT", "CURRLIAB", "EQUITY", "FIXED", "INVENTORY",
     "LIABILITY", "NONCURRENT", "PREPAYMENT", "TERMLIAB",
@@ -89,23 +91,23 @@ class XeroBudget:
         return None
 
 
-def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def _unique_keys(pairs: list[tuple[str, object]]) -> _Object:
     """A JSON object, refused when a key repeats: json would keep only the last value."""
-    keys = [key for key, _ in pairs]
-    repeated = sorted({key for key in keys if keys.count(key) > 1})
-    if repeated:
-        raise ValueError(f"JSON object repeats {repeated}")
-    return dict(pairs)
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        counts = Counter(key for key, _ in pairs)
+        raise ValueError(f"JSON object repeats {sorted(k for k, n in counts.items() if n > 1)}")
+    return data
 
 
-def _load(path: str | Path, key: str) -> Any:
-    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_keys)
+def _load(path: str | Path, key: str) -> object:
+    payload: object = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_keys)
     if not isinstance(payload, dict) or key not in payload:
         raise ValueError(f"expected a Xero API response holding {key!r} in {path}")
     return payload[key]
 
 
-def _objects(value: object, what: str) -> list[dict[str, Any]]:
+def _objects(value: object, what: str) -> list[_Object]:
     """`value` as a list of JSON objects; a missing element reads as empty."""
     items = [] if value is None else value
     if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
@@ -113,7 +115,7 @@ def _objects(value: object, what: str) -> list[dict[str, Any]]:
     return items
 
 
-def _single_budget(path: str | Path) -> dict[str, Any]:
+def _single_budget(path: str | Path) -> _Object:
     """The one budget a GET /Budgets/{BudgetID} response holds.
 
     Xero's OpenAPI types this response as a list of budgets, whilst its example
@@ -124,16 +126,11 @@ def _single_budget(path: str | Path) -> dict[str, Any]:
     if isinstance(budget, list) and len(budget) == 1:
         budget = budget[0]
     if not isinstance(budget, dict):
-        raise ValueError(
-            "expected a single budget; budget lines come back only from GET /Budgets/{BudgetID}"
-        )
-    budget_id = budget.get("BudgetID")
-    if not isinstance(budget_id, str) or not budget_id.strip():
-        raise ValueError(f"budget without a BudgetID: {budget_id!r}")
+        raise ValueError("expected a single budget; budget lines come back only from GET /Budgets/{BudgetID}")
     return budget
 
 
-def _amount(balance: Mapping[str, Any]) -> float:
+def _amount(balance: _Object) -> float:
     if "UnitAmount" in balance:
         raise ValueError(
             "budget balance carries UnitAmount as well as Amount; "
@@ -161,12 +158,12 @@ def _period(raw: object) -> str:
 
 
 def _month_number(period: str) -> int:
-    year, month = period.split("-")
-    return int(year) * 12 + int(month)
+    year, month = map(int, period.split("-"))
+    return year * 12 + month
 
 
-def _chart(accounts: object) -> dict[str, dict[str, Any]]:
-    chart: dict[str, dict[str, Any]] = {}
+def _chart(accounts: object) -> dict[str, _Object]:
+    chart: dict[str, _Object] = {}
     for account in _objects(accounts, "Accounts"):
         account_id = account.get("AccountID")
         if not isinstance(account_id, str):
@@ -177,17 +174,16 @@ def _chart(accounts: object) -> dict[str, dict[str, Any]]:
     return chart
 
 
-def _tracking_label(budget: Mapping[str, Any]) -> str:
+def _tracking_label(budget: _Object) -> str:
     pairs = [(t.get("Name"), t.get("Option")) for t in _objects(budget.get("Tracking"), "Tracking")]
     if not all(isinstance(v, str) and v.strip() for pair in pairs for v in pair):
         raise ValueError("budget tracking needs a category name and option for each entry")
-    labels = [f"{name}: {option}" for name, option in pairs]
-    if (budget["Type"] == "TRACKING") != bool(labels):
+    if (budget["Type"] == "TRACKING") != bool(pairs):
         raise ValueError("a TRACKING budget needs tracking options and an OVERALL budget has none")
-    return "; ".join(labels)
+    return "; ".join(f"{name}: {option}" for name, option in pairs)
 
 
-def _account(line: Mapping[str, Any], chart: Mapping[str, dict[str, Any]]) -> tuple[str, str, str, float]:
+def _account(line: _Object, chart: dict[str, _Object]) -> tuple[str, object, str, float]:
     """AccountID, code, name and sign of a budget line's account, from the chart."""
     account_id = line.get("AccountID")
     if not isinstance(account_id, str) or account_id not in chart:
@@ -203,12 +199,12 @@ def _account(line: Mapping[str, Any], chart: Mapping[str, dict[str, Any]]) -> tu
     if kind in _BALANCE_SHEET_TYPES:
         raise ValueError(f"budget line on balance-sheet account {name!r} ({kind}); "
                          "this reader takes profit and loss budgets only")
-    if kind not in _INCOME_TYPES | _EXPENSE_TYPES:
+    if kind not in _PROFIT_AND_LOSS_TYPES:
         raise ValueError(f"unknown account type {kind!r} for {name!r}")
     return account_id, code, name, 1.0 if kind in _INCOME_TYPES else -1.0
 
 
-def _balances(line: Mapping[str, Any], name: str) -> dict[str, float]:
+def _balances(line: _Object, name: str) -> dict[str, float]:
     balances: dict[str, float] = {}
     for balance in _objects(line.get("BudgetBalances"), "BudgetBalances"):
         period = _period(balance.get("Period"))
@@ -229,8 +225,12 @@ def read_xero_budget(budget_path: str | Path, accounts_path: str | Path) -> Xero
     leading months even when the CSV shows zero.
     """
     budget = _single_budget(budget_path)
-    if budget.get("Type") not in {"OVERALL", "TRACKING"}:
-        raise ValueError(f"unknown budget type {budget.get('Type')!r}")
+    budget_id = budget.get("BudgetID")
+    if not isinstance(budget_id, str) or not budget_id.strip():
+        raise ValueError(f"budget without a BudgetID: {budget_id!r}")
+    kind = budget.get("Type")
+    if kind not in {"OVERALL", "TRACKING"}:
+        raise ValueError(f"unknown budget type {kind!r}")
     tracking = _tracking_label(budget)
     chart = _chart(_load(accounts_path, "Accounts"))
     lines = _objects(budget.get("BudgetLines"), "BudgetLines")
@@ -239,33 +239,30 @@ def read_xero_budget(budget_path: str | Path, accounts_path: str | Path) -> Xero
 
     rows: dict[str, list[XeroRow]] = {}
     names: dict[str, str] = {}
-    expected: set[str] | None = None
     for line in lines:
         account_id, code, name, sign = _account(line, chart)
-        if account_id in names.values():
+        prior = names.get(name)
+        if prior == account_id:
             raise ValueError(f"budget lists account {account_id} more than once")
-        if name in names:
-            raise ValueError(f"accounts {names[name]} and {account_id} share the name {name!r}")
+        if prior is not None:
+            raise ValueError(f"accounts {prior} and {account_id} share the name {name!r}")
         names[name] = account_id
         balances = _balances(line, name)
-        expected = set(balances) if expected is None else expected
-        if set(balances) != expected:
-            raise ValueError(f"budget line for {name!r} has missing periods: "
-                             f"{sorted(expected ^ set(balances))}")
+        if rows and balances.keys() != rows.keys():
+            missing = sorted(rows.keys() ^ balances.keys())
+            raise ValueError(f"budget line for {name!r} has missing periods: {missing}")
         for period, amount in balances.items():
             signed = 0.0 if amount == 0 else sign * amount
-            rows.setdefault(period, []).append(
-                XeroRow(code=code, account=name, amount=signed, tracking_option=tracking)
-            )
+            row = {"code": code, "account": name, "amount": signed, "tracking_option": tracking}
+            rows.setdefault(period, []).append(XeroRow.model_validate(row))
 
     periods = tuple(sorted(rows))
-    months = [_month_number(p) for p in periods]
-    if months[-1] - months[0] + 1 != len(months):
+    if _month_number(periods[-1]) - _month_number(periods[0]) + 1 != len(periods):
         raise ValueError(f"budget has missing periods between {periods[0]} and {periods[-1]}")
     return XeroBudget(
-        budget_id=budget["BudgetID"],
+        budget_id=budget_id,
         description=str(budget.get("Description") or ""),
-        budget_type=budget["Type"],
+        budget_type=str(kind),
         periods=periods,
         reports={p: XeroReport(rows=rows[p]) for p in periods},
     )
